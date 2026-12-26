@@ -151,6 +151,21 @@ const RIGHT_KEYS = [
     ['TeX inside a sentence', num('What is the slope of the line through (1, 2) and (3, 7)?', '2.5', '', 'The slope is $\\frac{5}{2}$.')],
     ['a grouped number with its currency in Russian', num('Товар стоил 1000 рублей и подорожал на 15%. Сколько он стоит теперь?', '1150', 'руб.', 'Получится 1 150 рублей.')],
     ['a dot that groups thousands', num('What are twelve payments of 200 euros together?', '2400', '€', 'Together that is € 2.400.')],
+    ['cents, by name', num('How many cents are in half a euro?', '50', '', '50 cents')],
+    ['per cent, in words', num('What per cent of 8 is 4?', '50', '', '50 per cent')],
+    ['hundreds, where they are counted', num('How many hundreds are in 4,500?', '45', '', '45 hundreds')],
+    ['millions, where they are asked for', num('A city of 2 million people gains 3 million. How many million is that?', '5', '', '5 million')],
+    ['the nearest metre, before the rounding', num('A square has an area of 10 m². How long is its side, to the nearest metre?', '3', 'm', '3.16')],
+    ['the nearest centimetre, with its unit', num('A square has an area of 52 cm². How long is its side, to the nearest centimetre?', '7', '', '7.2 cm')],
+    ['Dutch: whole metres', inDutch(num('Een vierkant is 8 m². Hoe lang is de zijde, afgerond op hele meters?', '3', 'm', '2,83 m'))],
+    ['a small length', num('Convert 0.5 pm to metres.', '5e-13', 'm', '5 × 10^-13 m')],
+    ['miles, where the box shows none', num('A train covers 60 miles in an hour. How many miles does it cover in 2 hours?', '120', '', '120 miles')],
+    ['German: "also" that concludes', num('Wie groß ist die Fläche von 3 cm mal 4 cm?', '12', 'cm²', '12 cm². Die Fläche ist also 12 cm².')],
+    ['German: "also" after its working', num('Wie viel ist 3 + 4?', '7', '', '7: 3 + 4 ergibt also 7.')],
+    ['a reason that says "also" of no number', num('What is 3 + 4?', '7', '', 'x = 7. Both numbers are also positive.')],
+    ['a reason that subtracts the answer', num('What is 4 - 2?', '2', '', '2, because 4 - 2 = 2')],
+    ['French: to the metre', num('Un carré a une aire de 10 m². Combien mesure son côté, au mètre près ?', '3', 'm', '3,16')],
+    ['a reason with both sides and the other sides', num(TRIANGLE, '13', 'cm', '13, because the other sides are 5 and 12')],
 ];
 
 const WRONG_KEYS = [
@@ -224,6 +239,26 @@ const WRONG_KEYS = [
     ['a second value called another', num('Which values solve it?', '2', '', '2; another is 3')],
     ['a second value in the next sentence', num('Solve x^2 = 4.', '2', '', 'x = 2. It can also be -2.')],
     ['millions the box does not show', num('A city of 2 million people gains 3 million. How many people live there now?', '5', '', '5 million')],
+    ['a second value that could be', num('Solve x^2 = 4.', '2', '', 'x = 2. It could also be -2.')],
+    ['a second value there is', num('Solve x^2 = 4.', '2', '', 'x = 2. There is also -2.')],
+    ['a second value after its letter', num('Solve x^2 = 4.', '2', '', '2; x can also be -2')],
+    ['two solutions, listed', num('Solve x^2 = 4.', '2', '', 'x = 2. The equation has two solutions: 2 and -2.')],
+    ['both named after the first', num('Solve x^2 = 4.', '2', '', 'x = 2. Both 2 and -2 satisfy it.')],
+    ['the negative one', num('Solve x^2 = 4.', '2', '', 'x = 2. The negative one is -2.')],
+    ['the same for its negative', num('Solve x^2 = 4.', '2', '', 'x = 2; the same holds for -2.')],
+    ['two different roots, listed', num('Solve x^2 - 5x + 6 = 0.', '2', '', 'x = 2. It holds for 2 and 3.')],
+    ['millions where thousands are counted', num('How many thousands are in 3 million?', '3', '', '3 million')],
+    ['billions where millions are asked for', num('A country spends 2 billion euros. How much is that in millions?', '2', '', '2 billion')],
+    ['one more value', num('Which values solve it?', '2', '', '2; one more is 3')],
+    ['a value that works too', num('Solve x^2 = 4.', '2', '', 'x = 2. The value -2 works too.')],
+    ['the other root', num('Solve x^2 = 4.', '2', '', 'x = 2. The other root is -2.')],
+    ['Dutch: a second value', inDutch(num('Los op: x^2 = 4.', '2', '', 'x = 2. Er is ook -2.'))],
+    ['millions, shortened', num('2 mln plus 3 mln people: how many people?', '5', '', '5 mln')],
+    ['a dozen the box does not show', num('A box holds 2 dozen eggs and a tray 3 dozen. How many eggs is that?', '5', '', '5 dozen')],
+    ['the nearest centimetre, a key in whole metres', num('How long is the side, in metres, to the nearest centimetre?', '3', 'm', '3.16')],
+    ['the nearest metre, a key with decimals', num('A square has an area of 10 m². How long is its side, to the nearest metre?', '3.16', 'm', 'The side is 3.162 m')],
+    ['a small length written as nothing', num('Convert 0.5 nm to metres.', '0', 'm', '5e-10 m')],
+    ['a small length, another one', num('Convert 0.5 pm to metres.', '3e-13', 'm', '5e-13 m')],
     ['a value taken back', num('How many vowels are there?', '5', '', '5; but really 6')],
     ['the first of two sentences', num('What are the two values?', '3', '', 'The first is 3. The second is 4.')],
     ['the end of a ratio', num('What is the ratio of boys to girls?', '4', '', '3:4')],
@@ -282,8 +317,8 @@ check('a question without a number box is asked as before', !/ANSWER BOX/.test(s
 
 // ---------------------------------------------------------------------------
 const longAt = performance.now();
-sameAnswer(`${'`'.repeat(20000)}x`, '5');
-check('a reply of twenty thousand ticks is read at once', performance.now() - longAt < 1000, `${Math.round(performance.now() - longAt)} ms`);
+for (const run of ['`', '.', ')', ';', ' ', '5', '=', ',']) sameAnswer(`${run.repeat(20000)}x`, '5');
+check('a reply of twenty thousand of one sign is read at once', performance.now() - longAt < 1000, `${Math.round(performance.now() - longAt)} ms`);
 
 section('a learner\'s own answer is marked as it was');
 // The quick accept (ai.js `checkAnswerWithAI`) reads `sameUpToFiller`: text, so

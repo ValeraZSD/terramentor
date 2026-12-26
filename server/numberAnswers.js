@@ -68,7 +68,7 @@ export function canonicalUnit(raw) {
         .replace(/\bsquared\b/gi, '^2').replace(/\bcubed\b/gi, '^3')
         .replace(/\s+(?:per|pro|par)\s+/giu, '/')
         .replace(/\s*\^\s*/g, '^').replace(/\^\(([+-]?\d+)\)/g, '^$1')
-        .replace(/[().]+$/, '').trim();
+        .replace(/(?<![().])[().]+$/, '').trim();
     if (!u) return '';
     const powers = new Map();
     // After a bracket, or with a slash inside one under a slash, what is above the line is not certain.
@@ -88,8 +88,24 @@ export function canonicalUnit(raw) {
     return [...powers].filter(([, p]) => p).map(([f, p]) => `${f}^${p}`).sort().join(' ');
 }
 
-/** "5 million" where the box shows no unit is not 5. */
-const SCALE = /(?<!\p{L})(?:hundred|thousand|[mb]illion|trillion|honderd|duizend|miljoen|miljard|hundert|tausend|million(?:en)?|milliarden?|mille|milliard|cent|mil|mill[oó]n(?:es)?|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*|тисяч\p{L}*|мільйон\p{L}*|мільярд\p{L}*)(?!\p{L})/iu;
+const SCALES = String.raw`(?:(?:hundred|thousand|million|billion|trillion|honderd|duizend|miljoen|miljard|biljoen|hundert|tausend|milliard|dozen|lakh|crore)(?:s|e|en|n)?|dozijn(?:en)?|dutzend|douzaines?|docenas?|mille|mil|mill[oó]n(?:es)?|milion[ei]|miliard[oi]|mln|mio|mld|mrd|bn|тыс|млн|млрд|тис|(?:тысяч|миллион|миллиард|дюжин|тисяч|мільйон|мільярд)\p{L}{0,3})`;
+/** "5 million" where the box shows no unit is not 5... */
+const SCALE = new RegExp(String.raw`(?<!\p{L})${SCALES}(?!\p{L})`, 'iu');
+/** ...unless the question asks how many millions there are, or for a number in millions. */
+const ASKED_SCALE = new RegExp(String.raw`(?<!\p{L})(?:how many|in|hoeveel|wie\s?viele|combien de|en|cu[aá]nt[oa]s|сколько|скільки|в|у)\s+(${SCALES})(?!\p{L})`, 'giu');
+/** @type {[RegExp, number][]} */
+const SCALE_SIZES = [
+    [/^(?:hundred|honderd|hundert)/iu, 1e2], [/^(?:thousand|duizend|tausend|milles?$|mil$|тыс|тис)/iu, 1e3],
+    [/^(?:million|miljoen|mill[oó]n|milion|mln|mio|миллион|млн|мільйон)/iu, 1e6],
+    [/^(?:billions?$|bn|milliard|miljard|miliard|mld|mrd|миллиард|млрд|мільярд)/iu, 1e9], [/^(?:do[zuc]|dutz|дюж)/iu, 12],
+];
+/** @param {string} word */
+const scaleSize = (word) => SCALE_SIZES.find(([words]) => words.test(word))?.[1] ?? word.toLowerCase();
+/** Is this unit a scale word ("5 million") the question does not ask to count in? @param {unknown} stem @param {string} unit */
+function unaskedScale(stem, unit) {
+    const said = SCALE.exec(unit)?.[0];
+    return !!said && ![...String(stem ?? '').matchAll(ASKED_SCALE)].some(m => scaleSize(m[1]) === scaleSize(said));
+}
 
 /** @param {string} unit */
 const factorsOf = (unit) => unit.split(' ').map(f => f.slice(0, f.lastIndexOf('^')));
@@ -208,7 +224,35 @@ const NEGATED = /(?<!\p{L})(?:not|never|cannot|niet|nooit|geen|nicht|nie|kein\p{
 /** Where the reason starts: after a colon, a semicolon, a sentence, or "because". */
 const REASON = /[:;]\s|\.\s+(?=\D)|\n|,?\s+(?=(?:because|since|omdat|want|weil|denn|car|parce|porque|потому|так как|бо|оскільки)\s)|\s+(?=\((?:rounded|afgerond|gerundet|exactly|approx))/giu;
 /** The reason takes the answer back or adds a second one. */
-const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other|another|otherwise|then|plus)\s|^it can also\s|^\p{L}(?:_?\{?\p{N}{1,2}\}?)?\s*[=≈]|^[+-]?\d[\d.,]*\s+(?:and|or|en|of|und|oder|et|ou|и|или)\s+[+-]?\d|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other|another|otherwise|then|plus)\s|^\p{L}(?:_?\{?\p{N}{1,2}\}?)?\s*[=≈]|^[+-]?\d[\d.,]*\s+(?:and|or|en|of|und|oder|et|ou|и|или)\s+[+-]?\d|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+/** Words that bring in another value: "There is also -2", "-2 works too". German "also" only concludes, so the number beside it decides. */
+const ANOTHER = /(?<!\p{L})(?:also|as well|another|one more|additionally|ook|nog\s+(?:een|één)|eveneens|auch|noch\s+ein\p{L}*|ebenfalls|aussi|également|encore\s+une?|también|otr[oa]s?|также|тоже|ещё|еще|друг(?:ой|ая|ое)|також|теж|ще|інш\p{L}*|too(?=\s*(?:[.,;!)]|$))|(?:the\s+)?(?:other|second)\s+(?:one|root|solution|answer|value|is))(?!\p{L})/giu;
+/** More than one of them is spoken of. */
+const SOLUTIONS = /(?<!\p{L})(?:(?<!square |cube )roots|solutions|oplossingen|wortels|lösungen|nullstellen|racines|soluciones|raíces|корни|корня|решени[яй]|корені|розв['’]язк[иі])(?!\p{L})/iu;
+const LISTED = /([+-]?\d+(?:[.,]\d+)*)\s*(?:,|and|or|en|of|und|oder|et|ou|y|o|и|или|і|та|або)\s+(?=([+-]?\d+(?:[.,]\d+)*))/giu;
+/** @param {string} n */
+const plainNumber = (n) => Number(n.replace(',', '.'));
+/**
+ * Does the reason after an answer name another value for it: its negative, a
+ * list it stands in ("2 and -2"), more than one solution, or a number beside
+ * "also"?
+ * @param {string} reason @param {number} value
+ */
+function namesAnother(reason, value) {
+    if (SOLUTIONS.test(reason)) return true;
+    // A minus after a number or a bracket subtracts.
+    const signed = [...reason.matchAll(/(?<![\d\p{L})²³^]\s*)(?<![.,])[+-]?\d+(?:[.,]\d+)*|(?<=\p{L}\s+)-\d+(?:[.,]\d+)*/gu)].map(m => ({ at: m.index, n: plainNumber(m[0]) }));
+    if (value !== 0 && signed.some(s => s.n === -value)) return true;
+    for (const m of reason.matchAll(LISTED)) {
+        const pair = [plainNumber(m[1]), plainNumber(m[2])];
+        if (pair.includes(value) && pair[0] !== pair[1]) return true;
+    }
+    const all = [...reason.matchAll(/(?<![\d.,])(?:(?<![\d)]\s*)-)?\d+(?:[.,]\d+)*/gu)].map(m => ({ at: m.index, n: plainNumber(m[0]) }));
+    return [...reason.matchAll(ANOTHER)].some(m => {
+        const beside = all.find(s => s.at > m.index) ?? all.findLast(s => s.at < m.index);
+        return beside !== undefined && Number.isFinite(beside.n) && beside.n !== value;
+    });
+}
 /** What follows is the answer, and what came before it the working. */
 const CONCLUSION = /(?:^|[\s,;(])(?:so|thus|hence|therefore|i\.e\.|(?:which )?rounds to|rounded to|dus|oftewel|afgerond op|daher|somit|gerundet auf|donc|soit|значит|то есть|итак|поэтому|следовательно|отже|тобто)[\s,:]+/giu;
 const LETTER_LABEL = /(?:^|\s)(\p{L}(?:_?\{?[\p{L}\d]{1,3}\}?|\([^()]*\)|['′])?)$/u;
@@ -223,7 +267,7 @@ const bareNumber = (t) => readNumberWithUnit(t.trim().replace(ABOUT, '').replace
 function readStatement(text) {
     // "5!" is 120.
     if (/\d\s*!/.test(text)) return null;
-    const s = text.trim().replace(/[.,!;)]+$/, (end) => (end.includes(')') && text.includes('(') ? end.replace(/[.,!;]+$/, '') : '')).trim();
+    const s = text.trim().replace(/(?<![.,!;)])[.,!;)]+$/, (end) => (end.includes(')') && text.includes('(') ? end.replace(/(?<![.,!;])[.,!;]+$/, '') : '')).trim();
     const parts = s.split(/\s*[=≈]\s*/);
     let label = '';
     /** @type {Value[]} */
@@ -252,8 +296,8 @@ function readStatement(text) {
         const unit = last.unit || values.find(v => v.unit)?.unit || '';
         for (const v of values) if (!v.unit) v.unit = unit;
         // Steps that contradict each other state no answer.
-        const slack = last.decimals === null ? 1e-9 * Math.max(1, Math.abs(last.value)) : 0.5 * 10 ** -last.decimals;
-        if (values.some(v => v.unit === last.unit && Math.abs(v.value - last.value) > numericWindow(slack))) return null;
+        const slack = last.decimals === null ? 0 : 0.5 * 10 ** -last.decimals;
+        if (values.some(v => v.unit === last.unit && !within(v.value, last.value, slack))) return null;
     }
     const symbol = LETTER_LABEL.exec(label);
     return { label: symbol && (symbol[1].length === label.length || parts.length > 1) ? symbol[1].replace(/[{}]/g, '') : '', values };
@@ -270,6 +314,8 @@ function readStatement(text) {
  * @param {unknown} raw @returns {Quantity | null}
  */
 export function readQuantity(raw) {
+    // An answer is short; a reply that ran on states none.
+    if (String(raw ?? '').length > 2000) return null;
     const s = cleaned(raw);
     if (!s || /[<>≤≥≠±∓]|\?/.test(s) || /(?:^|\s)(?:wait|actually|correction)(?=\s|,|$)/iu.test(s)) return null;
     for (const m of [...s.matchAll(CONCLUSION)].reverse()) {
@@ -288,7 +334,7 @@ export function readQuantity(raw) {
         // "2. Boil" is an item of a list.
         if (/^\d{1,2}$/.test(before.trim()) && m[0].startsWith('.') && after) return null;
         const first = readStatement(before);
-        if (first) return first;
+        if (first) return namesAnother(after, lastOf(first).value) ? null : first;
         const sentence = s.split(/[.\n]\s+(?=\D)/).at(-1);
         return sentence === s ? null : readStatement(sentence ?? '');
     }
@@ -333,7 +379,9 @@ const PLACES = [
     [/nearest\s+tenth|tienden/iu, 1], [/nearest\s+(?:hundredth|cent)\b|honderdsten/iu, 2], [/nearest\s+thousandth|duizendsten/iu, 3],
     [/nearest\s+ten\b|tientallen/iu, -1], [/nearest\s+hundred\b|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
 ];
-const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|≈/iu;
+/** "To the nearest metre": a whole number, of metres. */
+const NEAREST_UNIT = /(?:nearest|\bhele|\bganzen?|\bvollen?)\s+((?:square\s+|cubic\s+|vierkante\s+|kubieke\s+)?\p{L}+)|(?:\bau|à la|à l['’])\s*(\p{L}+)\s+près/iu;
+const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|\sprès\b|≈/iu;
 const EXACT = /\bexact|\bprecies|\bgenau|\bточн/iu;
 
 /** @param {string} word */
@@ -344,7 +392,8 @@ const countOf = (word) => {
 
 /**
  * The rounding a question asks for: `{ decimals }`, `{ figures }`, `{ some: true }` for one it only mentions, or null.
- * @param {unknown} stem @returns {{ decimals?: number, figures?: number, some?: true } | null}
+ * `of` is the unit a whole number is asked of ("to the nearest metre").
+ * @param {unknown} stem @returns {{ decimals?: number, figures?: number, some?: true, of?: string } | null}
  */
 export function askedRounding(stem) {
     const s = String(stem ?? '');
@@ -354,7 +403,10 @@ export function askedRounding(stem) {
     if (decimals) return { decimals: countOf(decimals[1]) };
     if (ROUNDS.test(s)) {
         const place = PLACES.find(([words]) => words.test(s));
-        return place ? { decimals: place[1] } : { some: true };
+        if (place) return { decimals: place[1] };
+        const unit = NEAREST_UNIT.exec(s);
+        const of = unit && canonicalUnit((unit[1] ?? unit[2]).normalize('NFD').replace(/\p{M}/gu, ''));
+        return of && isKnownUnit(of) ? { decimals: 0, of } : { some: true };
     }
     return null;
 }
@@ -377,7 +429,12 @@ function stemNames(stem, unit) {
 const lastOf = (q) => q.values[q.values.length - 1];
 
 /** @param {number} a @param {number} b */
-const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+/**
+ * `numericWindow` without its fixed part, which half a picometre in metres would fall inside.
+ * @param {number} a @param {number} b @param {number} slack
+ */
+const within = (a, b, slack) => Math.abs(a - b) <= slack * (1 + 1e-9) || near(a, b);
 
 /** "y = 3" is no answer where the question asks for x. */
 const ASKED_SYMBOL = /(?:what is|what's|find|solve for|value of|calculate|compute|determine|wat is|bereken|bepaal|waarde van|was ist|berechne|bestimme|quelle est|calcule[rz]?|чему равн\p{L}*|найд?ите|найди|знайд\p{L}+)\s+(?:the value of\s+|de waarde van\s+)?(\p{L}(?:_?[\p{L}\d]{1,3})?)(?=\s*(?:[?.,=]|$|if|when|als|wenn|si|если|якщо))/giu;
@@ -410,8 +467,11 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
     if (!said || key === null || otherSymbol(said.label, question.question)) return null;
     const boxUnit = canonicalUnit(question.unit ?? '');
     const v = lastOf(said);
-    if (v.unit && (boxUnit ? v.unit !== boxUnit : SCALE.test(v.unit) || !stemNames(question.question, v.unit))) return false;
-    const asked = askedRounding(question.question);
+    if (v.unit && (boxUnit ? v.unit !== boxUnit : unaskedScale(question.question, v.unit) || !stemNames(question.question, v.unit))) return false;
+    const rounding = askedRounding(question.question);
+    // "To the nearest centimetre" says nothing about whole metres.
+    /** @type {ReturnType<typeof askedRounding>} */
+    const asked = rounding?.of && rounding.of !== (boxUnit || v.unit) ? { some: true } : rounding;
     const written = defaultTolerance(question.correct_answer);
     const stated = statedTolerance(question.tolerance);
     const tolerance = Number.isFinite(stated) && stated >= 0 ? stated : written;
@@ -421,10 +481,10 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
         const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.abs(key) || 1));
         const unit = 10 ** -places;
         if (!near(Math.round(key / unit) * unit, key)) return false;
-        return Math.abs(v.value - key) <= numericWindow(widened ? tolerance : 0.5 * unit);
+        return within(v.value, key, widened ? tolerance : 0.5 * unit);
     }
     const slack = !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
-    return Math.abs(v.value - key) <= numericWindow(slack);
+    return within(v.value, key, slack);
 }
 
 // Where two ways to write one value are two answers: a version, a chapter, a
