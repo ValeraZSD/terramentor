@@ -138,7 +138,7 @@ export default function SearchProvidersPanel() {
                 // A link added since under the same name has its id now, and
                 // adding that id again would overwrite it.
                 const ids = useStore.getState().searchProviders.map(p => p.id);
-                const id = ids.includes(manifest.id) ? providerIdFor(provider.name, ids) : manifest.id;
+                const id = ids.includes(manifest.id) ? providerIdFor(provider.name ?? provider.label, ids) : manifest.id;
                 try {
                     await api.addSearchProvider({ ...manifest, id });
                     if (!enabled) await api.setSearchProviderEnabled(id, false);
