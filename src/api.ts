@@ -20,7 +20,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -1389,6 +1389,10 @@ export const api = {
     getProjectCompletion: (projectId: number) =>
         request<ProjectCompletion>(`/projects/${projectId}/completion`),
 
+    /** The course as a dated walk, for the globe on that screen. */
+    getCompletionScene: (projectId: number) =>
+        request<CompletionScene>(`/projects/${projectId}/completion/scene`),
+
     /** "I have seen the summary." Does NOT change the project's status — moving
      *  it to Completed is a separate decision, made with a separate button. */
     markCompletionSeen: (projectId: number) =>
@@ -2568,10 +2572,12 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
-    /** Lays the whole map out again: every place may move. Answers with the new map. */
-    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST' }),
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 

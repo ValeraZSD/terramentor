@@ -75,7 +75,6 @@ server/citedPassages.js
 server/claims.js
 server/comparisonTopics.js
 server/completion.js
-server/completionScene.js
 server/courseContext.js
 server/courseFiles.js
 server/courseMerge.js

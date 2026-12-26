@@ -1033,7 +1033,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
         const w = d.window;
         w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
-        w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+        w.ResizeObserver = w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
         w.IS_REACT_ACT_ENVIRONMENT = true;
         w.MessageChannel = MessageChannel;
         w.fetch = async (url) => answer(new URL(String(url), 'http://localhost/').pathname);
