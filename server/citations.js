@@ -371,11 +371,14 @@ export function resolveCitations(text, sources = [], contents = null) {
 const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017Ce|\u0447\u0442\u043E|\u0449\u043E))$/iu;
 
 /** A list, a table or a block that starts under this line: what a lead-in ending in a colon leads into. */
-const BLOCK_BELOW = /^[ \t]*\n\s*(?:[-*+\u2022](?=\s|$)|\d{1,3}[.)]|\||`{3}|~{3})/;
+const BLOCK_BELOW = /^[ \t]*\n\s*(?:[-*+\u2022](?=\s|$)|\d{1,3}[.)]\s|\||`{3}|~{3})/;
 /** A list item's mark, at the start of its line. */
-const LIST_ITEM = /^\s*(?:[-*+\u2022]|\d{1,3}[.)])\s/;
-/** A verb a sentence of two words cannot end on: "It is" has a hole after it, "Boiling point" is a label. */
-const OPEN_VERB = /(?<!\p{L})(?:is|are|was|were|means|zijn|was|waren|betekent|ist|sind|war|bedeutet|est|sont|signifie|es|son|significa|\u00E8|sono|\u00E9|s\u00E3o|jest|s\u0105|\u0454|\u044D\u0442\u043E|\u0446\u0435)$/iu;
+const LIST_ITEM = /^\s*(?:[-*+\u2022]|\d{1,3}[.)])\s+/;
+/** Nothing behind the marker on its line, no full stop either: a label ends so, a sentence seldom does. */
+const LINE_ENDS = /^[ \t]*(?:\n|$)/;
+/** What a sentence of two words opens with, or cannot end on: "It contains" has a hole after it, "Boiling point" is a label. */
+const OPEN_SUBJECT = /^\**(?:it|they|this|these|he|she|we|you|het|dit|dat|deze|ze|zij|hij|er|sie|es|das|dies|il|elle|ils|elles|cela|esto|ella|ellos|esso|essa|ele|ela|isso|to|ono|ona|oni|\u043E\u043D|\u043E\u043D\u0430|\u043E\u043D\u043E|\u043E\u043D\u0438|\u044D\u0442\u043E|\u0432\u0456\u043D|\u0432\u043E\u043D\u0430|\u0432\u043E\u043D\u043E|\u0432\u043E\u043D\u0438|\u0446\u0435)(?!\p{L})/iu;
+const OPEN_VERB = /(?<!\p{L})(?:is|are|was|were|means|zijn|waren|betekent|ist|sind|war|bedeutet|est|sont|signifie|es|son|significa|\u00E8|sono|\u00E9|s\u00E3o|jest|s\u0105|\u0454|\u044D\u0442\u043E|\u0446\u0435)$/iu;
 /** How much of the text behind a marker is read. */
 const AFTER = 40;
 
@@ -399,8 +402,8 @@ function speaksThrough(before, gap, after, quote) {
     const said = words(sentenceBefore(before)), quoted = words(quote);
     // The words are already said, and the marker only points at them.
     if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
-    if (LEADS_ON.test(line)) return !BLOCK_BELOW.test(after);
-    if (LIST_ITEM.test(line) && !OPEN_VERB.test(line)) return false;
+    if (LEADS_ON.test(line)) return !(line.endsWith(':') && BLOCK_BELOW.test(after));
+    if (LIST_ITEM.test(line) && LINE_ENDS.test(after) && !OPEN_SUBJECT.test(line.replace(LIST_ITEM, '')) && !OPEN_VERB.test(line)) return false;
     return said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote);
 }
 

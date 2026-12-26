@@ -44,19 +44,32 @@ const OWN_DIGIT = /\p{No}/u;
 /** `text` in plain characters, "10\u00B3" as "10^3": as 103 it would be another number. */
 const plainText = (text) => String(text ?? '').replace(/(?<=\p{Nd})(?=\p{No})/gu, '^').normalize('NFKC');
 
+/** A mark a reader does not see (a zero-width space, a soft hyphen). */
+const UNSEEN = /\p{Cf}/gu;
+/** The first digits of a number written in groups, "1 000" or "12'500", up to where the next group starts. */
+const GROUPED = /(?<![\d.,])\d{1,3}(?:[ \u00A0\u2009\u202F'\u2019]\d{3})*$/;
+
 /**
- * What stands between two digits that follow each other in a text's letters:
- * '' inside one number, also one written "1 000", else a mark that says one
- * number ended and another began. Which sign parts them counts ("1:5" is not
- * "1/5"), a space, a table's bar and Markdown marks do not.
+ * What stands between two digits that follow each other in a text's letters.
+ * `mark` is null inside a number, else the signs between the two: a space, a
+ * table's bar and Markdown marks are how it was laid out and leave ''. `joins`:
+ * the two may be one number, as in "1000" and "1 000".
  */
 function digitGap(s, from, to) {
-    const between = s.slice(from + 1, to);
+    const between = s.slice(from + 1, to).replace(UNSEEN, '');
+    // The second digit of a raised "12" stands beside the first.
     const own = OWN_DIGIT.test(s[to]) && (between !== '' || !OWN_DIGIT.test(s[from]));
-    if (!between && !own) return '';
-    if (/^[ \u00A0\u2009\u202F]$/.test(between) && /^\d{3}(?!\d)/.test(s.slice(to, to + 4)) && /(?<![\d.,])\d{1,3}(?:[ \u00A0\u2009\u202F]\d{3})*$/.test(s.slice(Math.max(0, from - 30), from + 1))) return '';
-    return `|${between.replace(NOISE, '').replace(/[\s|*_\\`]/g, '').replace(/[\u2010-\u2015\u2212\u207B]/g, '-')}${own ? '^' : ''}`;
+    if (!between && !own) return { mark: null, joins: true };
+    const mark = between.replace(NOISE, '').normalize('NFKC').replace(/[\s|*_\\`{}]/g, '')
+        .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u2044/g, '/').replace(/[\u2018\u2019\u02BC\u2032]/g, "'")
+        .replace(/["\u201C\u201D]/g, "''").replace(/\u301C/g, '~').replace(/\u22C5/g, '\u00B7');
+    return {
+        mark: own ? `^${mark}`.replace('^^', '^') : mark,
+        joins: !own && /^[ \u00A0\u2009\u202F'\u2019]$/.test(between) && /^\d{3}(?!\d)/.test(s.slice(to, to + 4)) && GROUPED.test(s.slice(Math.max(0, from - 30), from + 1)),
+    };
 }
+/** Do a quote and its source part the same two digits alike? "15" is not "1, 5", and "1 5" is not "1:5". */
+const sameGap = (a, b) => (a.mark === null || b.mark === null ? a.joins && b.joins : a.mark === b.mark);
 
 /**
  * `text` as its letters and digits alone, lower-cased, with where each came
@@ -179,6 +192,9 @@ function digitGapsOf({ said, letters, at }) {
     return out;
 }
 
+/** A quote that opens with a reference mark or an item's letter. */
+const LEADING_MARK = /^\s*\[(?:\d{1,3}|[a-z])\]/;
+
 /** Where the quote has a space, as places in its letters: "the rapist" is not "therapist". */
 function spacesOf({ said, letters, at }) {
     const out = [];
@@ -217,9 +233,11 @@ export function findQuote(text, quote, near = null, { whole = false } = {}) {
                 if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
                 if (spaces.some(k => source.at[i + k] - source.at[i + k - 1] === 1 && splits(raw[source.at[i + k - 1]], raw[source.at[i + k]]))) continue;
                 // "15 mg" is not what "stage 1, 5 mg" says, nor "103" what "10³" does.
-                if (gaps.some(([k, gap]) => source.at[i + k] === source.at[i + k - 1] || digitGap(raw, source.at[i + k - 1], source.at[i + k]) !== gap)) continue;
+                if (gaps.some(([k, gap]) => source.at[i + k] === source.at[i + k - 1] || !sameGap(digitGap(raw, source.at[i + k - 1], source.at[i + k]), gap))) continue;
                 // "20 degrees" is not what "-20 degrees" says: the sign in front of the first number is part of the words.
                 if (/\d/.test(raw[start])) start -= BOUND_BEFORE.exec(raw.slice(Math.max(0, start - 40), start))?.[0].length ?? 0;
+                // So is the mark a quote opens with: "[a] Store it cold".
+                if (LEADING_MARK.test(said)) start -= /\[(?:\d{1,3}|[a-z])\]\s*$/.exec(raw.slice(Math.max(0, start - 12), start))?.[0].length ?? 0;
                 if (!sameSigns(raw, start, end, said)) continue;
                 span = { start, end };
                 if (first < 0) first = i;
