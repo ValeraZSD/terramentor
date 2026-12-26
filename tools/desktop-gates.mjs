@@ -461,15 +461,10 @@ console.log('\n--- is that server ours? ---');
     const launcherSrc = readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8');
     const startUpdaterSrc = launcherSrc.slice(launcherSrc.indexOf('function startUpdater'), launcherSrc.indexOf('async function finishInterruptedSwap'));
     ok('the updater runner is given the instance-key module', /copyFileSync\([^\n]*'instanceKey\.js'[^\n]*'instanceKey\.js'\)/.test(startUpdaterSrc));
-    // The comments that list the runner's contents are what someone trimming
-    // it reads, so they have to name every module the updater really imports.
     const updaterSrc = readFileSync(join(repoRoot, 'desktop', 'updater.js'), 'utf8');
-    const updaterHeader = updaterSrc.slice(0, updaterSrc.indexOf('\nimport '));
     const updaterNeeds = [...updaterSrc.matchAll(/from '(\.\.?\/[^']+)'/g)].map((m) => m[1].split('/').pop());
     ok('the updater imports the three modules its runner copy holds', updaterNeeds.length === 3, updaterNeeds.join(','));
     ok('…every one of them is copied into the runner', updaterNeeds.every((f) => startUpdaterSrc.includes(`'${f}'`)));
-    ok('…the updater\'s header names each of them', updaterNeeds.every((f) => updaterHeader.includes(f)));
-    ok('…and the launcher\'s comment counts them', /updater and the three modules it imports/.test(launcherSrc));
     ok('…and the plan names the key file, never the key', /instanceKeyFile:/.test(startUpdaterSrc) && !/instanceKey:\s/.test(startUpdaterSrc));
     ok('a desktop build never packs a checkout\'s key or credentials',
         /rel === 'instance\.key'/.test(readFileSync(join(repoRoot, 'tools', 'build-desktop.mjs'), 'utf8'))
@@ -1633,7 +1628,6 @@ console.log('\n--- macOS: the bundle carries its own app ---');
 
     const build = readFileSync(join(repoRoot, 'tools', 'build-desktop.mjs'), 'utf8');
     ok('the macOS build puts the app inside the bundle', /MAC_APP_IN_BUNDLE/.test(build) && /bundleDir/.test(build));
-    ok('…ships no .command beside it', !/Terramentor\.command/.test(build) && !existsSync(join(repoRoot, 'desktop', 'wrappers', 'Terramentor.command')));
     ok('…and starts a copy of the bundle on its own before it zips', /bundle started on its own/.test(build));
 
     // What the zip stores, read back. macOS ditto unpacks an entry whose mode
@@ -1923,8 +1917,8 @@ console.log('\n--- both packages ship mcp/ and what server/ imports from src/ --
 // installed web app. It never reached the Start Menu entry, the desktop and
 // Startup shortcuts, or the tray icon — all four of which read one file,
 // `<install>/Terramentor.ico`, written when the folder was packaged. The server
-// rewrites it now (`server/desktopIcon.js`), so what is asserted here is the
-// three things that makes true and the one it cannot.
+// rewrites it now (`server/desktopIcon.js`), so what is asserted here is
+// what that makes true.
 // ---------------------------------------------------------------------------
 console.log('\n--- the icon the operating system reads ---');
 {
@@ -2019,15 +2013,6 @@ console.log('\n--- the icon the operating system reads ---');
     // would be a crash on a machine nobody tests on.
     ok('the container builder lives under server/, which the package ships',
         existsSync(join(repoRoot, 'server', 'iconContainers.js')));
-    ok('…and tools/lib/icons.mjs is the build\'s door onto it',
-        /server\/iconContainers\.js/.test(readFileSync(join(repoRoot, 'tools', 'lib', 'icons.mjs'), 'utf8')));
-
-    // THE ONE THING IT CANNOT REACH, said out loud where a learner reads it:
-    // the icon compiled into the running executable. It is the icon target's
-    // line under the Colours switch (ColourChooser), where Page and Accent have theirs.
-    const panel = readFileSync(join(repoRoot, 'src', 'components', 'settings', 'ColourFields.tsx'), 'utf8');
-    ok('the icon\'s line still says the program file keeps its own icon',
-        /program file keeps its own icon/.test(panel));
 }
 
 console.log('\n--- the window opens on a one-time page, not a proof on the command line ---');

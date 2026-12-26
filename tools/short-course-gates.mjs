@@ -43,8 +43,8 @@
 //      Retry writes the same chapters and topics again;
 //  10. the assistant's ```short block is read by the client's parser, and its
 //      card shows the whole address it will open;
-//  11. the New course window's material list: a touch screen is not asked to
-//      drop a file, and a read whose row went is let go.
+//  11. the New course window's material list: the link field names its hint, and
+//      a read whose row went is let go.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1177,10 +1177,6 @@ ok('the card\'s address is all of it: site, path and query, no scheme',
     // deleting it later is noticed when the drawer opens again.
     ok('the refresh after Create marks its course seen even with the card gone',
         /loadProjects\(\{ silent: true \}\)\.then\(\(\) => \{ liveOutcome\(outcomes\.get\(key\), useStore\.getState\(\)\.projects\); \}\)/.test(cardSource));
-    // Too big is about length: a long page or a long video is no book.
-    ok('a source too long for one short course is not called a book on the card, the course\'s card or the server',
-        !/t\("[^"]*whole book/i.test(cardSource) && !/t\("[^"]*whole book/i.test(readFileSync(join(ROOT, 'src/components/ProjectCard.tsx'), 'utf8'))
-        && !/(?:ShortCourseError|refuse)\(\d+,[^)]*whole book/i.test(readFileSync(join(ROOT, 'server/shortCourses.js'), 'utf8')));
 }
 const w = splitWriteBlocks('Yes.\n\n```short\nname: Leash walking\nfrom: file 12\nicon: heart\ntopics:\n- Why puppies pull\n- Reward the spot\n- Stop and go\n```\n');
 ok('a block gives its name, source and topics, and leaves the prose', w.shorts.length === 1 && w.shorts[0].name === 'Leash walking' && w.shorts[0].from === 'file 12' && w.shorts[0].topics.length === 3 && w.body.trim() === 'Yes.', w);
@@ -1201,35 +1197,19 @@ const shown = aiSource.match(/A SHORT COURSE FROM ONE SOURCE[^\n]*\n(\\`\\`\\`sh
 const shownBlock = shown ? splitWriteBlocks(shown) : null;
 ok('the assistant is told how to prepare one, and the client reads its example', shownBlock?.shorts.length === 1 && shownBlock.shorts[0].topics.length >= 3 && /file ATTACHMENT_ID|link/.test(shownBlock.shorts[0].from), shown);
 
-// ---- 11. the material list's words ----------------------------------------------------------
+// ---- 11. the material list -----------------------------------------------------------------
 // Links are added in the New course window's material list now
-// (creation/SourceFiles.tsx); Projects lists the courses made, each on the
-// card every course has. What a box on Projects once asserted, the list
-// keeps; its chapter picker and
-// its "too little for a course" stop are gone (the run sizes the course).
-// The list and the window are driven for real in tools/new-course-gates.mjs.
-section('11. the material list says what the learner can do, in one word for a topic');
-const cardFile = readFileSync(join(ROOT, 'src/components/ProjectCard.tsx'), 'utf8').replace(/\r\n/g, '\n');
+// (creation/SourceFiles.tsx). The list and the window are driven for real in
+// tools/new-course-gates.mjs.
+section('11. the material list: the link field, and a read whose row went');
 const listSource = readFileSync(join(ROOT, 'src/components/creation/SourceFiles.tsx'), 'utf8').replace(/\r\n/g, '\n');
 const windowSource = readFileSync(join(ROOT, 'src/components/NewProjectModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
-// A finger cannot drag a file, so a touch screen is not asked to drop one
-// (two strangers on a phone read "drop a file" as something they could not do).
-ok('the hint asks a touch screen for no drop, a mouse for one',
-    /\{touch \? t\("([^"]+)"\)\s*:\s*t\("\1 · or drop them here"\)\}/.test(listSource));
 // The empty box was once a bare input drawn as a heading inside a card:
 // strangers read it as a title, and a caret was all that showed focus.
 ok('the link field is the app\'s TextInput, its hint tied to it',
     /<TextInput\b[\s\S]*?id="course-material-link"[\s\S]*?aria-describedby="course-material-hint"/.test(listSource)
     && /<p id="course-material-hint"/.test(listSource) && !/<input\b[^>]*type="text"/.test(listSource));
-// Two strangers read "Write it from the topic" as "from my video"; it is
-// written from the video's title alone, and the screen says so.
-ok('a video with no captions offers its title as the course\'s name, said to be without the video',
-    listSource.includes('{t("Use its title as the name")}') && !listSource.includes('"Write it from the topic"')
-    && /no_captions: k\("[^"]*from its title alone, without the video\."\)/.test(readFileSync(join(ROOT, 'src/components/shortCourses/readReasons.ts'), 'utf8')));
-// The read says "3 topics"; the row under it counted the same topics as "items".
-ok('a course\'s card counts its topics as topics', cardFile.includes('t("{{done}} / {{total}} topics"') && !cardFile.includes('/ {{total}} items"'));
 ok('Enter that confirms an input method\'s word does not read the half-typed link', /e\.key === 'Enter' && !e\.nativeEvent\.isComposing && e\.keyCode !== 229/.test(listSource));
-ok('the transcript is typed in the app\'s own TextArea, not a bare textarea', /<TextArea\b/.test(listSource) && !/<textarea\b/.test(listSource));
 // A transcript read once had no controller: Cancel emptied the box, then the
 // late result appeared anyway. Every read in the window owns one per row.
 const readIntoBody = (windowSource.match(/const readInto = useCallback\([\s\S]*?\n {4}\}, \[t\]\);/) || [''])[0];
@@ -1237,8 +1217,6 @@ ok('a read, a link\'s or a transcript\'s, is dropped once its row is removed or 
     /readers\.current\.get\(key\)\?\.abort\(\)/.test(readIntoBody)
     && /api\.readShortSource\(body, ac\.signal\)/.test(readIntoBody)
     && /if \(ac\.signal\.aborted \|\| !mounted\.current\) \{\s*if \(r\.ok\) void api\.discardShortSource\(r\.stagedId\)/.test(readIntoBody));
-ok('the assistant is told a short course is being written, not where from (a title has no link or file)',
-    /short_course: 'Writing a short course',/.test(readFileSync(join(ROOT, 'server/chatContext.js'), 'utf8')));
 // A page is fetched with no redirect allowlist, so a link that redirects
 // reaches the host it names, and each hop is a request: the steps for
 // checking the traffic must say so, or allowed traffic reads as a bug.

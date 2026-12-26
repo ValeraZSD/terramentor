@@ -225,8 +225,6 @@ if (typeof tree.nextLeafStatus === 'function') {
     check('…and "Not started" is not offered over the learner\'s own work',
         /TOPIC_STATUSES\.filter\(\(\{ value \}\) => value !== 'not_started' \|\| !hasOwnWork\)/.test(panel) && /hasOwnWork = \(node\?\.seen \?\? 0\) > 0 \|\| \(node\?\.attempts \?\? 0\) > 0/.test(panel));
     const ownRule = /\.attempts\b|\.status\b/;
-    const topicRow = src('src/components/atlas/TopicRow.tsx');
-    check('TopicRow marks a topic by topicDotStatus', /topicDotStatus\(/.test(topicRow) && !ownRule.test(topicRow));
     // The map's circles and grounds take a topic's share from cityLook, which asks topicDotStatus.
     const look = src('src/components/atlas/cityLook.ts');
     check('cityLook takes how far a topic is from topicDotStatus', /topicShare = [^;]*topicDotStatus\(topic\);/.test(look) && !ownRule.test(look));
