@@ -42,7 +42,7 @@ const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
 const { capsFor, growMap, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
-const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
+const { angleBetween, capRadius, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
 let pass = 0, fail = 0;
@@ -767,17 +767,21 @@ console.log('\n--- a library of one course ---');
     /** The furthest any region lies from the one nearest to it, edge to edge, in degrees; and across all of them. */
     const lie = (map) => {
         const gaps = map.regions.map(a => Math.min(...map.regions.filter(b => b !== a).map(b => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG)));
-        return { most: Math.max(...gaps), across: Math.max(...map.regions.flatMap(a => map.regions.map(b => angleBetween(a.u, b.u) * DEG))) };
+        // From the first region over neighbours: all of them, when they are one stretch of land.
+        const one = new Set(map.regions.slice(0, 1));
+        for (const a of one) for (const b of map.regions) if ((angleBetween(a.u, b.u) - a.cap - b.cap) * DEG < 8) one.add(b);
+        return { most: Math.max(...gaps), one: one.size === map.regions.length, across: Math.max(...map.regions.flatMap(a => map.regions.map(b => angleBetween(a.u, b.u) * DEG))) };
     };
     const said = (l) => `${l.most.toFixed(1)}° apart, ${l.across.toFixed(0)}° across`;
     for (const n of [2, 3, 6]) {
         wipe();
         addCourse('Only', S.slice(0, n), 4);
-        const alone = await buildAtlas(), l = lie(alone);
-        check(`the ${n} lands of a first course lie side by side`, alone.regions.length === n && l.most < 8, said(l));
-        check('...and not one over another', l.most > 0 && alone.regions.every((a, i) => alone.regions.every((b, j) => i === j || angleBetween(a.u, b.u) >= a.cap + b.cap)));
+        const alone = await buildAtlas(), l = lie(alone), full = capRadius(4, 4 * n);
+        check(`the ${n} lands of a first course lie side by side`, alone.regions.length === n && l.one, said(l));
+        check('...with room for each at its full size, none on a pole', alone.regions.every((a, i) => Math.abs(a.cap - full) < 1e-3 && shortOfPole(Math.asin(a.u[2]), full) <= 0.001
+            && alone.regions.every((b, j) => i === j || angleBetween(a.u, b.u) >= 2 * full - 1e-3)));
         const again = lie(await buildAtlas({ redraw: true }));
-        check('...also when the map is drawn again', again.most < 8, said(again));
+        check('...also when the map is drawn again', again.one, said(again));
     }
     addCourse('Second', S.slice(6, 9), 4);
     const both = lie(await buildAtlas({ redraw: true }));
