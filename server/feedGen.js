@@ -2405,7 +2405,7 @@ async function runBurst() {
             // The Ollama client says it as `status_code` (as server/ai.js reads it).
             httpStatus: err?.httpStatus ?? err?.status_code ?? null,
             model: err?.model ?? null,
-            // The rest of what `plainCause` and `retryMayHelp` read, as a
+            // The rest of what `plainCause` and `failureFix` read, as a
             // task's failure record carries it (server/tasks.js).
             attempts: err?.attempts ?? null,
             looped: err?.looped === true ? true : null,

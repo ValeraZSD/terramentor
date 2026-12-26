@@ -91,7 +91,7 @@ app.post('/api/ai/flashcards/stream', (req, res) => {
     const { nodeId, count = 10 } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
-    if (!info) return res.status(404).json(keyed('Node not found'));
+    if (!info) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
 
     const cardsOrigin = requestOrigin(req, { surface: 'topic', detail: 'flashcards', nodeId: Number(nodeId), projectId: info.projectId });
     const { task } = tasks.createTask({

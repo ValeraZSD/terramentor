@@ -121,7 +121,7 @@ app.get('/api/feed/nodes/:id/lesson', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json(lessonSummary(nodeId));
     } catch (err) {
         res.status(500).json(errorBody(err));
@@ -137,7 +137,7 @@ app.post('/api/feed/nodes/:id/lesson/write', (req, res) => {
     try {
         const nodeId = parseInt(req.params.id, 10);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('id must be a positive integer'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         if (!topicClosed(nodeId)) return res.status(409).json(apiError('only a finished or skipped topic is written again from here'));
         const ai = getAISettings();
         if (!ai.enabled || !ai.model) return res.status(409).json(keyed('AI is off, so a new one cannot be written now.'));
@@ -193,7 +193,7 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
         const out = recordPreQuestions(nodeId, { outcome: req.body?.outcome, items: req.body?.items });
         if (out.error) return res.status(400).json(errorFields(out));
-        if (out.missing) return res.status(404).json(keyed('Node not found'));
+        if (out.missing) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json({ ok: true, ...(out.duplicate ? { duplicate: true } : {}) });
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
@@ -258,7 +258,7 @@ app.get('/api/feed/nodes/:nodeId/checkpoint', (req, res) => {
     try {
         const nodeId = Number(req.params.nodeId);
         if (!Number.isInteger(nodeId) || nodeId <= 0) return res.status(400).json(apiError('nodeId required'));
-        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+        if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json(checkpointFacts(nodeId, getGateConfig()));
     } catch (err) {
         res.status(500).json(errorBody(err));

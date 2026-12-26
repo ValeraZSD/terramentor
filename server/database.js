@@ -1693,7 +1693,7 @@ try {
 
 // Clear stale ai_generating flags on restart. A flag still set means the last
 // process ended mid-creation, which no catch reported; routes/createProject.js
-// writes those courses their 'AI generation failed' notice from this list.
+// writes those courses their "not finished" notice from this list.
 export let interruptedCreations = [];
 try {
   interruptedCreations = db.prepare('SELECT id FROM projects WHERE ai_generating = 1').all().map(r => r.id);

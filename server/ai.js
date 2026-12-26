@@ -31,7 +31,7 @@ import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
@@ -1642,6 +1642,17 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     return res.message?.content?.trim() || '';
 }
 
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+const unreachable = (url) => (onThisComputer(url)
+    ? keyed("The AI model app on this computer isn't running. Open it, then try again.")
+    : keyed("Can't reach your AI provider. Check your internet connection, then try again."));
+
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
  *  choice, aiJobs.js). */
@@ -1659,17 +1670,16 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else body = aiSentence(error) ?? unreachable(settings.baseUrl);
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1689,17 +1699,13 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: settings.ollamaUrl });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1796,9 +1802,9 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
         let body = endpointBody(null, error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
         }
         return { ok: false, ...body };
     }

@@ -15,7 +15,7 @@ import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
-import { firstChoice, jobOpen, jobReady } from '../aiJobs.js';
+import { firstChoice, heldBack, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -84,6 +84,7 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     const { apiKey, chosen, ...settings } = main;
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
+    const held = heldBack();
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
     // Whether the assistant's turn and a course run would find a model: read
     // from each job's own list (aiJobs.js `jobReady`), never the main model
@@ -97,6 +98,8 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         coursesNow: jobOpen('courses', health),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
+        // Every model held back for now: said here, before the learner starts something it would refuse.
+        ...(held ? { available: false, paused: true, ...held } : {}),
     });
 }));
 
@@ -212,15 +215,14 @@ app.post('/api/ai/openrouter/finish', wrap(async (req, res) => {
         });
         const json = await readCappedJson(upstream, 64 * 1024).catch(() => ({}));
         if (!upstream.ok) {
-            // The provider's words, bounded and with any path removed.
-            const why = typeof json?.error?.message === 'string' ? publicMessage(json.error.message.slice(0, 200)) : `HTTP ${upstream.status}`;
-            return res.status(502).json(keyed('OpenRouter did not issue a key: {{why}}', { why }));
+            console.warn('[providers] OpenRouter gave no key:', upstream.status, String(json?.error?.message ?? '').slice(0, 200));
+            return res.status(502).json(keyed("OpenRouter didn't finish the sign-in. Press Connect again."));
         }
         key = typeof json?.key === 'string' ? json.key : '';
     } catch (e) {
         return res.status(502).json(endpointBody('OpenRouter', e));
     }
-    if (!key) return res.status(502).json(keyed('OpenRouter answered without a key'));
+    if (!key) return res.status(502).json(keyed("OpenRouter didn't finish the sign-in. Press Connect again."));
 
     // The key is bound to OpenRouter's origin like any key saved by hand, and
     // the provider and base URL move with it, so the next model call uses it.

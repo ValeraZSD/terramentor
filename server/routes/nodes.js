@@ -143,7 +143,7 @@ app.get('/api/projects/:projectId/nodes', (req, res) => {
 const nodeTextStmt = lazyStatement('SELECT id, description, notes FROM live_nodes WHERE id = ?');
 app.get('/api/nodes/:id/text', (req, res) => {
     const row = nodeTextStmt().get(req.params.id);
-    if (!row) return res.status(404).json(keyed('Node not found'));
+    if (!row) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     res.json({ id: row.id, description: row.description ?? '', notes: row.notes ?? '' });
 });
 
@@ -206,9 +206,9 @@ app.put('/api/nodes/reorder', (req, res) => {
     // cycle hangs the recursive CTE in DELETE.
     const rows = nodeIds.map(id => nodeProjectStmt.get(id));
     for (let i = 0; i < nodeIds.length; i++) {
-        if (!rows[i]) return res.status(400).json(keyed('Node not found'));
+        if (!rows[i]) return res.status(400).json(keyed("This topic isn't here any more. Reload the page."));
         if (rows[i].project_id !== rows[0].project_id) {
-            return res.status(400).json(keyed('A node cannot be moved into another course'));
+            return res.status(400).json(keyed("A topic can't move to another course."));
         }
         const bad = reparentError(nodeIds[i], parentId ?? null);
         if (bad) return res.status(400).json(keyed(bad));
@@ -219,7 +219,7 @@ app.put('/api/nodes/reorder', (req, res) => {
         const parent = nodeProjectStmt.get(parentId);
         if (!parent) return res.status(400).json(keyed('Parent node not found'));
         if (rows.length && parent.project_id !== rows[0].project_id) {
-            return res.status(400).json(keyed('A node cannot be moved into another course'));
+            return res.status(400).json(keyed("A topic can't move to another course."));
         }
     }
     // Rows that are not notes may not go under a studied topic (server/topicWork.js);
@@ -408,7 +408,7 @@ app.put('/api/nodes/:id', (req, res) => {
         try {
             if (recordedOnce('status', keptId, keptSubject)) {
                 const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-                return node ? res.json(node) : res.status(404).json(keyed('Node not found'));
+                return node ? res.json(node) : res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
             }
         } catch (err) {
             if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
@@ -418,7 +418,7 @@ app.put('/api/nodes/:id', (req, res) => {
     // Checked first: a missing id must 404, not run the UPDATE or reach the
     // gate's foreign key.
     const current = nodeExistsStmt.get(req.params.id);
-    if (!current) return res.status(404).json(keyed('Node not found'));
+    if (!current) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     const textError = nodeTextError(req.body, false);
     if (textError) return res.status(400).json(textError);
     if (parent_id != null && !isId(parent_id)) return res.status(400).json(apiError('parent_id must be a node id or null.'));
@@ -540,7 +540,7 @@ function deleteTakes(node) {
 // before anything is deleted: `{ removes: { id, title, parent_id } | null }`.
 app.get('/api/nodes/:id/delete-effect', (req, res) => {
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-    if (!node) return res.status(404).json(keyed('Node not found'));
+    if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     res.json({ removes: deleteTakes(node) });
 });
 
@@ -556,7 +556,7 @@ app.delete('/api/nodes/:id', (req, res) => {
         softDelete('nodes', above ? above.id : node.id);
         return above;
     })();
-    if (removed === undefined) return res.status(404).json(keyed('Node not found'));
+    if (removed === undefined) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     scheduleNodeSync();   // a deleted topic is no longer embeddable: the sweep drops its vector
     res.json({ success: true, removed });
 });
@@ -570,15 +570,15 @@ function reparentError(nodeId, parentId, { isNote } = {}) {
     if (parentId == null) return null;
     const child = db.prepare('SELECT id, project_id, is_note FROM live_nodes nodes WHERE id = ?').get(nodeId);
     const parent = db.prepare('SELECT id, project_id, parent_id, is_note FROM live_nodes nodes WHERE id = ?').get(parentId);
-    if (!child) return k('Node not found');
+    if (!child) return k("This topic isn't here any more. Reload the page.");
     if (!parent) return k('Parent node not found');
-    if (parent.project_id !== child.project_id) return k('A node cannot be moved into another course');
-    if (parent.id === child.id) return k('A node cannot be its own parent');
+    if (parent.project_id !== child.project_id) return k("A topic can't move to another course.");
+    if (parent.id === child.id) return k("A topic can't go inside itself.");
     if (parent.is_note && !(isNote ?? child.is_note)) return TOPIC_UNDER_NOTE;
     const seen = new Set([parent.id]);
     let cur = parent;
     while (cur && cur.parent_id != null) {
-        if (cur.parent_id === child.id) return k('A node cannot be moved under one of its own descendants');
+        if (cur.parent_id === child.id) return k("A topic can't go inside itself.");
         if (seen.has(cur.parent_id)) break;
         seen.add(cur.parent_id);
         cur = db.prepare('SELECT id, parent_id FROM live_nodes nodes WHERE id = ?').get(cur.parent_id);
@@ -589,7 +589,7 @@ function reparentError(nodeId, parentId, { isNote } = {}) {
 app.put('/api/nodes/:id/move', (req, res) => {
     const { parent_id, position } = req.body;
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-    if (!node) return res.status(404).json(keyed('Node not found'));
+    if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     // The top level is an explicit `null`. A position past the end, or none,
     // means the end.
     if (parent_id === undefined) return res.status(400).json(apiError('parent_id is required (null for the top level)'));
@@ -640,7 +640,7 @@ function placeNode(node, parentId, position) {
 app.post('/api/nodes/:id/wrap', (req, res) => {
     const { title, add, move } = req.body ?? {};
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-    if (!node) return res.status(404).json(keyed('Node not found'));
+    if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     if (node.is_note) return res.status(400).json(keyed('A note is material, so it cannot be put in a phase.'));
     if (typeof title !== 'string' || !title.trim()) {
         return res.status(400).json(node.parent_id == null ? keyed('A phase needs a name.') : keyed('A section needs a name.'));
@@ -651,10 +651,10 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
     let moving = null;
     if (move !== undefined) {
         moving = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(move);
-        if (!moving) return res.status(400).json(keyed('Node not found'));
-        if (moving.project_id !== node.project_id) return res.status(400).json(keyed('A node cannot be moved into another course'));
+        if (!moving) return res.status(400).json(keyed("This topic isn't here any more. Reload the page."));
+        if (moving.project_id !== node.project_id) return res.status(400).json(keyed("A topic can't move to another course."));
         // Under the wrapped topic's own line it would go under itself.
-        if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed('A node cannot be moved under one of its own descendants'));
+        if (lineOf(node.id).has(moving.id)) return res.status(400).json(keyed("A topic can't go inside itself."));
     }
     const { container, removed } = db.transaction(() => {
         // The group as it reads now (ties by id; the new row's id is highest),
@@ -703,7 +703,7 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
 app.post('/api/nodes/:id/undo-move', (req, res) => {
     const { parent_id, position, restore: removedId, from } = req.body ?? {};
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(req.params.id);
-    if (!node) return res.status(404).json(keyed('Node not found'));
+    if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     if (!isId(parent_id) || !isId(removedId)) return res.status(400).json(apiError('parent_id and restore must be node ids.'));
     if (from !== null && !isId(from)) return res.status(400).json(apiError('from must be a node id or null.'));
     if (position !== undefined && !isPosition(position)) return res.status(400).json(keyed('Position must be a whole number, 0 or more.'));
@@ -773,7 +773,7 @@ app.post('/api/resources', (req, res) => {
     const { node_id, title, url, type } = req.body;
     if (node_id == null) return res.status(400).json(apiError('node_id is required'));
     if (typeof title !== 'string') return res.status(400).json(keyed('A resource needs a title'));
-    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(node_id)) return res.status(404).json(keyed('Node not found'));
+    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(node_id)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     // The URL is rendered as an href, so every write path checks its scheme
     // (server/urlSafety.js).
     const checked = sanitizeUrl(url);
@@ -836,7 +836,7 @@ app.post('/api/nodes/labels', (req, res) => {
 app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     const nodeId = Number(req.params.id);
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
-    if (!node) return res.status(404).json(keyed('Node not found'));
+    if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
 
     const project = db.prepare('SELECT name, summary FROM live_projects projects WHERE id = ?').get(node.project_id);
 

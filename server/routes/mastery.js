@@ -20,7 +20,7 @@ app.get('/api/nodes/:nodeId/mastery', (req, res) => {
     // Checked first: reading mastery creates a row, which needs the node to
     // exist.
     if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(req.params.nodeId)) {
-        return res.status(404).json(keyed('Node not found'));
+        return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     }
     try {
         const gate = getGateConfig();
@@ -38,7 +38,7 @@ app.get('/api/nodes/:nodeId/evidence', (req, res) => {
     if (!Number.isInteger(nodeId) || nodeId < 1) return res.status(400).json(keyed('Invalid node id'));
     try {
         const trail = getEvidenceTrail(nodeId, getGateConfig());
-        if (!trail) return res.status(404).json(keyed('Node not found'));
+        if (!trail) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         res.json(trail);
     } catch (err) {
         res.status(500).json(errorBody(err));
@@ -119,7 +119,7 @@ app.post('/api/nodes/:nodeId/mastery/drill', (req, res) => {
         }, req.params.nodeId);
         res.json(outcome);
     } catch (err) {
-        if (err instanceof NodeGoneError) return res.status(404).json(keyed('Node not found'));
+        if (err instanceof NodeGoneError) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
         res.status(500).json(errorBody(err));
     }
@@ -140,7 +140,7 @@ app.post('/api/answer-log/widget', (req, res) => {
         answerIs('recorded');
         return res.json({ ok: true, duplicate: true });
     }
-    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed('Node not found'));
+    if (!db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?').get(nodeId)) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     const measures = req.body?.measures;
     if (measures != null && (typeof measures !== 'object' || Array.isArray(measures))) return res.status(400).json(apiError('measures must be an object'));
     const build = typeof req.body?.build === 'string' && WIDGET_BUILD.test(req.body.build) ? req.body.build : null;

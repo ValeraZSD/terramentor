@@ -155,7 +155,7 @@ export function statusError(status, key, params) {
     return Object.assign(new KeyedError(key, params), { status });
 }
 
-const GENERIC = k('Something went wrong on the server. The server log has the details (ref {{ref}}).');
+const GENERIC = k("That didn't work. Try again in a moment. If you report it, give this code: {{ref}}.");
 
 /**
  * Errors whose message is about this server's insides, whatever status they ride on.
@@ -243,34 +243,34 @@ export function learnerError(key, params) {
     return Object.assign(new KeyedError(key, params), { expose: true });
 }
 
-// What a learner needs from a model endpoint's refusal is its status and what
-// to change; the endpoint's address and the body it answered with stay in the
-// log (and in the task dock's failure record, which is built for bug reports).
+// What a learner needs from a model endpoint's refusal is what to change. The
+// status, the endpoint's address and the body it answered with stay in the log
+// (and in a background task's failure record, which is built for bug reports).
 /** @type {Record<number, string>} */
 const AI_ANSWERED = {
-    401: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    403: k("The AI model did not answer (error {{status}}). Check the API key in Settings → AI & Models. (ref {{ref}})"),
-    404: k("The AI model did not answer (error {{status}}). Check the model name in Settings → AI & Models. (ref {{ref}})"),
-    429: k("The AI model did not answer (error {{status}}). Its provider is limiting requests; try again in a moment. (ref {{ref}})"),
+    401: k("The AI provider didn't accept your key. Check it in Settings → AI & Models."),
+    403: k("The AI provider didn't accept your key. Check it in Settings → AI & Models."),
+    404: k("The AI model wasn't found. Pick another one in Settings → AI & Models."),
+    429: k("The provider is limiting requests right now. Wait a moment and try again."),
 };
 // Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
 // is spent, so neither "check the key" nor "try again in a moment" helps.
-const AI_LIMIT = k("The AI model did not answer (error {{status}}): a spending limit set at the provider is used up. Raise the limit on the provider's site to go on. (ref {{ref}})");
-const AI_FAILED = k("The AI model failed on its side (error {{status}}). Try again, or pick another model. (ref {{ref}})");
-const AI_OTHER = k("The AI model did not answer (error {{status}}). (ref {{ref}})");
+const AI_LIMIT = k("The spending limit you set at your AI provider is used up. Raise it on the provider's site to go on.");
+const AI_FAILED = k("The AI model had a problem on its side. Try again in a moment.");
+const AI_OTHER = k("The AI model didn't answer. Try again, or pick another one in Settings → AI & Models.");
 
 /**
  * A model endpoint's refusal (tagged by ai.js), said without its address or body.
  * @param {any} err
  */
-function aiSentence(err) {
+export function aiSentence(err) {
     // An extension's final refusal (server/extension.js) is its own sentence.
     if (err.emptyReply === true || err.final === true) return ownWords(err);
     const status = Number(err.httpStatus);
     if (!Number.isInteger(status)) return null;
-    const { ref } = /** @type {{ ref: string }} */ (referenced(err).params);
+    referenced(err);
     const limit = SPEND_LIMIT_RE.test(String(err.responseBody ?? '').slice(0, 4000));
-    return keyed(limit ? AI_LIMIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER), { status, ref });
+    return keyed(limit ? AI_LIMIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
 }
 
 /**
@@ -319,20 +319,20 @@ export function reachReason(err) {
 // service by its own name ("SearXNG timed out"), or the endpoint the owner
 // typed in, which has no name to give.
 const REACH_NAMED = {
-    timeout: k('{{who}} timed out'),
-    key: k('{{who}} answered HTTP {{status}} (check the key)'),
-    busy: k('{{who}} answered HTTP {{status}} (it is limiting requests; try again in a moment)'),
-    status: k('{{who}} answered HTTP {{status}}'),
-    connect: k('{{who}} could not connect ({{code}})'),
-    unreached: k('{{who}} could not be reached'),
+    timeout: k('{{who}} took too long to answer. Try again.'),
+    key: k("{{who}} didn't accept the key. Paste it again."),
+    busy: k('{{who}} is limiting requests. Try again in a moment.'),
+    status: k('{{who}} answered with an error. Try again later.'),
+    connect: k("Can't reach {{who}}. Check its address and your connection."),
+    unreached: k("Can't reach {{who}}. Check its address and your connection."),
 };
 const REACH_ENDPOINT = {
-    timeout: k('The endpoint timed out'),
-    key: k('The endpoint answered HTTP {{status}} (check the key)'),
-    busy: k('The endpoint answered HTTP {{status}} (it is limiting requests; try again in a moment)'),
-    status: k('The endpoint answered HTTP {{status}}'),
-    connect: k('The endpoint could not connect ({{code}})'),
-    unreached: k('The endpoint could not be reached'),
+    timeout: k('The AI model took too long to answer. Try again.'),
+    key: AI_ANSWERED[401],
+    busy: AI_ANSWERED[429],
+    status: AI_OTHER,
+    connect: k("Can't reach your AI model. Check that it is running, or that you are online."),
+    unreached: k("Can't reach your AI model. Check that it is running, or that you are online."),
 };
 
 /**
