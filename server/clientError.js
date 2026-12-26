@@ -44,6 +44,7 @@
 
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { signsStay } from './signs.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 
 // A thrown value is typed `any` throughout: it is usually an Error carrying
@@ -98,7 +99,7 @@ export function inLanguage(lang, key, params) {
     if (base !== 'en') {
         try {
             const table = JSON.parse(readFileSync(new URL(`../src/locales/${base}.json`, import.meta.url), 'utf8'));
-            if (typeof table[key] === 'string' && table[key]) return fillKey(table[key], params);
+            if (typeof table[key] === 'string' && table[key]) return fillKey(signsStay(table[key], base), params);
         } catch { /* no file for this language: English below */ }
     }
     return fillKey(key, params);

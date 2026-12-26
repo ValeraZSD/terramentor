@@ -11,6 +11,7 @@ import {
 } from '../ai.js';
 import { chainFor } from '../aiJobs.js';
 import { avgSettingKey, callAnnouncedBy, createCreationTracker, CREATION_OPS } from '../creationEta.js';
+import { LOW_MS } from '../timeLeft.js';
 import { longestCreationSilenceMs } from '../creationCalls.js';
 import { createSlotGate } from '../creationSlots.js';
 import {
@@ -226,7 +227,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const pendingGenKey = `pending-${randomUUID()}`;
     // Where the run is and how long it has left (server/creationEta.js). Every
     // non-chunk frame carries its snapshot as `track`.
-    const tracker = createCreationTracker({ seeds: creationSeeds(), curate });
+    const tracker = createCreationTracker({ seeds: creationSeeds(), curate, carriedOn: knownProjectId != null });
     // Settles when the run has ended and let go of its project, so a
     // continuation pressed while a stopped run unwinds can wait for it.
     let markSettled;
@@ -322,8 +323,15 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
-        if (typeof data.categoryIndex === 'number') s.currentCategoryIndex = data.categoryIndex;
-        if (typeof data.elementIndex === 'number') s.currentElementIndex = data.elementIndex;
+        // A new phase or section begins with no place inside it yet.
+        if (typeof data.categoryIndex === 'number' && data.categoryIndex !== s.currentCategoryIndex) {
+            s.currentCategoryIndex = data.categoryIndex;
+            s.currentElementIndex = s.currentSubElementIndex = null;
+        }
+        if (typeof data.elementIndex === 'number' && data.elementIndex !== s.currentElementIndex) {
+            s.currentElementIndex = data.elementIndex;
+            s.currentSubElementIndex = null;
+        }
         if (typeof data.subElementIndex === 'number') s.currentSubElementIndex = data.subElementIndex;
         if (typeof data.thinkingChunk === 'string' && data.thinkingChunk) {
             s.thinking += data.thinkingChunk;
@@ -347,9 +355,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             messageKey: data.messageKey,
             params: data.params,
             phase: typeof data.phase === 'string' ? data.phase : undefined,
-            // The run's own estimate, so the dock shows the same "~x left" as
-            // the creation view; null withdraws a stale one.
-            ...(track ? { etaMs: track.etaMs } : {}),
+            // The number the creation screen counts down from, as of this frame.
+            // Never less than the screen's "under a minute", or the dock would
+            // promise "1 s" while a last call runs on. null withdraws a stale one.
+            ...(track ? { etaMs: track.left ? Math.max(LOW_MS, track.left.shownMs) : null } : {}),
         });
         if (res.writableEnded) return false;
         // The dock's task rides beside the run: a run carried on or sent again
@@ -1458,9 +1467,9 @@ app.get('/api/ai/creation-status', (req, res) => {
             // 'running' until it settles; then how it ended, for a few minutes.
             outcome: handle.outcome || 'running',
             finishedAt: handle.finishedAt || null,
-            // Recomputed NOW rather than at the last frame, so a reattached
-            // page counts down from the present.
-            track: handle.outcome ? handle.status.track : handle.tracker.snapshot(now),
+            // The clocks as of NOW, not the last frame's; the time left is that
+            // frame's, which the page runs on by itself (timeLeft.js).
+            track: handle.outcome ? handle.status.track : handle.tracker.snapshot(now, { commit: false }),
         });
     }
     res.json({ generations });

@@ -364,6 +364,9 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
  * percent at all — a tutor turn measured in characters — has nothing to
  * divide. All three give no time rather than inventing one; a wrong
  * number here is worse than no number, because the reader plans around it.
+ *
+ * A course being written times itself too, and says nothing until its number
+ * has settled: until then the task says no more than the creation screen does.
  */
 const MIN_ELAPSED_MS = 5000;
 
@@ -372,6 +375,7 @@ export function taskEta(task: AITaskSummary, now: number = Date.now()):
     if (task.status !== 'running') return null;
     const own = task.progress.etaMs;
     if (typeof own === 'number' && own > 0) return { ms: own, measured: true };
+    if (task.kind === 'create_project') return null;
     const percent = task.progress.percent;
     if (percent == null || percent <= 0 || percent >= 100) return null;
     if (!task.startedAt) return null;

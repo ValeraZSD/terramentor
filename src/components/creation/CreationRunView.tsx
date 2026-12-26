@@ -1,350 +1,623 @@
 /**
- * The screen of ONE creation run. Opened from the task dock, the project card
- * or the header, over whatever page the reader is on — closing it never stops
- * the run (the dock keeps showing it), and a second run has a screen of its own.
+ * The screen of ONE creation run: the course as islands that rise while it is
+ * written (`CreationScene`), over whatever page the reader is on. Opened from
+ * the New course form, the task dock, a project card or the header; closing it
+ * never stops the run (the dock keeps showing it), and a second run has a
+ * screen of its own.
  *
- * Three parts, and only one of them scrolls:
+ * The picture fills the window. Over it stand only:
  *
- *  - the HEAD (`RunStatus`): what it is doing, how far, how long is left, one
- *    bar. Fixed, so the answer is on screen whatever is being read below it.
- *  - the BODY: one of two views — the Outline as it is written, or the
- *    Activity log (each stage with its time, the model's planning notes, then
- *    every step). One switch, one scroll region. The four boxes it replaced
- *    (outline, log, notes, each with its own `max-h` scroll, inside a dialog
- *    that scrolled too) showed the outline three rows tall in a dialog this
- *    size; a third tab for the stages alone was one more place to look for
- *    what the log already told.
- *  - the FOOT: Stop (which asks first) and Close while it runs, the way on
- *    once it has stopped. Once the topic the course's Study opens on has a
- *    written lesson, Start Studying takes Close's place, and stays as the way
- *    on when the run finishes (`runFoot`).
+ *  - the corners: Outline (what is written and done, to be read: `RunDetails`),
+ *    Stop, which asks first, and the ✕, which stops nothing;
+ *  - the block at the bottom: the course's name, what is being written now, one
+ *    bar, the count with the time left, and the way on (`runFoot`). It keeps
+ *    one height, so the sea above it never has to be laid out again.
  *
- * The box is the New course form's own (`COURSE_DIALOG_SIZE`): Create swaps
- * what is inside it and nothing else.
+ * One count: the block says how many topics the islands SHOW as written
+ * (`landed`), not what the run reported, so the two change in the same frame.
+ * The word "ready" waits for the last topics to land (`said`) the same way.
+ *
+ * The picture says nothing to a screen reader: the phases stand beside it as a
+ * list, which is also what everyone sees where no picture can be drawn.
+ *
+ * Leaving for the course, the words go at the press, the course's page is made
+ * ready behind the sea, and the tide then runs out over it. Every other way out
+ * is a short fade.
  */
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, CheckCircle2, Circle, CircleDashed, CirclePause, ExternalLink, ListTree, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import Modal from '../Modal';
-import { Button, ButtonLink } from '../ui/Button';
-import ScrollShade from '../ui/ScrollShade';
-import SegmentedControl from '../ui/SegmentedControl';
-import { useElementWidth } from '../../hooks/useElementWidth';
-import { useStore } from '../../store';
-import { Explain } from '../ui/Disclosure';
-import { NothingMade, RunStatus, RunSteps } from './CreationProgress';
-import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
-import { openingLeaf } from './liveTree';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useAccentVars } from '../../hooks/useAccentVars';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useElementHeight, useElementWidth } from '../../hooks/useElementWidth';
+import { usePhoneNav } from '../../hooks/usePhoneNav';
+import { BASE_ROOT_PX, useRootFontSize } from '../../hooks/useRootFontSize';
+import { useStudyClock } from '../../hooks/useStudyClock';
+import { isDarkTheme, useStore } from '../../store';
+import { motionReduced } from '../../utils/accessibility';
+import { isRtl } from '../../utils/direction';
+import { addCreditUrl, failureFix, failureIsCalm } from '../../utils/failureCause';
+import { Button, ButtonLink, IconButton } from '../ui/Button';
+import OwnLine from '../ui/OwnLine';
+import ProgressBar from '../ui/ProgressBar';
+import { cx } from '../ui/vocabulary';
+import CreationScene, { type SceneFrame } from './CreationScene';
+import { stoppedWords, useRunProgress } from './CreationProgress';
+import RunDetails from './RunDetails';
+import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
+import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } from './sceneState';
 import { useFirstLessonWritten } from './useFirstLesson';
-import { addCreditUrl, failureFix } from '../../utils/failureCause';
 import {
-    COURSE_DIALOG_SIZE, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
-    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns,
+    type CreationRun, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
+    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
 } from './creationRuns';
 
-type View = 'outline' | 'log';
+/** `pressed`: the words have begun to go and the page under it is still the old
+ *  one. From `waiting` on it is no dialog any more: the next page is opened. */
+type Going = 'open' | 'pressed' | 'waiting' | 'ebbing' | 'fading';
 
-/** Below this the buttons stack: each then fills its row, not ragged widths. */
-const ACTIONS_STACK_BELOW = 520;
+const FADE_MS = 220;
+/** The tide has run out by then, or never will. */
+const EBB_MOST_MS = 2500;
+/** How long the sea is held for the next page. */
+const READY_MS = 1800;
+/** The words are seen to go before the next page is made: making it can hold the browser up. */
+const PRESS_MS = 110;
+/** A picture that takes longer to come is not waited for: the words come first, on plain water. */
+const LATE_MS = 400;
+/** The plain water stands after 0.2 s; a browser that never says so is not waited for. */
+const FLOOD_MS = 400;
+/** Less open water than this holds no islands with their names: the list is shown. */
+const LEAST_SEA = 130;
+/** A window lower than this and at least this wide has the words beside the sea, not under it. */
+const LOW = 480;
+const WIDE = 640;
+/** In widths of the standard text size. */
+const NARROW = 280;
+/** A window being resized: the picture is made again once it rests. */
+const RESIZE_MS = 150;
+/** Stands in a phrase for the name, which is drawn as an element of its own. */
+const NAME = '\uFFFC';
 
-/**
- * The foot's buttons, in a row while the foot is wide enough and stacked below
- * that, measured on the foot itself (never the window). Its own component so
- * the width is measured from the moment it mounts.
- */
-function FootActions({ children }: { children: (stacked: boolean) => ReactNode }) {
-    const ref = useRef<HTMLDivElement>(null);
-    const width = useElementWidth(ref);
-    const stacked = width > 0 && width < ACTIONS_STACK_BELOW;
-    return (
-        <div ref={ref} className="flex w-full flex-wrap items-center justify-end gap-x-4 gap-y-2">
-            {children(stacked)}
-        </div>
-    );
+const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+
+/** Follows a value once it has rested for a moment. */
+function useSettled(value: string, ms: number): string {
+    const [settled, setSettled] = useState(value);
+    useEffect(() => {
+        if (value === settled) return;
+        const id = window.setTimeout(() => setSettled(value), ms);
+        return () => window.clearTimeout(id);
+    }, [value, settled, ms]);
+    return settled;
 }
 
-/** Keys that move a scroller: pressed inside it, the reader is reading. */
-const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+/** The size in one word; the first one there is counts at once. */
+function useSettledSize(width: number, height: number): string {
+    const now = [width, height].join('x');
+    const settled = useSettled(now, RESIZE_MS);
+    const measured = useRef(false);
+    if (settled === now && width > 0 && height > 0) measured.current = true;
+    return measured.current ? settled : now;
+}
 
 export default function CreationRunView() {
-    const { t } = useTranslation();
+    const viewing = useCreationRuns(s => s.viewing);
+    const run = useCreationRuns(s => (s.viewing ? s.runs[s.viewing] : undefined));
+    return viewing && run ? <RunScreen key={viewing} run={run} /> : null;
+}
+
+function RunScreen({ run }: { run: CreationRun }) {
+    const { t, i18n } = useTranslation();
     const navigate = useAppNavigate();
     const openProject = useStore(s => s.openProject);
     const studyProject = useStore(s => s.studyProject);
     const showConfirm = useStore(s => s.showConfirm);
-    const viewing = useCreationRuns(s => s.viewing);
-    const run = useCreationRuns(s => (s.viewing ? s.runs[s.viewing] : undefined));
+    const dark = isDarkTheme(useStore(s => s.theme));
+    // A run met on another device, or after a reload, came without its colour.
+    const ofCourse = useStore(s => s.projects.find(p => p.id === run.projectId)?.color);
+    const accent = useAccentVars(run.color || ofCourse);
+    const phone = usePhoneNav();
+    const em = useRootFontSize() / BASE_ROOT_PX;
 
+    const progress = useRunProgress(run);
+    const { fmt } = progress;
     const live = isRunLive(run);
     // Asked only where a foot can offer Study: a course, live or finished.
     const firstLesson = useFirstLessonWritten(run?.projectId ?? null, footOffersStudy(run));
-    // The topic in hand — or, once a run has failed or been stopped, the one it
-    // stopped on (marked error or cancelled in the tree; the outline draws it
-    // as stopped, not busy). The outline opens there: a failure opened at the
-    // top of the course showed every topic ticked and the stopped one out of sight.
-    const activeNodeKey = useMemo(() => {
-        if (!run) return null;
-        // `settle` has already turned the node it stopped on into error or
-        // cancelled, so the search for the active one finds nothing once the run is over.
-        return openingLeaf(run.tree, live)?.key ?? null;
-    }, [run?.tree, live]);
 
-    // Which view: the run's own choice until the reader picks one — the log
-    // while there is no outline yet (the model is planning, and its notes are
-    // what there is to read), the Outline once there is one.
-    const [picked, setPicked] = useState<View | null>(null);
-    useEffect(() => { setPicked(null); }, [viewing]);
-    const hasOutline = (run?.tree.length ?? 0) > 0;
-    const view: View = picked ?? (hasOutline ? 'outline' : 'log');
+    // ---- the scene's memory of this run: when each thing came
+    const openedAt = useRef(performance.now());
+    const memory = useRef<SceneMemory | null>(null);
+    const folded = useRef<CreationRun | null>(null);
+    const [frame, setFrame] = useState<SceneFrame>({ landed: 0, said: false, begun: false, covers: false });
+    if (folded.current !== run) {
+        // Second 0 is the first picture: what comes while it is being made is there with it.
+        const seconds = frame.begun ? Math.max(0, (performance.now() - openedAt.current) / 1000) : 0;
+        memory.current = foldScene(memory.current, run, seconds, memory.current?.open ?? openingOf(run, Date.now()));
+        folded.current = run;
+    }
+    const m = memory.current!;
 
-    // The outline follows the topic being written until the reader scrolls it.
-    const [follow, setFollow] = useState(true);
-    useEffect(() => { setFollow(true); }, [viewing]);
-    // Only reading the OUTLINE stops it: scrolling the log, then switching back,
-    // found the outline at its top and no longer following.
-    const stopFollowing = () => { if (follow && view === 'outline') setFollow(false); };
-    // Where that topic is while the reader is elsewhere: above the body, below
-    // it, or in view (null) — the way back is offered only when it is out of
-    // sight, and points at it.
-    const [away, setAway] = useState<'up' | 'down' | null>(null);
+    const [drawable, setDrawable] = useState(true);
+    const root = useRef<HTMLDivElement>(null);
+    const width = useElementWidth(root);
+    const height = useElementHeight(root);
+    /** Large letters on a small screen: names no longer fit under islands, and one button gives up its word. */
+    const narrow = width > 0 && width / em < NARROW;
+    const beside = height > 0 && height / em < LOW && width / em >= WIDE;
+    const tight = height > 0 && height < 700;
+    // A long failure needs more room than the block keeps: the sea gives it in
+    // steps, so a word more or less changes nothing.
+    const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
+    const sized = useSettledSize(width, height);
+    const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
+    const envKey = [shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    /** The layout that had no room for a picture; another one is asked again. */
+    const [noRoom, setNoRoom] = useState<string | null>(null);
+    const pictured = drawable && !narrow && noRoom !== envKey;
+    /** The plain water of a late picture has come in: before, the page shows through it. */
+    const [flooded, setFlooded] = useState(false);
+    const listed = useRef(false);
+    useEffect(() => {
+        if (pictured) return;
+        // A picture that comes later takes up here: nothing arrives a second time.
+        listed.current = true;
+        // The list hides the page already: the water behind that picture does not fade in from it.
+        setFlooded(true);
+        setFrame({ landed: m.done, said: m.end === 'complete', begun: true, covers: true });
+    }, [pictured, m.done, m.end]);
+    // Until the first picture is drawn the words say what the run says.
+    const drawn = pictured && frame.begun;
+    const landed = drawn ? frame.landed : m.done;
+    const said = drawn ? frame.said : m.end === 'complete';
+    /** Written to the end, and the last topics still on their way to their places. */
+    const landing = run.status === 'complete' && !said;
 
-    // One body, two views: a switch starts the outline at its top and the
-    // log at its bottom, where its newest line is — except while the model is
-    // still planning: then the stage it is on and its notes are what there is
-    // to read, and the log's end left both above the fold.
-    const body = () => document.querySelector<HTMLElement>(`[${RUN_BODY_ATTR}]`);
-    const atEnd = useRef(false);
-    useLayoutEffect(() => {
-        const el = body();
-        if (!el) return;
-        const toEnd = view === 'log' && hasOutline;
-        el.scrollTop = toEnd ? el.scrollHeight : 0;
-        // A view that fits is at its end too, so notes that outgrow it are followed.
-        atEnd.current = toEnd || el.scrollHeight - el.clientHeight <= 24;
-    }, [view]);
-    // The log grows at the bottom, and the notes above it push it down: a
-    // body already at its end stays there, one scrolled up to read stays put.
-    const growth = view === 'log' ? `${run?.log.length}:${run?.thinking.length}` : undefined;
-    useLayoutEffect(() => {
-        const el = body();
-        if (el && growth !== undefined && atEnd.current) el.scrollTop = el.scrollHeight;
-    }, [growth]);
+    // ---- opening: the words come once the sea is there, and the form this
+    // screen grew out of goes when it is covered
+    const opening = useRef(takeOpening(run.key));
+    const [late, setLate] = useState(false);
+    const covered = !pictured || (late ? flooded : frame.covers);
+    useEffect(() => {
+        if (late || covered || frame.begun) return;
+        const id = window.setTimeout(() => setLate(true), LATE_MS);
+        return () => window.clearTimeout(id);
+    }, [late, covered, frame.begun]);
+    useEffect(() => {
+        if (!late || flooded) return;
+        const id = window.setTimeout(() => setFlooded(true), FLOOD_MS);
+        return () => window.clearTimeout(id);
+    }, [late, flooded]);
+    useEffect(() => { if (covered) opening.current?.covered?.(); }, [covered]);
+    const gone = useRef(false);
+    useEffect(() => {
+        gone.current = false;
+        return () => {
+            gone.current = true;
+            // Not when React only takes the screen down to put it up again (StrictMode).
+            const { covered: letGo } = opening.current ?? {};
+            window.setTimeout(() => { if (gone.current) letGo?.(); });
+        };
+    }, []);
 
-    // Runs on every stream frame, so it sets state only when the answer moved:
-    // a setState per frame inside the frame's commit is React error #185
-    // (tools/frame-render-gates.mjs).
-    const awayShown = useRef(away);
-    const showAway = (next: typeof away) => {
-        if (awayShown.current === next) return;
-        awayShown.current = next;
-        setAway(next);
+    // ---- leaving
+    const [going, setGoing] = useState<Going>('open');
+    /** The Outline over the sea: open, or open at one phase. */
+    const [details, setDetails] = useState<boolean | string>(false);
+    const open = going === 'open';
+    const held = open || going === 'pressed';
+    const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
+    const titleId = useId();
+    // The first way out taken is the one it goes by.
+    const leave = useCallback((how: Going) => { setDetails(false); setGoing(was => was === 'open' ? how : was); }, []);
+    const close = useCallback(() => leave('fading'), [leave]);
+    useDialogFocus(held, root, { onEscape: close, onBack: close });
+    // Watching a course being written is not studying it.
+    useStudyClock(null, { enabled: held, layer: 'dialog' });
+    // Only a picture that stands there can run out; before it, the page fades.
+    const standing = useRef(false);
+    if (!pictured) standing.current = false;
+    useEffect(() => {
+        if (going === 'fading' || going === 'ebbing') {
+            // The tide says when it is out. One that never does (the window has no
+            // size any more) must not leave the screen over the page for good.
+            const id = window.setTimeout(closeCreationView, going === 'ebbing' && pictured ? EBB_MOST_MS : FADE_MS);
+            return () => window.clearTimeout(id);
+        }
+        if (going !== 'pressed' && going !== 'waiting') return;
+        // The next page is let through when it stands there with its content,
+        // not with its spinner.
+        const from = performance.now();
+        let id = requestAnimationFrame(function look() {
+            if (going === 'pressed' && performance.now() - from >= PRESS_MS) {
+                setGoing('waiting');
+                ahead.current?.go();
+            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(standing.current ? 'ebbing' : 'fading');
+            else id = requestAnimationFrame(look);
+        });
+        return () => cancelAnimationFrame(id);
+    }, [going, pictured]);
+
+    const goInto = (id: number, go: () => void, comes: (s: ReturnType<typeof useStore.getState>) => boolean) => {
+        if (!open) return;
+        ahead.current = {
+            go,
+            ready: () => { const s = useStore.getState(); return s.currentProjectId === id && !s.loading && !comes(s); },
+        };
+        leave('pressed');
     };
-    const measureActive = () => {
-        const el = body();
-        const row = el?.querySelector<HTMLElement>(`[${ACTIVE_ROW_ATTR}]`);
-        if (!el || !row) { showAway(null); return; }
-        const b = el.getBoundingClientRect();
-        const r = row.getBoundingClientRect();
-        showAway(r.bottom <= b.top + 8 ? 'up' : r.top >= b.bottom - 8 ? 'down' : null);
-    };
-    // The topic moves on (or the outline grows) while the reader holds still.
-    useLayoutEffect(measureActive, [activeNodeKey, run?.tree, view]);
-
-    if (!run) return null;
-
-    const goToProject = (id: number) => {
-        closeCreationView();
-        openProject(id);
-    };
-    // Closing never stops a live run: the course is studied while it is written.
-    const startStudying = (id: number) => {
-        closeCreationView();
-        studyProject(id);
-    };
-    const retry = canRetry(run);
-    const fix = run.failure ? failureFix(run.failure) : 'again';
-    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    const goToProject = (id: number) => goInto(id, () => void openProject(id), s => s.dashboardLoading);
+    // Leaving never stops a live run: the course is studied while it is written.
+    const startStudying = (id: number) => goInto(id, () => studyProject(id), s => s.feedLoading || s.feedScope?.id !== id);
     const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
-    // What the foot holds; the head's ✕ reads the same value. A foot of Close
-    // (live: "Close — creation carries on") is the one way out, so the head
-    // draws no ✕ beside it.
-    const foot = runFoot(run, firstLesson);
-    // Failed with not one part to show: the words and one button, no half course to open.
-    const nothingMade = run.status === 'error' && !hasOutline && (foot === 'setup' || foot === 'continue');
-    const footCloses = foot === 'live' || foot === 'close' || (foot === 'continue' && nothingMade);
-    const summary = stripMarkdown(run.summary);
-
-    // Both, always, in one order: the Outline with nothing in it yet is
-    // disabled, never left out — arriving in front of the log it moved the
-    // log out from under the pointer.
-    const views = [
-        { value: 'outline' as const, label: t("Outline"), disabled: !hasOutline },
-        { value: 'log' as const, label: t("Activity log") },
-    ];
-    const showJump = view === 'outline' && live && !follow && !!activeNodeKey && away != null;
-
-    // A failed run's one button that helps (`failureFix`). None while AI is
-    // paused: sending it again changes nothing.
-    const helps = (stacked: boolean) => creditUrl ? (
-        <ButtonLink variant="primary" block={stacked} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
-    ) : fix === 'settings' ? (
-        <Button variant="primary" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
-    ) : fix === 'wait' ? null : foot === 'continue' ? (
-        <Button variant="primary" block={stacked} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
-    ) : retry ? (
-        <Button variant="primary" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
-    ) : null;
-
+    /** A button that went when it was pressed leaves the keyboard on this screen. */
+    const keepFocus = () => { if ((document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true }); };
     const stop = async () => {
         const ok = await showConfirm({
             title: t("Stop creating this course?"),
-            message: t("What is written so far stays as a course you can open. The rest is not written."),
+            message: run.projectId == null ? t("Nothing is written yet, so there is nothing to save.") : t("What is written so far is saved as a course. You can continue creating it later."),
             // Short: the title says what stops, and two words each wrapped in
             // a dialog this narrow.
             confirmLabel: t("Stop"),
-            cancelLabel: t("Continue"),
+            cancelLabel: t("Keep going"),
             variant: 'warning',
         });
         if (ok) cancelCreationRun(run.key);
+        // Ended meanwhile: the button it was asked from is gone.
+        window.setTimeout(keepFocus);
     };
 
-    return (
-        <Modal isOpen={!!viewing} onClose={closeCreationView} closeButton={!footCloses} title={run.name} {...COURSE_DIALOG_SIZE} fill>
-            {!nothingMade && (
-                <div className="shrink-0 space-y-3 border-b border-slate-200 px-6 pb-3 pt-4 dark:border-slate-700">
-                    <RunStatus run={run} />
-                    <SegmentedControl<View> label={t("Show")} size="sm" block="narrow" value={view} options={views} onChange={setPicked} />
-                </div>
+    // ---- what the scene has to know of the page
+    const words = useRef<HTMLDivElement>(null);
+    const starts = useRef<HTMLDivElement>(null);
+    const ends = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const el = words.current;
+        if (!el) return;
+        const keeps = parseFloat(getComputedStyle(el).minHeight) || 0;
+        const needs = Math.max(0, Math.ceil((el.offsetHeight - keeps - 16) / 48));
+        // Room once given stays while the run stands where it does: a line that
+        // wraps now and then would have the sea made again each time.
+        const now = [shape, run.status].join('|');
+        setExtra(was => was.for !== now || needs > was.extra ? { extra: needs, for: now } : was);
+    });
+
+    const accentRgb = useMemo(() => {
+        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
+        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
+        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
+    }, [accent]);
+    const next = useMemo(() => seaInk(accentRgb, dark), [accentRgb, dark]);
+    // The words change colour with the picture they stand on, not before it.
+    const [drawnInk, setDrawnInk] = useState(next);
+    const sea = pictured ? drawnInk : next;
+
+    const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> | null => {
+        const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
+        if (!el || !text || !a || !b || !el.clientWidth || !el.clientHeight) return null;
+        const w = el.clientWidth, h = el.clientHeight;
+        const at = text.getBoundingClientRect();
+        const top = at.top;
+        const fieldTop = phone || beside ? Math.max(a.bottom, b.bottom) + 8 : 24;
+        const [left, right] = a.left <= b.left ? [a, b] : [b, a];
+        const room = beside ? h - 10 - fieldTop : top - (tight ? 16 : 24) - fieldTop;
+        const rtl = isRtl();
+        if (room < LEAST_SEA) return null;
+        const from = opening.current;
+        return {
+            w, h, dark, phone, em, rtl, still: motionReduced(),
+            font: getComputedStyle(el).fontFamily,
+            accent: accentRgb,
+            beside,
+            quiet: beside ? box(at) : { x: phone ? 0 : w / 2 - 260 * em, y: top - 12, w: phone ? w : 520 * em, h: h - top + 12 },
+            field: !beside ? { x: 0, y: fieldTop, w, h: room }
+                : { x: rtl ? at.right : 0, y: fieldTop, w: rtl ? w - at.right : at.left, h: room },
+            edge: [left.width ? left.right : 0, right.width ? w - right.left : 0],
+            origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10, fill: null },
+            seed: run.seed,
+            words: phrases(),
+        };
+    };
+    const phrases = (): IslandWords => ({
+        none: t("Not written yet"),
+        planning: t("Planning"),
+        writing: t("Writing"),
+        stopped: t("Stopped here"),
+        stoppedAt: (n, total) => t("Stopped at {{n}} of {{total}}", { n: fmt(n), total: fmt(total) }),
+        some: (n, total) => total ? t("{{n}} of {{total}} written", { n: fmt(n), total: fmt(total) }) : t("{{n}} topics written", { count: n, n: fmt(n) }),
+        of: (n, total) => t("{{n}} of {{total}}", { n: fmt(n), total: fmt(total) }),
+        all: n => t("{{n}} topics written", { count: n, n: fmt(n) }),
+    });
+
+    // ---- the words
+    const stands = phaseStands(m);
+    const inWork = stands.find(p => p.current && p.state !== 'done');
+    const { current, label, timeLeft, why, short, buildCount } = progress;
+    const count = (): string | null => {
+        if (!m.total) return buildCount();
+        const about = { n: fmt(landed), total: fmt(m.total.n) };
+        return m.total.exact ? t("Topics: {{n}} of {{total}}", about) : t("Topics: {{n}} of about {{total}}", about);
+    };
+    const written = t("{{n}} topics written", { count: landed, n: fmt(landed) });
+
+    let now: ReactNode;
+    let meta: string | null = null;
+    let bar: number | null = null;
+    /** At work with no bar to show for it yet: a turning mark says it is alive. */
+    let busy = false;
+    /** Ended before the course was whole: what happened, in sentences. */
+    let ended: string[] | null = null;
+    /** The same for a screen reader: whole at once, not again for each topic that lands. */
+    let told: ReactNode = null;
+    if (run.status === 'complete') {
+        now = short ? t("Short course ready") : t("Course fully created!");
+        meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+    } else if (live) {
+        const building = m.tree.length > 0 && current === 'build';
+        now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
+            : m.active ? <Named phrase={t("Writing: {{title}}", { title: NAME })} name={m.active.title} />
+                : inWork && !inWork.plain ? <Named phrase={t("Planning: {{title}}", { title: NAME })} name={inWork.title} />
+                    : label(current, false);
+        meta = current === 'queued' ? (run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null)
+            // The reason for more time stands in the count's place for a while.
+            : [why ?? (building ? count() : null), timeLeft ?? (short ? null : t("Estimating time left…"))].filter(Boolean).join(' · ');
+        bar = building ? progress.track?.share ?? null : null;
+        busy = bar === null && current !== 'queued';
+    } else {
+        // What did not happen, and why in one sentence; the raw message is in
+        // the task bar's technical details, for anyone who has to report it.
+        const stopped = run.status === 'error' ? stoppedWords(run, t) : null;
+        now = stopped ? stopped.title : t("Creation stopped");
+        const wrong = stopped?.why ?? null;
+        const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
+            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
+            : t("What was written before it stopped is saved.");
+        const sentences = (n: number) => [wrong, saved(n)].filter((s): s is string => !!s);
+        ended = sentences(landed);
+        told = [now, ...sentences(m.done)].join(' ');
+    }
+    // Until the last topics have landed the block keeps the words it had, and the
+    // count and the bar go up with them.
+    const kept = useRef({ now, bar });
+    if (landing) {
+        now = kept.current.now;
+        meta = count();
+        bar = Math.max(kept.current.bar ?? 0, m.total ? landed / m.total.n : 1);
+    } else kept.current = { now, bar };
+
+    const foot = runFoot(run, firstLesson);
+    const retry = canRetry(run);
+    // A failed run's one button that helps (`failureFix`). None while AI is
+    // paused: sending it again changes nothing.
+    const fix = run.failure ? failureFix(run.failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    /** Failed with not one part written: there is no half course to open. */
+    const nothingMade = run.status === 'error' && !m.tree.length;
+    const helps = creditUrl ? (
+        <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
+    ) : fix === 'settings' ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
+    ) : fix === 'wait' ? null : foot === 'continue' ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+    ) : retry ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+    ) : null;
+    // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
+    // Its key keeps it the same button when Go to Course comes up beside it.
+    const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
+    // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
+    const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
+    const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
+    const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
+
+    const press = open && 'pointer-events-auto';
+
+    return createPortal((
+        <div
+            ref={root}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal={held || undefined}
+            aria-labelledby={titleId}
+            data-creation-screen={going}
+            className={cx(
+                'fixed inset-0 z-50 overflow-hidden outline-none transition-opacity duration-200',
+                // Until the next page is ready, a second press lands on the sea.
+                (going === 'fading' || going === 'ebbing') && 'pointer-events-none',
+                (going === 'fading' || (going === 'ebbing' && !pictured)) && 'opacity-0',
+                !pictured && 'bg-canvas',
+            )}
+            style={accent}
+        >
+            {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
+            {pictured && (
+                <CreationScene
+                    memory={memory}
+                    openedAt={openedAt}
+                    look={look}
+                    envKey={envKey}
+                    width={width}
+                    height={height}
+                    late={late}
+                    resumed={listed.current}
+                    leaving={going === 'ebbing'}
+                    onPhase={id => { if (open && covered) setDetails(id); }}
+                    onDrawn={() => { standing.current = true; setDrawnInk(next); }}
+                    onFrame={setFrame}
+                    onLeft={closeCreationView}
+                    onNone={() => setDrawable(false)}
+                    onNoRoom={() => setNoRoom(envKey)}
+                />
             )}
 
-            <ScrollShade
-                frameClassName="flex min-h-0 flex-1 flex-col"
-                className="list-scroll min-h-0 flex-1 px-6 py-4"
-                {...{ [RUN_BODY_ATTR]: '' }}
-                onWheel={stopFollowing}
-                onTouchMove={stopFollowing}
-                onKeyDown={e => { if (SCROLL_KEYS.has(e.key)) stopFollowing(); }}
-                // A press on the scroller itself (not on a row) is its scrollbar.
-                onPointerDown={e => { if (e.target === e.currentTarget) stopFollowing(); }}
-                // Capture, not onScroll: that one is ScrollShade's own shading.
-                onScrollCapture={e => {
-                    const el = e.currentTarget;
-                    atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-                    if (view === 'outline') measureActive();
-                }}
-                tabIndex={0}
-                role="region"
-                aria-label={views.find(v => v.value === view)?.label}
+            <div
+                // Out of the keyboard's reach too: a second Enter must not start over.
+                inert={!open}
+                className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', (!open || !covered) && 'opacity-0',
+                    // A press between the words is one on the picture.
+                    (pictured || !open) && 'pointer-events-none')}
+                style={pictured ? { color: sea.ink } : undefined}
             >
-                {view === 'outline' && (
-                    <div className="space-y-4">
-                        {summary && <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">{summary}</p>}
-                        <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} live={live} />
+                {/* There before its words are: a status that arrives with them is often not read out. */}
+                <p role="status" className="sr-only">{ended ? told : run.status === 'complete' && !landing ? now : null}</p>
+                <div className="flex shrink-0 items-start justify-between gap-2">
+                    <div ref={starts} className={cx('flex', press)}>
+                        {narrow
+                            ? <IconButton {...chip} label={t("Outline")} icon={<ListTree className="h-5 w-5" />} onClick={() => setDetails(true)} />
+                            : <Button {...chip} icon={<ListTree className="h-5 w-5" aria-hidden="true" />} onClick={() => setDetails(true)}>{t("Outline")}</Button>}
                     </div>
-                )}
-                {nothingMade && (
-                    <div className="flex min-h-full flex-col">
-                        <NothingMade run={run} />
-                        <Explain summary={t("Activity log")}>
-                            <div className="space-y-5">
-                                <RunSteps run={run} />
-                                <ActivityLog entries={run.log} />
-                            </div>
-                        </Explain>
-                    </div>
-                )}
-                {view === 'log' && !nothingMade && (
-                    <div className="space-y-5">
-                        <RunSteps run={run} />
-                        {/* Open while the model is still planning — they are
-                            what there is to read then; folded once there is an
-                            outline, so the steps below are not a scroll away.
-                            Keyed on that, since Explain reads defaultOpen once. */}
-                        {run.thinking && (
-                            <Explain key={hasOutline ? 'outlined' : 'planning'} summary={t("Planning notes")} defaultOpen={!hasOutline}>
-                                <p className="whitespace-pre-wrap leading-relaxed">{run.thinking.trim()}</p>
-                            </Explain>
+                    <div ref={ends} className={cx('flex gap-2', press)}>
+                        {live && !landing && (
+                            <Button {...chip} aria-label={t("Stop creating")} onClick={stop}>{phone ? t("Stop") : t("Stop creating")}</Button>
                         )}
-                        {summary && !hasOutline && (
-                            <section>
-                                <h3 className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">{t("Course summary")}</h3>
-                                <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">{summary}</p>
-                            </section>
-                        )}
-                        {run.log.length > 0 && (
-                            <div className="border-t border-slate-200 pt-4 dark:border-slate-700">
-                                <ActivityLog entries={run.log} />
-                            </div>
-                        )}
+                        <IconButton {...chip} label={live ? t("Close — creation carries on") : t("Close")} icon={<X className="h-5 w-5" />} onClick={close} />
                     </div>
-                )}
-                {/* Floats on the list's bottom edge, so offering it moves
-                    nothing (a row of its own pushed the list down mid-read)
-                    and it covers only the row already fading out there. */}
-                {showJump && (
-                    <div className="pointer-events-none sticky -bottom-4 z-10 -mb-4 flex justify-center pb-1.5 pt-3">
-                        <Button
-                            size="sm"
-                            variant="neutral"
-                            // Opaque: the outline variant is see-through, and the row under it read through the label.
-                            className="pointer-events-auto bg-surface shadow-md"
-                            icon={away === 'up' ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
-                            onClick={() => setFollow(true)}
-                        >
-                            {t("Current topic")}
-                        </Button>
-                    </div>
-                )}
-            </ScrollShade>
+                </div>
 
-            <div className="flex shrink-0 border-t border-slate-200 px-6 py-3 dark:border-slate-700">
-                <FootActions>
-                    {stacked => foot === 'live' ? (
-                        // Closing is the calm answer and says so on the button;
-                        // stopping hours of work names what it stops, and asks.
-                        <>
-                            <Button variant="danger" block={stacked} onClick={stop}>{t("Stop creating")}</Button>
-                            <Button variant="neutral" block={stacked} onClick={closeCreationView}>{t("Close — creation carries on")}</Button>
-                        </>
-                    ) : foot === 'live-study' ? (
-                        // The first lesson is written: studying is the way on,
-                        // and leaving for it stops nothing. The head's ✕ closes.
-                        <>
-                            <Button variant="danger" block={stacked} onClick={stop}>{t("Stop creating")}</Button>
-                            <Button variant="primary" block={stacked} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>
-                        </>
-                    ) : foot === 'continue' ? (
-                        // Stopped with a course half written: finishing it is
-                        // the way on, and what is there can be opened as it is.
-                        <>
-                            {nothingMade
-                                ? <Button variant="neutral" block={stacked} onClick={closeCreationView}>{t("Close")}</Button>
-                                : <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
-                            {helps(stacked)}
-                        </>
-                    ) : foot === 'finished' ? (
-                        <Button variant="primary" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                    ) : foot === 'finished-study' ? (
-                        // Start Studying keeps the place it had while the run went on.
-                        <>
-                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                            <Button variant="primary" block={stacked} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>
-                        </>
-                    ) : foot === 'setup' ? (
-                        // A run that stopped before it made a project: back to
-                        // the form, still holding what was typed.
-                        <>
-                            <Button variant="neutral" block={stacked} onClick={() => { reopenFormFrom(run.key); navigate('/projects', { state: { create: true } }); }}>
-                                {t("Back")}
-                            </Button>
-                            {helps(stacked)}
-                        </>
-                    ) : (
-                        <Button variant="neutral" block={stacked} onClick={closeCreationView}>{t("Close")}</Button>
-                    )}
-                </FootActions>
+                <div className={cx('flex min-h-0 flex-1', beside ? 'gap-4' : 'flex-col', (beside || !pictured) && 'overflow-y-auto')}>
+                    <Phases stands={stands} words={phrases} shown={!pictured} />
+
+                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : 'mt-auto')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
+                            <CourseName id={titleId} name={run.name} />
+                            {ended ? (
+                                <div className="mt-1 flex w-full flex-1 flex-col">
+                                    <p className="flex items-center justify-center gap-1.5 text-body font-semibold">
+                                        {run.status === 'error' && (run.failure && failureIsCalm(run.failure)
+                                            ? <CirclePause className="h-5 w-5 shrink-0" aria-hidden="true" />
+                                            : <AlertCircle className="h-5 w-5 shrink-0 text-warning" aria-hidden="true" />)}
+                                        {now}
+                                    </p>
+                                    {ended.map(s => <p key={s} className="text-balance break-words text-body">{s}</p>)}
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="mt-1 flex min-h-[2.5rem] w-full flex-col items-center justify-between">
+                                        <div className={cx('w-full text-body', run.status === 'complete' && !landing && 'font-semibold')}>
+                                            {busy ? (
+                                                <div className="flex items-center justify-center gap-2">
+                                                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                                                    <div className="min-w-0">{now}</div>
+                                                </div>
+                                            ) : now}
+                                        </div>
+                                        {bar != null && <ProgressBar value={Math.round(bar * 100)} minVisible={2} label={t("Topics written")} size="sm" className="w-60 max-w-full" />}
+                                    </div>
+                                    <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
+                                </>
+                            )}
+                            <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                                {landing ? foot === 'finished-study' && study : foot === 'live-study' ? (
+                                    // The first lesson is written: studying is the way
+                                    // on, and leaving for it stops nothing.
+                                    study
+                                ) : foot === 'continue' ? (
+                                    // Stopped with a course half written: finishing it is
+                                    // the way on, and what is there can be opened as it is.
+                                    <>
+                                        {!nothingMade && <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
+                                        {helps}
+                                    </>
+                                ) : foot === 'finished' ? (
+                                    <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                ) : foot === 'finished-study' ? (
+                                    // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
+                                    <>
+                                        <Button key="course" {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                        {study}
+                                    </>
+                                ) : foot === 'setup' ? (
+                                    // A run that stopped before it made a project: the one
+                                    // thing that helps, or back to the form, still holding
+                                    // what was typed.
+                                    <>
+                                        <Button {...plain} onClick={() => { reopenFormFrom(run.key); navigate('/projects', { state: { create: true } }); }}>{t("Back")}</Button>
+                                        {helps}
+                                    </>
+                                ) : null}
+                            </div>
+                            {live && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                        </div>
+                    </div>
+                </div>
             </div>
-        </Modal>
+
+            {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
+        </div>
+    ), document.body);
+}
+
+/** Buttons on the water share one line; where they need two, each fills its own. */
+const ACTION = 'min-w-0 grow';
+
+/** "Writing: NAME": the name runs in its own direction and is cut at its own end. */
+function Named({ phrase, name }: { phrase: string; name: string }) {
+    const [before, after] = phrase.split(NAME);
+    return (
+        <p className="flex justify-center gap-1" title={name}>
+            {before && <span className="shrink-0">{before.trim()}</span>}
+            <span key={name} className="min-w-0 truncate"><OwnLine>{name}</OwnLine></span>
+            {after?.trim() && <span className="shrink-0">{after.trim()}</span>}
+        </p>
+    );
+}
+
+const NAME_SIZES = ['1.5rem', '1.375rem', '1.25rem', '1.125rem'];
+
+/** The course's name on one line: a long one gets smaller before it is cut. */
+function CourseName({ id, name }: { id: string; name: string }) {
+    const el = useRef<HTMLHeadingElement>(null);
+    const width = useElementWidth(el);
+    const em = useRootFontSize();
+    useLayoutEffect(() => {
+        const h = el.current;
+        if (!h) return;
+        for (const size of NAME_SIZES) {
+            h.style.fontSize = size;
+            if (h.scrollWidth <= h.clientWidth) break;
+        }
+    }, [name, width, em]);
+    return <h2 id={id} ref={el} dir="auto" title={name} className="w-full truncate text-title">{name}</h2>;
+}
+
+const STAND_ICON: Record<PhaseStand['state'], ReactNode> = {
+    done: <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-hidden="true" />,
+    stopped: <AlertCircle className="h-5 w-5 shrink-0 text-warning" aria-hidden="true" />,
+    planning: <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />,
+    writing: <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent-fg" aria-hidden="true" />,
+    some: <Circle className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />,
+    none: <CircleDashed className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />,
+};
+
+/** The islands in words: for a screen reader, and for everyone where there is no picture. */
+function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => IslandWords; shown: boolean }) {
+    const { t } = useTranslation();
+    const w = words();
+    const says = (p: PhaseStand) => p.state === 'done' ? w.all(p.of)
+        : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
+            : p.state === 'some' ? w.some(p.n, p.of)
+                : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
+    if (!stands.length) return null;
+    return (
+        <ol
+            aria-label={t("Phases")}
+            className={shown
+                ? 'list-scroll mx-auto mb-3 mt-2 min-h-24 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
+                : 'sr-only'}
+        >
+            {stands.map(p => (
+                <li key={p.id} aria-current={p.current ? 'step' : undefined} className="flex items-center gap-row py-row">
+                    {STAND_ICON[p.current && p.state === 'some' ? 'writing' : p.state]}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
+                        <span dir="auto" className="min-w-0 shrink grow basis-36 break-words text-body text-strong">{p.title}</span>
+                        <span className="text-help tabular-nums text-secondary">{says(p)}</span>
+                    </span>
+                </li>
+            ))}
+        </ol>
     );
 }

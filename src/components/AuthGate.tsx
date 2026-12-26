@@ -342,6 +342,7 @@ function SetupCodeForm({ recheckRef }: { recheckRef: RecheckRef }) {
                     id="auth-setup-code"
                     size="lg"
                     autoFocus
+                    data-first-focus=""
                     autoComplete="one-time-code"
                     autoCapitalize="characters"
                     spellCheck={false}
@@ -433,6 +434,7 @@ function Login() {
                     id="auth-password"
                     size="lg"
                     autoFocus
+                    data-first-focus=""
                     autoComplete="current-password"
                     value={password}
                     onChange={e => setPassword(e.target.value)}

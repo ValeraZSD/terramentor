@@ -275,6 +275,54 @@ function readdirAll(dir, out = []) {
     check('a language Intl already formats that way keeps its plain tag', intlTag('de'), 'de');
 }
 
+// --- a sign stays on the line of its number or word ---------------------------
+// Several languages write a space before "%", and French one before "?", "!",
+// ";", ":" and "»" and one after "«". A translator types an ordinary space,
+// which is where a line may break: on a phone a line then began with "%" or
+// "?". The files keep what was typed; the app reads it as a no-break space
+// (`server/signs.js`). Asked here of the texts the app itself has read, in
+// each language.
+{
+    const { buildSync } = await import('esbuild');
+    const code = buildSync({ entryPoints: [join(srcDir, 'i18n', 'index.ts')], bundle: true, write: false, format: 'esm', platform: 'node',
+        define: { 'import.meta.glob': 'globalThis.filesOf' }, nodePaths: [join(repoRoot, 'node_modules')] }).outputFiles[0].text;
+    const texts = Object.fromEntries(readdirSync(localesDir).map((f) => [basename(f, '.json'), JSON.parse(readFileSync(join(localesDir, f), 'utf8'))]));
+    // An extension's texts are read the same way.
+    const own = { fr: '{{n}} % ?', tr: '{{n}} %{{pct}} ?' };
+    globalThis.filesOf = (pattern) => (pattern.includes('extensions')
+        ? Object.fromEntries(Object.entries(own).map(([c, text]) => [`../extensions/texts/${c}.json`, { default: { 'Only in an extension': text } }]))
+        : Object.fromEntries(Object.keys(texts).map((c) => [`../locales/${c}.json`, async () => ({ default: texts[c] })])));
+    const { default: i18next, setUiLanguage } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+    const NO_BREAK = String.fromCharCode(0xa0);
+    /** What the app shows for `key`, its slots left as they are, with "_" for a no-break space. */
+    const shown = (lng, key) => String(i18next.getResource(lng, 'translation', key)).replaceAll(NO_BREAK, '_');
+    const loose = [], other = [];
+    for (const [lng, all] of Object.entries(texts)) {
+        await setUiLanguage(lng);
+        if (lng === 'en') continue; // its texts are the keys
+        for (const [key, typed] of Object.entries(all)) {
+            const got = shown(lng, key);
+            // Turkish writes its "%" before the number, so there the space is where a line may break.
+            if ((lng !== 'tr' && got.includes(' %')) || (lng === 'fr' && /[^ ] [?!;:»]|« /.test(got))) loose.push(`${lng}: ${got}`);
+            if (got.replaceAll('_', ' ') !== typed.replaceAll(NO_BREAK, ' ').replaceAll('_', ' ')) other.push(`${lng}: ${got}`);
+        }
+    }
+    check('no text the app shows can begin a line with its "%", nor a French one with "?", "!", ";", ":" or "»"', loose.slice(0, 3), []);
+    check('...and nothing else of a text is changed', other.slice(0, 3), []);
+    check('a German per cent', shown('de', '{{pct}}%'), '{{pct}}_%');
+    check('a Turkish one, which stands before its number, keeps its space', shown('tr', 'Uploading {{percent}}%'), 'Yükleniyor %{{percent}}');
+    check("an extension's text as well", shown('fr', 'Only in an extension'), '{{n}}_%_?');
+    check('...while a Turkish one keeps its spaces', shown('tr', 'Only in an extension'), '{{n}} %{{pct}} ?');
+    delete globalThis.filesOf;
+    // What the server reads from the same files: a page of its own, and the names a settings search shows.
+    const { inLanguage } = await import('../server/clientError.js');
+    const { settingNames } = await import('../server/settingsSearch.js');
+    const { SETTINGS_INDEX } = await import('../server/settingsIndex.js');
+    const signed = Object.entries(texts.fr).filter(([, text]) => / [?!;:»%]|« /.test(text)).map(([key]) => key);
+    const onServer = [...signed.map((key) => inLanguage('fr', key)), ...SETTINGS_INDEX.flatMap((entry) => Object.values(settingNames(entry, 'fr')))];
+    check('...nor a French one the server writes', [signed.length > 0, onServer.filter((text) => /[^ ] [?!;:»%]|« /.test(text)).slice(0, 3)], [true, []]);
+}
+
 // i18n-translate.mjs on a scratch copy of the tree: an import with --dry
 // writes nothing, and a --register import replaces a drifted entry only with
 // an answer that passes (it once deleted them all first, so a rejected or
