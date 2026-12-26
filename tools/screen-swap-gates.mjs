@@ -481,6 +481,14 @@ console.log('\n--- opening the app ---');
     // The film's wave shows the page. A second fade under it, or the start
     // screen's mark, would be seen through the wave.
     check('...with the start screen gone and no fade of the page\'s own', !state() && !doc.getElementById('start') && !steps.has('painting') && !steps.has('leaving'), [...steps].join(', '));
+    // Behind the water of a reload the reads are waited for as well, but not a
+    // model that is writing the cards.
+    appRoot.innerHTML = building;
+    startScreen(1);
+    let whole = false;
+    void revealFirstScreen({ covered: true, cards: false }).then(() => { whole = true; });
+    for (let i = 0; i < 30 && !whole; i++) await advance(5);
+    check('after a reload the water does not wait for a feed being built', whole && !state());
 }
 
 // What stands before the app's code is here: index.html's own drawing and
@@ -557,8 +565,8 @@ console.log('\n--- the app is wired to it ---');
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
     check('both placeholders of a screen still downloading say so, for the start to wait on',
         /RouteFallback = \(\) => <div [^>]*data-code-loading/.test(app) && /<Suspense fallback=\{pending \?\? <div [^>]*data-code-loading/.test(src('src/components/RouteChunk.tsx')));
-    check('the app starts hidden until its first screen is whole, and the film of an update waits for that',
-        /finishUpdateMoment\(revealFirstScreen\(\{ covered: updateMomentShowing\(\) \}\)\)/.test(src('src/main.tsx')));
+    check('the app starts hidden until its first screen is whole, and the film of an update and the water of a reload wait for that',
+        /const film = updateMomentShowing\(\);\s*const shown = revealFirstScreen\(\{ covered: film \|\| reloadWaterShowing\(\), cards: film \}\);\s*finishUpdateMoment\(shown\);\s*finishReloadWater\(shown\);/.test(src('src/main.tsx')));
     // The page after an update draws the film before the app's stylesheet is
     // there to say which font its words are in.
     const film = new JSDOM('<!doctype html><html style="font-family: Page Font"><body></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });

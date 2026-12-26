@@ -35,12 +35,18 @@ import { scrolledFromStart } from '../utils/direction';
 import { scrollRailTo } from '../utils/scrollWithin';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useElementWidth } from '../hooks/useElementWidth';
+import { useFinishedProjects } from '../hooks/useFinishedProjects';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
 import { ConnectionLine } from './ConnectionLine';
+import TalkLine from './talk/TalkLine';
+import TalkGuide from './talk/TalkGuide';
+import TalkOrb, { TalkEdge } from './talk/TalkOrb';
+import TalkWay, { useTalkAway, useTalkWayName } from './talk/TalkWay';
+import { useTalkWord } from './talk/useTalkWords';
 import { useServerDown } from '../hooks/useServerDown';
-import PhoneNavBar from './PhoneNavBar';
+import PhoneNavBar, { useTyping } from './PhoneNavBar';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useLocation } from 'react-router-dom';
 import { settingsPlaceOf } from './settings/sections';
@@ -63,7 +69,7 @@ function storedAssistantWidth(): number {
  * the update button share: at `sm` the words dropped to 12px beside 14px tabs.
  * `subtle` while its screen is the one open.
  */
-function BarAction({ labelled, active = false, onClick, icon, text, label, title }: {
+function BarAction({ labelled, active = false, onClick, icon, text, label, title, assistant = false }: {
     labelled: boolean;
     active?: boolean;
     onClick: () => void;
@@ -72,12 +78,48 @@ function BarAction({ labelled, active = false, onClick, icon, text, label, title
     /** The name when only the icon is drawn. */
     label: string;
     title?: string;
+    /** The assistant's: what a line about a talk that ended points at (TalkGuide). */
+    assistant?: boolean;
 }) {
+    const shared = { 'data-assistant': assistant ? '' : undefined };
     const variant = active ? 'subtle' : 'quiet';
     const current = active ? 'page' as const : undefined;
     return labelled
-        ? <Button variant={variant} icon={icon} title={title} aria-current={current} onClick={onClick} className="whitespace-nowrap">{text}</Button>
-        : <IconButton variant={variant} icon={icon} label={label} title={title ?? label} aria-current={current} onClick={onClick} />;
+        ? <Button {...shared} variant={variant} icon={icon} title={title} aria-current={current} onClick={onClick} className="whitespace-nowrap">{text}</Button>
+        : <IconButton {...shared} variant={variant} icon={icon} label={label} title={title ?? label} aria-current={current} onClick={onClick} />;
+}
+
+/** The assistant, or, while a talk goes on with the assistant closed, the talk: as wide as the longest of its
+ *  words, so nothing in the bar moves as the state changes. */
+function AssistantAction({ labelled, hasKeyboard }: { labelled: boolean; hasKeyboard: boolean }) {
+    const { t } = useTranslation();
+    const openAssistant = useStore(s => s.openAssistant);
+    const talking = useTalkAway();
+    const { label, title } = useTalkWayName();
+    const { word, all } = useTalkWord();
+    if (!talking) {
+        return (
+            <BarAction
+                labelled={labelled}
+                onClick={() => openAssistant()}
+                icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
+                text={t("Assistant")}
+                label={hasKeyboard ? t("Open the assistant (a)") : t("Open the assistant")}
+                title={hasKeyboard ? t("Ask the assistant (a)") : t("Ask the assistant")}
+                assistant
+            />
+        );
+    }
+    const orb = <TalkOrb size={1.75} place="way" beside={labelled} />;
+    const shared = { 'data-talk-way': '', variant: 'quiet', title, 'aria-haspopup': 'dialog', onClick: () => openAssistant() } as const;
+    return labelled ? (
+        <Button {...shared} aria-label={label} icon={orb} className="whitespace-nowrap">
+            <span className="grid ps-1 text-start">
+                <span className="[grid-area:1/1]">{word}</span>
+                {all.map(w => <span key={w} aria-hidden="true" className="invisible h-0 [grid-area:1/1]">{w}</span>)}
+            </span>
+        </Button>
+    ) : <IconButton {...shared} label={label} icon={orb} />;
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -176,44 +218,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // surface (Today, projects grid, workspace, settings). Idempotent.
     useEffect(() => { startAiTaskFeed(); }, [startAiTaskFeed]);
 
-    // A project can reach its end down paths nothing here knows about — the last
-    // card of a deck rated in the feed, an import that arrives already met, a
-    // topic closed on another device. The store's own triggers catch the common
-    // ones the instant they happen; this is the backstop, and it costs one
-    // comparison per project over a list the app already has in hand. The float
-    // is only a TRIGGER — `complete` is decided exactly, on the server.
-    //
-    // One at a time, and each one asked about ONCE. Taking only the first
-    // candidate would be wrong: a finished project that is dismissed but left
-    // in Active stays first in that list forever, so a second project
-    // finishing behind it would never get its screen at all. The key carries the
-    // progress with the id, so a project that drops below 100% and climbs back
-    // is a new question rather than one already answered.
-    const askedAbout = useRef(new Set<string>());
-    const candidates = projects
-        .filter(p => (p.status ?? 'active') === 'active' && (p.progress_fraction ?? 0) >= 0.999)
-        .map(p => `${p.id}:${Math.round((p.progress_fraction ?? 0) * 1000)}`);
-    const candidateKey = candidates.join(',');
-    const completionOpen = useStore(s => s.completion != null);
-    useEffect(() => {
-        // Asking while one is on screen would waste the answer; the effect runs
-        // again when this closes, and picks up the next.
-        if (completionOpen) return;
-        const next = candidates.find(key => !askedAbout.current.has(key));
-        if (!next) return;
-        askedAbout.current.add(next);
-        useStore.getState().checkProjectCompletion(Number(next.split(':')[0]));
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [candidateKey, completionOpen]);
-
-    // …and if that landed mid review session, try again when it is over rather
-    // than dropping the ending on the floor.
-    const completionPending = useStore(s => s.completionPending);
-    useEffect(() => {
-        if (completionPending == null) return;
-        const timer = setInterval(() => useStore.getState().checkProjectCompletion(completionPending), 1500);
-        return () => clearInterval(timer);
-    }, [completionPending]);
+    // The finished screen, once for every project that reached its end.
+    useFinishedProjects();
 
     // Keep the current destination visible in the scrolling tab rail. Without
     // this, arriving at Atlas on a narrow phone leaves the rail parked at
@@ -221,6 +227,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // "unreachable tab" problem in a different costume. The rail mounts and
     // unmounts as the window crosses the phone edge, hence `phoneNav` below.
     const phoneNav = usePhoneNav();
+    const talking = useTalkAway();
+    const typing = useTyping();
     // The full-screen map covers the header, so no Tab press goes under it.
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const tabRailRef = useRef<HTMLElement | null>(null);
@@ -483,7 +491,8 @@ export default function Layout({ children }: { children: ReactNode }) {
             {/* 3.5rem plus the top inset, padded by it: on a phone that draws the app
                 under its status bar the bar's colour runs up behind the clock and
                 its row starts below it, the same 56px as the assistant's header. */}
-            <header ref={headerRef} inert={mapFullscreen} className={`h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+            <header ref={headerRef} inert={mapFullscreen} className={`relative h-[calc(3.5rem+var(--safe-top))] safe-pt-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 ${examFocus ? 'hidden' : 'flex'} items-center gap-2 safe-px-2 sm:safe-px-4 shrink-0`}>
+                {!phoneNav && talking && <TalkEdge side="bottom" />}
                 {phoneNav ? (
                     // The phone's top bar: the mark, where you are, then the
                     // search, a field in the room the name leaves. A page one
@@ -524,6 +533,8 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 its progress, spoken note and after-update note. */}
                             <UpdateControl noButton />
                             {phoneField ? <PhoneSearch /> : <SearchBar iconOnly bare />}
+                            {/* The bar with the assistant's place makes room for the keyboard. */}
+                            {typing && <TalkWay />}
                         </div>
                     </>
                 ) : (<>
@@ -605,14 +616,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     {/* What comes and goes stands first, so the buttons after
                         it never move. */}
                     <UpdateControl iconOnly={updateIconOnly} />
-                    <BarAction
-                        labelled={barLabels}
-                        onClick={() => openAssistant()}
-                        icon={<MessageSquare className="w-4 h-4" aria-hidden="true" />}
-                        text={t("Assistant")}
-                        label={hasKeyboard ? t("Open the assistant (a)") : t("Open the assistant")}
-                        title={hasKeyboard ? t("Ask the assistant (a)") : t("Ask the assistant")}
-                    />
+                    <AssistantAction labelled={barLabels} hasKeyboard={hasKeyboard} />
                     <BarAction
                         labelled={barLabels}
                         active={view === 'settings'}
@@ -659,6 +663,9 @@ export default function Layout({ children }: { children: ReactNode }) {
                 all, while it lasts, that the computer cannot be reached: an
                 exam in focus mode included, since nothing saves then either. */}
             <ConnectionLine atTop={examFocus} />
+            {/* The last words of a talk that could not be saved: beside the
+                line above, since both say something is gone on every screen. */}
+            <TalkLine />
             {/* The full-screen map covers these too, buttons and all. */}
             <div className="contents" data-page-notices="" inert={mapFullscreen}>
                 <ExposedBanner />
@@ -687,6 +694,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             {!examFocus && <TaskDock />}
             {phoneNav && !examFocus && <PhoneNavBar />}
 
+            {!examFocus && <TalkGuide />}
             <ToastContainer />
             <ConfirmDialog />
             <WrapTopicDialog />
@@ -718,6 +726,11 @@ export default function Layout({ children }: { children: ReactNode }) {
                     onPassed={(written, proven) => resolveMasteryGate('completed', proven, written)}
                     onMarkAnyway={() => resolveMasteryGate('completed')}
                     onSkip={() => resolveMasteryGate('skipped')}
+                    onShowOnAtlas={() => {
+                        // Over the page on a narrow screen, the assistant would cover the map.
+                        if (!assistantDocked) closeAssistant();
+                        navigate(`/atlas?topic=${masteryGate.nodeId}`);
+                    }}
                 />
             )}
 

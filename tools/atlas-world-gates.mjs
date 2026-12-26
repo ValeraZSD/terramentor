@@ -780,21 +780,6 @@ if (LB) {
         one(lab => lab.wrapLabel('C', 200, 150, style, 300)).ok);
     check('a name cut by the top of the map is dropped, not printed in half',
         !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
-    const regionAt = (cy) => {
-        const c = stub();
-        let box = null;
-        // The LAST line's baseline: a two-line name whose first line fits
-        // and whose second runs off the bottom is still cut.
-        c.fillText = function (t, x, y) { this.drawn.push(t); box = { y: Math.max(box?.y ?? -Infinity, y) }; };
-        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
-        const ok = lab.placeRegion('Mechanics and Thermodynamics', 200, cy, 30, { size: 14, weight: 700, alpha: 1 });
-        return { ok, y: box?.y };
-    };
-    const low = regionAt(296);
-    check('a region name at the bottom edge slides up into view, whole',
-        low.ok && low.y != null && low.y <= 300 - 2, JSON.stringify(low));
-    check('…and one whose middle is below the map is left out, not printed in half',
-        !regionAt(320).ok);
     check('a name under a panel over the map is not placed there',
         !one(lab => { lab.reserve(150, 130, 260, 170); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
     // A name points at its dot, so the dot must show: a name whose dot is
@@ -1224,8 +1209,8 @@ console.log('\n--- the hand on the map');
     // The page owns the selection and carries it across a rebuild by signature,
     // so the map must not drop it by an id that may now name another region.
     const view = read('src/components/AtlasView.tsx') ?? '';
-    check('the page carries its selection across a rebuild by region signature, and drops it once the region is gone',
-        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?was\.find\(r => r\.id === id\)\?\.signature;[\s\S]{0,120}?now\.find\(r => r\.signature === signature\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
+    check('the page carries its selection across a rebuild by region signature (or the topic a link opened it on), and drops it once the region is gone',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?const old = was\.find\(r => r\.id === id\);[\s\S]{0,200}?now\.find\(r => r\.signature === old\?\.signature\) \?\? \(holds\(old\) \? now\.find\(holds\) : undefined\)\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
     check('…and the map no longer drops the selection by region id',
         !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }

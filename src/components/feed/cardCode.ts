@@ -10,3 +10,4 @@ import PracticeCard from './PracticeCard';
 import MockSittingScreen from '../mockExam/MockSittingScreen';
 
 export { LessonCard, QuestionCard, FlashcardFeedCard, CheckpointCard, PracticeCard, MockSittingScreen };
+export { default as ReviewSession } from '../GlobalFlashcardReview';

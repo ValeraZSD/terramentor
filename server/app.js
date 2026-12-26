@@ -55,6 +55,7 @@ import * as flashcardsApi from './routes/flashcards.js';
 import * as bulkGenerationApi from './routes/bulkGeneration.js';
 import * as optimizersApi from './routes/optimizers.js';
 import * as todayApi from './routes/today.js';
+import * as breaksApi from './routes/breaks.js';
 import * as createProjectApi from './routes/createProject.js';
 import * as searchApi from './routes/search.js';
 import * as documentsApi from './routes/documents.js';
@@ -83,6 +84,7 @@ import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
 import * as liveApi from './routes/live.js';
+import * as talkApi from './routes/talk.js';
 import * as syncApi from './routes/sync.js';
 
 const app = routeTable('app');
@@ -558,6 +560,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(placementApi.routes);
     mount(itemReportsApi.routes);
     mount(todayApi.todayRoutes);
+    mount(breaksApi.routes);
     mount(feedApi.feedRoutes);
     mount(paperApi.routes);
     mount(mockExamsApi.routes);
@@ -566,6 +569,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
     mount(liveApi.routes);
+    mount(talkApi.routes);
     mount(syncApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);

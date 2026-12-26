@@ -23,7 +23,7 @@ check as one form; see
 [The check and the review in the agent's window](#the-check-and-the-review-in-the-agents-window).
 
 The server is a separate program that talks to the running app over its HTTP API. It never
-opens the database. Security details: [SECURITY.md](../SECURITY.md#the-mcp-server-an-agent-in-another-app).
+opens the database. Security details: [SECURITY.md](SECURITY.md#the-mcp-server-an-agent-in-another-app).
 
 **What the agent reads goes to its model.** With a cloud model (Claude, GPT, Gemini), the
 topic text, mastery figures and outlines it reads go to that company, under its terms, the same
@@ -208,7 +208,7 @@ agent is told, are in English too.
 address of its own to load a script file from. Its Content-Security-Policy allows exactly the
 script and style inside it, by their SHA-256 hashes, and forbids every connection. The other
 app may put its own policy in front of the view's (the MCP Inspector does), and the view's
-code opens no connection either way. [SECURITY.md](../SECURITY.md#the-mastery-check-and-the-card-review-in-the-agents-window)
+code opens no connection either way. [SECURITY.md](SECURITY.md#the-mastery-check-and-the-card-review-in-the-agents-window)
 has the details.
 
 ## Claude Code
@@ -321,7 +321,7 @@ For other clients, use the `"url"` and `"headers"` of their server entry. The li
 only this computer. It ignores `TERRAMENTOR_API_KEY`, because a listener holding the key would
 hand the library to every program on the computer. For the same reason it does not vouch for
 its callers to the desktop app, so with the desktop app it needs a password and the key.
-[SECURITY.md](../SECURITY.md#the-mcp-server-an-agent-in-another-app)
+[SECURITY.md](SECURITY.md#the-mcp-server-an-agent-in-another-app)
 lists everything it refuses.
 
 ## Settings

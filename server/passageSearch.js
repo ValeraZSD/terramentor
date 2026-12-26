@@ -247,7 +247,7 @@ function indexRanks(words) {
  * [] when none holds enough of it. With a topic AND its course given, documents
  * filed on either are read: a course's own files carry no topic.
  */
-export function keywordPassages(question, { nodeId = null, projectId = null } = {}, limit = 5) {
+export function keywordPassages(question, { nodeId = null, projectId = null, projectWide = false } = {}, limit = 5) {
     const words = questionWords(question);
     if (!words.length) return [];
     // A deleted course's files count for nothing, in the weights as in the answer.
@@ -286,14 +286,15 @@ export function keywordPassages(question, { nodeId = null, projectId = null } = 
 
     // Read across the library, then narrowed to the scope.
     const live = stmt(`
-        SELECT dc.id, d.node_id, d.project_id
+        SELECT dc.id, d.node_id, d.project_id, n.project_id AS topic_project
         FROM json_each(?) j JOIN document_chunks dc ON dc.id = j.value
-        JOIN live_documents d ON d.id = dc.document_id
+        JOIN live_documents d ON d.id = dc.document_id LEFT JOIN live_nodes n ON n.id = d.node_id
     `).all(JSON.stringify(ids));
     // By the whole message: a one-word closing question must not shut out what the rest of it asked for.
     const floor = OF_THE_BEST * live.reduce((best, r) => Math.max(best, held.get(r.id)), 0);
     const inScope = (r) => (!nodeId && !projectId)
-        || (nodeId && r.node_id === Number(nodeId)) || (projectId && r.project_id === Number(projectId));
+        || (nodeId && r.node_id === Number(nodeId)) || (projectId && r.project_id === Number(projectId))
+        || (projectWide && projectId && r.topic_project === Number(projectId));
     const passage = stmt(`
         SELECT dc.id AS chunk_id, dc.content, d.title AS doc_title, dc.chunk_index, dc.document_id
         FROM document_chunks dc JOIN live_documents d ON d.id = dc.document_id WHERE dc.id = ?

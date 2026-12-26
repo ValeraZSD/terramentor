@@ -4,13 +4,14 @@ import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
+import { useCreationRuns } from './creation/creationRuns';
 import { useTyping } from './PhoneNavBar';
 import { KIND_LABEL, taskPlace, taskStateKey, taskTitle } from '../utils/taskPlace';
 import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
-import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
+import { usePhoneNav } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
@@ -134,12 +135,18 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
+/** The one that is being worked on; a course being written before all else, it
+ *  is what the learner is waiting for. */
+const runningOf = (sorted: AITaskSummary[]) =>
+    sorted.find(t => t.status === 'running' && t.kind === 'create_project') ?? sorted.find(t => t.status === 'running');
+
 /** The one task the closed row of several speaks for: a failure (a result that
- *  landed after it must not hide it), else what just landed (news for the few
- *  seconds it stays), else what is running, else what is next. One the last run
- *  of the app left behind is not news; it waits for its ✕. */
+ *  landed after it must not hide it), else what is running ("Finished" over
+ *  work that goes on reads as all of it finished), else what just landed, else
+ *  what is next. One the last run of the app left behind waits for its ✕. */
 function leadOf(sorted: AITaskSummary[]): AITaskSummary {
     return sorted.find(t => t.status === 'error' && !t.failure?.interrupted)
+        ?? runningOf(sorted)
         ?? sorted.find(t => t.status === 'done')
         ?? sorted[0];
 }
@@ -271,7 +278,7 @@ function RowProgress({ task }: { task: AITaskSummary }) {
 /** `first`: at the top of a card or a list that draws its own edge. */
 const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-center bg-surface', phone ? 'min-h-14' : 'min-h-12 [@media(pointer:coarse)]:min-h-14', !first && 'border-t border-hairline');
 /** The part of a row that is one press. The ring is inside: the bar clips. */
-const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset`;
+const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 interface TaskRowProps {
     task: AITaskSummary;
@@ -362,8 +369,8 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     );
 }
 
-/** Several tasks, as one row: how many, how the first of them is going, and,
- *  when that one is over, how far the work that is still going has got. */
+/** Several tasks, as one row: how many, how the one that matters most is going,
+ *  and, when that one failed, how far the work that is still going has got. */
 function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }: {
     lead: AITaskSummary; running: AITaskSummary | undefined; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
     /** The keyboard is on this row, or has left it. */
@@ -421,13 +428,10 @@ export default function TaskDock() {
     const showConfirm = useStore(s => s.showConfirm);
     const hideConfirm = useStore(s => s.hideConfirm);
     const phone = usePhoneNav();
-    // A topic opened on a phone fills the screen (`Workspace`), this bar's
-    // place in the page included, and work is started from it: the bar then
-    // stands at the foot of the screen and the topic ends above it.
-    const overTopic = useTopicOverPage();
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
+    const rising = useCreationRuns(s => s.rising);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
 
@@ -549,7 +553,7 @@ export default function TaskDock() {
             title: tr("Stop this task?"),
             message: tr("{{label}} stops and will not finish. You can start it again later.", { label: taskTitle(task, tr) }),
             confirmLabel: tr("Stop"),
-            cancelLabel: tr("Continue"),
+            cancelLabel: tr("Keep going"),
             variant: 'warning',
         });
         setAsking(was => (was === task.id ? null : was));
@@ -583,7 +587,7 @@ export default function TaskDock() {
         const ro = new ResizeObserver(publish);
         ro.observe(el);
         return () => { ro.disconnect(); clear(); };
-    }, [shown, phone, overTopic]);
+    }, [shown, phone]);
 
     // The open list closes on Escape, on the phone's Back, and on a phone (where
     // it lies over the page) on a press outside it.
@@ -675,7 +679,7 @@ export default function TaskDock() {
         </div>
     );
     const foot = tasks.length > 1
-        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
+        ? <SummaryRow lead={leadOf(tasks)} running={runningOf(tasks)} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
         : row(tasks[0], !phone);
 
     return (
@@ -692,14 +696,14 @@ export default function TaskDock() {
                 // The full-screen map covers the phone's row, and what it
                 // covers must not take a Tab press. The card, and an open
                 // list, stand over the map.
-                inert={mapFullscreen && phone && !expanded}
+                inert={(mapFullscreen && phone && !expanded) || (rising && !phone)}
                 onFocusCapture={() => { focusInRef.current = true; }}
                 onBlurCapture={() => { focusInRef.current = false; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
-                    // In the page flow above the places, `fixed` only over a topic.
-                    ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 safe-pb-0' : 'relative', expanded ? 'z-[42]' : overTopic && 'z-40')
+                    // In the page flow above the places. Its open list lies over the page, a topic too.
+                    ? cx('relative shrink-0 bg-surface safe-px-0', expanded && 'z-[42]')
                     : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a
@@ -710,8 +714,10 @@ export default function TaskDock() {
                 style={phone ? undefined : {
                     transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
-                    // The last row takes the card with it, not an empty frame.
-                    opacity: allLeaving ? 0 : 1,
+                    // The last row takes the card with it, not an empty frame. And a
+                    // course just asked for is shown by its own screen: the card
+                    // would come up under the form for the blink before that covers it.
+                    opacity: allLeaving || rising ? 0 : 1,
                     transition: motionReduced() ? 'none' : `opacity ${EXIT_COLLAPSE_MS}ms ease`,
                 }}
             >

@@ -242,11 +242,11 @@ for (const status of ['running', 'queued']) {
     await settle();
     check(`pressing it on a ${status} task asks first`, !!confirmBox(), true);
     check('...naming the task', (confirmBox()?.textContent || '').includes('Preparing feed lessons'), true);
-    check('...with the focus on the answer that keeps it', window.document.activeElement?.textContent, 'Continue');
+    check('...with the focus on the answer that keeps it', window.document.activeElement?.textContent, 'Keep going');
     check('...and nothing has been stopped yet', calls, []);
-    await answer('Continue');
+    await answer('Keep going');
     await settle();
-    check('"Continue" closes the question', !!confirmBox(), false);
+    check('"Keep going" closes the question', !!confirmBox(), false);
     check('...and stops nothing', calls, []);
     check('...and the chip is still there', liveChips().length, 1);
     await click(stopButton());
@@ -306,7 +306,7 @@ check('...which got its own answer', await Promise.race([other, Promise.resolve(
 await click(stopButton());
 await settle();
 check('the ✕ asks again afterwards', !!confirmBox(), true);
-await answer('Continue');
+await answer('Keep going');
 await settle();
 globalThis.__pushTasks([]);
 globalThis.__pushTasks([task({ id: 't10', status: 'done' })]);
@@ -344,9 +344,15 @@ check('...the running one first, then the queue in its own order', order('Runnin
 check('...and the row says it is open', summary()?.getAttribute('aria-expanded'), 'true');
 await act(() => summary().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
 check('Escape closes the list', [chips().length, summary()?.getAttribute('aria-expanded')], [0, 'false']);
-// What just landed is the news for the few seconds it stays.
+// "Finished" while something still runs reads as all of it finished: what runs
+// is what the row says, a course being written first; then what just landed.
 globalThis.__pushTasks([...queue, done('d9', 'Fresh result', 500)]);
-check('a result that just landed is what the closed row says', summary()?.textContent.includes('Finished') && summary()?.textContent.includes('Fresh result'), true);
+check('a result that lands while something runs does not take the row', summary()?.textContent, '5 AI tasks40% · Running now');
+const writing = task({ id: 'c1', kind: 'create_project', label: 'Ancient Rome', status: 'running', createdAt: '2026-09-09T21:13:00.000Z', finishedAt: null, progress: { percent: 29, content: 0, thinking: 0, phase: '', message: '' } });
+globalThis.__pushTasks([...queue, done('d9', 'Fresh result', 500), writing]);
+check('a course being written is named before any other work', summary()?.textContent, '6 AI tasks29% · Ancient Rome');
+globalThis.__pushTasks([queue[0], done('d9', 'Fresh result', 500)]);
+check('with nothing running, a result that just landed is what the row says', summary()?.textContent, '2 AI tasksFinished · Fresh result');
 // One the last run of the app left behind is not news: it waits for its ✕.
 const leftBehind = task({ id: 'i1', label: 'Left behind', status: 'error', error: 'The app stopped before this finished.', finishedAt: ago(900000), failure: { interrupted: true, message: 'The app stopped before this finished.', kind: 'atlas', label: 'Left behind', causes: [], produced: { contentChars: 0, thinkingChars: 0 } } });
 globalThis.__pushTasks([...queue, leftBehind]);
@@ -381,6 +387,14 @@ globalThis.__pushTasks(queue.slice(0, 2));
 await click(summary());
 globalThis.__pushTasks(queue.slice(1, 2));
 check('with one task left the bar is that task\'s own row', [chips().length, !!summary()], [1, false]);
+
+{
+    const seen = () => [$$('[data-task-bar]')[0].style.opacity, $$('[data-task-bar]')[0].hasAttribute('inert')].join();
+    act(() => globalThis.__runs.setState({ rising: true }));
+    const under = seen();
+    act(() => globalThis.__runs.setState({ rising: false }));
+    check('the card is neither seen nor pressed while the screen of a new course grows over the form', [under, seen()], ['0,true', '1,false']);
+}
 
 console.log('\n--- a row says each thing once --------------------------------------');
 const rowText = (over) => { globalThis.__pushTasks([]); globalThis.__pushTasks([task({ id: 'w1', ...over })]); return chips()[0]; };
@@ -423,7 +437,7 @@ globalThis.__pushTasks([]);
 console.log('\n--- on a phone the bar is a row of the page -------------------------');
 {
     const root = window.document.documentElement.style;
-    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.className.includes('safe-pb-0') ? 34 : 0) + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches('[data-task-list]') ? 200 : this.matches('[data-task-bar]') ? 56 + (this.querySelector('[data-task-list]') ? 200 : 0) : 0; } });
     globalThis.__pushTasks([task({ finishedAt: ago(0) })]);
     const bar = () => $$('[data-task-bar]')[0];
     globalThis.__pushTasks([]);
@@ -464,16 +478,13 @@ console.log('\n--- on a phone the bar is a row of the page ---------------------
     check('a finger down on the dimmed page leaves it there', !!scrim(), true);
     await click(scrim());
     check('...and the tap closes the list', [chips().length, !!scrim()], [0, false]);
-    // A topic opened on a phone fills the screen, the page's foot included:
-    // work started there has to be seen there.
+    // A topic opened on a phone ends above this row and the places: work
+    // started there is seen there, and the row stays where it was.
     const nav = { view: store.getState().view, selectedNodeId: store.getState().selectedNodeId };
     await act(async () => { store.setState({ view: 'workspace', selectedNodeId: 9 }); });
-    check('over an open topic it stands at the foot of the screen', /\bfixed\b.*\bbottom-0\b/.test(bar().className), true);
-    // Its own padding takes the home indicator's strip there, and padding is
-    // a change of size the browser's observer does not report.
-    check('...and publishes its height with the strip under it, for the topic to end above', root.getPropertyValue('--phone-task-h'), '90px');
+    check('under an open topic it stays a row of the page, and publishes its height for the topic to end above',
+        [/\bfixed\b/.test(bar().className), root.getPropertyValue('--phone-task-h')], [false, '56px']);
     await act(async () => { store.setState(nav); });
-    check('...and goes back into the page with the topic closed', [/\bfixed\b/.test(bar().className), root.getPropertyValue('--phone-task-h')], [false, '56px']);
     // The full-screen map lies over the row, but not over an open list.
     await act(async () => { store.setState({ mapFullscreen: true }); });
     check('under the full-screen map the row takes no Tab press', bar().hasAttribute('inert'), true);
@@ -979,6 +990,8 @@ const CLOCK = Date.now();
 check('a percentage and a clock make an estimate',
     taskEta(at({ startedAt: new Date(CLOCK - 60000).toISOString(), progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }), CLOCK),
     { ms: 90000, measured: false });
+check('...but not for a course whose own time has not settled yet',
+    taskEta(at({ kind: 'create_project', startedAt: new Date(CLOCK - 60000).toISOString(), progress: { percent: 4, content: 0, thinking: 0, phase: '', message: '', etaMs: null } }), CLOCK), null);
 check('nothing is estimated from 0%',
     taskEta(at({ progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' } })), null);
 check('nor from three seconds of evidence',

@@ -157,8 +157,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 72,
-  "dark": 42
+  "raw": 50,
+  "dark": 26
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -462,8 +462,8 @@
   "dark": 12
  },
  "src/components/completion/CompletionSummary.tsx": {
-  "raw": 34,
-  "dark": 16,
+  "raw": 26,
+  "dark": 12,
   "tiny": 2
  },
  "src/components/creation/AppearancePicker.tsx": {
@@ -484,10 +484,6 @@
  "src/components/creation/CreationRunParts.tsx": {
   "raw": 22,
   "dark": 16
- },
- "src/components/creation/CreationRunView.tsx": {
-  "raw": 12,
-  "dark": 6
  },
  "src/components/creation/SourceFiles.tsx": {
   "raw": 27,
@@ -792,10 +788,6 @@
  "src/components/visuals/ExportVisualModal.tsx": {
   "raw": 29,
   "dark": 14
- },
- "src/components/visuals/PlotReadoutPanel.tsx": {
-  "raw": 26,
-  "dark": 17
  },
  "src/components/visuals/ScrollMeter.tsx": {
   "raw": 4,

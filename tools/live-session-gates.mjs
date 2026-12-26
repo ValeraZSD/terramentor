@@ -57,7 +57,7 @@
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -425,6 +425,13 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     const sent = FakeSocket.all[1].sent.filter(m => m.toolResponse);
     ok('with no handle to resume, a fresh session is not sent the old calls\' answers', !FakeSocket.all[1].setup()?.sessionResumption?.handle && !sent.length, JSON.stringify(sent));
+    // Starting afresh, it can fail once like any other reconnect.
+    engine.pause();
+    engine.resume();
+    await settle();
+    FakeSocket.all[2].drop(1006, '');
+    await settle();
+    ok('...and one failed connection does not end the session', !!FakeSocket.all[3]?.setup(), FakeSocket.all.length);
     engine.close();
 }
 
@@ -1366,7 +1373,7 @@ try {
         const at = new Date('2026-12-02T10:00:00Z').getTime();
         const winId = recordLiveSession({ startedAt: at, endedAt: at + 60_000, summary: { liveMs: 60_000, mode: 'window', help: { turns: 1, marks: 0 } }, recorded: true });
         // Real files behind the row, so a 404 below is the refusal and not a missing file.
-        const { createRecorder } = await import('../server/live/record.js');
+        const { createRecorder, readRecord, deleteRecord } = await import('../server/live/record.js');
         const winRec = createRecorder();
         winRec.add({ t: 1, kind: 'you', text: 'what is on my screen' });
         winRec.add({ t: 2, kind: 'picture', jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
@@ -1389,6 +1396,16 @@ try {
             ok(`another device cannot ${m} ${p} of a window session`, res.status === 404, res.status);
         }
         ok('and its record is still kept', (await call('GET', '/api/live/history')).json?.sessions?.find(s => s.id === winId)?.recorded === true);
+        // A record at its limit of entries takes nothing more, also not onto the line it ends with.
+        const full = createRecorder();
+        for (let i = 1; i < 20_000; i++) full.add({ t: i, kind: 'note', text: 'n' });
+        full.add({ t: 20_000, kind: 'teacher', text: 'the last line' });
+        full.add({ t: 20_001, kind: 'teacher', text: ' and more' });
+        full.add({ t: 20_002, kind: 'note', text: 'late' });
+        full.save(990_001);
+        const kept = readRecord(990_001)?.entries || [];
+        ok('a full record keeps 20,000 entries and adds nothing more', kept.length === 20_000 && kept.at(-1).text === 'the last line', JSON.stringify([kept.length, kept.at(-1)]));
+        deleteRecord(990_001);
         if (openBefore === undefined) delete process.env.AUTH_ALLOW_OPEN_REMOTE; else process.env.AUTH_ALLOW_OPEN_REMOTE = openBefore;
     }
     FakeSocket.all = [];
@@ -1570,6 +1587,8 @@ section('9. the page: what it shares and sends');
     };
     const folders = [folder('a', 'one.db'), folder('a', 'other.db'), folder('b', 'one.db'), folder('a', 'one')];
     ok('no two libraries share a folder of session records', folders.every(Boolean) && new Set(folders.map(d => d.toLowerCase())).size === folders.length, folders.join(' '));
+    ok('and each is beside its own database, so a library moved with its folder keeps its records',
+        folders.every((d, i) => dirname(dirname(d)).toLowerCase() === join(scratch, ['a', 'a', 'b', 'a'][i]).toLowerCase()), folders.join(' '));
     ok('and all are under live-records, which no build or image takes', folders.every(d => /[\\/]live-records[\\/]/.test(d)), folders.join(' '));
 }
 

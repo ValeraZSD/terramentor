@@ -6,7 +6,7 @@ it uses are defined in the [glossary](#glossary) at the end.
 ## Before you start
 
 **Install.** Download the zip for Windows, macOS (Apple Silicon) or Linux from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads) and start
+[latest release](https://github.com/ValeraZSD/terramentor/releases/latest), unpack it into a folder where it can stay (not Downloads) and start
 it; it carries its own runtime, so nothing else is installed. Its window is drawn by a
 Chromium-family browser already on the computer (Edge, Chrome and the like); with none, it opens
 in your default browser as a tab and works the same. The steps for each system, and
@@ -141,7 +141,8 @@ material is too long for one level. For a
 full course the model drafts the whole curriculum; with files, the course follows their chapters
 and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
-background: its screen shows each stage and the time left, closing it does not stop it, and the
+background: its screen shows the course growing topic by topic and the time left (**Outline** there
+lists the topics, and its **Activity log** every stage), closing it does not stop it, and the
 task bar at the bottom of every page shows how far it has got. You can start studying as soon as
 the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
 a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
@@ -266,7 +267,7 @@ Ways to bring things in, and to ask about them:
   and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
-& Models. Your library itself stays on this machine.
+& Models. Your library itself stays on this machine unless you turn on sync.
 
 ## What to do next
 

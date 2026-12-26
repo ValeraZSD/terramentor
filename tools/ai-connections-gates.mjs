@@ -808,6 +808,36 @@ check('an ID token for another client or an expired one does not verify', ['othe
         !verifiesWith(jwt({ ...good, iat: PINNED_NOW + 3600 }), [JWK]) && verifiesWith(jwt({ ...good, iat: PINNED_NOW + 60 }), [JWK]));
 }
 
+// A new sign-in saved while a renewal of the old one is out: it stays, whatever
+// the renewal's answer is, and the caller gets its token.
+for (const [why, status, body] of [
+    ['granted', 200, { access_token: 'access-old', refresh_token: 'refresh-old', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' }],
+    ['refused', 400, { error: 'invalid_grant' }],
+]) {
+    conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+    const fresh = { ...after, access_token: 'access-fresh', refresh_token: 'refresh-fresh', expires_at: Date.now() + 3600_000, saved_at: new Date().toISOString() };
+    auth.refreshScript = (json) => { conns.saveCredentials(chat.id, fresh); return json(status, body); };
+    const token = await cauth.accessTokenFor(chat.id).catch(e => e.message);
+    check(`a renewal ${why} after a new sign-in leaves the new one alone`, token === 'access-fresh' && creds(chat.id).refresh_token === 'refresh-fresh', JSON.stringify([token, creds(chat.id).refresh_token]));
+}
+// ...but one that does not allow plan usage is not spent, and is kept too.
+conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+auth.refreshScript = (json) => {
+    conns.saveCredentials(chat.id, { ...after, access_token: 'access-noplan', refresh_token: 'refresh-noplan', scopes: ['openid'], saved_at: new Date().toISOString() });
+    return json(200, { access_token: 'access-old', refresh_token: 'refresh-old', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' });
+};
+const unspent = await cauth.accessTokenFor(chat.id).catch(e => e.message);
+check('...and one without plan usage is kept, and not used', /did not allow plan usage/.test(unspent) && creds(chat.id).refresh_token === 'refresh-noplan', JSON.stringify([unspent, creds(chat.id).refresh_token]));
+// The record being renewed, saved again meanwhile (one that was held in memory), is no new sign-in.
+conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+auth.refreshScript = (json) => {
+    conns.saveCredentials(chat.id, { ...after, expires_at: 2 });
+    return json(200, { access_token: 'access-next', refresh_token: 'refresh-next', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' });
+};
+const renewed = await cauth.accessTokenFor(chat.id);
+check('...and the record under renewal, saved meanwhile, does not cost the renewal', renewed === 'access-next' && creds(chat.id).refresh_token === 'refresh-next', JSON.stringify([renewed, creds(chat.id).refresh_token]));
+auth.refreshScript = null;
+
 // A refresh OpenAI refuses ends the sign-in but keeps the account.
 conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
 auth.refreshScript = (json) => json(400, { error: 'invalid_grant' });
@@ -952,7 +982,7 @@ check('every region has its own https key page (keys are made per console)',
 check('every lab region links the lab\'s own page of model names (the typed model has to come from somewhere)',
     ['zai', 'qwen', 'kimi'].every(k => Object.values(K[k]?.regions || { none: {} }).every(r => /^https:\/\//.test(r.modelsUrl || ''))) && /^https:\/\//.test(K.deepseek?.modelsUrl || ''));
 check('no kind names a model as a default', Object.values(K).every(v => !('model' in v) && !('defaultModel' in v)));
-const securityMd = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+const securityMd = readFileSync(new URL('../docs/SECURITY.md', import.meta.url), 'utf8');
 const unlisted = [...new Set(everyAddress.map(([, u]) => { try { return new URL(u).hostname; } catch { return String(u); } }))].filter(h => !securityMd.includes(`\`${h}\``));
 check('SECURITY.md names every lab host the app can reach', everyAddress.length > 4 && unlisted.length === 0, unlisted.join(', '));
 

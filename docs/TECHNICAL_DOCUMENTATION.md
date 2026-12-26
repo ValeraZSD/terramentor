@@ -9,7 +9,7 @@ is worse than no reference. Constants are named here so you can find them;
 their current values live in the code.
 
 For the shape of the system and the reasoning behind it, read
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.
+[docs/ARCHITECTURE.md](ARCHITECTURE.md) first.
 
 ---
 
@@ -111,7 +111,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 **Dual identity.** `projects`, `nodes`, `resources` and `flashcards` carry an integer
 `AUTOINCREMENT` PK *and* a `uuid TEXT UNIQUE`. The integer stays the internal key
 for every FK, join and URL; the uuid is for boundaries only (why:
-[ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
+[ARCHITECTURE §4](ARCHITECTURE.md#4-data-model)).
 A per-table `AFTER INSERT` trigger fills any NULL uuid, so every insert path is
 covered without editing call sites. **Never make uuid a FK or a join key.**
 
@@ -273,7 +273,8 @@ and a gravestone for a row with such a line stays in the inbox until it has.
 A round cut short anywhere is safe to run again. After a restored master the
 desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
 also the first connection of a library only one computer holds). Statements are
-prepared once per connection (`cached`). Nothing in the app starts a round yet.
+prepared once per connection (`cached`). `server/syncDriver.js` starts the rounds, once
+a computer is connected.
 Guards: `node tools/sync-master-gates.mjs` (the rules one by one, faults,
 hostile requests, and a short run of the simulator in `tools/lib/syncSim.mjs`:
 two to four copies edit apart, sync in random order with faults, clocks hours
@@ -348,7 +349,7 @@ After a removal the desktop asks for the account's storage at once and again
 as both sides do and checks no named file went with them.
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
-(why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
+(why notes do not count: [ARCHITECTURE §4](ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /
 `structuralChildren` in `src/utils/tree.ts`. Guard: `tools/leaf-invariant.mjs`.
 
@@ -364,7 +365,7 @@ in `src/utils/tree.ts`. `LEAF_NODE` stays the structural test.
 CHECK, so a new enumerated value would force a table rebuild. New enumerated
 values belong in an exported constant validated at the single write path.
 
-**Dates** follow the UTC-midnight rule in [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model);
+**Dates** follow the UTC-midnight rule in [ARCHITECTURE §4](ARCHITECTURE.md#4-data-model);
 the date helpers are in `src/utils/tree.ts`.
 
 **Vector tables are not FK-reachable.** `vec_chunks` and `vec_nodes` are swept
@@ -450,7 +451,7 @@ never fitted: it is each format's `guess` in the answer-format registry
 a tuning: true/false 0.5, multiple choice 0.25, code 0.02, and 0.05 for short answer,
 fill-in, numeric, sequence and assemble. It is read from the stored row rather than from the client, because it
 decides mastery, so it cannot be caller-supplied. Why it is per format:
-[ARCHITECTURE §5](docs/ARCHITECTURE.md#5-the-gate-how-a-topic-closes).
+[ARCHITECTURE §5](ARCHITECTURE.md#5-the-gate-how-a-topic-closes).
 
 `updateMasteryFromAttempt(nodeId, score, total, evidenceType, metadata)` is the
 **single write path** for all evidence. `VALID_EVIDENCE_TYPES` is validated here,
@@ -805,13 +806,13 @@ only, never "as you just learned", no pre-empting the later topics, never
 writing about order, dates or progress. Question, mastery-check and card
 authoring stay pinned to their topic.
 
-`feed_items` is a **cache** ([ARCHITECTURE §7](docs/ARCHITECTURE.md#7-the-quality-layer)):
+`feed_items` is a **cache** ([ARCHITECTURE §7](ARCHITECTURE.md#7-the-quality-layer)):
 the generator only fills gaps, so re-author with `tools/feed-regen.mjs`.
 
 ### 5.3 Quality gates (`feedQuality.js`)
 
 The five gates, what each does and why they fail closed are in
-[ARCHITECTURE §7](docs/ARCHITECTURE.md#7-the-quality-layer). Where each lives:
+[ARCHITECTURE §7](ARCHITECTURE.md#7-the-quality-layer). Where each lives:
 
 | Gate | Entry points |
 |---|---|
@@ -1021,8 +1022,9 @@ the preview showed (compare-and-set), records each field's before and after in
 `assistant_edits`, and undoes only a field that still holds what it wrote.
 **Everything prepared is checked before it is offered** (`server/assistantChecks.js`):
 a card is answered cold by a second model call that never sees its back, with a
-side-by-side second look when the answers differ, and a back that look rejects is
-not offered or added; a page is opened once (only with web search on) and saved
+side-by-side second look when the answers differ; a front that call finds no single
+answer to is read once more together with its back. A back found wrong, or a question
+with other answers as right as the back, is not offered or added; a page is opened once (only with web search on) and saved
 under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
@@ -1173,7 +1175,7 @@ order when asked to judge it.
 
 One vector per non-note node, over `parent title › title` + Overview, with
 curriculum numbering stripped (`server/curriculumLabel.js`). The project name is
-deliberately excluded ([ARCHITECTURE §6](docs/ARCHITECTURE.md#6-the-semantic-layer)
+deliberately excluded ([ARCHITECTURE §6](ARCHITECTURE.md#6-the-semantic-layer)
 says why).
 
 Vectors are **unit-normalised on write and query**, so vec0's L2 distance
@@ -1218,8 +1220,11 @@ power diagram), built for the whole library in a worker (`cityBuild.ts`,
 each distance is `cityLook.ts`: one colour, the average of its topics, until it
 opens into borders, city grounds, a circle per topic (empty, half, full) and
 names; the colour key and the lists beside the map take their colours from the
-same place. `countryNames.ts` places the country names. Where each surface opens is
-`homeView.ts`. The dot products, the power iteration and the neighbour lists
+same place. `countryNames.ts` gives each country's name one
+place on its land, which it keeps through every turn and zoom until the topics'
+names take over. The place is chosen again only when the cities arrive or the
+library or the text size changes, and a name moves to it while it is hidden.
+From far out a replay names the topic it has reached beside the countries. Where each surface opens is `homeView.ts`. The dot products, the power iteration and the neighbour lists
 both layouts use live in `server/vectors.js`. Guards: `tools/globe-gates.mjs`,
 `tools/atlas-world-gates.mjs` (the sheet's shape, the cities, the home view,
 labels, study next) and the jsdom harness `tools/harness/run.mjs`.
@@ -1451,8 +1456,9 @@ See [SECURITY.md](SECURITY.md) for the full threat model.
   (`server/privateFiles.js`, umask set first by `server/ownerOnlyUmask.js`).
 - Error responses go through `server/clientError.js`: a learner-facing refusal
   keeps its words, anything internal becomes one sentence with a log reference.
-- Other devices get in without the password two ways (`server/devices.js`): a
-  device connected by a one-time QR code (its key's SHA-256 in `auth_devices`),
+- Other devices get in without the password three ways (`server/devices.js`): a
+  device connected by a one-time QR code (its key's SHA-256 in `auth_devices`);
+  a computer that syncs with this library, whose key opens only `/api/sync/*`;
   or, only once its switch is turned on (`auth_tailscale_trust` = `on`; a new
   library has no row, which is off) and while no password is set, the
   computer's own Tailscale account as vouched for by `tailscale serve`.
@@ -1479,7 +1485,7 @@ calls. `npm test` discovers them by filename, so this list cannot go stale.
 ```bash
 npm test                       # every guard suite
 npm run test:quick             # the same, without the jsdom harnesses and the browser suites
-npm run check                  # types: the frontend, then tsconfig.server.json's modules
+npm run check                  # types: the frontend, then the server
 node --check server/app.js     # and each server file you touched
 npm run i18n:audit             # translation coverage, report only
 

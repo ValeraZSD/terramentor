@@ -180,6 +180,17 @@ export function markElementGenerating(
 }
 
 /**
+ * Links are looked for one topic at a time: that topic is the one in hand. A
+ * continued run also looks for the links of a topic written before it: the topic
+ * stays written, and its section and phase say where the run is.
+ */
+export function markSubElementGenerating(tree: LiveNode[], categoryIndex: number, elementIndex: number, subElementIndex: number): LiveNode[] {
+    const at = (nodes: LiveNode[], [i, ...rest]: number[]): LiveNode[] => nodes.map((n, ni) => ni !== i || (!rest.length && n.status === 'created') ? n
+        : { ...n, status: 'generating' as const, children: rest.length ? at(n.children, rest) : n.children });
+    return at(tree, [categoryIndex, elementIndex, subElementIndex]);
+}
+
+/**
  * A run that was stopped: whatever was being written when it stopped reads as
  * stopped. Topics it never started stay pending, so only the one it stopped on
  * carries the warning, not every row after it.
@@ -217,6 +228,10 @@ export function countNodes(tree: LiveNode[]): { created: number; total: number }
     walk(tree);
     return { created, total };
 }
+
+/** Topics written, as the outline ticks them. */
+export const topicsWritten = (tree: LiveNode[]): number =>
+    tree.reduce((n, node) => n + (node.depth === 2 ? Number(node.status === 'created') : topicsWritten(node.children)), 0);
 
 /** The deepest node being written: the topic, not the phase that holds it. */
 export function activeLeaf(nodes: LiveNode[]): LiveNode | null {
@@ -286,20 +301,18 @@ export function isCategoryActive(cat: LiveNode): boolean {
  *  - inside the front topic, details before the front detail are created
  *    (their resource pass ran), the front detail is generating (it is in its
  *    resource pass), details after it are written but pending;
- *  - topics after the front, and every later category, are pending;
+ *  - after the front, what has topics is created: the build goes in order, so
+ *    an earlier attempt wrote them. What has none is pending;
  *  - with no activity front (shell/phases stages) everything that exists is
  *    pending.
+ *
+ * The front is the category index alone, never the phase name: a model that
+ * reasons sends `thinking` frames between two topics, and the snapshot then
+ * names that as its phase while the front stands where it was.
  */
-export const BUILD_LOOP_PHASES = new Set([
-    'generating_elements', 'elements_generated',
-    'generating_sub_elements', 'sub_elements_batched', 'sub_elements_generated',
-    'finding_resources', 'resources_saved',
-]);
-
 export function buildLiveTreeFromDB(
     rows: Array<{ id: number; parent_id: number | null; title: string; description?: string; is_note?: number }>,
     status: {
-        phase?: string;
         currentCategoryIndex?: number | null;
         currentElementIndex?: number | null;
         currentSubElementIndex?: number | null;
@@ -317,8 +330,8 @@ export function buildLiveTreeFromDB(
     }
     const kidsOf = (parentId: number) => kids.get(parentId) ?? [];
 
-    const inBuild = BUILD_LOOP_PHASES.has(status.phase || '');
-    const catIdx = inBuild ? (status.currentCategoryIndex ?? null) : null;
+    const catIdx = status.currentCategoryIndex ?? null;
+    const inBuild = catIdx !== null;
     const elIdx = inBuild ? (status.currentElementIndex ?? null) : null;
     const seIdx = inBuild ? (status.currentSubElementIndex ?? null) : null;
     const counts = status.resourceCounts || {};
@@ -330,18 +343,13 @@ export function buildLiveTreeFromDB(
         ei: number | null,
         sei: number | null
     ): LiveNode => {
+        const against = (at: number, front: number | null): LiveNode['status'] =>
+            front === null || at > front ? 'pending' : at < front ? 'created' : 'generating';
         let nodeStatus: LiveNode['status'] = 'pending';
         if (inBuild && ci !== null) {
-            if (depth === 0) {
-                nodeStatus = ci < (catIdx ?? Infinity) ? 'created' : ci === catIdx ? 'generating' : 'pending';
-            } else if (depth === 1 && ci === catIdx) {
-                nodeStatus = ei !== null && ei < (elIdx ?? Infinity) ? 'created' : ei === elIdx ? 'generating' : 'pending';
-            } else if (depth === 2 && ci === catIdx && ei === elIdx) {
-                nodeStatus = sei !== null && sei < (seIdx ?? Infinity) ? 'created' : sei === seIdx ? 'generating' : 'pending';
-            } else if (depth === 2) {
-                // A detail of an already-finished topic.
-                nodeStatus = 'created';
-            }
+            if (depth === 0) nodeStatus = against(ci, catIdx);
+            else if (depth === 1) nodeStatus = ci === catIdx ? against(ei!, elIdx) : against(ci, catIdx);
+            else nodeStatus = ci === catIdx && ei === elIdx ? against(sei!, seIdx) : 'created';
         }
         return {
             key: depth === 0 ? `cat-${ci}` : depth === 1 ? `cat-${ci}-el-${ei}` : `cat-${ci}-el-${ei}-se-${sei}`,
@@ -364,8 +372,10 @@ export function buildLiveTreeFromDB(
             kidsOf(el.id).forEach((se, sei) => {
                 elNode.children.push(toNode(se, 2, ci, ei, sei));
             });
+            if (inBuild && elNode.status === 'pending' && allCreated(elNode.children)) elNode.status = 'created';
             catNode.children.push(elNode);
         });
+        if (inBuild && catNode.status === 'pending' && allCreated(catNode.children)) catNode.status = 'created';
         tree.push(catNode);
     });
     return tree;
@@ -379,11 +389,33 @@ export function buildLiveTreeFromDB(
  * changes nothing but its count. The frames that follow address the same
  * positions, so new sections and topics land where they belong.
  */
-export function resumeTreeFromDB(rows: Parameters<typeof buildLiveTreeFromDB>[0]): LiveNode[] {
+export function resumeTreeFromDB(rows: Parameters<typeof buildLiveTreeFromDB>[0], resourceCounts?: Record<string, number>): LiveNode[] {
     const settle = (node: LiveNode): LiveNode => {
         const children = node.children.map(settle);
         const done = node.depth === 2 || allCreated(children);
         return { ...node, children, status: done ? 'created' : 'pending' };
     };
-    return buildLiveTreeFromDB(rows, {}).map(settle);
+    return buildLiveTreeFromDB(rows, { resourceCounts }).map(settle);
+}
+
+/**
+ * The outline of a run that ended while this page was away, or only polled it:
+ * what is in the database is written, and the place the run had reached is where
+ * it stopped. A topic that is there stays written, also when the run stopped while
+ * it looked for its links: then its section and its phase carry the mark. The
+ * snapshot of such a run names no phase of the build any more, only the front it
+ * ended on.
+ */
+export function stoppedTreeFromDB(
+    rows: Parameters<typeof buildLiveTreeFromDB>[0],
+    status: Parameters<typeof buildLiveTreeFromDB>[1],
+    as: 'cancelled' | 'error',
+): LiveNode[] {
+    const join = (kept: LiveNode, front: LiveNode): LiveNode => ({
+        ...kept,
+        status: front.status === 'generating' && (kept.status !== 'created' || kept.children.length > 0) ? as : kept.status,
+        children: kept.children.map((c, i) => join(c, front.children[i])),
+    });
+    const front = buildLiveTreeFromDB(rows, status);
+    return resumeTreeFromDB(rows, status.resourceCounts).map((n, i) => join(n, front[i]));
 }

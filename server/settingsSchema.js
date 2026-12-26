@@ -368,6 +368,10 @@ export const SETTINGS = {
     // Whether an ended session leaves a record on this computer (server/live/record.js): what was
     // said, the marks, and the window as the teacher saw it at each reply. Off until turned on.
     labs_screen_teacher_record: client('network', oneOf('off', 'on')),
+    // Labs: talking with the tutor about a topic (server/talk/): the microphone goes live to the same
+    // engine while a talk runs. And the most one talk may cost, in USD, before it pauses and asks.
+    labs_talk: client('network', oneOf('off', 'on')),
+    labs_talk_limit: client('network', oneOf('0.25', '0.5', '1', '2', '5')),
     // Embeddings are set through /api/embeddings/*, which re-indexes on a change.
     embedding_provider: server('network'),
     embedding_model: server('ai'),
@@ -393,9 +397,13 @@ export const SETTINGS = {
     bkt_params_meta: server('learning'),
     fsrs_params: server('learning'),
     fsrs_params_meta: server('learning'),
+    // Days off, and the reviews shared out after days away (daysOff.js, catchUp.js).
+    days_off: server('learning'),
+    catch_up: server('learning'),
     onboarding_dismissed: server('ui'),
     placement_dismissed: server('learning'),
     celebrated_projects: server('ui'),
+    reopened_projects: server('ui'),
     // Courses a whole-course photo run went through (topicPhotos.js).
     photos_looked_for: server('learning'),
     first_lesson_read_at: server('internal'),
@@ -464,7 +472,7 @@ export const SETTING_SCOPES = Object.freeze({
         'feed_prepare_cards', 'feed_draw_ahead', 'creation_find_resources', 'creation_find_photos', 'lesson_reads_links', 'drill_time_scale', 'code_runner', 'forgive_spelling',
         'visual_kinds_off', 'visual_tier', 'pdf_math_recovery', 'pdf_recovery_vision', 'paper_vision', 'deck_new_per_day',
         'ai_reasoning_effort', 'ai_provider_sort', 'ai_provider_order', 'ai_web_search',
-        'bkt_params', 'bkt_params_meta', 'fsrs_params', 'fsrs_params_meta',
+        'bkt_params', 'bkt_params_meta', 'fsrs_params', 'fsrs_params_meta', 'days_off', 'catch_up',
         'onboarding_dismissed', 'first_lesson_read_at',
         'deck_new_per_day_', 'teach_topics_', 'desired_retention_',
     ],
@@ -474,7 +482,7 @@ export const SETTING_SCOPES = Object.freeze({
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
-        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record',
+        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record', 'labs_talk', 'labs_talk_limit',
         'embedding_provider', 'embedding_model', 'embedding_enabled', 'embedding_dim', 'embedding_space',
         'desktop_keep_running', 'desktop_window_mode', 'desktop_autostart_window',
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',
@@ -483,7 +491,7 @@ export const SETTING_SCOPES = Object.freeze({
         'schema_code', 'schema_fingerprint', 'migration_attempt',
         // Lists of integer project ids, which name other projects in another
         // copy: device until they hold uuids.
-        'placement_dismissed', 'celebrated_projects', 'photos_looked_for',
+        'placement_dismissed', 'celebrated_projects', 'reopened_projects', 'photos_looked_for',
         // The day the clock started in THIS copy of the library.
         'study_time_since',
         'openai_address_migration_done',

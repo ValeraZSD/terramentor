@@ -826,6 +826,19 @@ async function refreshFeedHeader() {
         feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
+/**
+ * The open course after its plan changed: its outline, its pace (none without
+ * dates) and its dashboard. The learner can open another course while one of
+ * them is on its way; what is left of it is not this one's to load any more.
+ */
+async function rereadCourse(projectId: number, { dated = true } = {}) {
+    const open = () => useStore.getState().currentProjectId === projectId;
+    await useStore.getState().refreshNodes();
+    if (!open()) return;
+    if (dated) await useStore.getState().loadPaceData(projectId);
+    else useStore.setState({ paceData: null, paceLoading: false });
+    if (open()) await useStore.getState().loadDashboard(projectId);
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1270,6 +1283,8 @@ interface AppState {
     setFeedFocusItem: (feedItemId: number | null) => void;
     /** Initial load — replaces the stream. */
     loadFeed: (scope?: FeedScope) => Promise<void>;
+    /** Days off or the catch-up changed: every course's dates and counts are read again, and Today when what it asks for changed. */
+    planMoved: (askedToday: boolean) => Promise<void>;
     /** Open the feed scoped to one topic or section: `/project/:id/study/:nodeId`. */
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
@@ -1433,9 +1448,13 @@ interface AppState {
 
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
+    /** It was opened from the course's menu, so it opens on the finished picture. */
+    completionKept: boolean;
     /** A project that finished at a bad moment (mid review session, mid stream).
-     *  Layout retries until the moment is right rather than interrupting. */
+     *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
+    /** Projects that finished while another already waited, in order. */
+    completionWaiting: number[];
     /** Ask the server whether a project is finished, and open the summary if it
      *  is and has not been seen. Safe to call often — it answers `complete:
      *  false` for everything else and opens nothing. */
@@ -1692,6 +1711,16 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     });
 }
 
+/** How many times each project was asked about, so an older answer cannot end a newer question. */
+const completionAsked = new Map<number, number>();
+
+/** The line of waiting endings without this project; the next one moves up. */
+function lineWithout(projectId: number, { completionPending, completionWaiting }: AppState) {
+    const [first = null, ...rest] = [completionPending, ...completionWaiting]
+        .filter(id => id != null && id !== projectId) as number[];
+    return { completionPending: first, completionWaiting: rest };
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1909,7 +1938,9 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     completion: null,
+    completionKept: false,
     completionPending: null,
+    completionWaiting: [],
 
     checkProjectCompletion: async (projectId) => {
         // Never over the top of something. A project can be finished by the last
@@ -1919,24 +1950,57 @@ export const useStore = create<AppState>((set, get) => ({
         // is a bad moment to interrupt" (a session, a stream, a half-typed
         // field), so it decides here too — the next call finds the project just
         // as finished as it was.
-        if (get().completion) return;
-        if (!canReloadNow()) { set({ completionPending: projectId }); return; }
-        // Cleared before the answer, not after: whatever the server says, this
-        // project has had its turn and the retry timer must stop.
-        set({ completionPending: null });
+        // One that waits already keeps its place; the others line up behind it.
+        const waitItsTurn = () => {
+            const { completionPending: first, completionWaiting: rest } = get();
+            if (first == null) set({ completionPending: projectId });
+            else if (first !== projectId && !rest.includes(projectId)) set({ completionWaiting: [...rest, projectId] });
+        };
+        const shown = get().completion;
+        if (shown?.project.id === projectId) return;
+        const asked = (completionAsked.get(projectId) ?? 0) + 1;
+        completionAsked.set(projectId, asked);
+        // One that already stands behind another opens after it, not before.
+        const behind = get().completionWaiting.includes(projectId);
+        if (shown || behind || !canReloadNow()) { waitItsTurn(); return; }
+        // It keeps its place while the question is out, and leaves the line
+        // once the answer is used; then the next one moves up.
+        const leaveTheLine = () => set(s => lineWithout(projectId, s));
+        // Asked about again since: the newer question decides (it is out, in
+        // the line, or was shown and closed), so this answer changes nothing.
+        const outdated = () => completionAsked.get(projectId) !== asked;
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) return;
+            if (outdated()) return;
+            // `?.`: an answer without the summary in it has nothing to show.
+            if (!data?.complete || data.celebrated) { leaveTheLine(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') return;
-            set({ completion: data });
-        } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
+            if (data.project?.status !== 'active') { leaveTheLine(); return; }
+            // The answer takes a moment: a session can have begun or another
+            // ending can have opened since the question. Then it waits its turn.
+            const open = get().completion;
+            if (open?.project.id === projectId) { leaveTheLine(); return; }
+            if (open || !canReloadNow()) { waitItsTurn(); return; }
+            leaveTheLine();
+            set({ completion: data, completionKept: false });
+        } catch (e) {
+            if (outdated()) return;
+            // Not worth a toast. An error with a status is the server's answer,
+            // and so is one that came whole but cannot be read; with neither it
+            // was away, so the ending waits in the line.
+            if ((e as { status?: number })?.status === undefined && !(e instanceof SyntaxError)) waitItsTurn();
+            else leaveTheLine();
+        }
     },
 
     openCompletion: async (projectId) => {
         try {
-            set({ completion: await api.getProjectCompletion(projectId) });
+            const data = await api.getProjectCompletion(projectId);
+            // On the screen now, so a check that is still out changes nothing
+            // and its place in the line is used up.
+            completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
+            set(s => ({ completion: data, completionKept: true, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
@@ -3742,6 +3806,16 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    planMoved: async (askedToday) => {
+        if (get().currentProjectId) paceSeq++;
+        await get().loadProjects();
+        void refreshFeedHeader();
+        const projectId = get().currentProjectId;
+        if (projectId) await rereadCourse(projectId);
+        // Today's stream is drawn again only when what it asks for changed.
+        if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3755,7 +3829,7 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId);
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
@@ -3770,7 +3844,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId, { dated: false });
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {
