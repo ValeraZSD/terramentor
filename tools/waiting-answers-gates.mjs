@@ -1359,8 +1359,9 @@ scenario('the site\'s data is cleared under two open pages, and a third is opene
     await Promise.all(tabs.map((tab) => tab.run(() => { const own = performance.now.bind(performance); performance.now = () => own() + 11_000; return t.readAnswers(); })));
     [quiet, uses] = await rest();
     c.check('…and once the clearing is over', quiet, uses);
-    const { first } = await tabs[0].run(inPage.stored);
-    c.check('the disk has them all, and nothing is left beside it', await onDisk() && first.length === 0, await tabs[0].run(inPage.stored));
+    // A page that missed this look takes its copies away at its own, 10.5 s after the clearing (`whenOver`).
+    const onlyThere = async () => await onDisk() && (await tabs[0].run(inPage.stored)).first.length === 0;
+    c.check('the disk has them all, and nothing is left beside it', await until(onlyThere, 20_000), await tabs[0].run(inPage.stored));
     c.check('each page holds them, in the order given', await bothHold(), await Promise.all(tabs.map((tab) => tab.run(inPage.all))));
     await c.back(g, tabs[0]);
     c.check('back: they are sent', await until(async () => (await tabs[0].run(inPage.all)).length === 0), await tabs[0].run(inPage.all));
