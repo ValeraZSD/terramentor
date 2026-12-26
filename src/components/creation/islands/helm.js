@@ -141,11 +141,12 @@ export function chartRoute({ grid, ship, deep }) {
         Z[s] = p.z;
         next.push(far[(s / BINS) | 0], s);
         let end = -1,
+            most = MOST,
             best = s,
             left = 1e9,
             tried = 0,
             last = 1e9;
-        while (next.size() && tried < MOST) {
+        while (next.size() && tried < most) {
             const n = next.pop();
             if (n < 0) {
                 end = ~n;
@@ -191,6 +192,8 @@ export function chartRoute({ grid, ship, deep }) {
                         + hyp(here[0] - g0, (here[1] - g1) * deep) / size;
                 if (k < last) {
                     last = k;
+                    end = n; // the best so far, if no better one turns up soon
+                    most = Math.min(most, tried + 4000);
                     next.push(k, ~n);
                 }
             }

@@ -382,7 +382,7 @@ vec2 map(vec3 p){
   r=U(r,vec2(min(cap(p,vec3(-.405,.10,0.),vec3(-.425,.330,0.),.0070),cap(p,vec3(-.425,.330,0.),vec3(-.455,.322,0.),.0065)),12.));
   vec3 l=p-vec3(-.455,.270,0.);float lr=length(l.xz);r=U(r,vec2(max(lr-.0235,abs(l.y)-.027),6.));
   r=U(r,vec2(min(max(lr-.031+.55*max(l.y-.027,0.),abs(l.y-.036)-.010),max(lr-.029,abs(l.y+.031)-.006)),12.));}
- else r.x=min(r.x,max(x+.05,y-.42)+.10); // from out here a ray goes no further than to where they may begin
+ else r.x=min(r.x,max(x+.05,y-.42)+.08); // from out here a ray goes no further than to where they may begin
  return r;}
 // is there land between this point of the boat and us, low enough that it, or a house on it, stands in the way
 float front(vec2 s,float d){vec3 r=normalize(ray(s)),p=E+r*d;for(int i=1;i<11;i++){vec3 q=p-r*(.045*float(i));float g=hh(q.xz);if(g>.004&&q.y<g+.15)return 1.;}return 0.;}

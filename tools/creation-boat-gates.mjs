@@ -255,10 +255,11 @@ if (isMainThread) {
     const left = [...jobs].sort((a, b) => (RUNS[b.name].upTo ?? RUNS[b.name].course.end) - (RUNS[a.name].upTo ?? RUNS[a.name].course.end));
     await Promise.all(Array.from({ length: Math.min(jobs.length, Math.max(2, Math.min(6, availableParallelism() - 1))) }, () => new Promise((ended, broke) => {
         const hand = new Worker(new URL(import.meta.url), { workerData: { scratch }, argv: process.argv.slice(2) });
-        const more = () => { const j = left.shift(); if (j) hand.postMessage(j); else hand.terminate().then(ended); };
+        let over = false;
+        const more = () => { const j = left.shift(); if (j) hand.postMessage(j); else { over = true; hand.terminate().then(ended); } };
         hand.on('message', (o) => { out.push(o); more(); });
         hand.on('error', broke);
-        hand.on('exit', (code) => { if (code && left.length) broke(new Error(`a worker ended with ${code}`)); });
+        hand.on('exit', (code) => { if (!over) broke(new Error(`a worker ended with ${code}`)); });
         more();
     })));
     out.sort((a, b) => jobs.findIndex(j => j.page === a.page && j.name === a.name) - jobs.findIndex(j => j.page === b.page && j.name === b.name));

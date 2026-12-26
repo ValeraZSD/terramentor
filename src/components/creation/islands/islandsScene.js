@@ -1770,7 +1770,7 @@ export function createIslands(canvas, env) {
                             mine ? early(j) : 0,
                             t <= go.t ? 0 : still ? ss(0, 0.4, t - go.t) : 1 - Math.exp(-Math.max(0, t - go.t - go.d * (0.3 + 0.9 * j)) / tau),
                         );
-                if (away < 1 || !whole)
+                if (away < 1 || !whole || grounds.some((o) => o.sum < o.of))
                     banks(at, p.id, (j) => [g(j) * keeps(j), ss(0.5, 0.66, g(0)) * (1 - away) * (1 - sk)], go.d >= 1 || still || mine);
             }
             {
@@ -2317,7 +2317,7 @@ export function createIslands(canvas, env) {
                 const a = j * 0.7854,
                     X = x + Math.cos(a) * HX * 2.6,
                     Y = y + Math.sin(a) * HY * 2.6;
-                if (X < 0 || X > w || Y > floor || C[cellOf(X, Y)] > 69) k++;
+                if (X < 0 || X > w || Y < 0 || Y > floor || C[cellOf(X, Y)] > 69) k++;
             }
             return Math.max(0, k - 2);
         };
@@ -2396,9 +2396,9 @@ export function createIslands(canvas, env) {
         // an outline that was there all along may come a moment after the screen has opened, under the tide
         if (helm && !goal && met && now < ENTER && st.open === 'return') helm = null;
         if (!helm) {
-            // in a window of the same size it goes on where it was; in another from the nearest open water, never from under the words
+            // in the same picture it goes on where it was; in another from the nearest open water, never from under the words
             const o = env.boat,
-                same = o && o.w === w && o.h === h,
+                same = o && o.w === w && o.h === h && o.rtl === !!env.rtl,
                 was = o && (same ? ground(o.x * w, o.y * h) : ground(clamp(o.x * w, HX + 4, w - HX - 4), clamp(o.y * h, SAIL + 4, Math.max(SAIL + 4, floor - 12))));
             if (was && (same || !(C && costAt(C, was) > 175))) helm = createHelm({ ship: SHIP, x: was[0], z: was[1], a: env.boat.a, v: env.boat.v, t: now - 1 / 60 });
             else if (met || (C && st.open !== 'create')) {
@@ -3025,6 +3025,7 @@ export function createIslands(canvas, env) {
         names.key = '';
         ways.clear();
         helm = goal = null;
+        sea = { key: null, C: null };
         plotting = 0;
         gardens.clear();
         sigs.clear();
@@ -3059,7 +3060,7 @@ export function createIslands(canvas, env) {
             if (!lies && !helm) return null;
             const { x, z, a, v } = lies || helm.b,
                 p = project(x, 0, z);
-            return { x: p[0] / w, y: p[1] / h, a, v, w, h };
+            return { x: p[0] / w, y: p[1] / h, a, v, w, h, rtl: !!env.rtl };
         },
         /** Gives the graphics memory back at once instead of when the page is swept. */
         dispose() {

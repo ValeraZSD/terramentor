@@ -2,8 +2,8 @@ import type { SceneMoment } from '../sceneState';
 
 interface Box { x: number; y: number; w: number; h: number }
 
-/** The boat as it sails: its place in parts of the canvas, its heading, its speed and the size it sailed in. */
-export interface BoatAt { x: number; y: number; a: number; v: number; w: number; h: number }
+/** The boat as it sails: its place in parts of the canvas, its heading, its speed and the picture it sailed in. */
+export interface BoatAt { x: number; y: number; a: number; v: number; w: number; h: number; rtl: boolean }
 
 /** The phrases under the islands, in the language of the page. `total` 0: not known yet. */
 export interface IslandWords {
