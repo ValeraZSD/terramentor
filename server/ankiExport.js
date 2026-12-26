@@ -615,7 +615,7 @@ export async function buildProjectApkg(deps, projectId, { progress = true } = {}
     const paths = buildDeckPaths(nodes, project.name);
 
     const cards = db.prepare(`
-        SELECT f.*, f.node_id AS node_id
+        SELECT f.*, f.node_id AS node_id, n.uuid AS node_uuid
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id = ? AND f.photo_uuid IS NULL
         ORDER BY f.node_id, f.id
@@ -644,12 +644,12 @@ export async function buildProjectApkg(deps, projectId, { progress = true } = {}
     const mediaName = exportMediaNamer();
     const gone = new Map();
     for (const row of db.prepare(`
-        SELECT f.cover_set, f.covers
+        SELECT f.cover_set, f.covers, f.media, n.uuid AS node_uuid
         FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
         WHERE n.project_id = ? AND f.cover_set IS NOT NULL AND f.id NOT IN (SELECT id FROM live_flashcards)
     `).all(projectId)) {
         const n = parseCovers(row.covers)?.ask;
-        if (n) gone.set(row.cover_set, [...gone.get(row.cover_set) ?? [], n]);
+        if (n) gone.set(row.cover_set, [...gone.get(row.cover_set) ?? [], { n, hash: coveredCard(row)?.picture.hash, node: row.node_uuid }]);
     }
     const rows = buildNoteRows(cards, {
         gone,

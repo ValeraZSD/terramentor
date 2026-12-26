@@ -52,7 +52,7 @@ if (!projectId || !deckPath) {
 
 const { default: db } = await import('../server/database.js');
 const { parseApkg } = await import('../server/ankiImport.js');
-const { ANKI_MAX_NUMBER, ankiNumber, coversColumn, parseCovers, samePlace } = await import('../server/pictureCovers.js');
+const { ANKI_MAX_NUMBER, ankiNumber, coversColumn, parseCovers } = await import('../server/pictureCovers.js');
 
 /** The words, with our two card conventions removed — see src/utils/cardText.ts. */
 const bare = (s) => String(s ?? '')
@@ -184,6 +184,9 @@ for (const card of parsed.cards) if (card.covers && !deckBySet.has(card.cover_se
  * unless a card here asks for nothing else.
  */
 const named = (set, shapes, old) => {
+    // Anki keeps four decimals of a corner and a size, so a place comes back a little beside itself.
+    const near = (a, b, by) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= by);
+    const sameSpot = (a, b) => a.kind === b.kind && near(a.at, b.at, 0.0005) && near((a.points ?? []).flat(), (b.points ?? []).flat(), 0.0005) && near([a.angle ?? 0], [b.angle ?? 0], 0.15);
     const held = heldBy.get(set) ?? new Set();
     const own = new Map();   // the deck's number -> the added part it is
     for (const s of old) {
@@ -192,7 +195,7 @@ const named = (set, shapes, old) => {
     }
     const added = old.filter(s => s.n > ANKI_MAX_NUMBER && ![...own.values()].includes(s.n));
     const only = (s) => held.has(s.n) && shapes.filter(x => x.n === s.n).length === 1;
-    shapes = shapes.filter(s => own.has(s.n) || only(s) || !added.some(x => samePlace(x, s))).map(s => (own.has(s.n) ? { ...s, n: own.get(s.n) } : s));
+    shapes = shapes.filter(s => own.has(s.n) || only(s) || !added.some(x => sameSpot(x, s))).map(s => (own.has(s.n) ? { ...s, n: own.get(s.n) } : s));
     const names = new Map(old.filter(s => s.name).map(s => [s.n, s.name]));
     return [...shapes.map((s) => {
         const name = names.get(s.n);

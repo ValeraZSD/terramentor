@@ -152,7 +152,8 @@ const number = (raw) => {
 
 /**
  * The entries of one field, as written: `{ hide, pixels, shapes, labels,
- * colours, unread }`. `labels` are the texts drawn on the picture (number 0),
+ * colours, unread }`. A shape of number 0 has no card and always covers: its
+ * `numbers` is empty. `labels` are the texts drawn on the picture (number 0 too),
  * `colours` covers given a colour of their own, `unread` entries that say
  * nothing usable.
  */
@@ -164,8 +165,8 @@ export function readCoverEntries(raw) {
         for (const p of pairs) { const at = p.indexOf('='); if (at > 0) v[p.slice(0, at).trim()] = p.slice(at + 1); }
         if (v.oi === '1' || v.hideinactive === 'false') out.hide = 'all';
         const given = m[1].split(',').map(Number), numbers = [...new Set(given)].filter(n => n > 0 && n <= ANKI_MAX_NUMBER);
-        if (kind !== 'text' && given.some(n => n > ANKI_MAX_NUMBER) && !numbers.length) { out.unread++; continue; }
-        if (kind === 'text' || !numbers.length) { out.labels++; continue; }
+        if (kind === 'text') { out.labels++; continue; }
+        if (!numbers.length && !given.includes(0)) { out.unread++; continue; }
         const left = number(v.left ?? '0'), top = number(v.top ?? '0'), angle = number(v.angle ?? '0');
         let shape = null;
         if (kind === 'rect') shape = { a: number(v.width) / 2, b: number(v.height) / 2 };
@@ -194,12 +195,13 @@ function betaSize(w, h) {
 /**
  * Entries as the app's shapes on a picture `w` by `h` (null when unknown: a
  * turned shape and the beta's pixels cannot be placed then).
- * A list of `{ numbers, cover }`, one per shape.
+ * A list of `{ numbers, cover }`, one per shape; one without a card gets a number no card has.
  */
 export function coversOfEntries({ shapes, pixels }, w, h) {
     const known = w > 0 && h > 0;
     const out = [];
     let unread = 0;
+    let free = Math.max(0, ...shapes.flatMap(s => s.numbers));
     const [sw, sh] = pixels && known ? betaSize(w, h) : [w, h];
     for (const s of shapes) {
         if (!known && (pixels || s.turn)) { unread++; continue; }
@@ -211,8 +213,9 @@ export function coversOfEntries({ shapes, pixels }, w, h) {
             const [minX, minY] = pixels ? [s.left, s.top] : boundsOfPoints(s.points);
             fig = { points: s.points.map(([x, y]) => [(x - minX + s.left) * ux, (y - minY + s.top) * uy]) };
         } else fig = boxFigure(s.kind === 'rect' ? 'box' : 'circle', s.left * ux, s.top * uy, s.a * ux, s.b * uy, s.turn);
-        const cover = coverOfFigure(fig, s.numbers[0], known ? sw : 1, known ? sh : 1);
-        if (cover) out.push({ numbers: s.numbers, cover }); else unread++;
+        const numbers = s.numbers.length ? s.numbers : [++free];
+        const cover = coverOfFigure(fig, numbers[0], known ? sw : 1, known ? sh : 1);
+        if (cover) out.push({ numbers, cover }); else unread++;
     }
     return { list: out, unread };
 }

@@ -6,10 +6,10 @@
 // with their tags, a template that calls its drawing script, the picture named
 // in double quotes, and one card row for every number that has a cover. Anki
 // makes no missing row on import, and calls a number without one an error, so
-// the cover of a card that was deleted here stays here.
+// a cover no card of the note asks for has the number 0, which has no card.
 
 import { coverEntries, partWords, quietBraces } from './ankiCovers.js';
-import { ANKI_MAX_NUMBER, ankiNumber, nameOfCover, parseCovers, pictureCredit } from './pictureCovers.js';
+import { ANKI_MAX_NUMBER, ankiNumber, nameOfCover, parseCovers, pictureCredit, samePlace } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 
 /** The same note type on every export, so Anki does not collect one per file. */
@@ -19,13 +19,24 @@ const PICTURE_COVER_KIND = 6;
 /** Anki's own five in its order, then the credit of a picture found on the web. */
 const FIELDS = ['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments', 'Picture credit'];
 
+// Anki draws a shape of number 0 like the part asked for, on both sides. Here it
+// is one more covered part; a text label, which has that number too, stays as it is.
 const QUESTION = `{{#Header}}<div class="heading">{{Header}}</div>{{/Header}}
 <div style="display: none">{{cloze:Occlusion}}</div>
 <div id="err"></div>
 <div id="image-occlusion-container">{{Image}}<canvas id="image-occlusion-canvas"></canvas></div>
 <script>
 (function () {
-  try { anki.imageOcclusion.setup(); }
+  try {
+    anki.imageOcclusion.setup({
+      onWillDrawShapes: function (d) {
+        var loose = function (s) { return s.ordinal === 0 && s.text === undefined; };
+        d.inactiveShapes = d.inactiveShapes.concat(d.activeShapes.filter(loose));
+        d.activeShapes = d.activeShapes.filter(function (s) { return !loose(s); });
+        return d;
+      }
+    });
+  }
   catch (e) { document.getElementById("err").textContent = "This card needs Anki 23.10 or later. " + e; }
 })();
 </script>`;
@@ -117,15 +128,15 @@ function mostSaid(texts) {
 
 /**
  * The covered cards of a list as notes: `{ guid, cards, fields }`, each at the
- * place of its first card. One picture of one set is a note, so that every card
- * covers the parts the others ask. Where the course holds a number twice (a
- * copied topic) each topic's cards are a note of their own, or a part missing
- * in one would be filled in from the other; what still does not fit, or is more
- * than Anki can number, is another note.
+ * place of its card with the lowest number. One picture of one set is a note.
+ * Where the course holds a number twice (a copied topic) each topic's cards are
+ * a note of their own; what still does not fit, or is more than Anki can number,
+ * is another note. Every note holds the whole drawing: the parts its own cards
+ * do not ask stay covered on it, as they do here.
  *
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
- *   gone     a set -> the numbers of its deleted parts
+ *   gone     a set -> its deleted parts, `[{ n, hash, node }]`: number, picture, topic's uuid
  */
 export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();
@@ -137,25 +148,42 @@ export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
         if (seen.has(part)) twice.add(card.cover_set);
         seen.add(part);
     }
+    // By number and uuid, never by row id: two devices have the same notes.
+    const nodeOf = (card) => String(card.node_uuid ?? card.node_id ?? '');
+    const placeIn = (set, hash, node) => JSON.stringify([hash, twice.has(set) ? node : '']);
+    const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    covered.sort((a, b) => a.covers.ask - b.covers.ask || order(nodeOf(a.card), nodeOf(b.card)) || order(String(a.card.uuid ?? ''), String(b.card.uuid ?? '')));
+    const bySet = new Map();   // a set -> its groups, the one with the lowest number first
     for (const { card, covers, picture } of covered) {
-        const key = JSON.stringify([card.cover_set, picture.hash, covers.hide, twice.has(card.cover_set) ? card.node_id : null]);
+        const place = placeIn(card.cover_set, picture.hash, nodeOf(card));
+        const key = JSON.stringify([card.cover_set, place, covers.hide]);
         if (!groups.has(key)) groups.set(key, []);
         let group = groups.get(key).find(g => g.cards.length < ANKI_MAX_NUMBER && !g.cards.some(c => c.n === covers.ask));
         if (!group) {
-            group = { set: card.cover_set, first: card, picture, covers, cards: [] };
+            group = { set: card.cover_set, first: card, picture, covers, cards: [], place, nth: groups.get(key).length };
             groups.get(key).push(group);
+            bySet.set(card.cover_set, [...bySet.get(card.cover_set) ?? [], group]);
         }
         group.cards.push({ card, n: covers.ask, shapes: covers.shapes.filter(s => s.n === covers.ask) });
     }
-    const guids = new Set();
+    // The set names the note, so a course that comes back is the same picture.
+    // Of several notes the one with the lowest number ever used has that name,
+    // deleted parts included: a deletion must not hand it to another one, whose
+    // parts Anki would then put on these reviews.
+    const named = new Map([...bySet].map(([set, own]) => {
+        if (own.length === 1) return [set, own[0]];
+        const used = [...own.map(g => ({ n: g.cards[0].n, place: g.place })), ...(gone.get(set) ?? []).map(g => ({ n: g.n, place: placeIn(set, g.hash, g.node) }))];
+        const { place } = used.sort((a, b) => a.n - b.n || order(a.place, b.place))[0];
+        return [set, own.find(g => g.place === place)];
+    }));
     for (const group of [...groups.values()].flat().sort((a, b) => cards.indexOf(a.first) - cards.indexOf(b.first))) {
-        // The set names the note, so a course that comes back is the same picture.
-        let guid = group.set;
-        for (let i = 2; guids.has(guid); i++) guid = derivedUuid(['anki-note', group.set, i]);
-        guids.add(guid);
-        const numbers = ankiNumbers(group.cards, gone.get(group.set));
+        const guid = named.get(group.set) === group ? group.set : derivedUuid(['anki-note', group.set, group.place, group.covers.hide, group.nth]);
+        const numbers = ankiNumbers(group.cards, (gone.get(group.set) ?? []).map(g => g.n));
         const own = group.cards.map(({ card, n, shapes }) => ({ card, n: numbers.get(n), shapes: shapes.map(s => ({ ...s, n: numbers.get(n) })) }))
             .sort((a, b) => a.n - b.n);
+        const asked = group.cards.flatMap(c => c.shapes);
+        const loose = group.covers.shapes.filter(s => !group.cards.some(c => c.n === s.n))
+            .filter(s => !asked.some(a => samePlace(a, s))).map(s => ({ ...s, n: 0 }));
         const words = (text) => quietBraces(html(text ?? ''));
         // A note shared by the whole picture goes where Anki shows it for every
         // card; when the cards differ, each keeps its own beside its name.
@@ -167,7 +195,7 @@ export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
             guid,
             cards: own,
             fields: [
-                coverEntries(own.flatMap(c => c.shapes), group.covers),
+                coverEntries([...own.flatMap(c => c.shapes), ...loose], group.covers),
                 `<img src="${nameFor(group.picture).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`,
                 words(heading),
                 shared ? words(own[0].card.extra) : '',

@@ -13,7 +13,7 @@ import {
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { ANKI_MAX_NUMBER, pictureCredit } from './pictureCovers.js';
+import { ANKI_MAX_NUMBER, MAX_COVER_POINTS, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -30,7 +30,13 @@ const MAX_MASKS_TOTAL_POINTS = 2_000_000;
  * boxes come to 25 MB.
  */
 const MAX_DRAWN_TOTAL_BYTES = 64 * 1024 * 1024;
-/** Pictures refused for that before the rest is not drawn at all: one of the longest outlines takes a quarter of a second. */
+/**
+ * Points of the outlines that have to be thinned, together: about three seconds
+ * of work. An outline can cost that and cover nothing, so what is stored does
+ * not bound it. Drawn by hand it has a dozen points and does not count.
+ */
+const MAX_THINNED_POINTS = 500_000;
+/** Pictures refused for either before the rest is not drawn at all: one of the longest outlines takes a quarter of a second. */
 const MAX_REFUSED = 20;
 /** The longest this works before other requests get their turn. */
 const TURN_MS = 40;
@@ -58,7 +64,7 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         deckCounts.set(card.deck, (deckCounts.get(card.deck) ?? 1) - 1);
     };
     const sets = new Set();
-    const budget = { bytes: 0, points: 0, drawn: 0, refused: 0 };
+    const budget = { bytes: 0, points: 0, thinned: 0, drawn: 0, refused: 0 };
     let since = performance.now();
 
     for (const [i, row] of pictures.entries()) {
@@ -70,7 +76,8 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         if (budget.refused >= MAX_REFUSED) { dropAll(SKIP_REASONS.COVER_DECK); continue; }
         const picture = await pictureOf(row, { files, read, mode });
         if (!picture) { dropAll(SKIP_REASONS.COVER_PICTURE); continue; }
-        const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture);
+        const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture, budget);
+        if (drawing === TOO_LONG) { budget.refused++; dropAll(SKIP_REASONS.COVER_DECK); continue; }
         const drawn = drawing ? JSON.stringify(drawing.list.map(s => s.cover)).length * new Set(own.map(c => c.ask)).size : 0;
         if (!drawing) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
         if (budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { budget.refused++; dropAll(SKIP_REASONS.COVER_DECK); continue; }
@@ -125,9 +132,19 @@ async function pictureOf(row, { files, read, mode }) {
     return buf && DRAWN.has(sniffMediaType(buf)?.mime) ? shownSize(buf) : null;
 }
 
+/** The answer for a picture whose outlines are more than what is left for the deck. */
+const TOO_LONG = Symbol('too long');
+function overThinned(figures, budget) {
+    const points = figures.reduce((sum, f) => sum + (f.points?.length > MAX_COVER_POINTS ? f.points.length : 0), 0);
+    if (budget.thinned + points > MAX_THINNED_POINTS) return true;
+    budget.thinned += points;
+    return false;
+}
+
 /** Anki's own note: null when it holds more covers than one picture may. */
-function nativeDrawing(row, { width, height }) {
+function nativeDrawing(row, { width, height }, budget) {
     if (tooManyCovers(row.entries.shapes)) return null;
+    if (overThinned(row.entries.shapes, budget)) return TOO_LONG;
     return coversOfEntries(row.entries, width, height);
 }
 
@@ -189,6 +206,7 @@ async function enhancedDrawing(row, picture, { read, budget }) {
     for (const mask of loose) all.push([++next, [mask]]);
     const figures = all.flatMap(([n, masks]) => masks.flatMap(m => m.figures.map(f => ({ n, f, w: m.w, h: m.h }))));
     if (tooManyCovers(figures)) return null;
+    if (overThinned(figures.map(x => x.f), budget)) return TOO_LONG;
     const list = [];
     let unread = 0;
     for (const { n, f, w, h } of figures) {

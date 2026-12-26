@@ -310,7 +310,7 @@ try {
     const scratch = new Database(dbFile);
     scratch.exec(`
         CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE nodes (id INTEGER PRIMARY KEY, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
         CREATE TABLE flashcards (
             id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT,
             media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT,
@@ -413,7 +413,7 @@ try {
     const empty = new Database(join(work, 'empty.db'));
     empty.exec(`
         CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE nodes (id INTEGER PRIMARY KEY, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
         CREATE TABLE flashcards (id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT, media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT, next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT, cover_set TEXT, covers TEXT);
         ${LIVE}
         INSERT INTO projects (id, name) VALUES (2, 'Nothing Here');

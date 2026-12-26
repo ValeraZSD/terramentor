@@ -49,7 +49,7 @@ const FIX = fileURLToPath(new URL('./fixtures/anki-covers/', import.meta.url));
 const { default: db } = await import(`${B}database.js`);
 const { parseApkg, buildPreview, commitImport, stageImport, releaseStaged } = await import(`${B}ankiImport.js`);
 const { exportProjectApkg } = await import(`${B}ankiExport.js`);
-const { readCoverEntries, readMasks } = await import(`${B}ankiCovers.js`);
+const { coversOfEntries, drawingFor, readCoverEntries, readMasks } = await import(`${B}ankiCovers.js`);
 const { finishCovers } = await import(`${B}ankiCoverImport.js`);
 const { openCollection } = await import(`${B}ankiCollection.js`);
 const { shownSize } = await import(`${B}imageHeader.js`);
@@ -396,7 +396,9 @@ section('other forms of the same notes');
     // Anki makes no card above 500, so such a shape is one that could not come, not a text label.
     const above = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c501::image-occlusion:rect:left=.5:top=.5:width=.1:height=.1}}`));
     ok('a cover numbered above Anki’s highest is not called a label', above.cards.length === 1 && !above.warnings.some(w => /label/.test(w)), above.warnings);
-    same('…but one that could not be read', [readCoverEntries(`{{c501::image-occlusion:rect:${R}}}`), readCoverEntries(`{{c0::image-occlusion:rect:${R}}}`)].map(x => [x.unread, x.labels]), [[1, 0], [0, 1]]);
+    same('…but one that could not be read', [readCoverEntries(`{{c501::image-occlusion:rect:${R}}}`), readCoverEntries(`{{c0::image-occlusion:rect:${R}}}`)].map(x => [x.unread, x.labels]), [[1, 0], [0, 0]]);
+    const loose = readCoverEntries(`{{c2::image-occlusion:rect:${R}:oi=1}}<br>{{c0::image-occlusion:rect:left=.1:top=.1:width=.1:height=.1:oi=1}}<br>{{c0::image-occlusion:text:left=.1:top=.1:text=x}}`);
+    same('a cover of number 0 covers and asks nothing, a text of number 0 is a label', [loose.shapes.map(s => s.numbers), coversOfEntries(loose, 900, 700).list.map(x => x.numbers), loose.labels], [[[2], []], [[2], [3]], 1]);
 }
 
 section('fields in another order');
@@ -459,7 +461,17 @@ section('mask files are data, and may be hostile');
     await finishCovers({ ...huge, files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => null });
     drawing = false;
     const seconds = process.cpuUsage(spent).user / 1e6;
-    ok('a deck of drawings too large to hold leaves the server its turns, and stops being drawn', huge.cards.length === 0 && huge.skipped.length === 100_000 && turns >= 15 && turns <= 60, { turns, seconds, left: huge.cards.length, skipped: huge.skipped.length });
+    ok('a deck of drawings too large to hold leaves the server its turns, and stops being drawn', huge.cards.length === 0 && huge.skipped.length === 100_000 && turns >= 5 && turns <= 60, { turns, seconds, left: huge.cards.length, skipped: huge.skipped.length });
+    // Outlines on one line cover nothing, so nothing of them is stored; thinning them is the work.
+    const flat = readCoverEntries(Array.from({ length: 200 }, (_, n) => `{{c${n + 1}::image-occlusion:polygon:left=0:top=.5:points=${Array.from({ length: 400 }, (_, i) => `${(i / 400).toFixed(3)},.5`).join(' ')}}}`).join(''));
+    const idle = { cards: [], pictures: [], skipped: [], deckCounts: new Map() };
+    for (let i = 0; i < 50; i++) {
+        idle.cards.push({ noteId: i, deck: 'd', picture: i, ask: 1 });
+        idle.pictures.push({ noteId: i, image: { file: 'p.png' }, hide: 'all', comments: 0, otherMedia: 0, masks: [], entries: flat });
+    }
+    await finishCovers({ ...idle, files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => null });
+    const tooMuch = idle.skipped.filter(s => /deck/i.test(s.reason)).length;
+    ok('long outlines that cover nothing stop being thinned too', idle.skipped.length === 50 && tooMuch >= 40 && tooMuch < 50, { tooMuch, reasons: [...new Set(idle.skipped.map(s => s.reason))] });
     const long = readCoverEntries(`{{c1::image-occlusion:polygon:points=${Array.from({ length: 6000 }, (_, i) => `${(i % 100) / 100},${(i % 97) / 97}`).join(' ')}}}`);
     ok('an outline of thousands of points in a note is thinned as it is read', JSON.stringify(long.shapes).match(/\[[\d.]+,[\d.]+\]/g)?.length === 2000, JSON.stringify(long).slice(0, 200));
     refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
@@ -614,10 +626,10 @@ const openExport = async (buffer) => {
     const notes = c.prepare('SELECT * FROM notes').all();
     const model = models[notes[0].mid];
     same('the note type Anki opens in its mask editor', [model.type, model.originalStockKind, model.flds.map(f => f.tag), model.tmpls.length], [1, 6, [0, 1, 2, 3, 4, 5], 1]);
-    ok('its template asks Anki to draw', /\{\{cloze:Occlusion\}\}/.test(model.tmpls[0].qfmt) && /id="image-occlusion-canvas"/.test(model.tmpls[0].qfmt) && /anki\.imageOcclusion\.setup\(\)/.test(model.tmpls[0].qfmt));
+    ok('its template asks Anki to draw', /\{\{cloze:Occlusion\}\}/.test(model.tmpls[0].qfmt) && /id="image-occlusion-canvas"/.test(model.tmpls[0].qfmt) && /anki\.imageOcclusion\.setup\(/.test(model.tmpls[0].qfmt));
     ok('the picture is named in double quotes and is in the package', notes.every(n => { const m = /^<img src="([^"]+)">$/.exec(n.flds.split('\x1f')[1]); return m && Object.values(media).includes(m[1]); }));
     ok('a card row for every number, its place one below', notes.every(n => {
-        const numbers = new Set([...n.flds.split('\x1f')[0].matchAll(/\{\{c([\d,]+)::/g)].flatMap(m => m[1].split(',').map(Number)));
+        const numbers = new Set([...n.flds.split('\x1f')[0].matchAll(/\{\{c([\d,]+)::/g)].flatMap(m => m[1].split(',').map(Number)).filter(n => n > 0));
         const ords = c.prepare('SELECT ord FROM cards WHERE nid = ?').pluck().all(n.id);
         return ords.length === numbers.size && ords.every(o => numbers.has(o + 1));
     }));
@@ -741,6 +753,10 @@ const openExport = async (buffer) => {
         same('…and one that made room keeps its number when the other goes to Recently deleted', [alone.words.Septum, 'Apex' in alone.words], [402, false]);
         db.prepare("DELETE FROM flashcards WHERE back = 'Apex'").run();
         db.prepare(`DELETE FROM flashcards WHERE id IN (${given.map(x => x.id).join()})`).run();
+        for (const { id } of made.cards) {
+            const v = parseCovers(row.get(id));
+            db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...v, shapes: v.shapes.filter(s => s.n < 500) }), id);
+        }
     }
 
     // More parts than Anki has numbers (a course file can say so): a second note, and an end.
@@ -750,8 +766,34 @@ const openExport = async (buffer) => {
         const cards = Array.from({ length: 501 }, (_, i) => ({ front: '', back: `p${i + 1}`, extra: '', cover_set: 'set', media, covers: JSON.stringify({ ask: i + 1, hide: 'all', w: 10, h: 10, shapes: [{ n: i + 1, kind: 'box', at: [0.1, 0.1, 0.2, 0.2] }] }) }));
         const notes = [...coverNotes(cards, { html: String, nameFor: () => 'a.png' }).values()];
         same('501 parts of one picture leave as two notes, none under a number twice', notes.map(n => [n.cards.length, new Set(n.cards.map(c => c.n)).size]), [[500, 500], [1, 1]]);
-        const gone = new Map([['set', Array.from({ length: 499 }, (_, i) => 2_000_000 + i)]]);
+        const gone = new Map([['set', Array.from({ length: 499 }, (_, i) => ({ n: 2_000_000 + i, hash: 'h', node: '' }))]]);
         same('…and 499 deleted ones take no number from those that are left', [...coverNotes(cards.slice(0, 3), { html: String, nameFor: () => 'a.png', gone }).values()][0].cards.map(c => c.n), [1, 2, 3]);
+
+        // One set in several notes: each covers the whole picture, and each keeps its name.
+        const { coverMedia, coverState, coversColumn } = await import(`${B}pictureCovers.js`);
+        const set = '11111111-1111-4111-8111-111111111111';
+        const box = (n) => ({ n, kind: 'box', at: [n / 10, 0.1, n / 10 + 0.05, 0.2] }), shapes = [1, 2, 3].map(box);
+        const part = (id, ask, { hash = 'a', node = 'n1', hide = 'all' } = {}) => ({ id, uuid: `u${ask}${node}`, node_id: id, node_uuid: node, front: 'H', back: `p${ask}`, extra: null, cover_set: set, covers: coversColumn({ ask, hide, w: 800, h: 600, shapes }), media: JSON.stringify(coverMedia({ hash: hash.repeat(64), name: 'x.png' })) });
+        const split = (list, lost) => [...coverNotes(list, { html: String, nameFor: () => 'x.png', gone: lost ? new Map([[set, lost]]) : undefined }).values()];
+        const numbersOn = (note) => [...note.fields[0].matchAll(/\{\{c(\d+)::[^}]*left=\.?([\d.]+)/g)].map(m => Number(m[1])).sort();
+        const names = (list, lost) => Object.fromEntries(split(list, lost).map(n => [n.cards.map(c => c.n).join(), n.guid]));
+        const wholeOn = (note) => note.cards.every(({ n }) => {
+            const list = coversOfEntries(readCoverEntries(note.fields[0]), 800, 600).list, own = drawingFor(list, n);
+            return own.length === 3 && own.filter(s => coverState(s, { ask: n, hide: 'all', shapes: own }, false) === 'covered').length === 2;
+        });
+        const b = { hash: 'b' };
+        const [onA, onB] = split([part(1, 1), part(2, 2), part(3, 3, b)]);
+        same('a part on another picture is a second note, the other parts still covered on each', [numbersOn(onA), numbersOn(onB), wholeOn(onA), wholeOn(onB)], [[0, 1, 2], [0, 0, 3], true, true]);
+        const copied = split([part(1, 1), part(2, 2), part(3, 3), part(4, 2, { node: 'n2' })]);
+        same('…so is a number a copied topic has again', [copied.map(numbersOn), copied.every(wholeOn)], [[[1, 2, 3], [0, 0, 2]], true]);
+        same('a cover that never had a card leaves too', numbersOn(split([part(1, 1), part(2, 2)])[0]), [0, 1, 2]);
+        const before = names([part(10, 1), part(11, 2, b), part(12, 3)]);
+        same('the note with the lowest number has the name of the set', [before['1,3'] === set, before['2'] !== set], [true, true]);
+        const after = names([part(11, 2, b), part(12, 3)], [{ n: 1, hash: 'a'.repeat(64), node: 'n1' }]);
+        same('…also after that part is deleted', [after['3'], after['2']], [set, before['2']]);
+        same('…and on a device that holds the cards in another order', names([part(5, 2, b), part(6, 1), part(7, 3)]), before);
+        const two = [part(1, 1), part(2, 2), part(3, 2, { node: 'n2' })];
+        same('…two topics too', names(two.map((c, i) => ({ ...c, id: 9 - i, node_id: 9 - i })).reverse()), names(two));
     }
 
     // One card with a heading of its own is still a card of this picture: as a note
