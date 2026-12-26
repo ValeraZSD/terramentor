@@ -72,8 +72,16 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // Never echo the API key (it may come from .env, not just the settings the
     // client already knows) — expose only whether one is configured.
     // `chosen` is the server's own bookkeeping (ai.js), not a setting.
-    const { apiKey, chosen, ...settings } = getAISettings();
-    const health = await statusHealth(undefined, { fresh: req.query.fresh === '1' });
+    let main = getAISettings();
+    let health = await statusHealth(main, { fresh: req.query.fresh === '1' });
+    // Another model chosen while this one was asked: the answer is about the
+    // old one, so the new one is asked, once.
+    const now = getAISettings();
+    if (JSON.stringify(now) !== JSON.stringify(main)) {
+        main = now;
+        health = await statusHealth(main);
+    }
+    const { apiKey, chosen, ...settings } = main;
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));

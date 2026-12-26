@@ -528,6 +528,55 @@ try {
             check('with the main model down, a course can start on another connection, even at the same address, and not on that one or on one with no model',
                 open.available === false && same.coursesNow === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([same, open, emptied].map(s => [s.available, s.coursesNow])));
         }
+        // A list of a job's own is read as the call would read it, and nothing is
+        // written for it: the address of another saved connection arrives a moment
+        // before its key (the welcome's key card), and a poll in between must not
+        // take the key that connection has.
+        {
+            const { useConnection, settingsForConnection } = await import('../server/aiConnections.js');
+            const [used, other] = [9, 10].map(port => addConnection({ kind: 'custom', baseUrl: `http://127.0.0.1:${port}/v1`, model: 'm', apiKey: `key-${port}` }));
+            const state = () => JSON.stringify([db.prepare('SELECT * FROM ai_connections').all(), db.prepare("SELECT key, value FROM settings WHERE key LIKE 'ai_%' ORDER BY key").all()]);
+            for (const job of ['courses', 'conversation']) {
+                setRow.run('ai_openai_base_url', 'http://127.0.0.1:9/v1');
+                useConnection(used);
+                clearJobRoutes();
+                setJobRoute(job, [{ connectionId: used, model: '', effort: '' }]);
+                setRow.run('ai_openai_model', 'picked');
+                const was = state();
+                const now = await (await api('/api/ai/status')).json();
+                check(`a list for ${job}: the status names the model picked last, and writes nothing`,
+                    now.chatModel?.model === 'picked' && state() === was, JSON.stringify([now.chatModel, state() === was]));
+                setRow.run('ai_openai_base_url', 'http://127.0.0.1:10/v1');
+                await api('/api/ai/status');
+                check('...nor while the address is another saved connection\'s: its key stays', settingsForConnection(other).apiKey === 'key-10', JSON.stringify(settingsForConnection(other).apiKey));
+            }
+            clearJobRoutes();
+
+            // The model in use changes while the old one is being asked.
+            const gone = createServer(), alive = createServer();
+            const gonePort = await listen(gone);
+            await new Promise(r => gone.close(r));
+            let asks = 0;
+            alive.on('request', (req, res) => {
+                if (asks++ === 0) setRow.run('ai_openai_base_url', `http://127.0.0.1:${gonePort}/v1`);
+                res.setHeader('content-type', 'application/json');
+                res.end(JSON.stringify({ data: [{ id: 'm' }] }));
+            });
+            const alivePort = await listen(alive);
+            db.prepare('DELETE FROM ai_connections').run();
+            dropRow.run('ai_active_connection');
+            setRow.run('ai_provider', 'openai');
+            setRow.run('ai_openai_model', 'm');
+            setRow.run('ai_openai_base_url', `http://127.0.0.1:${alivePort}/v1`);
+            const moved = await (await api('/api/ai/status?fresh=1')).json();
+            check('a model that changes while the old one is asked is not taken for one that answers',
+                asks > 0 && moved.baseUrl.includes(`:${gonePort}/`) && moved.available === false && moved.coursesNow === false,
+                JSON.stringify([asks, moved.baseUrl, moved.available, moved.coursesNow]));
+            alive.closeAllConnections?.();
+            await new Promise(r => alive.close(r));
+            db.prepare('DELETE FROM ai_connections').run();
+            for (const k of ['ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection', 'ai_api_key_origin']) dropRow.run(k);
+        }
         // The status is polled every minute: asking it files no connection
         // (a chat call does, aiConnections.js reconcile) and changes no row.
         setRow.run('ai_provider', 'openai');

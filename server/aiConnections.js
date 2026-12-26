@@ -285,6 +285,21 @@ export function reconcile() {
 }
 
 /**
+ * The saved connection the active rows describe, as `reconcile()` would find
+ * it, or null. Writes nothing: for a read that is polled. Between the writes
+ * of a new address and its key the rows describe no whole connection, and
+ * filing them then costs the connection at that address the key it has.
+ */
+export function connectionInUse() {
+    const rows = activeRows();
+    const ident = identityOf(rows);
+    const saved = getRow(Number(rows.ai_active_connection) || null);
+    if (matches(saved, ident)) return saved.id;
+    if (!ident.configured || ident.kind === 'chatgpt') return null;
+    return allRows().find(r => matches(r, ident))?.id ?? null;
+}
+
+/**
  * Make a saved connection the active one. `keepCurrent` first saves the current
  * connection's model and key into its row; turn it off after changing or
  * removing that row, or stale rows overwrite the change.
