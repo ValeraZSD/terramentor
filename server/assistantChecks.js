@@ -200,6 +200,9 @@ async function cardCheckReading(nodeId, group) {
     };
 }
 
+/** A word of a verdict, without the full stop or the bold some models give it. */
+const wordOf = (v) => String(v ?? '').toLowerCase().replace(/^[\s*_"'`]+|[\s*_"'`.!]+$/g, '');
+
 /** What the look at a front with its back says, as a verdict. */
 const OPEN_VERDICT = {
     one: { verdict: 'ok', reason: null },
@@ -217,13 +220,8 @@ const AS_TOLD = /^[\s*_"'`]*AMBIGUOUS(?![A-Za-z])/;
 const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
 const calledOpen = (answer) => AS_TOLD.test(answer) || NO_SINGLE_ANSWER.test(answer);
 
-/**
- * Lines as they stand, less what nobody sees: how a line starts can be the
- * answer (code, or what it prints). A reply's line break before a letter comes
- * out of the JSON repair as a backslash and an n, as LaTeX would (\\nu, \\neq).
- */
-const LINE_WRITTEN_OUT = /\\n(?!(?:abla|eq?|eg|i|ot|otin|u|mid|exists|earrow|warrow)(?![A-Za-z]))/g;
-const asLines = (s) => String(s ?? '').replace(LINE_WRITTEN_OUT, '\n').replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').trim();
+/** Lines as they stand, less what nobody sees: how a line starts can be the answer (code, or what it prints). */
+const asLines = (s) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').replace(/^\n+|\n+$/g, '');
 /** The two say the same. Where either has several lines, only the same lines do: the comparisons drop every space. */
 const matches = (answer, back) => {
     const [a, b] = [asLines(answer), asLines(back)];
@@ -257,8 +255,7 @@ function byNumber(list, count, value) {
  * stands also when a judgement was left out or cannot be read.
  */
 function pairWord(x, key) {
-    const of = (v) => String(v ?? '').toLowerCase().replace(/^[\s*_"'`]+|[\s*_"'`.!]+$/g, '');
-    const word = of(x?.correct), a = of(x?.A), b = of(x?.B);
+    const word = wordOf(x?.correct), a = wordOf(x?.A), b = wordOf(x?.B);
     if ((word === 'both' || word === key) && (key === 'a' ? a : b) !== 'right') return '';
     if (word === 'both' && (a !== 'right' || b !== 'right')) return '';
     const against = { a: ['wrong', 'right'], b: ['right', 'wrong'], both: ['wrong', 'wrong'], different: ['wrong', 'wrong'], neither: ['right', 'right'] }[word];
@@ -271,8 +268,9 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     try {
         const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { cards: true, source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
-        const answers = parseObjectOrNull(resp, 'answers')?.answers;
-        if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null ? '' : String(a.answer).trim()));
+        // With its line breaks: an answer can be code, or what it prints.
+        const answers = parseObjectOrNull(resp, 'answers', { lineBreaks: true })?.answers;
+        if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null || !String(a.answer).trim() ? '' : asLines(a.answer)));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
         return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})` }));
@@ -287,10 +285,10 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         return { verdict: 'contested', theirs };
     });
     /** One more look at `count` cards, as `n` → its word; null when it could not be had. */
-    async function look(reply, count, wordOf) {
+    async function look(reply, count, said) {
         try {
             const list = parseObjectOrNull(await reply, 'verdicts')?.verdicts;
-            return Array.isArray(list) ? byNumber(list, count, wordOf) : null;
+            return Array.isArray(list) ? byNumber(list, count, said) : null;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             return null;
@@ -300,7 +298,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     async function withTheBack(open) {
         if (!open.length) return;
         const { system, user } = AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language });
-        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_open' }), open.length, x => String(x?.verdict || '').trim().toLowerCase());
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_open' }), open.length, x => wordOf(x?.verdict));
         open.forEach(({ i }, k) => {
             const word = words?.get(k + 1);
             verdicts[i] = Object.hasOwn(OPEN_VERDICT, word ?? '') ? OPEN_VERDICT[word] : { verdict: 'unchecked', reason: 'a second look could not be had' };

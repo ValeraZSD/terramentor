@@ -377,9 +377,20 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         check(`a closer look that says ${JSON.stringify(said)} leaves the card ${want}`, v?.verdict === want, JSON.stringify(v));
     }
 
+    for (const word of ['Wrong.', '**many**']) {
+        const front = `Looked at with the back: ${word}?`;
+        COLD.set(front, 'AMBIGUOUS');
+        openSays = [{ n: 1, verdict: word }];
+        [v] = await ask([front, 'The back']);
+        openSays = null;
+        check(`the verdict "${word}" is that word, and refuses the card`, v?.verdict === 'disputed', JSON.stringify(v));
+    }
+
     // How a line starts can be the whole answer.
     for (const [name, cold, back, same] of [
-        ['a loop with its last line outside', 'for i in range(3):\n    t += i\n    print(t)', 'for i in range(3):\n    t += i\nprint(t)', false],
+        ['a backslash and an n against a line break', 'a\\nb', 'a\nb', false],
+        ['a triangle whose first line starts further in', '  *\n **\n***', '*\n **\n***', false],
+        ['lines that begin with i, u and e', 'x = 1\ni = 0\nu = 2\neq = 3', 'x = 1\ni = 0\nu = 2\neq = 3', true],
         ['three printed lines against one number', '013', '0\n1\n3', false],
         ['a formula written with other spaces', '$E = h\\nu$', '$E=h\\nu$', true],
         ['the same lines with other line ends', 'a = 1\nb = 2', 'a = 1  \r\nb = 2\r\n', true],
@@ -387,7 +398,7 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         const front = `Lines: ${name}?`;
         COLD.set(front, cold); PAIR.set(front, 'B');
         [v] = await ask([front, back]);
-        check(`${name}: ${same ? 'the same answer' : 'the closer look decides'}`, same ? v?.verdict === 'ok' && !lastOf('second look') : v?.verdict === 'disputed', JSON.stringify(v));
+        check(`${name}: ${same ? 'the same answer' : 'the closer look decides'}`, same ? v?.verdict === 'ok' && !lastOf('second look') : v?.verdict === 'disputed' && JSON.parse(lastOf('second look').user.split('\n').find(l => l.startsWith('{'))).B === cold, JSON.stringify(v));
     }
 
     // Numbered from 0, twice the same or past the last: whose verdict is whose cannot be told.
