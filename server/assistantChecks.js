@@ -208,22 +208,43 @@ const OPEN_VERDICT = {
 };
 
 /**
- * The cold pass's word for a front with no single answer: with a full stop, in
- * bold, or with its reason behind it. "Ambiguous grammar" is an answer, and so
- * is the word itself on a card about ambiguity.
+ * The cold pass's word for a front with no single answer. In capitals, as it is
+ * told to write it, it is always that. In other letters it may come with a full
+ * stop, in bold or with its reason behind it; "Ambiguous grammar" is an answer,
+ * and so is the word itself on a card about ambiguity.
  */
+const AS_TOLD = /^[\s*_"'`]*AMBIGUOUS(?![A-Za-z])/;
 const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
-const calledOpen = (answer, card) => NO_SINGLE_ANSWER.test(answer) && !/ambig/i.test(`${card.front} ${card.back}`);
+const calledOpen = (answer, card) => AS_TOLD.test(answer)
+    || (NO_SINGLE_ANSWER.test(answer) && !/ambig/i.test(`${card.front} ${card.back}`));
 
-/** A reply's entries by their number, 1 to `count`; null when the numbers do not say whose each is (from 0, one twice). */
+/**
+ * A reply's entries by their number, 1 to `count`; null when the numbers do not
+ * say whose each is: from 0, one twice, or some without. Entries with no number
+ * at all go by their order, when there is one for each. More than `count` is
+ * only an extra once every card has its own.
+ */
 function byNumber(list, count, value) {
+    const numbers = list.map(x => (/^\d+$/.test(String(x?.n ?? '')) ? Number(x.n) : null));
+    if (numbers.every(n => n === null)) return list.length === count ? new Map(list.map((x, k) => [k + 1, value(x)])) : null;
     const out = new Map();
-    for (const [k, x] of list.entries()) {
-        const n = Number.isInteger(x?.n) ? x.n : k + 1;
-        if (n < 1 || n > count || out.has(n)) return null;
-        out.set(n, value(x));
+    for (const [k, n] of numbers.entries()) {
+        if (n === null || n < 1 || out.has(n)) return null;
+        out.set(n, value(list[k]));
     }
+    const extra = [...out.keys()].filter(n => n > count);
+    if (extra.length && out.size - extra.length < count) return null;
+    for (const n of extra) out.delete(n);
     return out;
+}
+
+/** What the side-by-side look says of a card; '' when its word does not follow from how it judged the two. */
+function pairWord(x) {
+    const of = (v) => String(v ?? '').trim().toLowerCase();
+    const word = of(x?.correct), a = of(x?.A), b = of(x?.B);
+    if (!['right', 'wrong'].includes(a) || !['right', 'wrong'].includes(b)) return word;
+    const follows = a === 'right' ? (b === 'right' ? ['both', 'different'] : ['a']) : (b === 'right' ? ['b'] : ['neither']);
+    return follows.includes(word) ? word : '';
 }
 
 async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
@@ -247,11 +268,11 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         return { verdict: calledOpen(theirs, c) ? 'open' : 'contested', theirs };
     });
     /** One more look at `count` cards, as `n` → its word; null when it could not be had. */
-    async function look({ system, user }, count, callId, word) {
+    async function look({ system, user }, count, callId, wordOf) {
         try {
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId });
             const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
-            return Array.isArray(list) ? byNumber(list, count, x => String(x?.[word] || '').trim().toLowerCase()) : null;
+            return Array.isArray(list) ? byNumber(list, count, wordOf) : null;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             return null;
@@ -260,7 +281,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
 
     async function withTheBack(open) {
         if (!open.length) return;
-        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), open.length, 'verify.card_open', 'verdict');
+        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), open.length, 'verify.card_open', x => String(x?.verdict || '').trim().toLowerCase());
         open.forEach(({ i }, k) => {
             const word = words?.get(k + 1);
             verdicts[i] = Object.hasOwn(OPEN_VERDICT, word ?? '') ? OPEN_VERDICT[word] : { verdict: 'unchecked', reason: 'a second look could not be had' };
@@ -276,7 +297,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
             return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
                 a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
         });
-        const words = await look(AI_PROMPTS.card_arbiter(title, rows, { source, language }), rows.length, 'verify.card_arbiter', 'correct');
+        const words = await look(AI_PROMPTS.card_arbiter(title, rows, { source, language }), rows.length, 'verify.card_arbiter', pairWord);
         for (const r of rows) {
             const word = words?.get(r.n);
             if (!['a', 'b', 'both', 'different', 'neither'].includes(word)) {
