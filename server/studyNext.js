@@ -23,11 +23,10 @@ const WORK_PER_YIELD = 1 << 21;
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
 
 /**
- * @param {{ members: { id: number, status: string, project_id: number,
+ * @param {{ id: number, members: { id: number, status: string, project_id: number,
  *   completed_iso?: string|null, is_leaf?: number|boolean, vec: ArrayLike<number>,
- *   title: string }[] }[]} regions the atlas's regions, in build order; a
- *   suggestion's `regionId` is the index into this list, which is the id the
- *   build gives each region.
+ *   title: string }[] }[]} regions the atlas's regions; a suggestion's
+ *   `regionId` is the `id` of the region it lies in.
  * @param {object} [opts]
  * @param {{ project_id: number, completed_iso: string|null }[]} [opts.finishes]
  *   each course's latest finish over the whole library, with or without a
@@ -54,8 +53,7 @@ export async function studyNext(regions, { limit = 3, windowDays = 21, finishes 
 
     const candidates = [];
     let work = 0;
-    for (let regionId = 0; regionId < regions.length; regionId++) {
-        const r = regions[regionId];
+    for (const r of regions) {
         const done = r.members.filter(m => m.status === 'completed' && m.vec?.length);
         if (!done.length) continue;
         for (const m of r.members) {
@@ -75,7 +73,7 @@ export async function studyNext(regions, { limit = 3, windowDays = 21, finishes 
             if (work >= WORK_PER_YIELD) { work = 0; await nextTick(); }
             // A vector that is not numbers (NaN) is near nothing.
             if (!near) continue;
-            candidates.push({ topicId: m.id, regionId, nearId: near.id, nearTitle: cleanRegionLabel(near.title), score: best });
+            candidates.push({ topicId: m.id, regionId: r.id, nearId: near.id, nearTitle: cleanRegionLabel(near.title), score: best });
         }
     }
     // Ranked on the full score: two topics a rounding apart are not a tie.
