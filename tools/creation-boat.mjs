@@ -1,14 +1,15 @@
-// tools/creation-boat-gates.mjs — the boat of the creation scene, measured frame by frame.
+// tools/creation-boat.mjs — the boat of the creation scene, measured frame by frame.
 //
-// Run:  node tools/creation-boat-gates.mjs                    (the working tree)
-//       node tools/creation-boat-gates.mjs --against <ref>    (the scene as it was at a commit)
-//       node tools/creation-boat-gates.mjs --report           (every run's numbers, not only the checks)
-//       node tools/creation-boat-gates.mjs --seed <text>     (the same runs on another course's islands)
+// Run:  node tools/creation-boat.mjs                    (the working tree)
+//       node tools/creation-boat.mjs --against <ref>    (the scene as it was at a commit)
+//       node tools/creation-boat.mjs --report           (every run's numbers, not only the checks)
+//       node tools/creation-boat.mjs --seed <text>     (the same runs on another course's islands)
 //
 // WHY. The boat went out at one island and came up at the next when the writing was faster than it
 // sailed, turned on the spot and swung from one tack to the other within two frames. Each picture of
-// it was fine and the films were not: only its place, its heading and whether it is drawn, frame after
-// frame through whole runs, show that.
+// it was fine and the motion was not: only its place, its heading and whether it is drawn, frame after
+// frame through whole runs, show that. Run it after a change to `src/components/creation/islands/`:
+// how a boat sails is not in `npm test`.
 //
 // The real scene runs in Node. The graphics card is a stand-in that takes every call and keeps what
 // the boat's program is told (`Bo`: where it lies and heads, `Bw` and `hv`: how much of it is drawn),
@@ -292,7 +293,10 @@ for (const page of Object.keys(PAGES)) {
         check(`${o.name}: it never leaps`, o.leap <= 0.09, `${o.step.toFixed(1)} px in one frame at ${o.stepAt.toFixed(1)} s, ${(o.leap * 100).toFixed(0)}% of the boat's length`);
         // With a phase taken out the other islands are laid out anew, one of them perhaps where the boat is.
         if (!RUNS[o.name].without) check(`${o.name}: it keeps to the water`, o.dry === 0, `${o.dry} frames over an island's coast, the first at ${o.dryAt.toFixed(1)} s`);
-        if (calm) continue;
+        if (calm) {
+            check(`${o.name}: the boat lies still from first to last`, o.far === 0 && o.turn === 0, `${o.far.toFixed(1)} px, ${o.turn.toFixed(1)}°`);
+            continue;
+        }
         check(`${o.name}: it never swings round`, o.turn <= 3.2, `${o.turn.toFixed(1)}° in one frame at ${o.turnAt.toFixed(1)} s`);
         check(`${o.name}: it turns under way, never on the spot`, o.spot === 0, `${o.spot} frames`);
         check(`${o.name}: it goes where its bow points`, o.side === 0, `${o.side} frames`);

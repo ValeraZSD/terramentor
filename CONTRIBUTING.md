@@ -207,6 +207,10 @@ node tools/style-lint.mjs           # hardcoded colours, accent misuse
 node tools/a11y-lint.mjs            # keyboard + screen reader
 ```
 
+`node tools/creation-boat.mjs` sails the boat of the creation screen through whole runs and
+measures it in every frame. Run it after a change to `src/components/creation/islands/`; it
+passes or fails, and is not part of `npm test`.
+
 Two accessibility checks gate inside `npm test`. `axe-gates.mjs` runs axe-core in a browser
 over the screens [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) lists (not every screen; on CI
 it runs only on Windows). It needs Edge or Chrome: without one it skips and `npm test`
