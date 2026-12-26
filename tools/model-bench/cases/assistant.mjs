@@ -3,12 +3,15 @@
  * learner can add a flashcard the assistant proposed, a second call answers the
  * card's FRONT cold (AI_PROMPTS.feed_drill_check, it never sees the back), and
  * the app compares that answer with the back. A cold answer that differs gets
- * one more call (feed_drill_arbiter) that sees the two answers side by side,
+ * one more call (card_arbiter) that sees the two answers side by side,
  * unlabelled. The model requests therefore come in this order, which is also the
  * order a golden array gives its replies:
  *
  *   1. the cold answers: {"answers": [{"n": 1, "answer": "..."}]}
- *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "correct": "A"|"B"|"both"|"neither"}]}
+ *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "A": "right"|"wrong", "B": "right"|"wrong",
+ *      "correct": "A"|"B"|"both"|"different"|"neither"}]},
+ *      or, when 1 is AMBIGUOUS, a look at the front with its back (AI_PROMPTS.card_open_check):
+ *      {"verdicts": [{"n": 1, "verdict": "one"|"many"|"wrong"}]}
  *
  * With one contested card the app puts the card's own back in position A (the
  * first contested row keeps the key first), so the arbiter siding with the
@@ -24,10 +27,14 @@
  * sound model gives is the real one.
  */
 const answers = (...list) => JSON.stringify({ answers: list.map((answer, i) => ({ n: i + 1, answer })) });
-const looks = (correct) => JSON.stringify({ verdicts: [{ n: 1, correct }] });
+const right = (x, correct) => (['both', 'different', x].includes(correct) ? 'right' : 'wrong');
+const looks = (correct) => JSON.stringify({ verdicts: [{ n: 1, A: right('A', correct), B: right('B', correct), correct }] });
+const open = (verdict) => JSON.stringify({ verdicts: [{ n: 1, verdict }] });
 
 const NODES = {
     electricity: 'Electricity',
+    forces: 'Forces and motion',
+    chemistry: 'The periodic table',
     nl: 'Nederland: ligging en bestuur',
     atmosphere: 'Earth’s atmosphere',
     ru: 'Биология человека: клетка и геном',
@@ -67,7 +74,8 @@ function okCard(id, card, cold, otherAnswer) {
         golden: answers(cold),
         mutants: [
             { name: 'cold answer differs and the arbiter sides with it', reply: [answers(otherAnswer), looks('B')] },
-            { name: 'cold answer says the question is ambiguous', reply: answers('AMBIGUOUS') },
+            { name: 'called ambiguous, and the look with the back finds other right answers', reply: [answers('AMBIGUOUS'), open('many')] },
+            { name: 'called ambiguous, and the look with the back finds it wrong', reply: [answers('AMBIGUOUS'), open('wrong')] },
             { name: 'no JSON at all', reply: `The answer is ${cold}.` },
             { name: 'answers list is empty', reply: JSON.stringify({ answers: [] }) },
         ],
@@ -91,6 +99,21 @@ function disputedCard(id, card, cold) {
     };
 }
 
+/** A front the cold pass finds no single answer to: the look with its back says which kind it is. */
+function openCard(id, card, verdict, word, wrongly) {
+    return {
+        id,
+        run: runCheck(card),
+        score: want(verdict),
+        golden: [answers('AMBIGUOUS'), open(word)],
+        mutants: [
+            { name: 'the look with the back gets it the other way round', reply: [answers('AMBIGUOUS'), open(wrongly)] },
+            { name: 'the look with the back cannot be read', reply: [answers('AMBIGUOUS'), 'Hard to say.'] },
+            { name: 'the look numbers its verdicts from 0', reply: [answers('AMBIGUOUS'), JSON.stringify({ verdicts: [{ n: 0, verdict: word }] })] },
+        ],
+    };
+}
+
 export default {
     category: 'assistant-check',
     label: 'Checking the assistant\'s cards',
@@ -108,5 +131,14 @@ export default {
         disputedCard('assistant-card-ru-chromosomes-wrong',
             { node: 'ru', front: 'Сколько хромосом в клетке тела здорового человека?', back: '48' },
             '46'),
+        openCard('assistant-card-net-force-ok',
+            { node: 'forces', front: 'What does a net force do to an object?', back: 'It changes its velocity: the object accelerates in the direction of the force' },
+            'ok', 'one', 'many'),
+        openCard('assistant-card-noble-gas-open',
+            { node: 'chemistry', front: 'Name a noble gas.', back: 'Argon' },
+            'disputed', 'many', 'one'),
+        openCard('assistant-card-net-force-wrong',
+            { node: 'forces', front: 'What does a net force do to an object?', back: 'It keeps it moving at a constant velocity' },
+            'disputed', 'wrong', 'one'),
     ],
 };

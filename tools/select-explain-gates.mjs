@@ -476,6 +476,9 @@ const stub = createServer((req, res) => {
         if (/checking a practice drill/.test(sys)) {
             const prompts = user.split('PROMPTS:')[1]?.split('\n').map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean) || [];
             content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: cold })) });
+        } else if (/checking flashcards before a learner keeps them/.test(sys)) {
+            // What the cold pass calls ambiguous has other right answers here.
+            content = JSON.stringify({ verdicts: user.split('\n').filter(l => l.startsWith('{')).map(l => ({ n: JSON.parse(l).n, verdict: 'many' })) });
         }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 3 } }));
