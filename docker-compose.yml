@@ -98,7 +98,7 @@ services:
   ollama:
     # A release and its digest, not `latest`: what runs is what was reviewed.
     # Dependabot raises both (.github/dependabot.yml, `docker-compose`).
-    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
     container_name: terramentor-ollama
     profiles: ["with-ollama"]
     restart: unless-stopped
