@@ -150,26 +150,25 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     /** Counts the times the places were read and one was new or another. */
     const readings = useRef(0);
 
+    /** The scene's name of a node. A short course has one level, and the scene keeps its topics in one section of one phase. */
+    const named = useCallback((path: string) => memory.current?.tree[0]?.plain ? `p0s0t${path.slice(1)}` : path, [memory]);
     /** Takes over where every node is now; what has just come begins here. */
     const readPlaces = useCallback((fresh: boolean) => {
         const g = globe.current;
         if (!g) return;
         let news = false;
         const t = now();
-        const plain = memory.current?.tree[0]?.plain;
         for (const { id, path } of nodes.current) {
             const u = g.placeOf(id);
             if (!u) continue;
-            // A short course has one level, and the scene keeps its topics in one section of one phase.
-            const key = plain ? `p0s0t${path.slice(1)}` : path;
-            const was = places.current.get(key);
+            const key = named(path), was = places.current.get(key);
             if (!was) places.current.set(key, { u, from: u, movedAt: -1, at: fresh ? t : 0 });
             else if (was.u[0] === u[0] && was.u[1] === u[1] && was.u[2] === u[2]) continue;
             else places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
             news = true;
         }
-        if (news) readings.current++;
-    }, [memory, now]);
+        if (news) { readings.current++; g.redraw(); }
+    }, [named, now]);
 
     useEffect(() => {
         let gone = false;
@@ -278,7 +277,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     if (got?.atlas.off) { live.current.onNone(true); return; }
                     if (!got?.ready) {
                         // What has its place already is lit meanwhile.
-                        if (got?.nodes.length && !nodes.current.length) { nodes.current = got.nodes; readPlaces(false); }
+                        const placed = new Set(got?.atlas.regions?.flatMap(r => r.topics.map(t => t.id)));
+                        if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)))) await show(got);
+                        if (gone) return;
                         if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
                         await later();
                         continue;
@@ -293,7 +294,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         };
         void run();
         return () => { gone = true; holding.current = veiled.current = false; old?.remove(); };
-    }, [projectId, memory, readPlaces]);
+    }, [projectId, memory, named, readPlaces]);
     const regionsRef = useRef(regions);
     regionsRef.current = regions;
 

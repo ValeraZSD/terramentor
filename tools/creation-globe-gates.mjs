@@ -60,6 +60,7 @@ process.env.AI_MODEL = 'stub-model';
 const B = new URL('../server/', import.meta.url).href;
 const { default: db, vecAvailable } = await import(B + 'database.js');
 const { buildAtlas } = await import(B + 'atlas.js');
+const { embeddingRefused } = await import(B + 'embeddings.js');
 const { creationPaths, mapArrivals } = await import(B + 'atlasArrivals.js');
 const { routes } = await import(B + 'routes/atlas.js');
 const { routes: embeddingRoutes } = await import(B + 'routes/embeddings.js');
@@ -176,6 +177,17 @@ else {
     process.env.AI_BASE_URL = base;
     check('a connection that makes no vectors at all is said for good, before the globe is offered too',
         refused.atlas.off === true && refused.ready === false && embedded === asked && before_.refused === false && after_.refused === true, JSON.stringify([refused.atlas.off, before_.refused, after_.refused]));
+    const turnedAway = (over, provider) => {
+        const kept = Object.fromEntries(['AI_BASE_URL', 'AI_PROVIDER', 'AI_MODEL'].map(k => [k, process.env[k]]));
+        setSetting.run('embedding_provider', provider);
+        for (const [k, v] of Object.entries(over)) if (v === null) delete process.env[k]; else process.env[k] = v;
+        const is = embeddingRefused();
+        Object.assign(process.env, kept);
+        setSetting.run('embedding_provider', 'openai');
+        return is;
+    };
+    const cases = [turnedAway({ AI_BASE_URL: 'https://api.anthropic.com/v1' }, 'auto'), turnedAway({ AI_BASE_URL: 'https://api.anthropic.com/v1' }, 'ollama'), turnedAway({}, 'auto'), turnedAway({ AI_BASE_URL: null, AI_PROVIDER: null, AI_MODEL: null }, 'auto')];
+    check('a chat-only connection and none at all are such, vectors made elsewhere and an endpoint that has them are not', cases.join() === 'true,false,false,true', cases.join());
     check('...and that is not kept when there is one again', !(await mapArrivals(course)).atlas.off);
 
     // The names that were not asked for meanwhile come with the first look at the library.
@@ -352,7 +364,7 @@ console.log('\n--- the lights ---');
         check('the topic in work has its title, and says where it stands', said.length === 1 && said[0].args[0] === 'T2' && lights.title()?.y1 < 300, JSON.stringify(said.map(s => s.args[0])));
         const name = (title) => { const n = structuredClone(c); n.tree[0].sections[0].topics[2].title = title; drawAt(n, 30, places); return calls.find(x => x.k === 'fillText'); };
         const arabic = name('\u0645\u0642\u062f\u0645\u0629'), long = name('A' + '\u{1F30A}'.repeat(60)).args[0];
-        check('a title is written in its own direction', arabic.direction === 'rtl' && name('Tides').direction === 'ltr');
+        check('a title is written in its own direction', arabic.direction === 'rtl' && name('Tides').direction === 'ltr' && name('HTTP \u0645\u0642\u062f\u0645\u0629 \u0641\u0627\u0631\u0633\u06cc').direction === 'rtl');
         check('...and cut between characters', long.endsWith('\u2026') && [...long].length > 9 && [...long].slice(1, -1).every(s => s === '\u{1F30A}') && long.length < 60, [...long].length);
     }
     check('a light on land that moved glides with it', L.placeAt(glide, 5)[1] > 0.999 && L.placeAt(glide, 9)[0] === 1 && Math.abs(Math.hypot(...mid) - 1) < 1e-6 && mid[0] > 0.3 && mid[1] > 0.3);
@@ -374,7 +386,7 @@ console.log('\n--- the globe on the page ---');
     window.AnimationEvent = class extends window.Event { };
     window.HTMLCanvasElement.prototype.getContext = () => null;
     const after = (ms) => new Promise(r => { later(r, ms); });
-    const G = globalThis.__globe = { rest: true, faced: [] };
+    const G = globalThis.__globe = { rest: true, faced: [], cities: true, shift: 0, redrawn: 0 };
     let fades = [];
     window.Element.prototype.animate = function (frames, how) {
         const one = { el: this, frames, how, cancelled: false };
@@ -394,10 +406,10 @@ console.log('\n--- the globe on the page ---');
                 const G = globalThis.__globe, land = useRef(null);
                 G.props = props;
                 useImperativeHandle(ref, () => ({
-                    canvas: () => land.current, atRest: () => G.rest, citiesSettled: () => true, redraw() {},
+                    canvas: () => land.current, atRest: () => G.rest, citiesSettled: () => G.cities, redraw() { G.redrawn++; },
                     view: () => ({ cx: 500, cy: 400, R: 300, k: 1, spot: () => ({ x: 0, y: 0, front: 1 }) }),
                     face: (middle, k, how) => { G.faced.push({ ...how, still: G.still() }); },
-                    placeOf: (id) => (G.props.regions.some(r => r.topics.includes(id)) ? [Math.sin(id), Math.cos(id), 0] : null),
+                    placeOf: (id) => (G.props.regions.some(r => r.topics.some(t => t.id === id)) ? [Math.sin(id + G.shift), Math.cos(id + G.shift), 0] : null),
                 }), []);
                 return createElement('div', { 'data-planet': '' }, createElement('canvas', { ref: land, 'data-land': '' }));
             });`,
@@ -429,7 +441,8 @@ console.log('\n--- the globe on the page ---');
         tree: [{ key: 'p', title: 'Phase', status: 'generating', children: [{ key: 's', title: 'Section', status: 'generating', children: statuses.map(leaf) }] }], ...over,
     });
     const PATHS = ['p0', 'p0s0t0', 'p0s0t1', 'p0s0t2', 'p0s0t3', 'p0s0t4'];
-    const land = (topics) => [{ projects: [], topics }];
+    const land = (ids) => [{ projects: [], topics: ids.map(id => ({ id })) }];
+    const onMap = (id) => G.props.regions[0].topics.some(t => t.id === id);
     /** The map with the first `n` of those parts on it. */
     const with_ = (n) => ({ ready: true, atlas: { regions: land(PATHS.slice(0, n).map((_, i) => i + 1)) }, nodes: PATHS.slice(0, n).map((path, i) => ({ id: i + 1, path })) });
     const still = () => [...doc.querySelectorAll('[data-planet] canvas')].find(c => !c.hasAttribute('data-land')) ?? null;
@@ -440,7 +453,7 @@ console.log('\n--- the globe on the page ---');
         await close();
         waiting = []; fades = [];
         const said = { none: [], drawn: 0, left: 0, atlas: 0, asked: [] };
-        Object.assign(G, { rest: true, faced: [], atlas: () => { said.atlas++; return atlas(said.atlas); }, arrivals: () => { said.asked.push(clock); return arrivals(said.asked.length); } });
+        Object.assign(G, { rest: true, faced: [], cities: true, shift: 0, redrawn: 0, atlas: () => { said.atlas++; return atlas(said.atlas); }, arrivals: () => { said.asked.push(clock); return arrivals(said.asked.length); } });
         const memory = { current: foldScene(null, run(statuses, over), 0, 'create') };
         const root = createRoot(doc.body.appendChild(doc.createElement('div')));
         const given = { memory, openedAt: { current: clock }, projectId: 7, look: () => LOOK, envKey: 'a', width: 1000, height: 800, resumed: false, replaces: false, leaving: false,
@@ -475,19 +488,22 @@ console.log('\n--- the globe on the page ---');
 
     // Answers that fail.
     let away = true;
-    p = await open(['created', 'generating'], { atlas: async () => ({ regions: land([1, 2, 99]) }), arrivals: async (n) => { if (!away) return with_(3); if (n % 2) throw new Error('gone'); return { ...with_(3), ready: false }; } });
+    p = await open(['created', 'generating'], { atlas: async () => ({ regions: land([1, 2, 99]) }), arrivals: async (n) => { if (!away) return with_(3); if (n % 2) throw new Error('gone'); return { ...with_(2), ready: false }; } });
     await elapse(80_000);
     const gaps = p.said.asked.slice(1).map((t, i) => (t - p.said.asked[i]) / 1000);
     check('a model that does not answer is asked again less and less often, and the globe stays', p.said.none.length === 0 && !!host() && gaps.length === 4 && gaps[0] < 3 && gaps[1] >= 10 && gaps[2] >= 30 && gaps[3] >= 30, gaps.map(g => g.toFixed(1)).join(' '));
     check('...with what has its place already on it', G.faced.length > 0 && G.props.stage.lights().length === 2, G.props.stage.lights().length);
     away = false;
     await elapse(45_000);
-    check('...and its answer is taken when it is back', G.props.regions[0].topics.includes(3) && p.said.none.length === 0);
-    p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), ready: false }) });
+    check('...and its answer is taken when it is back', onMap(3) && p.said.none.length === 0);
+    p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), atlas: { regions: land([99]) }, ready: false }) });
     await elapse(5000);
     const waited = p.said.none.length;
     await elapse(12_000);
     check('a globe that gets nothing of the course is given up after three answers, for now', waited === 0 && p.said.none.join() === 'false' && p.said.asked.length === 3, `${p.said.none.join()}, asked ${p.said.asked.length}`);
+    p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), ready: false }) });
+    await elapse(60_000);
+    check('...but not one whose answers fail with places in them: those are lit', p.said.none.length === 0 && G.props.stage.lights().length === 3 && onMap(3), `${p.said.none.join()}, ${G.props.stage.lights().length}`);
     p = await open(['created', 'generating'], { arrivals: async () => ({ ready: true, atlas: { off: true }, nodes: [] }) });
     await elapse(5000);
     check('a computer that makes no map after all is said once, for good', p.said.none.join() === 'true', p.said.none.join());
@@ -500,6 +516,20 @@ console.log('\n--- the globe on the page ---');
     p = await open(['pending'], { arrivals: async () => with_(1), atlas: async () => { throw new Error('gone'); } });
     await elapse(6000);
     check('...and twice, there is no globe for now, which is not for good', p.said.none.join() === 'false' && p.said.atlas === 2, `${p.said.none.join()}, asked ${p.said.atlas}`);
+
+    // A run that is over and quiet: nothing draws by itself any more.
+    p = await open(['created', 'created'], { over: { status: 'complete' }, arrivals: async () => with_(3), atlas: async () => ({ regions: land([1, 2, 3, 99]) }) });
+    G.cities = false;
+    await elapse(30_000);
+    const drawnBy = G.redrawn, stood = G.props.stage.lights()[0];
+    await p.show({ envKey: 'b', height: 700, look: () => ({ ...LOOK, h: 700 }) });
+    await elapse(64);
+    check('a page that changed its height has its lights drawn again', G.redrawn > drawnBy, G.redrawn - drawnBy);
+    const drawnThen = G.redrawn;
+    Object.assign(G, { shift: 0.2, cities: true });
+    await elapse(64);
+    const now_ = G.props.stage.lights()[0];
+    check('...and cities that come late take the lights with them', stood[0] === Math.sin(1) && now_[0] === Math.sin(1.2) && G.redrawn > drawnThen, JSON.stringify([stood, now_]));
 
     // The first picture.
     let give;
@@ -529,7 +559,7 @@ console.log('\n--- the globe on the page ---');
     G.rest = false; planet = 4;
     p.says(['created', 'created', 'generating']);
     await elapse(8200);
-    const waits = still() === null && !G.props.regions[0].topics.includes(4);
+    const waits = still() === null && !onMap(4);
     G.rest = true;
     const facedBefore = G.faced.length;
     for (let i = 0; i < 40 && !still(); i++) await elapse(16);
@@ -548,7 +578,7 @@ console.log('\n--- the globe on the page ---');
     const turns = G.faced.length;
     p.says(['created', 'created', 'created', 'generating', 'pending']);
     await elapse(12_000);
-    check('a planet the learner takes is not turned again, and does not drift, when more land comes', G.props.regions[0].topics.includes(6) && G.faced.length === turns && G.props.stage.drift === false);
+    check('a planet the learner takes is not turned again, and does not drift, when more land comes', onMap(6) && G.faced.length === turns && G.props.stage.drift === false);
     // Another course under it: nothing of the old one is left.
     planet = 2;
     p = await open(['created', 'generating', 'pending'], { arrivals: async () => with_(planet) });

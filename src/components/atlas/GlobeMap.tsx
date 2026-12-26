@@ -3010,8 +3010,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             flick = 0;
             handPx = 0;
             flickAt = 0;
-            // On a stage a press by itself does nothing, so it does not stop the planet either.
-            if (!stageRef.current) takeCamera();
+            // On a stage a press by itself does nothing, so it does not stop the planet's own turn either;
+            // one the reader has flung is caught.
+            if (!stageRef.current || spinRef.current) takeCamera();
             canvas.style.cursor = 'grabbing';
         };
 

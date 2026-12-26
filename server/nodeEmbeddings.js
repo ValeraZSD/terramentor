@@ -239,7 +239,7 @@ async function runSync({ force = false } = {}) {
             db.transaction(() => {
                 batch.forEach((n, j) => {
                     const unit = normalize(vectors[j]);
-                    if (!unit) { row.run(n.id, '', model, 'error'); return; }
+                    if (!unit) { markFailed([n], 'error', model); return; }
                     del.run(n.id);              // idempotent re-index
                     // vec0 rejects a plain JS number as a rowid PK — BigInt only.
                     ins.run(BigInt(n.id), toBlob(unit));

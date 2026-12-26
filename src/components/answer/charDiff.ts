@@ -31,7 +31,8 @@ interface GraphemeSegmenter { segment(s: string): Iterable<{ segment: string }> 
 type SegmenterClass = new (locale: undefined, options: { granularity: 'grapheme' }) => GraphemeSegmenter;
 
 let segmenter: GraphemeSegmenter | null | undefined;
-function characters(s: string): string[] {
+/** What a reader sees as one character each: a flag, a joined emoji or a letter with its marks stays whole. */
+export function characters(s: string): string[] {
     if (segmenter === undefined) {
         const Segmenter = (Intl as unknown as { Segmenter?: SegmenterClass }).Segmenter;
         segmenter = Segmenter ? new Segmenter(undefined, { granularity: 'grapheme' }) : null;

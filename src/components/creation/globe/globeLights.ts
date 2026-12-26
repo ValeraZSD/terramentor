@@ -15,7 +15,8 @@
 import type { GlobeView } from '../../atlas/GlobeMap';
 import { slerp } from '../../atlas/globeFlight';
 import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
-import { textDirection } from '../../../utils/direction';
+import { contentDirection, isRtl } from '../../../utils/direction';
+import { characters } from '../../answer/charDiff';
 import type { SceneMoment, SceneTopic } from '../sceneState';
 
 /** How long a spark is in the air, in seconds. */
@@ -182,13 +183,12 @@ export function createLights(look: LightsLook): Lights {
         if (a <= 0.02) return;
         const px = 13.5 * em;
         g.font = `600 ${px}px ${look.font}`;
-        // The page's own direction says nothing about a title.
-        g.direction = textDirection(text) ?? 'ltr';
+        // A title is written in its own direction, whatever the page's is.
+        g.direction = contentDirection(text) ?? (isRtl() ? 'rtl' : 'ltr');
         const most = Math.min(w * 0.7, 270 * em);
         let shown = text;
         if (g.measureText(shown).width > most) {
-            // By whole characters: half an emoji is a box.
-            const signs = [...text];
+            const signs = characters(text);
             while (signs.length > 4 && g.measureText(`${signs.join('')}…`).width > most) signs.pop();
             shown = `${signs.join('').trimEnd()}…`;
         }

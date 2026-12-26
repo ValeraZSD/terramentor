@@ -524,7 +524,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, creationView: 'islands', setCreationView(v) { s.creationView = v; globalThis.__picked.push(v); }, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true } }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
         CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
@@ -616,7 +616,10 @@ if (!HEAD) {
     section('the switch between the islands and the globe');
     await show({});
     check('a computer that gives topics no places has no switch', !doc.querySelector('[role="radiogroup"]') && !button('Globe'));
-    globalThis.__maps = true;
+    Object.assign(globalThis, { __maps: true, __refused: true });
+    await show({});
+    check('...nor has one whose connection offers none', !doc.querySelector('[role="radiogroup"]'));
+    globalThis.__refused = false;
     const word = (name) => [...doc.querySelectorAll('[role="radio"]')].find(b => b.textContent === name);
     // The stub store tells nobody of a change: the run says something new, and the page draws again.
     const choose = async (name) => { await click(word(name)); await patchRun({ phase: name }); await elapse(400); };
@@ -732,6 +735,19 @@ if (!HEAD) {
     check('a globe that cannot come now leaves the islands, with a word about it, and can be asked for again', scene.made === 0 && !!sea() && !sea().closest('.pointer-events-none') && !globalThis.__globe && word('Islands')?.getAttribute('aria-checked') === 'true' && !!word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.', globalThis.__toasts.join());
     await choose('Globe');
     check('...with one press', !!globalThis.__globe);
+    for (const [label, stood] of [['a globe that was chosen before and never came goes without a word', 0], ['...and one that stood there does not', 1]]) {
+        store.creationView = 'globe';
+        globalThis.__toasts.length = 0;
+        await show({});
+        await elapse(400);
+        if (stood) { await globeDrawn(); await globeSays(0); }
+        await act(async () => globalThis.__globe.onNone(false));
+        await elapse(400);
+        check(label, globalThis.__toasts.length === stood && !!sea(), globalThis.__toasts.join());
+    }
+    store.creationView = 'islands';
+    await show({});
+    await choose('Globe');
     await act(async () => globalThis.__globe.onNone(true));
     await elapse(400);
     check('a computer that makes no map has no switch from then on', !!sea() && !word('Globe'));
