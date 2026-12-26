@@ -390,21 +390,6 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
-    // A failed run's one button that helps (`failureFix`). None while AI is
-    // paused: sending it again changes nothing.
-    const fix = run.failure ? failureFix(run.failure) : 'again';
-    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
-    /** Failed with not one part written: there is no half course to open. */
-    const nothingMade = run.status === 'error' && !m.tree.length;
-    const helps = creditUrl ? (
-        <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
-    ) : fix === 'settings' ? (
-        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
-    ) : fix === 'wait' ? null : foot === 'continue' ? (
-        <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
-    ) : retry ? (
-        <Button variant="primary" size="lg" className={ACTION} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
-    ) : null;
     // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
     useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
     // Its key keeps it the same button when Go to Course comes up beside it.
@@ -412,6 +397,25 @@ function RunScreen({ run }: { run: CreationRun }) {
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
+    // A failed run's one button that helps (`failureFix`). None while AI is
+    // paused: sending it again changes nothing.
+    const fix = run.failure ? failureFix(run.failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    /** Failed with not one part written: there is no half course to open. */
+    const nothingMade = run.status === 'error' && !m.tree.length;
+    const again = (how: 'primary' | 'plain') => {
+        const look = how === 'primary' ? { variant: 'primary', size: 'lg', className: ACTION } as const : plain;
+        return foot === 'continue' ? (
+            <Button {...look} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+        ) : retry ? (
+            <Button {...look} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+        ) : null;
+    };
+    const helps = creditUrl ? (
+        <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
+    ) : fix === 'settings' ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
+    ) : fix === 'wait' ? null : again('primary');
     const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
 
     const press = open && 'pointer-events-auto';
@@ -511,7 +515,13 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : foot === 'live-study' ? (
+                                {landing ? foot === 'finished-study' && study : creditUrl ? (
+                                    // Paid in another tab, the reader comes back to this one.
+                                    <>
+                                        {again('plain')}
+                                        {helps}
+                                    </>
+                                ) : foot === 'live-study' ? (
                                     // The first lesson is written: studying is the way
                                     // on, and leaving for it stops nothing.
                                     study

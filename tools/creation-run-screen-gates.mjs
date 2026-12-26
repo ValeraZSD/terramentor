@@ -575,7 +575,7 @@ if (!HEAD) {
     };
     const patchRun = (run) => act(async () => screen.useCreationRuns.setState(s => ({ runs: { k: { ...s.runs.k, ...run } }, order: ['k'] })));
     const dialog = () => doc.querySelector('[data-creation-screen]');
-    const names = () => [...dialog().querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.textContent);
+    const names = () => [...dialog().querySelectorAll('button, a[href]')].map(b => b.getAttribute('aria-label') || b.textContent);
     const button = (name) => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
     const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const has = (text) => dialog().textContent.includes(text);
@@ -601,8 +601,9 @@ if (!HEAD) {
         ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Go to Course', 'Start Studying']],
         ['stopped with a course', { status: 'cancelled', tree: course(2, 'cancelled') }, true, ['Outline', 'Close', 'Open Partial Course', 'Continue creating']],
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
-        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Try again', 'Set up AI']],
+        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
         ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+        ['no credit left, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } }, false, ['Outline', 'Close', 'Continue creating', 'Add credits']],
     ];
     for (const [label, run, lesson, want] of feet) {
         await show(run, { lesson, landed: 4 });

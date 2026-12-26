@@ -755,7 +755,7 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
     const failedCourse = (over, projectId) => task({ id: 'p1', kind: 'create_project', label: 'Bridges', status: 'error', error: over.message, projectId, finishedAt: ago(1000),
         failure: { kind: 'create_project', label: 'Bridges', at: new Date().toISOString(), phase: null, lastMessage: null, produced: null, causes: [], stack: null, ...over } });
     const CASES = [
-        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /out of credit/, ['Close', 'Add credits']],
+        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /out of credit/, ['Try again', 'Add credits']],
         ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Close', 'Set up AI']],
         ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
         ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],
@@ -774,7 +774,7 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
         const d = $$('[role=dialog]')[0];
         check('...the dialog says the same, in one sentence of its own', [words.test(reasonOf(d)), PROGRAM.test(reasonOf(d)), shutDetails(d)], [true, false, true]);
         const foot = [...(d?.querySelectorAll('button, a[href]') ?? [])].filter(b => !b.closest('details') && b.textContent.trim()).map(b => b.textContent.trim());
-        check('...and its foot holds Close and at most the one button that helps', foot, buttons);
+        check('...and its foot holds a way out or another try, and at most the one button that helps', foot, buttons);
         act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     }
     // AI is paused, and the app was working for itself or the chat already says it.
