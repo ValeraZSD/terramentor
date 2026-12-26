@@ -98,6 +98,8 @@ globalThis.fetch = async () => { throw new Error('the harness makes no network c
 // fail, which is the "it is still running, you may not dismiss it" answer.
 const calls = [];
 let dismissFails = false;
+const firstLessons = new Set();
+const noAnswer = new Set(), lateAnswer = new Set();
 globalThis.__api = {
     dismissTask: async (id) => {
         calls.push(['dismiss', id]);
@@ -113,6 +115,12 @@ globalThis.__api = {
     resolveNodeLabels: async (ids) => ids.filter(id => id === 42).map(id => ({
         id, title: 'Doppler Effect for Sound and Light', projectId: 7, projectName: 'Physics', status: 'in_progress', projectStatus: 'active', kind: 'topic',
     })),
+    // Whether a course's Study opens on a written lesson yet.
+    getFirstLesson: async (id) => {
+        if (noAnswer.has(id)) throw new Error('no answer');
+        if (lateAnswer.has(id)) await new Promise(() => { });
+        return { nodeId: 1, written: firstLessons.has(id) };
+    },
     // The task feed, held open: the harness pushes snapshots through the real
     // reader instead of a server, and never ends the stream — which is also
     // what a phone's dropped socket looks like from in here.
@@ -140,8 +148,8 @@ await require('esbuild').build({
             // The store's own `./api` — the only thing that would leave the
             // process. Everything else (the store, the dock, i18n) is real.
             // `../api` too: the record's title lookup (hooks/useOriginTitle)
-            // reaches it from one directory down.
-            build.onResolve({ filter: /^\.\.?\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
+            // reaches it from one directory down, the first-lesson question from two.
+            build.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const goToSiteSignIn = () => {};
                 export const newAttemptId = () => Math.random().toString(36).slice(2, 14);
@@ -381,6 +389,337 @@ globalThis.__pushTasks(queue.slice(0, 2));
 await click(summary());
 globalThis.__pushTasks(queue.slice(1, 2));
 check('with one task left the bar is that task\'s own row', [chips().length, !!summary()], [1, false]);
+
+console.log('\n--- a course was just written, and the app goes on by itself ---------');
+{
+    const own = (id, kind, job, over = {}) => task({ id, kind, label: `Job ${id}`, status: 'running', finishedAt: null, projectColor: '#EF4444',
+        origin: { surface: 'app', job }, progress: { percent: 19, content: 0, thinking: 0, phase: '', message: `${id}` }, ...over });
+    const MUSIC = { projectId: 7, projectName: 'Music theory' }, CHESS = { projectId: 8, projectName: 'Chess openings' };
+    const write = (id, course, over = {}) => task({ id, kind: 'create_project', label: course.projectName, status: 'running', finishedAt: null,
+        projectColor: '#EF4444', origin: { surface: 'projects' }, progress: { percent: 60, content: 0, thinking: 0, phase: '', message: '' }, ...course, ...over });
+    const landed = { status: 'done', finishedAt: ago(0) };
+    const lessons = own('l1', 'feed', 'feed', MUSIC), map = own('m1', 'embed', 'index_topics'), words = own('s1', 'search_words', 'search_words');
+    const show = async (list) => { globalThis.__pushTasks(list); await settle(); };
+    const button = () => summary() ?? $$('[data-task-open]')[0];
+    /** What goes to the lesson, while the bar says there is one. */
+    const study = () => $$('[data-task-study]')[0] ?? null;
+    const said = () => [study(), button()].map(b => b?.textContent ?? '').join('');
+    const lines = () => $$('[data-task-progress]').length;
+    const tint = () => button().parentElement.style.getPropertyValue('--accent-rgb');
+    firstLessons.clear();
+
+    await show([]);
+    await show([write('c1', MUSIC), lessons]);
+    check('while it is being written the bar speaks of the writing', [said().includes('2 AI tasks'), said().includes('study now')], [true, false]);
+
+    // The writing ends and the first lesson is there.
+    firstLessons.add(7);
+    await show([write('c1', MUSIC), { ...lessons, progress: { ...lessons.progress, message: 'next' } }]);
+    await show([write('c1', MUSIC, landed), lessons, map, words]);
+    check('written, with a first lesson: the learner can study, and what goes on is named with its course',
+        said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    check('...with no percentage and no line of progress', [said().includes('%'), lines()], [false, 0]);
+    const readyTint = tint();
+    await click(summary());
+    check('...and a press opens every task, each with how far it has got', [chips().length, lines() > 0, said()], [4, true, '4 AI tasks']);
+    await click(summary());
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([own('x', 'visual', 'feed', { projectColor: null })]);
+    const appTint = tint();
+    globalThis.__pushTasks([own('x', 'visual', 'feed')]);
+    check('...in the colour of the app, not of the course', [readyTint === appTint, tint() === appTint], [true, false]);
+    await show([]);
+
+    // The finished row clears itself, then the small jobs end.
+    await show([write('c1', MUSIC, landed), lessons, map]);
+    await show([lessons, map]);
+    check('it goes on saying so when the finished row has cleared itself', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    await show([lessons]);
+    check('one task left says the same, on a row that still opens and still stops',
+        [said(), $$('button').some(b => b.getAttribute('aria-label') === `Stop ${lessons.label}`), lines()],
+        ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
+    await show([map, words]);
+    check('with only small jobs left it still says so, by the name the course was written under', said(), 'You can study nowMusic theory');
+    act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
+    await settle();
+    check('...and the same once the list has it', said(), 'You can study nowMusic theory');
+    await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
+    check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
+
+    // While it says so, its words are the way to the lesson and its arrow opens the list.
+    const went = [];
+    act(() => globalThis.__store.setState({ _navigate: (to) => { went.push(to); } }));
+    const pressStudy = async () => { await click(study()); await settle(); const to = went.splice(0).join(); return [to, chips().length]; };
+    const parts = () => $$('[data-task-bar] button').map(b => b.getAttribute('aria-label') ?? b.textContent);
+    await show([lessons, map, words]);
+    check('the bar is two buttons, the lesson first, each with a name of its own', parts(), ['You can study now: Start studying Music theory', '3 AI tasks']);
+    check('...a press on its words opens the first lesson of the course it names, and no list', await pressStudy(), ['/project/7/study', 0]);
+    await click(summary());
+    check('...a press on its arrow opens the list and goes nowhere', [chips().length, went.length, summary().getAttribute('aria-expanded')], [3, 0, 'true']);
+    check('...which has no way to the lesson in the foot that closes it', !!study(), false);
+    act(() => summary().focus());
+    await click(summary());
+    check('...and the keyboard stays on the arrow through both', [chips().length, document.activeElement === summary()], [0, true]);
+    act(() => study().focus());
+    await show([lessons]);
+    check('with one task left the words still go there, and the keyboard is still on them', [document.activeElement === study(), await pressStudy()], [true, ['/project/7/study', 1]]);
+    check('...the arrow opens that task, and Stop stays the last', parts().map(n => n.split(' ')[0]), ['You', 'Open', 'Stop']);
+    await click($$('[data-task-open]')[0]);
+    check('...with its record', [!!$$('[role=dialog]').length, went.length], [true, 0]);
+    const closeRecord = async () => {
+        act(() => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle();
+    };
+    await closeRecord();
+    firstLessons.delete(7);
+    check('...and so do its words when the lesson is not there any more', [await pressStudy(), $$('[role=dialog]').length], [['', 1], 1]);
+    firstLessons.add(7);
+    await closeRecord();
+    for (const [what, task] of [['an app job', map], ['a job for another course', { ...map, projectId: 5, projectName: 'Human anatomy' }]]) {
+        await show([lessons, task]);
+        await show([task]);
+        check(`${what} is all that is left: the words name the course they go to`, [said(), await pressStudy()], ['You can study nowMusic theory', ['/project/7/study', 1]]);
+    }
+    check('...and a screen reader hears that line too', study().getAttribute('aria-description'), 'Music theory');
+    await show([lessons, map]);
+    for (const [why, gone] of [['its lesson is being written again', () => firstLessons.delete(7)], ['the course is gone', () => noAnswer.add(7)]]) {
+        gone();
+        act(() => study().focus());
+        check(`pressed when ${why}: the list, and no page`, await pressStudy(), ['', 2]);
+        check('...with the keyboard on the button that closes it', document.activeElement === summary(), true);
+        await click(summary());
+        firstLessons.add(7); noAnswer.delete(7);
+    }
+    lateAnswer.add(7);
+    await click(study()); await click(study());
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('an answer that does not come: it goes by what the bar says, once', went.splice(0), ['/project/7/study']);
+    await click(study()); await click(summary());
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('the arrow pressed while it waits: the list, and the page stays', [chips().length, went.splice(0)], [2, []]);
+    await click(summary());
+    const walk = (path) => act(() => { dom.window.history.pushState({}, '', path); dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')); });
+    const wasAt = dom.window.location.pathname;
+    await click(study()); walk('/today');
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('gone to another page while it waits: the reader stays there', went.splice(0), []);
+    walk(wasAt);
+    lateAnswer.delete(7);
+    await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
+    check('a failure, and any other state, is one button that opens the list', [!!study(), parts().length], [false, 1]);
+    await show([lessons, map]);
+
+    // On that course's own pages the bar speaks of that course alone, small and in the corner.
+    const at = async (path) => {
+        act(() => { dom.window.history.pushState({}, '', path); dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')); });
+        await settle();
+    };
+    const card = () => $$('[data-task-bar]')[0];
+    const wide = () => card().className.includes('w-[22rem]');
+    const corner = () => !card().className.includes('left-1/2') && card().style.transform === '' && card().style.insetInlineEnd !== '';
+    // The bar looks at the clock twice a second: a wait is the clock put forward.
+    const later = async (ms) => {
+        const real = Date.now;
+        Date.now = () => real() + ms;
+        await act(async () => { await new Promise(r => setTimeout(r, 1600)); });
+        Date.now = real;
+        await settle();
+    };
+    const DASH = '/project/7/dashboard', ELSE = '/project/70/dashboard';
+    const roomFor = () => ['--task-dock-h', '--phone-task-h'].map(v => dom.window.document.documentElement.style.getPropertyValue(v));
+    const keyOn = (on) => act(() => { if (on) summary().focus(); else summary().blur(); });
+    const failed = { ...map, status: 'error', error: 'x', finishedAt: ago(0) };
+    const anatomy = { ...lessons, id: 'l5', projectId: 5, projectName: 'Human anatomy' };
+
+    for (const small of [false, true]) {
+        const where = small ? 'phone' : 'computer';
+        await at('/');
+        setPhone(small);
+        await show([lessons, map]);
+        check(`${where}: on other pages the bar says the course can be studied`, said().includes('You can study now'), true);
+        await at(DASH);
+        check('...on its own pages there is none', !!card(), false);
+        check('...and nothing keeps room for one', roomFor(), ['0px', '0px']);
+        await at('/project/7/study');
+        check('...on any of them', !!card(), false);
+        await show([lessons]);
+        check('...with one task left', !!card(), false);
+        await show([anatomy, map]);
+        check('...with the lesson writer on another course', !!card(), false);
+        await show([anatomy, failed]);
+        check('...a job that fails is shown there', [!!card(), said().includes('Failed')], [true, true]);
+        await show([anatomy, lessons]);
+        await later(0);
+        check('...and when the failure is gone, so is the bar', !!card(), false);
+        await show([lessons, task({ id: 'q9', kind: 'quiz', label: 'My quiz', status: 'running', finishedAt: null, origin: { surface: 'topic', nodeId: 3, projectId: 7 } })]);
+        check('...something the learner asked for is shown there', !!card(), true);
+        await show([lessons, map]);
+        await later(0);
+        check('...until it is over', !!card(), false);
+        await at(ELSE);
+        check('...and every other page still speaks of the work', said().includes('You can study now'), true);
+    }
+    setPhone(false);
+
+    // While it is written, and until its first lesson is there, its pages do speak of it.
+    await at('/');
+    await show([]);
+    const SONG = { projectId: 11, projectName: 'Songwriting' }, first = { ...lessons, ...SONG }, OWN = '/project/11/dashboard';
+    await at(OWN);
+    await show([write('c6', SONG), first]);
+    check('opened while it is being written, the course page shows how far that is', said().includes('2 AI tasks'), true);
+    await show([write('c6', SONG, landed), { ...first, progress: { ...first.progress, message: 'the first' } }, map]);
+    check('...then that its first lesson is being written, small and in the corner', [wide(), corner(), said()], [false, true, 'Writing your first lessonSongwriting']);
+    check('...in the direction of its name, not of the interface', $$('[data-task-bar] [data-own-line]').map(x => x.textContent), ['Songwriting']);
+    await click(summary());
+    check('...a press opens every task', [wide(), corner(), chips().length], [true, true, 3]);
+    await click(summary());
+    firstLessons.add(11);
+    await show([{ ...first, progress: { ...first.progress, message: 'the next one' } }, map]);
+    check('the first lesson is there: the bar says so', said(), 'You can study nowSongwriting');
+    check('...and goes there', await pressStudy(), ['/project/11/study', 0]);
+    await at('/project/11/study');
+    check('...but not from the lessons themselves, where a press would do nothing', [said(), !!study()], ['You can study nowSongwriting', false]);
+    await at(OWN);
+    await later(6000);
+    check('...for as long as any finished task stays', !!card(), true);
+    keyOn(true);
+    await later(20000);
+    check('...and not from under the keyboard', !!card(), true);
+    keyOn(false);
+    await later(40000);
+    check('...then it goes by itself', !!card(), false);
+    await at(ELSE);
+    await click(summary());
+    await at(OWN);
+    check('a list that is open stays open over the page', chips().length, 2);
+    await click(summary());
+    await later(0);
+    check('...and goes when it is closed', !!card(), false);
+
+    // What held the bar on one page holds nothing on the next.
+    // A new id each time: a row that has cleared itself does not come back.
+    const isWriting = (id) => show([write(id, SONG), first]);
+    const hasEnded = (id, ...more) => show([write(id, SONG, landed), { ...first, progress: { ...first.progress, message: 'the next one' } }, map, ...more]);
+    const mouse = (type) => act(() => {
+        const e = new dom.window.MouseEvent(type, { bubbles: true });
+        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+        card().dispatchEvent(e);
+    });
+    await at(ELSE);
+    mouse('pointerover');
+    await at(OWN);
+    await isWriting('c7');
+    await hasEnded('c7');
+    await later(20000);
+    check('a pointer that was on the bar of another page does not keep this one', !!card(), false);
+    await isWriting('c8');
+    await hasEnded('c8');
+    mouse('pointerover');
+    await later(20000);
+    check('...while one that is on it does', !!card(), true);
+    mouse('pointerout');
+    await later(40000);
+    check('...until it leaves', !!card(), false);
+
+    // Two courses just written, straight from the pages of one to those of the other.
+    await hasEnded('c8', write('c9', MUSIC, landed));
+    await isWriting('c10');
+    await hasEnded('c10');
+    check('its writing has just ended: the page says so', !!card(), true);
+    await at(DASH);
+    check('...the page of the other new course has no bar', !!card(), false);
+    await at(OWN);
+    check('...and back on the first that is no news any more', !!card(), false);
+
+    // The one task left is for another course: a row of its own, not the summary.
+    const other = { ...first, ...MUSIC };
+    await show([other, failed]);
+    keyOn(true);
+    await show([other]);
+    check('the failure is gone and one task for another course is left: a row, with the keyboard on it',
+        [!!summary(), document.activeElement === $$('[data-task-open]')[0]], [false, true]);
+    await later(20000);
+    check('...which stays for as long as the keyboard is there', !!card(), true);
+    act(() => document.activeElement.blur());
+    const goes = () => $$('[data-task-open]')[0]?.closest('[aria-hidden="true"]');
+    for (let i = 0; i < 100 && card() && !goes(); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    check('...then fades, out of reach of the pointer and of Tab',
+        [goes()?.firstElementChild.style.pointerEvents, goes()?.hasAttribute('inert')], ['none', true]);
+    await later(20000);
+    check('...and is gone', !!card(), false);
+
+    await show([]);
+    await show([write('c1', MUSIC, landed), lessons, map]);
+    await show([lessons, map]);
+    await at('/project/70/dashboard');
+    check("on another course's page it is the card", [wide(), corner(), said().includes('You can study now')], [true, false, true]);
+    await at('/');
+
+    check('the course page it stands over leaves its last tools room to scroll clear of it',
+        /<div className="[^"]*sm:pb-\[calc\([^"]*var\(--task-dock-h/.test(readFileSync(join(here, '../../src/components/StudyDashboard.tsx'), 'utf8')), true);
+
+    // A failure is never talked over.
+    await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }, words]);
+    check('one job failed: the bar says that', [said().includes('Failed'), said().includes('study now')], [true, false]);
+    await show([lessons, words]);
+    check('...and is calm again when the failed row is gone', said().includes('You can study now'), true);
+    await show([lessons, task({ id: 'q1', kind: 'quiz', label: 'My quiz', status: 'queued', queuePosition: 1, finishedAt: null, origin: { surface: 'topic', nodeId: 3, projectId: 7 } })]);
+    check('something the learner asked for is spoken of as a task', said().includes('study now'), false);
+
+    // Two courses at once.
+    await show([lessons, write('c2', CHESS)]);
+    check('a second course being written takes the bar', [said().includes('2 AI tasks'), said().includes('study now')], [true, false]);
+    await show([write('c2', CHESS, landed), { ...lessons, ...CHESS }, map]);
+    check('two written, the lessons on one that has none yet: that is what it says', said(), 'Writing your first lessonChess openings');
+    firstLessons.add(8);
+    await show([write('c2', CHESS, landed), { ...lessons, ...CHESS, progress: { ...lessons.progress, message: 'moved on' } }, map]);
+    check('...and once it has one, that course is named', said(), 'You can study nowPreparing more lessons and practice · Chess openings');
+    await show([lessons, map]);
+    check('...or the other, when the lessons are on that', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+
+    // The question is about the topic the learner is on, so it can turn to no again.
+    firstLessons.delete(7);
+    await show([{ ...lessons, progress: { ...lessons.progress, message: 'a later topic' } }, map]);
+    check('a later topic without its lesson is not called the first lesson', said(), 'Preparing more lessons and practiceMusic theory');
+    await show([]);
+    noAnswer.add(9);
+    const ART = { projectId: 9, projectName: 'Drawing' };
+    await show([write('c4', ART, landed), { ...lessons, ...ART }, map]);
+    check('while nobody knows whether the first lesson is there, neither is said', said(), 'Preparing more lessons and practiceDrawing');
+    await show([]);
+
+    // A course that is deleted while the work on it still runs.
+    const POETRY = { projectId: 10, projectName: 'Poetry' };
+    firstLessons.add(10);
+    const list = (...ids) => act(() => globalThis.__store.setState({ projects: ids.map(id => ({ id, name: `Course ${id}` })) }));
+    list(8);
+    await show([write('c5', POETRY, landed), { ...lessons, ...POETRY }, map]);
+    check('a new course the list has not loaded yet is spoken of', said().includes('You can study now'), true);
+    await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
+    check('...by its own name, with the lesson writer on another course', said(), 'You can study nowPoetry');
+    await show([write('c5', POETRY, landed), { ...lessons, ...POETRY }, map]);
+    list(8, 10);
+    await settle();
+    check('...and still is once the list has it', said().includes('You can study now'), true);
+    list(8);
+    await settle();
+    check('...and is not, from the moment it is deleted', [said().includes('study now'), said().includes('3 AI tasks')], [false, true]);
+    await show([{ ...lessons, ...POETRY }, map]);
+    check('...nor while its last work runs on', said().includes('2 AI tasks'), true);
+    list();
+    await show([]);
+
+    // It ends with the work it is about.
+    await show([]);
+    await show([lessons, map]);
+    check('when that work is over, the next is a task like any other', said().includes('2 AI tasks'), true);
+    await show([]);
+    await show([write('c3', MUSIC)]);
+    await show([write('c3', MUSIC, { status: 'cancelled', finishedAt: ago(0) }), lessons]);
+    check('a course whose writing was stopped is not called ready', said().includes('study now') || said().includes('first lesson'), false);
+    await show([]);
+}
 
 console.log('\n--- a row says each thing once --------------------------------------');
 const rowText = (over) => { globalThis.__pushTasks([]); globalThis.__pushTasks([task({ id: 'w1', ...over })]); return chips()[0]; };

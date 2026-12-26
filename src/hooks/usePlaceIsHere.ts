@@ -12,6 +12,18 @@ const subscribeLocation = (onChange: () => void) => {
     };
 };
 
+/** The course whose pages the reader is on, or null. */
+export function useCourseHere(): number | null {
+    const where = useSyncExternalStore(subscribeLocation, readLocation);
+    return Number(/^\/project\/(\d+)(?=[/#]|$)/.exec(where)?.[1] ?? NaN) || null;
+}
+
+/** Whether the reader is in this course's lessons: a button that goes there would do nothing. */
+export function useStudyHere(id: number | null): boolean {
+    const where = useSyncExternalStore(subscribeLocation, readLocation);
+    return id != null && new RegExp(`^/project/${id}/study/?(?=#|$)`).test(where);
+}
+
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
 
 /**

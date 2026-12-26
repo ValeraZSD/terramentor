@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { api } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
+import { X, Check, AlertTriangle, BookOpen, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
 import { useTyping } from './PhoneNavBar';
@@ -11,7 +12,9 @@ import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav } from '../hooks/usePhoneNav';
-import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
+import { useCourseHere, usePlaceIsHere, useStudyHere } from '../hooks/usePlaceIsHere';
+import { useCourseReady } from '../hooks/useCourseReady';
+import { isBeingWritten, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
@@ -64,6 +67,8 @@ function autoDismissMs(status: AITaskSummary['status']): number {
 const EXIT_FADE_MS = 140;
 const EXIT_COLLAPSE_MS = 200;
 const EXIT_MS = EXIT_FADE_MS + EXIT_COLLAPSE_MS;
+/** How long a press on "You can study now" waits to hear that it still is so. */
+const STUDY_ANSWER_MS = 1200;
 
 /**
  * THE TASK BAR: every background AI generation (assistant turns, mastery
@@ -78,8 +83,10 @@ const EXIT_MS = EXIT_FADE_MS + EXIT_COLLAPSE_MS;
  * row opens the task's record; a finished one whose result is on another page
  * also carries "Open"; ✕ clears a finished task at once and asks before it
  * stops one that is still running. Several tasks are one row that says how
- * many and how the first of them is going, and opens into the list. Navigating
- * away never cancels anything: generations run server-side.
+ * many and how the first of them is going, and opens into the list. While it
+ * says a new course can be studied, its words go to the lesson and the arrow
+ * beside them opens the list. Navigating away never cancels anything:
+ * generations run server-side.
  */
 
 /** How a task is going, in a word or a number. Module-level, so it reads the
@@ -165,20 +172,25 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
     // more presses, but it is still in the DOM for a third of a second, and
     // leaving the keyboard inside an `aria-hidden` subtree is its own fault. It
     // goes on to the row below, else the one above, else the summary: dropped,
-    // the next Tab would start from the top of the page.
+    // the next Tab would start from the top of the page. Then it is shut, so
+    // that Tab does not come back in; not on the element, which would drop the
+    // focus before it is handed on.
     useEffect(() => {
-        if (!leaving) return;
         const el = ref.current;
+        if (!leaving || !el) return;
         const active = document.activeElement as HTMLElement | null;
-        if (!el || !active || !el.contains(active)) return;
-        const bar = el.closest('[data-task-bar]');
-        const rows = Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-open]') ?? [])
-            .filter(r => !r.closest('[aria-hidden="true"]'));
-        const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
-            ?? rows[rows.length - 1]
-            ?? bar?.querySelector<HTMLElement>('[data-task-summary]');
-        if (next) next.focus();
-        else active.blur();
+        if (active && el.contains(active)) {
+            const bar = el.closest('[data-task-bar]');
+            const rows = Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-open]') ?? [])
+                .filter(r => !r.closest('[aria-hidden="true"]'));
+            const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
+                ?? rows[rows.length - 1]
+                ?? Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-summary]') ?? []).find(r => !r.closest('[aria-hidden="true"]'));
+            if (next) next.focus();
+            else active.blur();
+        }
+        el.toggleAttribute('inert', true);
+        return () => { el.toggleAttribute('inert', false); };
     }, [leaving]);
     return (
         <div
@@ -230,9 +242,35 @@ function useRowWords(task: AITaskSummary) {
     return { kindLabel, title, state, about: said(kindLabel) ? '' : kindLabel, own: false };
 }
 
+/** The same two lines while the app prepares a course that was just written:
+ *  what the learner can do, then what goes on by itself. No percentage and no
+ *  line along the edge; how far each task has got is in the list. */
+function useReadyWords(ready: CourseReady | null, { only = false, here = false, goes = false } = {}) {
+    const { t: tr } = useTranslation();
+    if (!ready) return null;
+    const { say, lessons, projectId, projectName, work } = ready;
+    // What goes on, and the course it is for where that is another one.
+    const elsewhere = work.projectId != null && work.projectId !== projectId ? work.projectName : null;
+    const doing = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
+    if (say !== 'study') return { title: doing, state: projectName ?? tr(KIND_LABEL.feed), ownState: !!projectName, about: '', own: false };
+    const title = tr("You can study now");
+    // On its own pages the course is all there is to say: work for others is in the list.
+    if (here) return { title, state: projectName ?? '', ownState: !!projectName, about: '', own: false };
+    if (lessons) return { title, state: doing, about: projectName ?? '', own: true };
+    // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
+    // Not on a row with its own Stop, which says what it stops, unless a press on the words goes to that course.
+    return projectName && (!only || goes) ? { title, state: projectName, ownState: true, about: '', own: false } : { title, state: doing, about: elsewhere ?? '', own: true };
+}
+
+/** Its shape: a book to open, or work that goes on. */
+function ReadyIcon({ ready }: { ready: CourseReady }) {
+    const Icon = ready.say === 'study' ? BookOpen : Loader2;
+    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', Icon === Loader2 && 'animate-spin')} aria-hidden="true" />;
+}
+
 /** The two lines, in both kinds of row. */
-function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
-    phone: boolean; title: string; ownTitle: boolean; state: string; about: string; own: boolean;
+function RowText({ phone, title, ownTitle, state, ownState = false, about, own, wraps = false }: {
+    phone: boolean; title: string; ownTitle: boolean; state: string; ownState?: boolean; about: string; own: boolean;
     /** The second line is why it failed: what to do about it is at its end, so
      *  it is read whole (up to three lines), never cut. */
     wraps?: boolean;
@@ -246,7 +284,7 @@ function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
                 <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
-                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
+                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{ownState ? <OwnLine>{state}</OwnLine> : state}</span>
                 {about && <>
                     <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
@@ -273,6 +311,24 @@ const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-cente
 /** The part of a row that is one press. The ring is inside: the bar clips. */
 const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
+/** The arrow at its end while its words go elsewhere: the same press, and the arrow where it stood. */
+const ARROW = `flex shrink-0 items-center self-stretch border-s border-hairline px-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
+
+/** The icon and the words of a course that can be studied: the way to its lesson. */
+function StudyPress({ ready, words, phone, onStudy }: {
+    ready: CourseReady; words: NonNullable<ReturnType<typeof useReadyWords>>; phone: boolean; onStudy: () => void;
+}) {
+    const { t: tr } = useTranslation();
+    const act = ready.projectName ? tr("Start studying {{name}}", { name: ready.projectName }) : tr("Start Studying");
+    return (
+        <button data-dock type="button" data-task-study="" onClick={onStudy} className={PRESS}
+            aria-label={`${words.title}: ${act}`} aria-description={words.about ? `${words.state} · ${words.about}` : words.state}>
+            <ReadyIcon ready={ready} />
+            <RowText phone={phone} ownTitle={false} {...words} />
+        </button>
+    );
+}
+
 interface TaskRowProps {
     task: AITaskSummary;
     phone: boolean;
@@ -285,12 +341,20 @@ interface TaskRowProps {
     onDismiss: () => void;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
+    /** The only row there is, while a new course is prepared. */
+    ready?: CourseReady | null;
+    /** To the lesson, while that course can be studied: the row's words go there then, and an arrow opens the task. */
+    onStudy?: (() => void) | null;
 }
 
-function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
+function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
     const { t: tr } = useTranslation();
-    const accentVars = useTaskAccent(task.projectColor);
+    // The app's own colour while it speaks to the learner: in the course's, a red
+    // course read as something gone wrong.
+    const accentVars = useTaskAccent(ready ? null : task.projectColor);
+    const readyWords = useReadyWords(ready, { only: true, goes: !!onStudy });
     const { kindLabel, title, state, about, own } = useRowWords(task);
+    const split = ready && readyWords && onStudy;
     const written = progressSize(task);
     const active = isActive(task);
     // A row that is taken away (the list closes, a second task arrives) never
@@ -322,8 +386,10 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
             onFocusCapture={e => onHold(keyboardFocus(e.target))}
             onBlurCapture={() => onHold(false)}
         >
-            <RowProgress task={task} />
+            {!ready && <RowProgress task={task} />}
+            {split && <StudyPress key="study" ready={ready} words={readyWords} phone={phone} onStudy={onStudy} />}
             <button data-dock
+                key="open"
                 type="button"
                 data-task-open=""
                 title={tooltip}
@@ -332,13 +398,21 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 // navigated took them off that page for a glance at a number.
                 onClick={onDetails}
                 aria-haspopup="dialog"
-                className={PRESS}
-                aria-label={diagnosed
+                className={split ? ARROW : PRESS}
+                // Its two lines are its name while they say what the learner waits for.
+                aria-label={ready && !split ? undefined : diagnosed
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
-                <StateIcon task={task} />
-                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
+                {split ? <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
+                    <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" />
+                </span> : ready && readyWords ? <>
+                    <ReadyIcon ready={ready} />
+                    <RowText phone={phone} ownTitle={false} {...readyWords} />
+                </> : <>
+                    <StateIcon task={task} />
+                    <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
+                </>}
             </button>
             {canOpen && place && (
                 <Button size={size} variant="neutral" className="me-1 shrink-0" onClick={onOpen} aria-label={tr(place.openKey)} title={tr(place.openKey)}>
@@ -364,14 +438,21 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
 
 /** Several tasks, as one row: how many, how the first of them is going, and,
  *  when that one is over, how far the work that is still going has got. */
-function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }: {
-    lead: AITaskSummary; running: AITaskSummary | undefined; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+function SummaryRow({ lead, running, ready, here, count, phone, expanded, onToggle, onStudy, onHold }: {
+    lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+    /** To the lesson, while the course can be studied: the words go there then, and only the arrow opens the list. */
+    onStudy: (() => void) | null;
+    /** On the course's own pages. */
+    here: boolean;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
 }) {
     const { t: tr } = useTranslation();
-    const accentVars = useTaskAccent((running ?? lead).projectColor);
+    const accentVars = useTaskAccent(ready ? null : (running ?? lead).projectColor);
+    const readyWords = useReadyWords(ready, { here });
+    const split = !expanded && ready && readyWords && onStudy;
     const { title, state } = useRowWords(lead);
+    const list = tr("{{count}} AI tasks", { count });
     const holdRef = useRef(onHold);
     holdRef.current = onHold;
     useEffect(() => () => holdRef.current(false), []);
@@ -381,31 +462,40 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
             onFocusCapture={e => onHold(keyboardFocus(e.target))}
             onBlurCapture={() => onHold(false)}
         >
-            {!expanded && running && <RowProgress task={running} />}
+            {!expanded && !ready && running && <RowProgress task={running} />}
+            {split && <StudyPress key="study" ready={ready} words={readyWords} phone={phone} onStudy={onStudy} />}
+            {/* One button through all of it, so the keyboard stays on it as the list opens and closes. */}
             <button data-dock
+                key="list"
                 type="button"
                 data-task-summary=""
                 onClick={onToggle}
-                aria-expanded={expanded}
-                className={PRESS}
+                aria-expanded={count > 1 ? expanded : undefined}
+                aria-haspopup={count > 1 ? undefined : 'dialog'}
+                className={split ? ARROW : PRESS}
+                aria-label={split ? list : undefined}
+                title={split ? list : undefined}
             >
+                {!split && <>
                 {/* Open, its words stay where they were, over the rows' own. */}
-                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : <StateIcon task={lead} />}
+                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
-                    ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
-                    : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
+                    ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{list}</span>
+                    : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
+                    : <RowText phone={phone} title={list} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
-                {!expanded && running && running !== lead && (
+                {!expanded && !ready && running && running !== lead && (
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
                         <span className="sr-only">{tr("Running")}</span>
                         {running.progress.percent != null && <span>{running.progress.percent}%</span>}
                     </span>
                 )}
+                </>}
                 {/* In a box of the rows' own button, so it stands in their column. */}
                 <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
-                    <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />
+                    {(split || count > 1) && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
                 </span>
             </button>
         </div>
@@ -420,12 +510,27 @@ export default function TaskDock() {
     const openAiTask = useStore(s => s.openAiTask);
     const showConfirm = useStore(s => s.showConfirm);
     const hideConfirm = useStore(s => s.hideConfirm);
+    const studyProject = useStore(s => s.studyProject);
     const phone = usePhoneNav();
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
+    const courseHere = useCourseHere();
+    const { ready, calm } = useCourseReady(aiTasks);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
+    // Where the bar does speak on the pages of a course just written (below), it
+    // speaks of that course alone, small and in the corner. It keeps to that
+    // corner until the reader leaves the course or the tasks are gone: a card
+    // that moves when a job ends or fails moves from under the pointer. The
+    // phone's row is in the page's flow and covers nothing.
+    const speaksHere = ready?.projectId != null && courseHere === ready.projectId;
+    const studyHere = useStudyHere(ready?.projectId ?? null);
+    const [corner, setCorner] = useState<number | null>(null);
+    const cornerNow = speaksHere ? courseHere : aiTasks.length && corner === courseHere ? corner : null;
+    useLayoutEffect(() => setCorner(cornerNow), [cornerNow]);
+    const inCorner = !phone && cornerNow != null;
+    const folded = speaksHere && !expanded;
 
     // What a press opened, by task id. Held HERE and not in the row, because
     // rows come and go (the list closes, two tasks become one) and a record
@@ -433,6 +538,44 @@ export default function TaskDock() {
     const [reading, setReading] = useState<{ id: string; what: 'record' | 'failure' } | null>(null);
     // The task the "Stop this task?" question is about.
     const [asking, setAsking] = useState<string | null>(null);
+
+    const covered = !!reading || !!asking;
+
+    // On the pages of a course just written there is no bar while all is well:
+    // the page itself says what can be studied, and a card would lie over it.
+    // Every other page goes on speaking of the work. There is one for as long
+    // as the course or its first lesson is being written, and whenever a task
+    // asks for the learner. One that stood here when all became well does not
+    // vanish from under a pointer, a key or an open list; the end of the
+    // writing is news, and stays as long as any finished task.
+    const beingWritten = isBeingWritten(aiTasks, courseHere) || (speaksHere && ready?.say === 'first');
+    const allWell = courseHere != null && calm.includes(courseHere) && !beingWritten;
+    const heldOpen = expanded || covered;
+    const [stood, setStood] = useState<{ on: number; news: boolean } | null>(null);
+    const [parting, setParting] = useState(false);
+    const stoodHere = stood?.on === courseHere ? stood : null;
+    const silent = allWell && !heldOpen && !stoodHere;
+    const news = stoodHere?.news === true;
+    useLayoutEffect(() => {
+        if (courseHere == null) setStood(null);
+        else if (!allWell || heldOpen) setStood({ on: courseHere, news: beingWritten });
+        // Straight on to another new course: the bar of the first has been left.
+        else setStood(was => (was?.on === courseHere ? was : null));
+    }, [courseHere, allWell, heldOpen, beingWritten]);
+    useEffect(() => {
+        if (!allWell || heldOpen || silent) return;
+        let since = Date.now(), end = 0;
+        const look = () => {
+            if (pointerRef.current || summaryRef.current || heldRef.current.size) { since = Date.now(); return; }
+            if (end || (news && Date.now() - since < autoDismissMs('done'))) return;
+            setParting(true);
+            end = window.setTimeout(() => setStood(null), motionReduced() ? 0 : EXIT_MS);
+        };
+        const timer = window.setInterval(look, 500);
+        // Not at once: the keyboard may be on its way from a row that went to the one now there.
+        const first = window.setTimeout(look);
+        return () => { window.clearInterval(timer); window.clearTimeout(first); window.clearTimeout(end); setParting(false); };
+    }, [allWell, heldOpen, silent, news]);
 
     // Which rows are on their way out, so they keep their place for the length
     // of the exit. The id leaves the set at the same moment the task leaves the
@@ -525,8 +668,6 @@ export default function TaskDock() {
         for (const id of askedRef.current) if (!live.has(id)) askedRef.current.delete(id);
         for (const id of heldRef.current) if (!live.has(id)) heldRef.current.delete(id);
         for (const id of seenRef.current.keys()) if (!live.has(id)) seenRef.current.delete(id);
-        // No bar, so no pointer on it: the element it was on never said it left.
-        if (live.size === 0) pointerRef.current = false;
         if (live.size <= 1) setExpanded(false);
         setReading(r => (r && !live.has(r.id) ? null : r));
     }, [aiTasks]);
@@ -561,7 +702,9 @@ export default function TaskDock() {
     // the bottom bars. Measured, not guessed; 0px whenever the bar is not up.
     // Typing on a phone leaves no room for it, as for the places under it: the
     // component stays, so countdowns and announcements go on.
-    const shown = aiTasks.length > 0 && !(phone && typing);
+    const shown = aiTasks.length > 0 && !(phone && typing) && !silent;
+    // No bar, so no pointer on it: the element it was on never said it left.
+    useEffect(() => { if (!shown) pointerRef.current = false; }, [shown]);
     useEffect(() => {
         const root = document.documentElement;
         const el = barRef.current;
@@ -585,7 +728,6 @@ export default function TaskDock() {
     // it lies over the page) on a press outside it.
     const listOpen = expanded && shown;
     useBackClose(listOpen && phone, () => setExpanded(false));
-    const covered = !!reading || !!asking;
     useEffect(() => {
         if (!listOpen || !phone || covered) return;
         const onDown = (e: Event) => {
@@ -616,6 +758,8 @@ export default function TaskDock() {
     // The same for a record or a question opened from a row that is gone by the
     // time it closes: the dialog has nothing to give the keyboard back to.
     const focusInRef = useRef(false);
+    // …and from the words that go to the lesson to the words that do, where the other has them.
+    const onStudyRef = useRef(false);
     const lentRef = useRef(false);
     useEffect(() => {
         if (covered) { lentRef.current = true; return; }
@@ -623,10 +767,36 @@ export default function TaskDock() {
         if (lentRef.current && lost) focusInRef.current = true;
         lentRef.current = false;
         if (!focusInRef.current || !lost) return;
-        const next = barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
+        const next = (onStudyRef.current ? barRef.current?.querySelector<HTMLElement>('[data-task-study]') : null)
+            ?? barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
         if (next) next.focus();
         else focusInRef.current = false;
     });
+
+    // The bar's words were drawn a moment ago: the course can have gone since, or its lesson be
+    // written again. So the press asks what Start Studying is offered on (`useFirstLesson`), and
+    // opens the list where the answer is no. One that does not come goes by what the bar says.
+    // Another press on the bar meanwhile is what the reader wants instead.
+    const studyAsked = useRef<object | null>(null);
+    const study = async (id: number) => {
+        if (studyAsked.current) return;
+        const asked = studyAsked.current = {};
+        const from = window.location.href;
+        const there = await Promise.race([
+            api.getFirstLesson(id).then(r => r.written, () => false),
+            new Promise<boolean>(done => { window.setTimeout(done, STUDY_ANSWER_MS, true); }),
+        ]);
+        if (studyAsked.current !== asked) return;
+        studyAsked.current = null;
+        // The reader has gone somewhere else meanwhile.
+        if (window.location.href !== from) return;
+        const left = useStore.getState().aiTasks;
+        if (there) studyProject(id);
+        else if (left.length > 1) setExpanded(true);
+        else if (left.length) setReading({ id: left[0].id, what: 'record' });
+    };
+    const studyId = ready?.say === 'study' && !studyHere ? ready.projectId : null;
+    const onStudy = studyId != null ? () => void study(studyId) : null;
 
     const readTask = reading && aiTasks.find(t => t.id === reading.id);
     const goTo = (task: AITaskSummary) => {
@@ -644,13 +814,15 @@ export default function TaskDock() {
     if (!shown) return <>{dialogs}</>;
 
     const tasks = sortTasks(aiTasks);
-    const allLeaving = tasks.every(t => leaving.has(t.id));
-    const row = (task: AITaskSummary, first: boolean) => (
-        <RowExit key={task.id} leaving={leaving.has(task.id)}>
+    const allLeaving = parting || tasks.every(t => leaving.has(t.id));
+    const row = (task: AITaskSummary, first: boolean, only = false) => (
+        <RowExit key={task.id} leaving={leaving.has(task.id) || (only && parting)}>
             <TaskRow
                 task={task}
                 phone={phone}
                 first={first}
+                ready={only ? ready : null}
+                onStudy={only ? onStudy : null}
                 canOpen={task.status === 'done' && !!taskPlace(task) && !isHere(taskPlace(task))}
                 onDetails={() => setReading({ id: task.id, what: task.status === 'error' && task.failure ? 'failure' : 'record' })}
                 onOpen={() => goTo(task)}
@@ -670,9 +842,12 @@ export default function TaskDock() {
             {tasks.map((task, i) => row(task, i === 0))}
         </div>
     );
-    const foot = tasks.length > 1
-        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
-        : row(tasks[0], !phone);
+    const foot = tasks.length > 1 || folded
+        ? <RowExit leaving={parting}>
+            <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onStudy={onStudy}
+                onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
+        </RowExit>
+        : row(tasks[0], !phone, true);
 
     return (
         <>
@@ -689,14 +864,15 @@ export default function TaskDock() {
                 // covers must not take a Tab press. The card, and an open
                 // list, stand over the map.
                 inert={mapFullscreen && phone && !expanded}
-                onFocusCapture={() => { focusInRef.current = true; }}
+                onFocusCapture={e => { focusInRef.current = true; onStudyRef.current = e.target.hasAttribute('data-task-study'); }}
                 onBlurCapture={() => { focusInRef.current = false; }}
+                onClickCapture={e => { if (!(e.target as Element).closest('[data-task-study]')) studyAsked.current = null; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
                     // In the page flow above the places. Its open list lies over the page, a topic too.
                     ? cx('relative shrink-0 bg-surface safe-px-0', expanded && 'z-[42]')
-                    : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
+                    : cx('fixed z-40 max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]', !inCorner && 'left-1/2', !folded && 'w-[22rem]')}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a
                 // fixed element has no other way to learn that the page it
@@ -704,7 +880,9 @@ export default function TaskDock() {
                 // line's end, the left in right to left, so the column's centre
                 // moves the other way there (`--inline-sign`, index.css).
                 style={phone ? undefined : {
-                    transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
+                    ...(inCorner
+                        ? { insetInlineEnd: 'calc(0.75rem + var(--assistant-w, 0px) + max(var(--safe-left), var(--safe-right)))' }
+                        : { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))' }),
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
                     // The last row takes the card with it, not an empty frame.
                     opacity: allLeaving ? 0 : 1,
@@ -721,7 +899,7 @@ export default function TaskDock() {
                     ? <>{foot}{list}{list && <div data-task-scrim="" onClick={() => setExpanded(false)} className="absolute inset-x-0 bottom-full -z-20 h-screen bg-scrim" aria-hidden="true" />}</>
                     // Opaque: this floats over lesson prose. Clipped, so the
                     // rows and their progress lines take the card's corners.
-                    : <div className="flex flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
+                    : <div className="flex max-w-[22rem] flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
             </div>
             {dialogs}
         </>

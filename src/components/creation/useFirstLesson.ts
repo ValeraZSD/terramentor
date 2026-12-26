@@ -22,6 +22,11 @@ import { feedGenSignal } from '../../utils/feedPlacement';
 const RETRY_MS = 5000;
 
 export function useFirstLessonWritten(projectId: number | null, asking: boolean): boolean {
+    return useFirstLesson(projectId, asking) === true;
+}
+
+/** The same, with null for "not answered yet". */
+export function useFirstLesson(projectId: number | null, asking: boolean): boolean | null {
     // A string, so the task list's ~4 snapshots a second re-render nothing
     // until the writer actually moves on.
     const signal = useStore(s => feedGenSignal(s.aiTasks));
@@ -65,5 +70,5 @@ export function useFirstLessonWritten(projectId: number | null, asking: boolean)
             });
     }, [projectId, asking, signal, nudge]);
 
-    return projectId != null && answers.get(projectId) === true;
+    return projectId == null ? null : answers.get(projectId) ?? null;
 }
