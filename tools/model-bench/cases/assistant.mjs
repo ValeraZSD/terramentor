@@ -8,7 +8,8 @@
  * order a golden array gives its replies:
  *
  *   1. the cold answers: {"answers": [{"n": 1, "answer": "..."}]}
- *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "correct": "A"|"B"|"both"|"different"|"neither"}]},
+ *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "A": "right"|"wrong", "B": "right"|"wrong",
+ *      "correct": "A"|"B"|"both"|"different"|"neither"}]},
  *      or, when 1 is AMBIGUOUS, a look at the front with its back (AI_PROMPTS.card_open_check):
  *      {"verdicts": [{"n": 1, "verdict": "one"|"many"|"wrong"}]}
  *
@@ -26,7 +27,8 @@
  * sound model gives is the real one.
  */
 const answers = (...list) => JSON.stringify({ answers: list.map((answer, i) => ({ n: i + 1, answer })) });
-const looks = (correct) => JSON.stringify({ verdicts: [{ n: 1, correct }] });
+const right = (x, correct) => (['both', 'different', x].includes(correct) ? 'right' : 'wrong');
+const looks = (correct) => JSON.stringify({ verdicts: [{ n: 1, A: right('A', correct), B: right('B', correct), correct }] });
 const open = (verdict) => JSON.stringify({ verdicts: [{ n: 1, verdict }] });
 
 const NODES = {

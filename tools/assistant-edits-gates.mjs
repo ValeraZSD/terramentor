@@ -156,10 +156,11 @@ const stub = createServer((req, res) => {
             content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: COLD[m[2].startsWith('"') ? JSON.parse(m[2]) : m[2].trim()] ?? 'no idea' })) });
         } else if (/settling disagreements/.test(sys)) {
             const rows = user.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l));
-            content = JSON.stringify({ verdicts: rows.map(c => ({
-                n: c.n,
-                correct: /speed of light/i.test(c.front) ? 'both' : c.A === '4' ? 'A' : c.B === '4' ? 'B' : 'neither',
-            })) });
+            content = JSON.stringify({ verdicts: rows.map(c => {
+                const correct = /speed of light/i.test(c.front) ? 'both' : c.A === '4' ? 'A' : c.B === '4' ? 'B' : 'neither';
+                const of = (x) => (correct === 'both' || correct === x ? 'right' : 'wrong');
+                return { n: c.n, A: of('A'), B: of('B'), correct };
+            }) });
         }
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });

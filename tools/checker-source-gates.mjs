@@ -71,6 +71,8 @@ let openSays = null;
 let coldSays = null;
 /** What the side-by-side look is made to say of a front. */
 const PAIR = new Map();
+/** A side-by-side verdict whose two judgements say the same as its word. */
+const judged = (correct) => ({ A: ['A', 'both', 'different'].includes(correct) ? 'right' : 'wrong', B: ['B', 'both', 'different'].includes(correct) ? 'right' : 'wrong', correct });
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -100,9 +102,9 @@ const stub = createServer((req, res) => {
             const rows = [...user.matchAll(/^(\d+)\. (.*)\n\s+A: (.*)\n\s+B: (.*)$/gm)].map(m => m.slice(1));
             for (const l of user.split('\n')) if (l.startsWith('{')) { const c = JSON.parse(l); rows.push([c.n, c.front, c.A, c.B]); }
             content = JSON.stringify({ verdicts: rows.map(([n, p, a, b]) => {
-                if (PAIR.has(p)) return { n: Number(n), ...(typeof PAIR.get(p) === 'string' ? { correct: PAIR.get(p) } : PAIR.get(p)) };
+                if (PAIR.has(p)) return { n: Number(n), ...(typeof PAIR.get(p) === 'string' ? judged(PAIR.get(p)) : PAIR.get(p)) };
                 const want = answerTo(p);
-                return { n: Number(n), correct: a.trim() === want ? 'A' : b.trim() === want ? 'B' : 'neither' };
+                return { n: Number(n), ...judged(a.trim() === want ? 'A' : b.trim() === want ? 'B' : 'neither') };
             }) });
         } else {
             res.writeHead(400, { 'content-type': 'application/json' });
@@ -349,9 +351,43 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
 
     for (const [cold, back, want] of [['Ambiguous', 'Unambiguous', 'disputed'], ['Ambiguous', 'ambiguous', 'ok']]) {
         const front = 'Is a grammar with two parse trees for one string ambiguous or unambiguous?';
-        COLD.set(front, cold); OPEN.set(front, 'wrong');
+        COLD.set(front, cold); OPEN.set(front, want === 'ok' ? 'one' : 'wrong');
         [v] = await ask([front, back]);
         check(`"${cold}" as the answer itself, against the back "${back}": ${want}`, v?.verdict === want, JSON.stringify(v));
+    }
+
+    for (const word of ['AMBIGUOUS', 'Ambiguous.', 'ambiguous']) {
+        const front = `Give one example of an ambiguous word (${word}).`;
+        COLD.set(front, word); OPEN.set(front, 'many');
+        [v] = await ask([front, 'Ambiguous']);
+        check(`"${word}" for a front with many answers is not taken for the back "Ambiguous"`, v?.verdict === 'disputed', JSON.stringify(v));
+    }
+
+    // The first contested card has its back as A.
+    for (const [said, want] of [
+        [{ A: 'incorrect', B: 'right', correct: 'B' }, 'disputed'], [{ A: 'Wrong.', B: 'Right.', correct: 'B' }, 'disputed'],
+        [{ correct: 'B' }, 'disputed'], [{ correct: 'different' }, 'disputed'],
+        [{ correct: 'both' }, 'unchecked'], [{ correct: 'A' }, 'unchecked'], [{ A: 'right', correct: 'both' }, 'unchecked'],
+        [{ B: 'right', correct: 'both' }, 'unchecked'], [{ A: 'maybe', B: 'wrong', correct: 'A' }, 'unchecked'],
+        [{ A: 'Right.', B: '**right**', correct: 'Both' }, 'ok'],
+    ]) {
+        const front = `Judged as ${JSON.stringify(said)}?`;
+        COLD.set(front, 'Another answer'); PAIR.set(front, said);
+        [v] = await ask([front, 'The back']);
+        check(`a closer look that says ${JSON.stringify(said)} leaves the card ${want}`, v?.verdict === want, JSON.stringify(v));
+    }
+
+    // How a line starts can be the whole answer.
+    for (const [name, cold, back, same] of [
+        ['a loop with its last line outside', 'for i in range(3):\n    t += i\n    print(t)', 'for i in range(3):\n    t += i\nprint(t)', false],
+        ['three printed lines against one number', '013', '0\n1\n3', false],
+        ['a formula written with other spaces', '$E = h\\nu$', '$E=h\\nu$', true],
+        ['the same lines with other line ends', 'a = 1\nb = 2', 'a = 1  \r\nb = 2\r\n', true],
+    ]) {
+        const front = `Lines: ${name}?`;
+        COLD.set(front, cold); PAIR.set(front, 'B');
+        [v] = await ask([front, back]);
+        check(`${name}: ${same ? 'the same answer' : 'the closer look decides'}`, same ? v?.verdict === 'ok' && !lastOf('second look') : v?.verdict === 'disputed', JSON.stringify(v));
     }
 
     // Numbered from 0, twice the same or past the last: whose verdict is whose cannot be told.

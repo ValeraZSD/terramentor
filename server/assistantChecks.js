@@ -210,14 +210,25 @@ const OPEN_VERDICT = {
 /**
  * The cold pass's word for a front with no single answer. In capitals, as it is
  * told to write it, it is always that. In other letters it may come with a full
- * stop, in bold or with its reason behind it; "Ambiguous grammar" is an answer,
- * and so is the word itself where the back says the same.
+ * stop, in bold or with its reason behind it; "Ambiguous grammar" is an answer.
+ * The word alone may be either, so the look with the back settles it.
  */
 const AS_TOLD = /^[\s*_"'`]*AMBIGUOUS(?![A-Za-z])/;
 const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
-const matches = (answer, back) => sameOption(answer, back) || sameAnswer(answer, back);
-const calledOpen = (answer, card) => AS_TOLD.test(answer)
-    || (NO_SINGLE_ANSWER.test(answer) && !matches(answer, card.back));
+const calledOpen = (answer) => AS_TOLD.test(answer) || NO_SINGLE_ANSWER.test(answer);
+
+/**
+ * Lines as they stand, less what nobody sees: how a line starts can be the
+ * answer (code, or what it prints). A reply's line break before a letter comes
+ * out of the JSON repair as a backslash and an n, as LaTeX would (\\nu, \\neq).
+ */
+const LINE_WRITTEN_OUT = /\\n(?!(?:abla|eq?|eg|i|ot|otin|u|mid|exists|earrow|warrow)(?![A-Za-z]))/g;
+const asLines = (s) => String(s ?? '').replace(LINE_WRITTEN_OUT, '\n').replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').trim();
+/** The two say the same. Where either has several lines, only the same lines do: the comparisons drop every space. */
+const matches = (answer, back) => {
+    const [a, b] = [asLines(answer), asLines(back)];
+    return a.includes('\n') || b.includes('\n') ? a === b : sameOption(answer, back) || sameAnswer(answer, back);
+};
 
 /**
  * A reply's entries by their number, 1 to `count`; null when the numbers do not
@@ -239,12 +250,17 @@ function byNumber(list, count, value) {
     return out;
 }
 
-/** What the side-by-side look says of a card; '' when its word does not follow from how it judged the two. */
-function pairWord(x) {
-    const of = (v) => String(v ?? '').trim().toLowerCase();
+/**
+ * What the side-by-side look says of a card; '' when its word does not follow
+ * from how it judged the two. A word that lets the back through needs the back
+ * (`key`, 'a' or 'b') judged right in so many letters; one that refuses it
+ * stands also when a judgement was left out or cannot be read.
+ */
+function pairWord(x, key) {
+    const of = (v) => String(v ?? '').toLowerCase().replace(/^[\s*_"'`]+|[\s*_"'`.!]+$/g, '');
     const word = of(x?.correct), a = of(x?.A), b = of(x?.B);
-    // One it left out is no contradiction; one that is neither word cannot be read.
-    if ([a, b].some(j => j && j !== 'right' && j !== 'wrong')) return '';
+    if ((word === 'both' || word === key) && (key === 'a' ? a : b) !== 'right') return '';
+    if (word === 'both' && (a !== 'right' || b !== 'right')) return '';
     const against = { a: ['wrong', 'right'], b: ['right', 'wrong'], both: ['wrong', 'wrong'], different: ['wrong', 'wrong'], neither: ['right', 'right'] }[word];
     return against && (a === against[0] || b === against[1]) ? '' : word;
 }
@@ -266,7 +282,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     const verdicts = group.map((c, i) => {
         const theirs = cold.get(i + 1);
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
-        if (calledOpen(theirs, c)) return { verdict: 'open', theirs };
+        if (calledOpen(theirs)) return { verdict: 'open', theirs };
         if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };
         return { verdict: 'contested', theirs };
     });
@@ -301,9 +317,9 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
                 a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
         });
         const { system, user } = AI_PROMPTS.card_arbiter(title, rows, { source, language });
-        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' }), rows.length, pairWord);
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' }), rows.length, x => x);
         for (const r of rows) {
-            const word = words?.get(r.n);
+            const word = pairWord(words?.get(r.n), r.keyLabel);
             if (!['a', 'b', 'both', 'different', 'neither'].includes(word)) {
                 verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
             } else if (word === 'both' || word === r.keyLabel) {
