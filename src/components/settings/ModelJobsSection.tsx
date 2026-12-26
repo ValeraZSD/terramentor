@@ -645,7 +645,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                         await loadEmbStatus({ probe: false });
                                                         // With the model gone every file is skipped and none
                                                         // fails, so only asking it again says why nothing moves.
-                                                        void loadEmbStatus({ force: true, only: 'probe' });
+                                                        void loadEmbStatus({ force: true, only: 'probe' }).then(probe => {
+                                                            if (probe && !probe.ok) announce(tr("No embedding model reachable — using keyword search only."));
+                                                        });
                                                     } catch (e: any) {
                                                         addToast('error', tr("Re-index failed"), e?.message);
                                                     } finally {

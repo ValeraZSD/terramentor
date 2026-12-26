@@ -305,6 +305,9 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
     await mounted('VaultPanel, 12 files nobody can read', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
         await choose(el, pick(12));
         check('a drop that added nothing does not say "Added 0"', !toasts.some((x) => /Added/.test(x.message)) && bad().length > 0, said());
+        const before = el.querySelectorAll('li').length;
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        check('…and its rows still go with one press', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows, ${said()}`);
     });
 }
 {
@@ -576,7 +579,14 @@ section('a job started from Settings is watched there, so no notice says it star
         await act(async () => { handle.setEmbModelInput('nomic-em'); });
         await flush(80);
         check('Re-index all against a model that is gone says so', /No embedding model reachable/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
+        check('…and is heard saying so', /No embedding model reachable/.test(await heard()), await heard());
         check('…and leaves a model name being typed', handle.embModelInput === 'nomic-em', handle.embModelInput);
+        // Pressed again, and the model is back before the refusal arrives.
+        await press(byName(el, 'Re-index all'));
+        up = true;
+        await act(async () => { await handle.loadEmbStatus({ force: true }); });
+        await flush(80);
+        check('a refusal that arrives after a newer answer is not shown', !/No embedding model reachable/.test(el.textContent), el.textContent.slice(-300));
     });
 }
 

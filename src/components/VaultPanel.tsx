@@ -334,9 +334,7 @@ export default function VaultPanel({
         setJustAdded(added);
         if (!onScreen.current) openVaults.forEach(again => again());
         if (rows.length > BULK_UNDO_THRESHOLD) {
-            // With nothing added the files that failed were named above, and
-            // each is on its own row: only what was added needs taking back.
-            if (added.length) addToast('info', landed, undefined, { label: tr("Undo"), run: () => takeBack(rows) });
+            addToast('info', added.length ? landed : tr("{{count}} could not be read", { count: rows.length }), undefined, { label: tr("Undo"), run: () => takeBack(rows) });
         } else if (added.length && !(onScreen.current && read)) {
             // The list cannot show it: its page was left, or it was not read again.
             addToast('success', landed);
