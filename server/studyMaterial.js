@@ -28,6 +28,8 @@ import { getLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 import { parseJsonOrNull } from './jsonRepair.js';
+import { bankOf } from './questionLog.js';
+import { sameWords } from './reask.js';
 
 /**
  * What a saved bank is called in the library: its topic's title (as an imported
@@ -149,7 +151,8 @@ export function retireOutlineBanks(nodeId) {
  * `call` is the contract row the prompt is sent as (promptContract.js); the
  * topic context's `manifest` comes back with it, for the call's options.
  * `more`: what this quiz has already (`written`, the stems) and which of those
- * failed their check (`failed`), when the call only replaces those.
+ * failed their check (`failed`), when the call only replaces those; with
+ * `retake`, `written` is what the learner was asked before.
  */
 export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'material.check', more = null) {
     const { text: context, manifest } = nodeContext(nodeId, { call });
@@ -275,8 +278,15 @@ export function readQuizQuestion(text, nodeId, { questionType = null } = {}) {
     } catch { return null; }
 }
 
-/** Parse the model's whole reply into normalized questions; throws when none can be used. */
-export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {}) {
+/** Does one question ask what the other asked: the same task, or its words again with the same answer? */
+const asksAgain = (a, b) => askedKey(a) === askedKey(b)
+    || (String(a?.correct_answer ?? '').trim().toLowerCase() === String(b?.correct_answer ?? '').trim().toLowerCase() && sameWords(a, b));
+
+/**
+ * Parse the model's whole reply into normalized questions; throws when none can
+ * be used. `known`: questions the topic has already, one asking the same is dropped.
+ */
+export function shapeQuizReply(nodeId, aiResponse, { questionType = null, known = [] } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -291,6 +301,7 @@ export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {})
     for (const raw of written) {
         const { question, defects } = shapeQuestion(raw, nodeId, allow);
         if (question) {
+            if (known.some(k => asksAgain(k, question))) continue;
             // The same question twice in one reply would be asked twice.
             if (!seen.has(askedKey(question))) questions.push(question);
             seen.add(askedKey(question));
@@ -328,8 +339,8 @@ export function appendToQuiz(quizId, questions) {
  * Parse the model's raw output into normalized questions, optionally interleave
  * ghost (review) questions, persist the quiz, and return { id, questions }.
  */
-export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false } = {}) {
-    const questions = shapeQuizReply(nodeId, aiResponse, { questionType });
+export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false, known = [] } = {}) {
+    const questions = shapeQuizReply(nodeId, aiResponse, { questionType, known });
 
     // Interleave a couple of ghost questions from previously-mastered topics
     // whose mastery is decaying. Opt-in: off for the mastery check gate, which
@@ -651,6 +662,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
     return { count: insertedIds.length, ids: insertedIds, skipped, rejected };
 }
 
+/** How many earlier questions a retake's writer is shown, newest first kept. The reply is held against all of them. */
+const RETAKE_STEMS = 30;
+
 /**
  * The two kinds of study material a topic needs at the END of its stream, and the one call
  * that writes either.
@@ -666,6 +680,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
  * server/itemReports.js), put LAST in the prompt as the generators' `priorFault` convention
  * does.
  *
+ * `retake`: the check is about to be taken again, so its writer is shown what the topic's banks
+ * hold and writes other questions (feedGen.js `needsFreshCheck`).
+ *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
  * @returns {Promise<{kind: string, count: number, replaced?: number, noLesson?: boolean}>}
@@ -673,14 +690,16 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
  *   replaced (`retireOutlineBanks`), and for cards written ahead whether the
  *   lesson had no text to write them from
  */
-export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
+export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false, retake = false } = {}) {
     const withFault = (user) => priorFault
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
     if (kind === 'mastery_check') {
-        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, 'both', 'material.check');
+        const known = retake ? bankOf(nodeId).map(b => b.question) : [];
+        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, 'both', 'material.check',
+            known.length ? { written: known.slice(-RETAKE_STEMS).map(q => q.question), failed: [], retake: true } : null);
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check', manifest });
-        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
+        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught, known }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }

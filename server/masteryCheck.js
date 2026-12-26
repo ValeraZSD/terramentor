@@ -7,7 +7,7 @@ import db, { NOW_ISO } from './database.js';
 import { answerIso, answerSql } from './answerTime.js';
 import { topicOnAtlas } from './atlas.js';
 import { MIN_GATE_QUESTIONS, recordOnce, updateMasteryFromAttempt } from './mastery.js';
-import { logAsked } from './questionLog.js';
+import { logAsked, noteRetake } from './questionLog.js';
 import { provenSitting } from './questionTrust.js';
 import { getGateConfig } from './settingsStore.js';
 import { MAX_REVIEW_ITEMS, saveSittingReview } from './sittingReview.js';
@@ -83,12 +83,14 @@ const topicStatus = (nodeId) => (statusStmt ??= db.prepare('SELECT status FROM l
  * shown, `review` what the learner saw and answered, and `via` where it was
  * taken when that is not the app (kept on the evidence row, never read by the
  * estimate). Returns `{ duplicate, outcome }`: the same attemptId again gets
- * the first outcome back and writes nothing.
+ * the first outcome back and writes nothing. A failed check is reported as a
+ * coming retake (questionLog.js `noteRetake`), so new questions are written
+ * while the learner reads what they missed.
  */
 export function recordMasteryCheck({ nodeId, score, total, questions, asked, attemptId, review, unscored = null, via = null }) {
     // One transaction; the same attemptId again returns the first result rather
     // than a second piece of evidence.
-    return recordOnce('mastery_check', attemptId, () => {
+    const done = recordOnce('mastery_check', attemptId, () => {
         // Remember the sample, so the next check asks the rest of the bank.
         try { logAsked(Array.isArray(asked) ? asked : [], 'mastery_check'); }
         catch (e) { console.error('[mastery-check] failed to log asked questions:', e.message); }
@@ -168,4 +170,6 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
             completed, filled_on_atlas: filled,
         };
     }, `node:${Number(nodeId)}`);
+    if (!done.duplicate && done.outcome?.passed === false && !done.outcome.unproven) noteRetake(nodeId);
+    return done;
 }

@@ -28,7 +28,9 @@ import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
 import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { topicSourceHash } from './topicSource.js';
-import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
+import { onRetake, onUnverifiedHeldBack, bankOf, bankPartLookup, neverAsked } from './questionLog.js';
+import { checkNodeIds } from './comparisonTopics.js';
+import { getGateConfig } from './settingsStore.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
@@ -62,6 +64,8 @@ const PRACTICE_SEQ = 100;
 // (MasteryGateModal), so a prepared and a waited-for check are the same
 // assessment.
 const MATERIAL_QUESTIONS = 10;
+// A topic holding this many questions gets no more written for a retake.
+const MAX_CHECK_BANK = 50;
 const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card
 const LESSON_CONTEXT_CHARS = 4000; // lesson text fed back into question gen
 // Char budget for earlier parts' text fed into the next part (visuals stripped),
@@ -301,7 +305,7 @@ let backoffKick = null;
 function kickWhenBackoffEnds() {
     const now = Date.now();
     if (backoffKick || !(backoffUntil > now)) return;
-    if (![...requested.values()].some(until => until > now)) return;
+    if (![...requested.values(), ...retakes.values()].some(until => until > now)) return;
     backoffKick = setTimeout(() => { backoffKick = null; ensureBuffer(); }, backoffUntil - now + 50);
     backoffKick.unref?.();
 }
@@ -449,6 +453,31 @@ onUnverifiedHeldBack((nodeId) => {
     ensureBuffer();
 });
 
+// Topics whose mastery check was failed or is being taken again (questionLog.js
+// `noteRetake`), with an expiry: the burst writes them questions not asked yet.
+const retakes = new Map();
+onRetake((nodeId) => {
+    if (!needsFreshCheck(nodeId)) return;
+    retakes.set(nodeId, Date.now() + REQUEST_TTL_MS);
+    ensureBuffer();
+});
+
+/**
+ * Would this topic's next mastery check mostly repeat an earlier one? True when
+ * fewer than half of the questions it draws from the topic's own bank were
+ * never asked. A bank of MAX_CHECK_BANK gets no more: its least recently asked
+ * ones are long ago by then. Not for a topic with no bank (its check writes
+ * one), nor with the look-ahead's check switched off.
+ */
+export function needsFreshCheck(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiConfigured()) return false;
+    if (!getFeedSettings().prepareCheck || !nodeIsTeachable(nodeId)) return false;
+    const owned = ownedQuestions(nodeId);
+    if (!owned || owned >= MAX_CHECK_BANK) return false;
+    const drawn = Math.ceil(getGateConfig().checkSize / checkNodeIds(nodeId).length);
+    return neverAsked(nodeId) * 2 < drawn;
+}
+
 /**
  * The next question on this topic waiting for a second verdict, as a step:
  * `{ type: 'verify', entry }`, or null. Due only after its wait
@@ -462,15 +491,24 @@ export function pendingVerification(nodeId) {
     return entry ? { type: 'verify', entry } : null;
 }
 
-/** The held-back topics as burst targets (the focus window's shape). */
-function heldBackTargets() {
+/** The retaken topics as burst targets, an expired one dropped. */
+function retakeTargets() {
+    for (const [nodeId, until] of retakes) if (until < Date.now()) retakes.delete(nodeId);
+    return topicTargets(retakes);
+}
+
+/** The held-back topics as burst targets. */
+const heldBackTargets = () => topicTargets(heldBack);
+
+/** The topics a Set or Map is keyed by, in the focus window's shape; one that is gone leaves it. */
+function topicTargets(from) {
     const out = [];
-    for (const nodeId of heldBack) {
+    for (const nodeId of from.keys()) {
         const row = db.prepare(`
             SELECT n.id, n.title, n.project_id, p.name AS project_name, p.color AS project_color
             FROM live_nodes n LEFT JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?
         `).get(nodeId);
-        if (!row) { heldBack.delete(nodeId); continue; }
+        if (!row) { from.delete(nodeId); continue; }
         out.push({ nodeId: row.id, title: row.title, projectId: row.project_id, projectName: row.project_name, projectColor: row.project_color });
     }
     return out;
@@ -1625,6 +1663,20 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         await writeReask(f, missing.miss, signal, scopeMoved);
         return;
     }
+    // Other questions for a check about to be taken again.
+    if (missing.type === 'retake') {
+        try {
+            const { count } = await generateMaterial(f.nodeId, 'mastery_check', { questionCount: MATERIAL_QUESTIONS, retake: true, signal });
+            retakes.delete(f.nodeId);
+            console.log(`[FeedGen] Wrote ${count} new questions for the next check of "${f.title}"`);
+        } catch (err) {
+            // Kept only for a passing fault: the burst backs off and asks again.
+            if (!isTransient(err, signal)) retakes.delete(f.nodeId);
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err;
+            console.warn(`[FeedGen] No new questions for the next check of "${f.title}": ${err.message}`);
+        }
+        return;
+    }
     // A stored lesson due the current checks.
     if (missing.type === 'recheck') {
         await recheckLesson(f, missing, signal);
@@ -2241,6 +2293,9 @@ async function runBurst() {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
             }
+            // A check just failed or opened again: the learner is likely to
+            // take it within minutes, and its bank has little left to ask.
+            if (!hit) hit = pickTarget(retakeTargets(), f => (needsFreshCheck(f.nodeId) ? { type: 'retake' } : null), f => retakes.delete(f.nodeId));
             // Re-derive focus every iteration: nodes may complete mid-burst. A
             // cut stage has no material to teach from, so a lesson about it
             // would be invented documentation; it is excluded here so it also
@@ -2347,6 +2402,7 @@ async function runBurst() {
                 : missing.type === 'widget' ? 'building widget'
                 : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : missing.kind === 'scene3d' ? 'drawing 3D model' : 'drawing animation')
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
+                : missing.type === 'retake' ? 'mastery check'
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
                 : missing.type === 'reask' ? 'a missed question again'

@@ -4633,7 +4633,10 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
         // Only what is missing from a quiz that has the rest; last in the
         // prompt, as every `priorFault` is.
         const list = (items) => items.map(s => `- ${String(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n');
-        const moreBlock = more ? `\n\nTHIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
+        const moreRule = more?.retake
+            ? 'THE LEARNER HAS ALREADY BEEN ASKED THESE QUESTIONS and is about to be tested on the topic again. Test the same material with new questions: a point these leave out, or the same rule on another case with other values. Never one of these in other words:'
+            : 'THIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:';
+        const moreBlock = more ? `\n\n${moreRule}\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
 
         return {
             system: `You are a quiz generator.\nCRITICAL: Output ONLY a valid JSON array. Do not start answer options with something like "A", "A." or "A)", just answers immediately.${scopeRule}\n- For multiple_choice: exactly 4 options. correct_answer MUST match one option exactly.\n- For true_false: correct_answer MUST be exactly "True" or "False".\n- Provide clear explanations for correct answers.\n- For math, physics, chemistry or any formula, write equations as LaTeX: inline $...$ or display $$...$$ (e.g. "$E = mc^2$", "$\\\\frac{d}{dx}x^2 = 2x$"). Escape every LaTeX backslash as \\\\ so the JSON stays valid. For a multiple_choice answer, the correct_answer string must still match its option character-for-character.

@@ -119,13 +119,52 @@ export function shuffle(list) {
     return list;
 }
 
+const stemKey = (q) => String(q?.question ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+let checkEvidenceStmt = null;
+/**
+ * What this topic's earlier mastery checks asked, stem -> when, from their
+ * evidence rows: a check taken before `question_log` existed is recorded only
+ * there. Empty for a topic never checked.
+ */
+export function checkedStems(nodeId) {
+    checkEvidenceStmt ??= db.prepare(`
+        SELECT metadata, created_at FROM mastery_evidence
+        WHERE node_id = ? AND evidence_type = 'mastery_check' ORDER BY julianday(created_at), id
+    `);
+    const out = new Map();
+    for (const row of checkEvidenceStmt.all(nodeId)) {
+        const asked = parseJsonOrNull(row.metadata)?.questions;
+        if (!Array.isArray(asked)) continue;
+        // The log's shape of an instant, so the two sort together.
+        const at = String(row.created_at).replace(' ', 'T');
+        for (const q of asked) if (stemKey(q)) out.set(stemKey(q), at);
+    }
+    return out;
+}
+
+/** How many of a topic's own questions nobody has been asked yet, those waiting for a verdict too. */
+export function neverAsked(nodeId) {
+    const bank = bankOf(nodeId);
+    const last = lastAskedMap([...new Set(bank.map(b => b.quizId))]);
+    const checked = checkedStems(nodeId);
+    return bank.filter(b => !last.has(askKey(b)) && !checked.has(stemKey(b.question))).length;
+}
+
 /**
  * Order a bank for asking: never asked (shuffled) first, then by when they
  * were last asked, oldest first (shuffled within one timestamp). `exclude`
  * drops entries by `quizId:index` — the keys a feed client already holds.
+ * `checkedBefore` (`checkedStems`) fills in for questions the log never saw.
  */
-export function orderForAsking(bank, { exclude = null } = {}) {
+export function orderForAsking(bank, { exclude = null, checkedBefore = null } = {}) {
     const last = lastAskedMap([...new Set(bank.map(b => b.quizId))]);
+    if (checkedBefore?.size) {
+        for (const b of bank) {
+            const at = last.has(askKey(b)) ? null : checkedBefore.get(stemKey(b.question));
+            if (at) last.set(askKey(b), at);
+        }
+    }
     // `exclude` stays positional: it holds the feed keys a client is showing
     // right now, and a bank is not rewritten under an open page.
     const kept = bank.filter(b => !exclude || !exclude.has(`${b.quizId}:${b.index}`));
@@ -153,6 +192,21 @@ const unverifiedListeners = new Set();
 export function onUnverifiedHeldBack(fn) {
     unverifiedListeners.add(fn);
     return () => unverifiedListeners.delete(fn);
+}
+
+const retakeListeners = new Set();
+
+/** Be told that a topic's mastery check was failed or is being taken again. Returns the unsubscribe. */
+export function onRetake(fn) {
+    retakeListeners.add(fn);
+    return () => retakeListeners.delete(fn);
+}
+
+/** Tell them (feedGen subscribes, and writes questions the next check has not asked yet). Never throws. */
+export function noteRetake(nodeId) {
+    for (const fn of retakeListeners) {
+        try { fn(Number(nodeId)); } catch (err) { console.warn('[questionLog] retake listener failed:', err?.message); }
+    }
 }
 
 function proofDraw(nodeId, bank, size, { practice = false, ...opts } = {}) {
@@ -190,10 +244,13 @@ export function drawFromNode(nodeId, size, opts = {}) {
  * (comparisonTopics.js) its own bank plus each compared topic's, interleaved.
  * Counts cover every bank drawn from. A comparison topic with no bank of its
  * own draws nothing, so its check writes comparison questions first.
+ * A topic checked before is reported as a retake (`noteRetake`).
  */
 export function drawForCheck(nodeId, size, opts = {}) {
     const ids = checkNodeIds(nodeId);
-    const own = drawFromNode(nodeId, size, opts);
+    const checkedBefore = checkedStems(nodeId);
+    const own = drawFromNode(nodeId, size, { ...opts, checkedBefore });
+    if (checkedBefore.size) noteRetake(nodeId);
     if (ids.length === 1 || (own.bankSize === 0 && own.unverified === 0)) return own;
     const draws = [own, ...ids.slice(1).map(id => drawFromNode(id, size, opts))];
     return {
