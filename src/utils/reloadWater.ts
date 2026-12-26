@@ -26,7 +26,8 @@ import { ask, dropWaiting, fetchNewVersion, pause, runWaiting } from './updateMo
 const SCRIPT = '/reload-water.js';
 /** Between two questions to a server that is away. */
 const ASK_MS = 700;
-/** How long after the last press nobody is kept under water any longer. */
+/** How long after the last press nobody is kept under water any longer. Looked at
+ *  between two tries: files that are still coming on a slow line may finish. */
 export const GIVE_UP_MS = 30_000;
 /** What a page that was asked for gets at least, however late it was asked for. */
 const LOAD_MS = 10_000;

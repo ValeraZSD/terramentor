@@ -279,6 +279,55 @@ const loadedAfter = async (seconds, load = .15) => {
     p.close();
 }
 {
+    // Try again is answered, and the page it asks for never comes
+    const { after: p } = await loadedAfter(1.1);
+    let stops = 0;
+    p.w.stop = () => { stops++; };
+    p.w.fetch = async () => ({ status: 200 });
+    await p.to(28);
+    p.again().click();
+    await p.to(31);
+    check('Try again late on the page after gives it the whole time anew', [p.loads.length, p.film.active], [1, true]);
+    await p.to(57);
+    const stayed = [p.film.active, stops];
+    await p.to(63, () => !p.film.active);
+    check('...and a page that never comes is not left to come later, over one in use', [stayed, p.film.active, stops], [[true, 0], false, 1]);
+    p.close();
+
+    const { after: q } = await loadedAfter(1.1);
+    q.w.stop = () => { stops++; };
+    q.doc.getElementById('field').setAttribute('data-first-focus', '');
+    void q.film.leave();
+    await q.to(4, () => !q.film.active);
+    check('a page that came is left alone, with the focus where its screen wants it', [stops, q.doc.activeElement.id], [1, 'field']);
+    q.close();
+
+    // the water still runs off while the learner goes on to another field
+    const { after: r } = await loadedAfter(1.1), next = r.doc.createElement('input');
+    r.doc.getElementById('field').setAttribute('data-first-focus', '');
+    r.doc.getElementById('field').after(next);
+    void r.film.leave();
+    let moved = false;
+    await r.to(4, () => {
+        if (!moved && r.doc.activeElement.id === 'field') { moved = r.film.active; next.focus(); }
+        return !r.film.active;
+    });
+    check('...and a field gone to meanwhile keeps the focus', [moved, r.film.active, r.doc.activeElement === next], [true, false, true]);
+    r.close();
+}
+{
+    // reloaded by hand while the water is still on its way over the page
+    const p = await pressed();
+    await p.since(.4);
+    p.w.dispatchEvent(new p.w.Event('pagehide'));
+    const kept = p.record(), at = p.clock.now();
+    p.close();
+    const after = page({ kept, at: at + 150 });
+    await after.to(1);
+    check('left before it was covered: the wait counts from the press', after.line(), '');
+    after.close();
+}
+{
     // the server came back while the line was on its way in
     const { after: p, kept, at } = await loadedAfter(.86 + 3.1);
     ok('no page is changed in the middle of words coming', at - kept.shown >= 350, String(at - kept.shown));
