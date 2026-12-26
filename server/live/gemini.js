@@ -304,6 +304,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (sc.turnComplete) emit({ type: 'turn' });
             if (sc.turnComplete || sc.interrupted) answering = false;
         }
+        const voice = String(m.voiceActivity?.type ?? '');
+        if (voice.endsWith('_START') || voice.endsWith('_END')) emit({ type: 'voice', on: voice.endsWith('_START') });
         for (const c of m.toolCall?.functionCalls || []) {
             emit({ type: 'tool', id: String(c.id ?? ''), name: String(c.name ?? ''), args: c.args ?? {} });
         }
@@ -385,6 +387,13 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         prompt(text) {
             if (wanted !== 'open') return;
             const msg = JSON.stringify({ realtimeInput: { text } });
+            if (ready && sendNow(msg)) return;
+            heldAnswers.push(msg);
+        },
+        /** Something for the engine to know, not to answer: it breaks into nothing. @param {string} text */
+        note(text) {
+            if (wanted !== 'open') return;
+            const msg = JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: false } });
             if (ready && sendNow(msg)) return;
             heldAnswers.push(msg);
         },
