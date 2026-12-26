@@ -435,7 +435,7 @@
   "A finished mock is kept": "完了した模擬試験は保持されます",
   "A formula drawn as a curve": "数式を曲線で表示",
   "A grade formula needs both its lowest and its highest grade": "評点の計算式には最低評点と最高評点の両方が必要です",
-  "A grey dot is {{days}} days without study._other": "灰色の点1つは学習しなかった{{days}}日です。",
+  "A grey dot is {{days}} days without study._other": "灰色の点1つは学習しなかった{{days}}日間です。",
   "A job takes at most {{count}} models_other": "1 つのジョブで使えるモデルは最大 {{count}} 個です",
   "A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.": "作業では、個別に指定しない限りメインモデルを使います。個別の一覧は順に試し、前のモデルが失敗したときだけ次のモデルを使います。",
   "A key is already saved for this address. Type a new one to replace it.": "このアドレスにはすでにキーが保存されています。置き換えるには新しいキーを入力してください。",
