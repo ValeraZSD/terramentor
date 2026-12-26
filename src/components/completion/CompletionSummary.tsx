@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, X, Check } from 'lucide-react';
+import { Download, X, Check, Loader2, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore, themeKeyOf } from '../../store';
 import { useTapGuard } from '../../hooks/useTapGuard';
@@ -13,16 +13,30 @@ import { useAccentVars } from '../../hooks/useAccentVars';
 import { readVisualPalette, parseColor, rgbToHex, ensureContrast, readableOn } from '../visuals/palette';
 import { downloadBlob, fileSlug } from '../../utils/exportVisual';
 import { Button, IconButton } from '../ui/Button';
+import ScrollShade from '../ui/ScrollShade';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
+import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, useGlobe, useSettled, type SummaryAction } from './GlobeScreen';
+import { canPaint } from './globe/canPaint';
 import {
-    completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow,
+    chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote, withYears,
     type SummaryText,
 } from './summary';
 
+/** When the last ending was closed: one that follows it at once is shown short. */
+let closedAt = -Infinity;
+const RIGHT_AFTER_MS = 10_000;
+const LINE_ID = 'completion-atlas';
+
 /**
  * The screen a course only ever shows once.
+ *
+ * A finished course is a walk over its own globe (`GlobeScreen`). The card below
+ * comes first when the globe is slow, so that nobody waits for the words or the
+ * buttons, and opens it from a button once it is there. It is all there is
+ * without one: no graphics card, a course still
+ * under way that was opened from its menu, or a globe that did not come in time.
  *
  * Everything else in this app is built to be come back to. This is not: it
  * appears the moment the last unit of work is done, and after it is dismissed
@@ -46,23 +60,34 @@ export default function CompletionSummary() {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const data = useStore(s => s.completion);
+    const kept = useStore(s => s.completionKept);
     const closeCompletion = useStore(s => s.closeCompletion);
     const updateProject = useStore(s => s.updateProject);
     const addToast = useStore(s => s.addToast);
     const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
 
     const [saving, setSaving] = useState(false);
-    const [filing, setFiling] = useState(false);
+    const [filingId, setFilingId] = useState<number | null>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
-    const backdrop = useTapGuard(() => closeCompletion(), true);
 
     // `Modal`'s contract: the counted scroll lock, Tab kept inside, Escape only
     // while this is the topmost dialog, focus back to where it was. Focus lands
     // on the action rather than on the dialog: this screen has exactly one
     // thing to decide, and a keyboard reader should not have to walk the
-    // statistics to reach it.
+    // statistics to reach it. A card in the globe's place has it on the
+    // dialog: an Enter meant for "Skip" must not file the course.
     const dialogRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(!!data, dialogRef, { initialFocus: primaryRef, onEscape: () => closeCompletion() });
+    const brief = useMemo(() => !!data && (data.again || performance.now() - closedAt < RIGHT_AFTER_MS), [data]);
+    useEffect(() => {
+        if (data) return () => { closedAt = performance.now(); };
+    }, [data]);
+    const able = !!data?.complete && canPaint();
+    const { stage, loaded, open, toPlain } = useGlobe(able ? data : null, brief && !kept);
+    const globe = able && (stage === 'opening' || stage === 'globe');
+    const line = able && stage !== 'plain';
+    const settled = useSettled(`${data?.project.id} ${globe ? 'globe' : stage === 'leaving' ? stage : 'card'}`);
+    const backdrop = useTapGuard(() => settled(closeCompletion), true);
+    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: able ? dialogRef : primaryRef, onEscape: () => settled(closeCompletion) });
 
     const text: SummaryText = useMemo(() => ({
         t: (key, vars) => String(t(key, vars as never)),
@@ -70,8 +95,8 @@ export default function CompletionSummary() {
         date: (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
             day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
         }),
-        shortDate: (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
-            day: 'numeric', month: 'short', timeZone: 'UTC',
+        shortDate: (day, year) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
+            day: 'numeric', month: 'short', ...(year && { year: 'numeric' }), timeZone: 'UTC',
         }),
         duration: (ms, compact) => formatStudyTime(ms, uiLocale(), t("less than a minute"), { compact }),
     }), [t, num]);
@@ -88,59 +113,22 @@ export default function CompletionSummary() {
     if (!data) return null;
 
     const { project, timeline, span } = data;
+    const filing = filingId === project.id;
     const stats = completionStats(data, text);
     const story = completionStory(data, text);
     const caption = completionCaption(data, text);
     const footnote = completionFootnote(data, text);
     const eyebrow = completionEyebrow(data, text);
     const finishedOn = span ? text.date(span.lastDay) : '';
+    // The chart ends on the day it was finished: then no other line says it.
+    const charted = !!timeline && !!span;
+    const years = !!span && withYears(span.firstDay, span.lastDay);
     const alreadyFiled = project.status !== 'active';
 
-    const save = async () => {
+    const savePicture = async (paint: () => Promise<Blob>) => {
         setSaving(true);
         try {
-            // The poster's palette is the theme's (so it matches what is on
-            // screen) with the project's own accent swapped in — through the
-            // same contrast clamp every visual uses, or a pale yellow project
-            // paints invisible bars on white.
-            const base = readVisualPalette(themeKey);
-            const bgRgb = parseColor(base.bg) ?? { r: 1, g: 1, b: 1 };
-            const accentRgb = parseColor(accentSolidTriplet(project.color));
-            const accent = accentRgb ? rgbToHex(ensureContrast(accentRgb, bgRgb)) : base.accent;
-            // The drawing, stroked in the poster's accent; a value with no
-            // drawing (an old custom emoji) is painted as its own text.
-            const icon = await projectIconImage(project.icon, accent, 256);
-            const blob = await renderCertificate({
-                icon,
-                emoji: iconName(project.icon) ? '' : project.icon,
-                eyebrow,
-                title: project.name,
-                subtitle: finishedOn,
-                stats: stats.map(s => ({ value: s.value, label: s.label })),
-                story: [story, footnote].filter(Boolean).join(' '),
-                caption,
-                chart: timeline
-                    ? {
-                        buckets: timeline.buckets.map(b => b.count),
-                        startLabel: text.shortDate(timeline.buckets[0].start),
-                        endLabel: span ? text.shortDate(span.lastDay) : '',
-                    }
-                    : null,
-            }, {
-                bg: base.bg,
-                fg: base.fg,
-                muted: base.muted,
-                border: base.border,
-                accent,
-                // The ink that reads ON the accent, which is NOT `accent-fg`:
-                // that token is the accent AS TEXT ON THE PAGE, and on the light
-                // theme it is the accent itself, so ink set from it can land on
-                // a fill the same colour as itself. `readableOn` picks
-                // near-black or white by measured contrast, the same way every
-                // filled label in the app does.
-                accentFg: readableOn(accent),
-            });
-            downloadBlob(blob, `${fileSlug(project.name, 'course')}-complete.png`);
+            downloadBlob(await paint(), `${fileSlug(project.name, 'course')}-complete.png`);
         } catch (e: unknown) {
             addToast('error', t("Could not save the picture"), (e as Error)?.message);
         } finally {
@@ -148,15 +136,90 @@ export default function CompletionSummary() {
         }
     };
 
+    const certificate = async () => {
+        // The poster's palette is the theme's (so it matches what is on
+        // screen) with the project's own accent swapped in — through the
+        // same contrast clamp every visual uses, or a pale yellow project
+        // paints invisible bars on white.
+        const base = readVisualPalette(themeKey);
+        const bgRgb = parseColor(base.bg) ?? { r: 1, g: 1, b: 1 };
+        const accentRgb = parseColor(accentSolidTriplet(project.color));
+        const accent = accentRgb ? rgbToHex(ensureContrast(accentRgb, bgRgb)) : base.accent;
+        // The drawing, stroked in the poster's accent; a value with no
+        // drawing (an old custom emoji) is painted as its own text.
+        const icon = await projectIconImage(project.icon, accent, 256);
+        return renderCertificate({
+            icon,
+            emoji: iconName(project.icon) ? '' : project.icon,
+            eyebrow,
+            title: project.name,
+            subtitle: charted ? '' : finishedOn,
+            stats: stats.map(s => ({ value: s.value, label: s.label })),
+            story: [story, footnote].filter(Boolean).join(' '),
+            caption: caption.join(' · '),
+            chart: timeline
+                ? {
+                    buckets: timeline.buckets.map(b => b.count),
+                    startLabel: text.shortDate(timeline.buckets[0].start, true),
+                    endLabel: span ? text.shortDate(span.lastDay, true) : '',
+                }
+                : null,
+        }, {
+            bg: base.bg,
+            fg: base.fg,
+            muted: base.muted,
+            border: base.border,
+            accent,
+            // The ink that reads ON the accent, which is NOT `accent-fg`:
+            // that token is the accent AS TEXT ON THE PAGE, and on the light
+            // theme it is the accent itself, so ink set from it can land on
+            // a fill the same colour as itself. `readableOn` picks
+            // near-black or white by measured contrast, the same way every
+            // filled label in the app does.
+            accentFg: readableOn(accent),
+        });
+    };
+
     const fileAsCompleted = async () => {
-        setFiling(true);
+        setFilingId(project.id);
         const filed = await updateProject(project.id, { status: 'completed' });
-        setFiling(false);
+        setFilingId(was => (was === project.id ? null : was));
         // A failed write already toasted. Closing would mark this screen seen and
         // leave the project Active, and a screen that is shown once never offers
         // itself again: stay open so the press can be repeated.
-        if (filed) closeCompletion();
+        // The one that is open by now may be the next course's.
+        if (filed && useStore.getState().completion?.project.id === project.id) closeCompletion();
     };
+
+    // Not "Cancel" for the second one: nothing is being undone. The project stays
+    // where it is and the summary stops asking.
+    const actions: SummaryAction[] = alreadyFiled
+        ? [{ label: t("Done"), run: () => closeCompletion(), busy: false }]
+        : [
+            { label: t("Move it to Completed"), run: fileAsCompleted, busy: filing },
+            { label: t("Keep it in Active"), run: () => closeCompletion(), busy: false },
+        ];
+    const note = alreadyFiled ? '' : filingNote(data, text);
+
+    if (globe) {
+        return (
+            <GlobeScreen
+                key={project.id}
+                data={data}
+                loaded={loaded}
+                text={text}
+                themeKey={themeKey}
+                style={accentStyle}
+                kept={kept}
+                actions={actions}
+                note={note}
+                saving={saving}
+                onSave={savePicture}
+                onClose={() => closeCompletion()}
+                onPlain={toPlain}
+            />
+        );
+    }
 
     return createPortal((
         <div className={`fixed inset-0 z-[70] flex items-stretch justify-center sm:items-center ${FILL_OVERLAY}`} style={accentStyle}>
@@ -167,7 +230,8 @@ export default function CompletionSummary() {
                 role="dialog"
                 aria-modal="true"
                 aria-label={t("{{name}} is finished", { name: project.name })}
-                className={`relative flex w-full flex-col overflow-hidden bg-white shadow-2xl outline-none dark:bg-slate-900 sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl ${FILL_PANEL}`}
+                aria-describedby={line ? LINE_ID : undefined}
+                className={`relative flex w-full flex-col overflow-hidden bg-surface shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl [@media(max-height:480px)_and_(min-width:500px)]:max-w-2xl ${FILL_PANEL}`}
             >
                 <div className="h-1.5 shrink-0 bg-accent" />
 
@@ -178,7 +242,7 @@ export default function CompletionSummary() {
                         label={t("Save this as a picture")}
                         icon={<Download className="h-5 w-5" />}
                         busy={saving}
-                        onClick={save}
+                        onClick={() => savePicture(certificate)}
                     />
                     <IconButton
                         label={t("Close")}
@@ -189,36 +253,36 @@ export default function CompletionSummary() {
 
                 <Confetti />
 
-                <div className="flex-1 overflow-y-auto px-5 pb-4 pt-6 text-center">
+                <ScrollShade frameClassName="flex min-h-0 flex-1 flex-col" className="min-h-0 flex-1 px-5 pb-3 pt-4 text-center">
                     {/* Centred when it fits, scrolled when it does not. A deck
                         finished in three days has half the content a four-month
                         course does, and a full-bleed phone card pinned to the top
                         left 300px of blank between the sentence and the buttons —
                         which reads as something that failed to load. */}
                     <div className="flex min-h-full flex-col justify-center">
-                    <Crest icon={project.icon} />
+                    <div className="[@media(max-height:480px)]:hidden"><Crest icon={project.icon} /></div>
 
-                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400">
+                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(max-width:499px)]:mt-10 [@media(max-height:480px)_and_(min-width:500px)]:mt-0">
                         {eyebrow}
                     </p>
-                    <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white">
+                    <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white [@media(max-height:480px)_and_(min-width:500px)]:px-20">
                         {project.name}
                     </h2>
                     {finishedOn && (
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{finishedOn}</p>
+                        <p className={charted ? 'sr-only' : 'mt-1 text-sm text-slate-500 dark:text-slate-400'}>{finishedOn}</p>
                     )}
 
                     {stats.length > 0 && (
-                        <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+                        <div className="mt-4 grid grid-cols-2 [@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:flex-wrap [@media(max-height:480px)_and_(min-width:500px)]:justify-center gap-x-3 gap-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                             {stats.map((stat, i) => (
                                 <div
                                     key={stat.key}
                                     // An odd last tile takes the whole row and centres, rather
                                     // than sitting alone against the left margin looking
                                     // like a tile whose neighbour failed to load.
-                                    className={i === stats.length - 1 && stats.length % 2 === 1 ? 'col-span-2' : ''}
+                                    className={`[@media(max-height:480px)_and_(min-width:500px)]:w-[30%] ${i === stats.length - 1 && stats.length % 2 === 1 ? 'col-span-2' : ''}`}
                                 >
-                                    <p className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{stat.value}</p>
+                                    <p className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white [@media(max-height:480px)_and_(min-width:500px)]:text-xl">{stat.value}</p>
                                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{stat.label}</p>
                                 </div>
                             ))}
@@ -226,7 +290,7 @@ export default function CompletionSummary() {
                     )}
 
                     {timeline && span && (
-                        <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+                        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800 [@media(max-height:480px)_and_(min-width:500px)]:order-1">
                             <ActivityBars
                                 buckets={timeline.buckets}
                                 name={dateRangeLabel(new Date(`${span.firstDay}T00:00:00Z`), new Date(`${span.lastDay}T00:00:00Z`))}
@@ -245,18 +309,19 @@ export default function CompletionSummary() {
                             <div
                                 className="mx-auto mt-1.5 flex max-w-full justify-between gap-2 text-2xs text-slate-500 dark:text-slate-400"
                                 style={timeline.buckets.length < NARROW_BELOW
-                                    ? { width: timeline.buckets.length * NARROW_BAR_PX + (timeline.buckets.length - 1) * 3, minWidth: '7.5rem' }
+                                    ? { width: timeline.buckets.length * NARROW_BAR_PX + (timeline.buckets.length - 1) * 3, minWidth: years ? '11rem' : '7.5rem' }
                                     : undefined}
                             >
-                                <span>{text.shortDate(span.firstDay)}</span>
-                                <span>{text.shortDate(span.lastDay)}</span>
+                                <span>{text.shortDate(span.firstDay, years)}</span>
+                                <span>{text.shortDate(span.lastDay, years)}</span>
                             </div>
                         </div>
                     )}
 
-                    {caption && (
-                        <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">{caption}</p>
-                    )}
+                    {timeline && <p className="mt-2.5 text-xs text-muted [@media(max-height:480px)_and_(min-width:500px)]:order-1">{chartLine(timeline, text)}</p>}
+                    {caption.map((says, i) => (
+                        <p key={says} className={`text-balance text-xs text-muted [@media(max-height:480px)_and_(min-width:500px)]:order-1 ${timeline || i ? 'mt-0.5' : 'mt-2.5'}`}>{says}</p>
+                    ))}
                     {story && (
                         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{story}</p>
                     )}
@@ -264,36 +329,36 @@ export default function CompletionSummary() {
                         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{footnote}</p>
                     )}
                     </div>
-                </div>
+                </ScrollShade>
 
-                <div className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-700 dark:bg-slate-900">
-                    {alreadyFiled ? (
-                        <Button ref={primaryRef} variant="primary" size="lg" block onClick={() => closeCompletion()}>
-                            {t("Done")}
-                        </Button>
-                    ) : (
-                        <>
-                            <Button
-                                ref={primaryRef}
-                                variant="primary"
-                                size="lg"
-                                block
-                                busy={filing}
-                                onClick={fileAsCompleted}
-                            >
-                                {t("Move it to Completed")}
-                            </Button>
-                            {/* Not "Cancel": nothing is being undone. The project stays
-                                where it is and the summary stops asking. The same
-                                size and width as the button above it: a smaller one
-                                tucked under a big one reads as an afterthought. */}
-                            <Button size="lg" block onClick={() => closeCompletion()}>
-                                {t("Keep it in Active")}
-                            </Button>
-                        </>
+                {/* On a phone on its side the line stands apart at the start, a set
+                    width so nothing moves when it turns into the button; the note
+                    stays over the two buttons it speaks of; the sentence comes
+                    before the chart, and the crest is left out. */}
+                <div className="shrink-0 border-t border-line bg-surface px-5 py-3 [@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:items-end [@media(max-height:480px)_and_(min-width:500px)]:gap-5">
+                    {/* As high as the button it turns into, also when no globe comes: nothing moves under a finger. */}
+                    {line && (
+                        <div id={LINE_ID} role="status" className="mb-1.5 flex min-h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-secondary touch:min-h-11 [@media(max-height:480px)_and_(min-width:500px)]:mb-0 [@media(max-height:480px)_and_(min-width:500px)]:w-[28%] [@media(max-height:480px)_and_(min-width:500px)]:justify-start">
+                            {stage !== 'missed' && (loaded
+                                ? <Button size="sm" variant="subtle" wrap icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />} disabled={filing} onClick={open}>{t("See it on your atlas")}</Button>
+                                : <><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("Drawing your atlas…")}</>)}
+                        </div>
                     )}
+                    <div className="min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1">
+                        {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
+                        {/* The same size and width: a smaller one tucked under a
+                            big one reads as an afterthought. */}
+                        <div className="flex flex-wrap gap-2.5">
+                            {actions.map(({ label, run, busy }, i) => (
+                                <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)_and_(min-width:500px)]:min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
+                                    {label}
+                                </Button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
             </div>
+            {stage === 'leaving' && <div className="animate-fade-in absolute inset-0 z-20 bg-canvas" aria-hidden="true" />}
         </div>
     ), document.body);
 }

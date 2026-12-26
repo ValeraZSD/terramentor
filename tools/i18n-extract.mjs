@@ -2,7 +2,15 @@
 /**
  * Move the interface's English into `t()` calls — a codemod over src/**\/*.tsx.
  *
- *   node tools/i18n-extract.mjs [--dry] [--report] [files…]
+ *   node tools/i18n-extract.mjs [--dry] [--report] <files…>
+ *   node tools/i18n-extract.mjs --all [--dry] [--report]
+ *
+ * With neither a file nor `--all` it is a dry run: over the whole source it takes
+ * brand names and code samples for copy too. To add a new key to `en.json`, use
+ * `tools/i18n-sync-en.mjs --write`, which changes no source file.
+ *
+ * Named files: only they are rewritten, and `en.json` only gains keys. `--all` also
+ * drops what no call uses any more, from `en.json` and from every translation.
  *
  * What it rewrites, and how:
  *   JSX text          <p>Mark done anyway</p>          → <p>{t("Mark done anyway")}</p>
@@ -48,9 +56,11 @@ const srcDir = join(repoRoot, 'src');
 const localeFile = join(srcDir, 'locales', 'en.json');
 
 const argv = process.argv.slice(2);
-const dry = argv.includes('--dry');
 const wantReport = argv.includes('--report');
 const explicit = argv.filter((a) => !a.startsWith('--'));
+const all = !explicit.length && argv.includes('--all');
+const unscoped = !explicit.length && !all;
+const dry = argv.includes('--dry') || unscoped;
 
 /** Attributes whose string value is read by a person. */
 const TEXT_ATTRS = new Set([
@@ -125,17 +135,18 @@ for (const file of files) {
 // --- en.json: the source list ----------------------------------------------------
 // Rebuilt from the SOURCE (every t()/k() call now in it), not from this run's
 // rewrites — the second run rewrites nothing and must still produce the list.
-// Existing entries win, so a hand-edited plural form survives a re-run; entries
-// no key uses any more are dropped.
+// Existing entries win, so a hand-edited plural form survives a re-run. Entries no
+// key uses any more are dropped by `--all` alone: with files named, a reworded
+// sentence keeps its translations until they are carried over.
 if (!dry) {
     const keys = collectAppKeys(repoRoot);
-    const n = writeEnglishLocale(localeFile, keys);
+    const n = writeEnglishLocale(localeFile, keys, { prune: all });
     process.stdout.write(`en.json: ${n} entries\n`);
-    // A reworded or renamed English key orphans its translations. They are
+    // With `--all`, a reworded or renamed English key orphans its translations. They are
     // dropped here rather than left in the file: the gate would otherwise refuse
     // the locale, and a translation of a sentence the app no longer says is not
     // worth keeping. The coverage table (i18n-gates) is where the loss shows.
-    for (const f of readdirSync(join(srcDir, 'locales'))) {
+    for (const f of all ? readdirSync(join(srcDir, 'locales')) : []) {
         if (!f.endsWith('.json') || f === 'en.json') continue;
         const code = f.replace(/\.json$/, '');
         const file = join(srcDir, 'locales', f);
@@ -152,6 +163,7 @@ if (!dry) {
 }
 
 process.stdout.write(`\n${filesChanged} files, ${sitesRewritten} sites, ${allKeys.size} distinct keys${dry ? ' (dry run)' : ''}\n`);
+if (unscoped && !argv.includes('--dry')) process.stdout.write('Nothing was written: name the files to rewrite, or pass --all.\n');
 if (wantReport && report.length) {
     process.stdout.write(`\n${report.length} sites left for hand work:\n`);
     for (const r of report) process.stdout.write(`  ${r.file}:${r.line}  [${r.kind}]  ${r.text.slice(0, 90)}\n`);
@@ -511,10 +523,10 @@ function transform(source, file) {
 }
 
 /** Write en.json: one entry per key (plural keys get _one/_other), existing values kept. */
-function writeEnglishLocale(file, keys) {
+function writeEnglishLocale(file, keys, { prune }) {
     const raw = existsSync(file) ? readFileSync(file, 'utf8') : '{}\n';
     const existing = JSON.parse(raw);
-    const next = {};
+    const next = prune ? {} : { ...existing };
     for (const [key, { plural, english }] of keys) {
         for (const [k, v] of Object.entries(englishEntries(key, plural, english))) next[k] = k in existing ? existing[k] : v;
     }

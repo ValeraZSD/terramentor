@@ -7,6 +7,7 @@ import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
 import { stopWithin } from './shutdown.js';
 import { endLiveSession } from './routes/live.js';
+import { endTalk } from './routes/talk.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -234,6 +235,7 @@ serverReady.catch((err) => {
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
     endLiveSession('shutdown');
+    endTalk('shutdown');
     void stopSync();
     stopWithin(server, { closeDatabase });
 }
