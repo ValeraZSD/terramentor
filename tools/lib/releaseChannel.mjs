@@ -29,7 +29,7 @@ export const NIGHTLY_GAP_MS = 6 * 60 * 60 * 1000;
  * release built from its release/X.Y branch after X.Y.0 does not wait: it
  * carries fixes only, and a security fix must reach stable installs at once.
  * A tag pushed by hand (release.yml's `resolve`) names no nightly and skips
- * the wait; only the maintainer can push one (CONTRIBUTING.md).
+ * the wait; only the maintainer can push one (docs/RELEASING.md).
  */
 export const STABLE_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
 
