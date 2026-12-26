@@ -688,6 +688,36 @@ const renderWith = (props) => globalThis.__act(() => handle.root.render(globalTh
     ...sheetProps, ref: handle.ref, ...props,
 })));
 
+console.log('\n--- a press of + or - ---');
+// One zoom, not a cut: soft at its first frame, there in a fifth of a second, and presses that
+// come faster than that add up to one longer zoom, never a queue of them.
+{
+    home();
+    const press = (re) => globalThis.__act(() => named(re).dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const run = (n) => Array.from({ length: n }, () => { flush(1); return cam().k; });
+    idle(5000);
+    const k0 = cam().k;
+    press(/^Zoom in$/);
+    const ks = [k0, ...run(30)];
+    const most = Math.max(...ks.slice(1).map((k, i) => k / ks[i]));
+    check('a press of + is a zoom, not a cut', most < 1.08 && ks.every((k, i) => !i || k >= ks[i - 1] - 1e-9), `x${most.toFixed(3)} in a frame at most`);
+    check('…there in about a fifth of a second', Math.log(ks[14] / k0) > 0.9 * Math.log(1.4) && Math.abs(ks.at(-1) / k0 - 1.4) < 1e-6, `x${(ks[14] / k0).toFixed(3)} after 13 frames, x${(ks.at(-1) / k0).toFixed(3)} in the end`);
+    home(); idle(5000);
+    for (let i = 0; i < 3; i++) { press(/^Zoom in$/); run(3); }
+    const after = run(24);
+    check('three quick presses add up, and end as soon as one does', Math.abs(after.at(-1) / k0 - 1.4 ** 3) < 1e-6 && after[15] / k0 > 1.4 ** 3 * 0.96, `x${(after[15] / k0).toFixed(3)} 16 frames after the last, x${(after.at(-1) / k0).toFixed(3)} in the end`);
+    press(/^Zoom in$/); run(2); press(/^Zoom out$/); run(40);
+    check('…and one the other way takes it back', Math.abs(cam().k / k0 - 1.4 ** 3) < 1e-6, `x${(cam().k / k0).toFixed(3)}`);
+    for (let i = 0; i < 30; i++) press(/^Zoom in$/);
+    run(60);
+    const top = cam().k; press(/^Zoom out$/); run(30);
+    check('presses past the end are not saved up', Math.abs(cam().k / top - 1 / 1.4) < 1e-6, `from ${top.toFixed(2)} to ${cam().k.toFixed(2)}`);
+    press(/^Zoom in$/); run(3); pointer('pointerdown', 300, 300); const caught = cam().k; run(20);
+    check('a hand on the map stops it there', Math.abs(cam().k - caught) < 1e-9);
+    pointer('pointermove', 320, 300); pointer('pointerup', 320, 300);
+    home();
+}
+
 console.log('\n--- search lights up the map ---');
 // A search must HIGHLIGHT rather than filter: a map that deletes everything you
 // did not search for stops being a map, and "where is this in my library" is
