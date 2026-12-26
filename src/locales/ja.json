@@ -403,6 +403,7 @@
   "A card needs both sides": "カードには両面が必要",
   "A card that says what it shows and what to notice — readable on its own.": "何を示し、何に注目すべきかを書く — 単独で読めるカード。",
   "A change needs the id of what it changes.": "変更するには、変更対象の ID が必要です。",
+  "A change the tutor prepared could not be saved. Ask for it again.": "チューターが用意した変更を保存できませんでした。もう一度頼んでください。",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "コースを書くのはチャットボット、教えるのはこのアプリです。ここからは何も送信されません。普段使っているチャットにプロンプトを貼り付けて、その返信をここに持ってきてください。",
   "A colour per course; stronger is more proven.": "コースごとに色。鮮やかなほど証明済み。",
   "A colour written #rrggbb": "#rrggbb 形式の色",

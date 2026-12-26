@@ -1787,6 +1787,14 @@ section('the words a talk could not save');
     await p.fire(line().querySelector('[aria-label="Dismiss"]'), 'click');
     await open(true);
     check('its Dismiss puts away the words and not the reason the talk ended', !line() && !panel() && notice()?.dataset.talkNotice === 'key', p.text());
+    const box = { ...turn(5, null, 'assistant', ''), changes: 1 };
+    await set({ problem: null, over, lost: [box], turns: [] });
+    const only = panel()?.textContent ?? '';
+    await set({ lost: [turn(4, null, 'user', 'Make a card.'), box] });
+    const both = panel()?.textContent ?? '';
+    check('a prepared change that could not be saved is said, with nothing to copy', /A change the tutor prepared could not be saved/.test(only) && !/last words|Copy/.test(only), only);
+    check('...and beside the words that were lost', /A change the tutor prepared could not be saved/.test(both) && /The last words could not be saved/.test(both) && /Make a card\./.test(both), both);
+    await p.fire(panel().querySelector('[aria-label="Dismiss"]'), 'click');
     await set({ problem: null, over });
     check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
     await p.act(async () => { root.unmount(); }); p.close();
@@ -1799,6 +1807,15 @@ section('a change the tutor prepared, with the assistant closed');
     const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
     /** The answer 41 of conversation 7, with one change. */
     const B7 = [{ id: 41, in: 7, n: 1 }];
+    // Everything fills the view until a test says where it stands.
+    p.w.Element.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 0, width: 0 });
+    /** An answer at `rect`, its box with it: the row of small buttons under the box is `foot` lower. */
+    const put = (row, rect, foot = 0) => {
+        if (!row) return;
+        row.getBoundingClientRect = () => { const r = rect(); return { ...r, bottom: r.bottom + foot, height: r.height + foot }; };
+        const box = row.querySelector('[data-answer-foot]')?.previousElementSibling;
+        if (box) box.getBoundingClientRect = rect;
+    };
     const watched = new Map();
     p.w.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { watched.set(this, [...(watched.get(this) ?? []), el]); } unobserve() { } disconnect() { watched.delete(this); } };
     /** What is in view is looked at from the next frame. */
@@ -1883,7 +1900,7 @@ section('a change the tutor prepared, with the assistant closed');
         Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
         log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
         const box = log.querySelector('[data-message-id="41"]');
-        if (box) box.getBoundingClientRect = () => ({ top: 50 + boxTop - log.scrollTop, bottom: 50 + boxTop - log.scrollTop + boxHeight, height: boxHeight });
+        put(box, () => ({ top: 50 + boxTop - log.scrollTop, bottom: 50 + boxTop - log.scrollTop + boxHeight, height: boxHeight }));
         await grow(2000);
         return log.scrollTop;
     };
@@ -1918,6 +1935,15 @@ section('a change the tutor prepared, with the assistant closed');
     const live = await placed(1500, 200);
     check('Show brings the box up in a running talk too, also for a reader who had scrolled up', live === 1500, live);
 
+    // The message box is hidden while a talk goes on: the keyboard goes to the talk's bar.
+    await open(false);
+    const cheap = p.w.matchMedia;
+    p.w.matchMedia = (q) => ({ ...cheap(q), matches: /hover|pointer/.test(q) ? /hover: ?hover|pointer: ?fine/.test(q) : cheap(q).matches });
+    await open(true);
+    const at = p.w.document.activeElement;
+    check('opened in a talk, the keyboard is on its bar and not in the hidden message box', at !== p.w.document.body && at?.tagName !== 'TEXTAREA' && !at?.closest('.hidden') && !!at?.closest('#root'), at?.outerHTML.slice(0, 160));
+    p.w.matchMedia = cheap;
+
     // The words at the top name the topic only while the learner is on it: the tutor goes along to the next one.
     const top = () => [...p.w.document.querySelectorAll('#root *')].map(e => e.childElementCount ? '' : e.textContent).find(x => /^Google Gemini/.test(x ?? ''));
     const on = (id) => p.act(async () => { p.useStore.setState({ selectedNodeId: id }); await settle(); });
@@ -1937,21 +1963,21 @@ section('a change the tutor prepared, with the assistant closed');
     Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
     log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
     const behind = log.querySelector('[data-message-id="41"]');
-    if (behind) behind.getBoundingClientRect = () => ({ top: 1550 - log.scrollTop, bottom: 1750 - log.scrollTop, height: 200 });
+    put(behind, () => ({ top: 1550 - log.scrollTop, bottom: 1750 - log.scrollTop, height: 200 }));
     await grow(2000);
     check('a box that waited behind the list of conversations is brought up as well', log.scrollTop === 1500, log.scrollTop);
 
     // Several answers with boxes, one of them only a setting (a row of its own, no words in the answer): the first
     // unseen is brought up, and what is below the view still waits.
     const NINE = [msg(61, 'assistant', 'I prepared that.', { actions: [{ tool: 'change_setting', arg: 'x', change: { ref: 'r1', what: 'setting', state: 'waiting', entry: 'cards', key: 'new_cards_per_day', label: 'New cards', before: null, after: '30' } }] }), msg(62, 'user', 'And?'), msg(63, 'assistant', 'Which one?\n\n```choices\nRed\nBlue\n```'), msg(64, 'assistant', card)];
-    const nine = async (tops, clientHeight = 300) => {
+    const nine = async (tops, clientHeight = 300, foot = 0) => {
         for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/9\/messages$/, json(NINE));
         findLog();
         Object.defineProperty(log, 'clientHeight', { configurable: true, value: clientHeight });
         log.getBoundingClientRect = () => ({ top: 50, bottom: 50 + clientHeight, height: clientHeight });
         for (const [id, top] of Object.entries(tops)) {
             const row = log.querySelector(`[data-message-id="${id}"]`);
-            if (row) row.getBoundingClientRect = () => ({ top: 50 + top - log.scrollTop, bottom: 250 + top - log.scrollTop, height: 200 });
+            put(row, () => ({ top: 50 + top - log.scrollTop, bottom: 250 + top - log.scrollTop, height: 200 }), foot);
         }
     };
     const left = () => useTalk.getState().prepared.map(b => b.id).join();
@@ -1983,9 +2009,23 @@ section('a change the tutor prepared, with the assistant closed');
     const during = [log.scrollTop, left()];
     await set({ phase: 'idle' });
     await grow(2050);
+    check('...it is said to a screen reader, whose log is silent', /Nothing changes until you confirm it/.test(said()), said());
     check('a change that comes while the reader is further up moves nobody, nor does the end of the talk', during.join() === '300,64' && log.scrollTop === 300 && left() === '64', [during, log.scrollTop, left()]);
     await scrollTo(1500);
     check('...and is seen once they scroll to it', left() === '', left());
+
+    // Only what stands under the box is in view, or only its last line: the box is not seen. The box whole, with that under it out of view: it is.
+    await nine({ 61: 400, 64: 1500 }, 300, 60);
+    await set({ prepared: [] });
+    await scrollTo(1730);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
+    await frame();
+    const footOnly = left();
+    await scrollTo(1695);
+    const lastLine = left();
+    await scrollTo(1400);
+    check('a box is seen when its own foot is, whatever stands under it', footOnly === '64' && lastLine === '64' && left() === '', [footOnly, lastLine, left()]);
+    await nine({ 61: 400, 64: 1500 });
 
     // Read before it was stored: read again, and a change that is not in its conversation any more is not said for ever.
     await open(false);

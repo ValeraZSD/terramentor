@@ -301,13 +301,13 @@ function projectLook(projectId) {
  * cannot put a fabricated topic into context. `feedItemId` names a row, and the
  * row's own text is quoted.
  *
- * Returns { text, where, projectId, nodeId, quotes }; `where` is the same place in a line, without
+ * Returns { text, where, projectId, nodeId, quotes, items }; `where` is the same place in a line, without
  * what stands on it, for an assistant that is told of every move (server/talk/). The ids scope the vault search to the
  * topic's and its course's documents first. `quotes`: the text holds items from the
- * screen, a deck's or a course's words, on a page that may be no topic's.
+ * screen, a deck's or a course's words, on a page that may be no topic's; `items`: those items, as the text ends with them.
  */
 export function buildPageContext(context) {
-    const empty = { text: '', where: '', projectId: null, nodeId: null, quotes: false };
+    const empty = { text: '', where: '', projectId: null, nodeId: null, quotes: false, items: '' };
     if (!context || typeof context !== 'object') return empty;
     const view = typeof context.view === 'string' ? context.view : '';
     const nodeId = Number(context.nodeId);
@@ -388,5 +388,5 @@ export function buildPageContext(context) {
     if (items) lines.push(`Items on their screen and ones they met earlier, newest first (the app's own copy of each; an item's key is given only once it is on their screen; refs in brackets):\n${items}`);
     const now = /^- (\[[^\]\n]+\] [^\n]*?) — on screen now/m.exec(items);
     if (now) where.push(`On screen now: ${now[1]}.`);
-    return { text: lines.join('\n'), where: where.join(' '), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items };
+    return { text: lines.join('\n'), where: where.join(' '), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items, items };
 }

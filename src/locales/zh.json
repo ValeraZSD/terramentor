@@ -403,6 +403,7 @@
   "A card needs both sides": "卡片需要正反面",
   "A card that says what it shows and what to notice — readable on its own.": "一张说明其展示内容并提示注意点的卡片——可独立阅读。",
   "A change needs the id of what it changes.": "更改需要指明所改对象的 id。",
+  "A change the tutor prepared could not be saved. Ask for it again.": "导师准备的一项更改无法保存。请再提出一次。",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "聊天机器人负责写课程，本应用负责教。这里不会发送任何内容——你把提示词粘贴到平时用的聊天工具里，再把回复带回来。",
   "A colour per course; stronger is more proven.": "每门课程一种颜色；颜色越深，已验证的主题越多。",
   "A colour written #rrggbb": "以 #rrggbb 书写的颜色",

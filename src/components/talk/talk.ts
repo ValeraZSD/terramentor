@@ -21,7 +21,7 @@ import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
 import type { PreparedBox, TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
-export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string }
+export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string; /** How many prepared changes stand with it. */ changes?: number }
 
 export type TalkProblem =
     | { kind: 'mic-blocked' | 'mic-missing' | 'mic-address' }
@@ -452,7 +452,7 @@ async function openMic(r: Run): Promise<TalkProblem | null> {
 
 // ---- what the server says ---------------------------------------------------
 
-const asTurn = (u: TalkUnsaved): TalkTurn => ({ key: `talk-${++turnKey}`, n: u.n, id: null, role: u.role, text: `${u.text}${u.cut ? ' …' : ''}` });
+const asTurn = (u: TalkUnsaved): TalkTurn => ({ key: `talk-${++turnKey}`, n: u.n, id: null, role: u.role, text: `${u.text}${u.cut ? ' …' : ''}`, changes: u.changes });
 /** `turns` with exactly the ones the server names as unsaved: a turn it does not name is in the conversation. */
 const settled = (turns: TalkTurn[], unsaved: TalkUnsaved[]): TalkTurn[] =>
     [...turns.filter(turn => turn.id !== null), ...unsaved.map(u => turns.find(turn => turn.id === null && turn.n === u.n) ?? asTurn(u))];
@@ -541,7 +541,7 @@ function onEvent(r: Run, e: TalkEvent): void {
             }
             if (e.role === 'assistant') r.script = [];
             set(s => ({
-                turns: [...s.turns, { key: `talk-${++turnKey}`, n: e.n, id: e.id ?? null, role: e.role, text: `${e.text}${e.cut ? ' …' : ''}` }],
+                turns: [...s.turns, { key: `talk-${++turnKey}`, n: e.n, id: e.id ?? null, role: e.role, text: `${e.text}${e.cut ? ' …' : ''}`, changes: e.changes }],
                 ...(e.role === 'user' ? { heard: '' } : { said: '' }),
                 conversationId: e.conversationId ?? s.conversationId,
                 kept: s.kept + 1,
@@ -666,7 +666,7 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     setTimeout(() => void r.ctx.close().catch(() => { }), FADE_S * 2000);
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
-        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null && turn.text.trim()).map(turn => ({ ...turn, talk: r.id, sure }))],
+        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null && (turn.text.trim() || (sure && turn.changes))).map(turn => ({ ...turn, talk: r.id, sure }))],
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
@@ -897,7 +897,7 @@ function settleLost(id: string, s: TalkShown): void {
     const before = get();
     const names = s.lost ?? [];
     takePrepared(s.prepared);
-    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim()).map(turn => ({ ...turn, talk: id, sure: true }));
+    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim() || turn.changes).map(turn => ({ ...turn, talk: id, sure: true }));
     set({
         lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
         ...(lastTalk === id ? {

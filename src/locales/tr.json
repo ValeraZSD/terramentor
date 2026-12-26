@@ -564,6 +564,7 @@
   "A card needs both sides": "Bir kartın iki yüzü de dolu olmalı",
   "A card that says what it shows and what to notice — readable on its own.": "Neyi gösterdiğini ve neye dikkat edileceğini söyleyen bir kart: tek başına okunabilir.",
   "A change needs the id of what it changes.": "Bir değişiklik için, değiştirdiği öğenin kimliği gerekir.",
+  "A change the tutor prepared could not be saved. Ask for it again.": "Öğretmenin hazırladığı bir değişiklik kaydedilemedi. Yeniden isteyin.",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "Kursu bir sohbet botu yazar, bu uygulama da öğretir. Buradan hiçbir şey gönderilmez: istemi zaten kullandığınız sohbete yapıştırır, gelen cevabı buraya getirirsiniz.",
   "A colour per course; stronger is more proven.": "Her kursa bir renk; koyulaştıkça daha çok kanıtlanmış demektir.",
   "A colour written #rrggbb": "#rrggbb biçiminde yazılmış bir renk",

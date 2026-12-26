@@ -302,9 +302,9 @@ export function createTalkSession({
      *  @type {{ since: number, words: string, timer: ReturnType<typeof setTimeout> } | null} */
     let wait = null;
     /** The engine is done with an answer the page is still playing: the turn is over when it has been heard,
-     *  and what the engine sends meanwhile waits. `cited` and `searched` are that answer's, `lost`: one that had
+     *  and what the engine sends meanwhile waits. `cited`, `searched` and `boxes` are that answer's, `lost`: one that had
      *  begun behind it was given up, `voiceAt`: how many events waited when a voice was last heard over it.
-     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, lost: boolean, voiceAt: number } | null} */
+     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, boxes: Set<Prepared>, lost: boolean, voiceAt: number } | null} */
     let tail = null;
     /** That lost answer is asked for again, unless the engine gives it by itself first. @type {ReturnType<typeof setTimeout> | null} */
     let again = null;
@@ -542,7 +542,7 @@ export function createTalkSession({
     function letAgainGo() { if (again) { clearTimeout(again); again = null; } }
 
     const shownTurn = (/** @type {{ n: number, turn: Turn }} */ { n, turn }) =>
-        ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}) });
+        ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}), ...(turn.prepared?.length ? { changes: turn.prepared.length } : {}) });
     const sayKept = (/** @type {{ n: number, turn: Turn }} */ mine, /** @type {Record<string, unknown>} */ more) =>
         send({ type: 'kept', ...shownTurn(mine), ...more });
     /** The turns the library has not taken, as the page draws them. */
@@ -573,8 +573,8 @@ export function createTalkSession({
         sayKept(mine, { unsaved: true });
     }
 
-    /** What was prepared goes with the answer being kept, or stands without one. */
-    function takePrepared() { const all = prepared; prepared = []; return all; }
+    /** What was prepared goes with the answer being kept, or stands without one. `of`: only those; the rest is the next answer's. @param {Set<Prepared> | null} [of] */
+    function takePrepared(of = null) { const all = prepared.filter(p => !of || of.has(p)); prepared = prepared.filter(p => !all.includes(p)); return all; }
     function keepPrepared() {
         if (prepared.length) keep({ role: 'assistant', text: '', cited: [], searched: [], cut: false, prepared: takePrepared() });
     }
@@ -616,7 +616,7 @@ export function createTalkSession({
             // Called while a sentence was still being written down: it stands after that sentence.
             const after = (/** @type {number} */ from) => { const at = Math.min(from, answer.length); if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
             const done = mine.searched.filter(s => !s.running).map(({ query, found, at, row }) => ({ query, found, at: after(at), ...(row ? { row } : {}) }));
-            keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut, prepared: takePrepared() });
+            keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut, prepared: takePrepared(closed && whole ? closed.boxes : null) });
         }
         // The engine often ends a turn between preparing and speaking of it. The question is written down by
         // now, so the box can stand under it; without one its words may still be on their way.
@@ -702,6 +702,7 @@ export function createTalkSession({
         const past = Math.max(++inARow - LOOKUPS_IN_A_ROW, other ? 0 : ++filesInARow - SEARCHES_IN_A_ROW);
         if (past > 0) return refuse(ENOUGH, past > 1 ? 'SILENT' : 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
+        if (reach?.switchedOff(name)) return refuse('that was switched off in the settings during this talk, so it cannot be used now. Say so');
         if (!call.query) return refuse('say what to look for: the call came without it');
         counts.searches++;
         const looked = { query: call.query, found: /** @type {number | null} */ (null), row: /** @type {Record<string, unknown> | undefined} */ (undefined), at: tidy(spokenOf(tail ? tail.events.map(e => (e.type === 'said' ? String(e.text ?? '') : '')).join('') : written, true, isPassage).text).length, running: true };
@@ -924,7 +925,7 @@ export function createTalkSession({
                 if (!speaking && !written && isHalf()) { broken = true; return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
                     const left = sentMs - heardMs();
-                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), lost: false, voiceAt: Infinity };
+                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), boxes: new Set(prepared), lost: false, voiceAt: Infinity };
                     cited = new Set();
                     searched = searched.filter(s => s.running).map(s => Object.assign(s, { at: 0 }));
                     return;

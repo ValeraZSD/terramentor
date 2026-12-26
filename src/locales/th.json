@@ -403,6 +403,7 @@
   "A card needs both sides": "การ์ดต้องมีทั้งสองด้าน",
   "A card that says what it shows and what to notice — readable on its own.": "การ์ดที่อธิบายสิ่งที่แสดงและจุดที่ควรสังเกต — อ่านเข้าใจได้ในตัวเอง",
   "A change needs the id of what it changes.": "การเปลี่ยนแปลงต้องระบุรหัสของรายการที่จะแก้",
+  "A change the tutor prepared could not be saved. Ask for it again.": "บันทึกการเปลี่ยนแปลงที่ติวเตอร์เตรียมไว้ไม่ได้ โปรดขออีกครั้ง",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "ให้แชทบอทเขียนคอร์ส แล้วแอปนี้จะเป็นผู้สอน ไม่มีข้อมูลใดถูกส่งออกจากที่นี่ คุณนำพรอมต์ไปวางในแชตที่ใช้อยู่แล้ว แล้วนำคำตอบกลับมาวางที่นี่",
   "A colour per course; stronger is more proven.": "หนึ่งสีต่อหนึ่งคอร์ส ยิ่งสีเข้มยิ่งยืนยันความชำนาญได้มาก",
   "A colour written #rrggbb": "รหัสสีในรูปแบบ #rrggbb",

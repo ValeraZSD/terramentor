@@ -148,6 +148,9 @@ function typingIsCheap(): boolean {
 /** The drawer's resolved labels, read by the Add card foot under a side-by-side pair. */
 const CompareLabels = createContext<Record<number, ResolvedTarget>>({});
 
+/** The least of a prepared change's foot that shows its button. */
+const BUTTON_PX = 24;
+
 function CompareFoot({ card, turnKey }: { card: CompareCardProposal; turnKey: string }) {
     return <CompareCardAdd card={card} labels={useContext(CompareLabels)} turnKey={turnKey} />;
 }
@@ -1226,7 +1229,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // question. There the learner taps the box when they mean to type.
         if (!typingIsCheap()) return;
         // While a talk goes on its bar has the message box's place.
-        const id = requestAnimationFrame(() => (inputRef.current ?? talkBarRef.current)?.focus());
+        const id = requestAnimationFrame(() => (useTalk.getState().phase === 'idle' ? inputRef.current : talkBarRef.current)?.focus());
         return () => cancelAnimationFrame(id);
     }, [open, inputRef]);
 
@@ -2404,14 +2407,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`);
-    }, [boxShown, open, streaming, showList, conversationId, scroll]);
+    }, [boxShown, open, streaming, showList, conversationId, docked, scroll]);
     // Closed again before it could go there: a later opening is for something else.
     const wasOpenRef = useRef(open);
     useEffect(() => {
         if (wasOpenRef.current && !open) useTalk.setState({ showPrepared: false });
         wasOpenRef.current = open;
     }, [open]);
-    // Seen is what stands in the view to its foot, where its button is.
+    // Seen is a box that stands in the view to its foot, where its button is; what is under it in the answer (read
+    // aloud, copy) does not count.
     useEffect(() => {
         const log = scroll.ref.current;
         const content = scroll.contentRef.current;
@@ -2419,8 +2423,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const look = () => {
             const view = log.getBoundingClientRect();
             preparedSeen(preparedHere.filter(id => {
-                const row = content.querySelector(`[data-message-id="${id}"]`)?.getBoundingClientRect();
-                return row && row.bottom >= view.top && row.bottom <= view.bottom + 8;
+                const row = content.querySelector(`[data-message-id="${id}"]`);
+                const box = (row?.querySelector('[data-answer-foot]')?.previousElementSibling ?? row)?.getBoundingClientRect();
+                return box && box.bottom >= view.top + BUTTON_PX && box.bottom <= view.bottom + 8;
             }));
         };
         // From the next frame: by then the log stands where it is brought or was left, and a page in the background draws none.
@@ -2996,7 +3001,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 are an instruction to this app, and mean
                                                 nothing anywhere else. */}
                                             {(body.trim() || prepared) && (writes.breaks.length + writes.catchUps.length === 0 || body.trim().length > 200) && (
-                                                <div className="flex items-center gap-1">
+                                                <div data-answer-foot="" className="flex items-center gap-1">
                                                     <ReadAloudButton
                                                         find={b => {
                                                             // Every rendered piece of THIS answer, as one text.

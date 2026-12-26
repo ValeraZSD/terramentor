@@ -886,6 +886,7 @@
   "A card needs both sides": "Картка потребує обох сторін",
   "A card that says what it shows and what to notice — readable on its own.": "Картка, яка пояснює, що вона показує і на що звернути увагу — зрозуміла сама по собі.",
   "A change needs the id of what it changes.": "Для зміни потрібен id того, що вона змінює.",
+  "A change the tutor prepared could not be saved. Ask for it again.": "Не вдалося зберегти зміну, яку підготував репетитор. Попросіть про неї ще раз.",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "Курс пише чат-бот, а навчає за ним цей застосунок. Звідси нічого не надсилається: ви вставляєте промпт у будь-який чат, яким уже користуєтеся, і приносите відповідь сюди.",
   "A colour per course; stronger is more proven.": "Свій колір у кожного курсу; насиченіший — більше підтверджено.",
   "A colour written #rrggbb": "Колір у форматі #rrggbb",

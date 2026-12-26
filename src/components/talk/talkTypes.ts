@@ -30,7 +30,7 @@ export interface TalkSessionState {
 export interface PreparedBox { id: number; in: number; n: number }
 
 /** A turn the library has not taken. */
-export interface TalkUnsaved { n: number; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean }
+export interface TalkUnsaved { n: number; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; /** How many prepared changes stand with it. */ changes?: number }
 
 export interface TalkShown extends TalkSessionState {
     nodeId: number; title: string; conversationId: number | null;
@@ -66,7 +66,7 @@ export type TalkEvent =
     | { type: 'heard'; text: string; next?: boolean; half?: boolean }
     /** A finished turn, as it was stored. `unsaved`: it could not be yet, and comes again under the same `n` once it is.
      *  `prepared`: it holds changes that wait for the learner's press, and these are all so far; such a turn may have no words. */
-    | { type: 'kept'; n: number; unsaved?: boolean; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string; prepared?: PreparedBox[] }
+    | { type: 'kept'; n: number; unsaved?: boolean; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string; prepared?: PreparedBox[]; /** Prepared changes that were not saved with it. */ changes?: number }
     /** The learner's words still waiting for their turn to end, after one ended. */
     | { type: 'open'; heard: string }
     | { type: 'turn' } | { type: 'interrupted' }

@@ -35,7 +35,7 @@ import { LEAF_NODE } from '../today.js';
  * @typedef {{ op: any, line: string, say: string }} Step
  * @typedef {{ nodeId: number, projectId: number, items: string[], given: string }} Around
  *   `nodeId`, `projectId`: the talk's own; `items`: the refs of what stands on the learner's page;
- *   `given`: everything the learner said or typed and the files that were read, to find an address in
+ *   `given`: everything the learner said or typed and the files and pages that were read, to find an address in
  */
 
 /** How many of a kind the page draws under one answer (the MAX_ values in src/utils/assistantWrites.ts). */

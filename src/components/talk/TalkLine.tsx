@@ -55,7 +55,7 @@ export default function TalkLine() {
 
 /**
  * Said aloud with the assistant closed or covered: what the learner has to
- * know, never whose turn it is. Beside the page, not in it: a card review
+ * know, never whose turn it is. With it open, only a change that is not in view yet: its log is silent. Beside the page, not in it: a card review
  * makes the page inert, and nothing in an inert page is read out.
  */
 function Said() {
@@ -66,7 +66,7 @@ function Said() {
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const news = useTalkNews();
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? (prepared ? waits : '') : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
 }
 
 /** How many it prepared; the assistant shows what each is. */
