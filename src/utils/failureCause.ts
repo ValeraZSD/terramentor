@@ -30,8 +30,6 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
  *  rate limit says it too, and that one lifts in a minute; OpenAI's own
  *  empty account carries `insufficient_quota` beside it. */
 const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
-/** The sentence for it: a card shows "Add credits" only under this one. */
-export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the
@@ -42,6 +40,19 @@ export function addCreditUrl(f: FailureFacts | null | undefined): string | null 
     let host = '';
     try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
     return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where
+ *  it is. The words and the local names are server/ai.js `unreachable`'s. */
+function unreachable(endpoint: string | null | undefined): { messageKey: string; params?: Record<string, unknown> } {
+    let url: URL;
+    try { url = new URL(endpoint || ''); } catch {
+        return { messageKey: k("Can't reach your AI model. Check that it is running, or that you are online.") };
+    }
+    if (/^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(url.hostname)) {
+        return { messageKey: k("The AI model app on this computer isn't running. Open it, then try again.") };
+    }
+    return { messageKey: k("Can't reach {{who}}. Check its address and your connection."), params: { who: url.host } };
 }
 
 /** What the provider itself said, without the request line and the JSON
@@ -73,11 +84,9 @@ export function providerWords(f: FailureFacts): string {
  *  inside a ternary is the shape i18n-source-gates' colon rule reads as an
  *  untranslated false branch.
  *
- *  Read by the failure dialog of a background task (TaskFailureModal) and by
- *  the screen of a course creation that stopped (CreationProgress), and by a
- *  topic's page whose lesson could not be written, which shows no raw reply
- *  (`rawShown: false`). */
-export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: boolean } = {}): { messageKey: string; params?: Record<string, unknown> } | null {
+ *  No sentence points at the raw reply or names the model's id: where those
+ *  are kept, they wait under a closed "Technical details". */
+export function plainCause(f: FailureFacts): { messageKey: string; params?: Record<string, unknown> } | null {
     const msg = (f.message || '').toLowerCase();
     // A final refusal names its own cause (server/tasks.js finalSentence).
     if (f.final && f.messageKey) {
@@ -95,7 +104,9 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (outOfCredit(f)) {
-        return { messageKey: OUT_OF_CREDIT };
+        // Named where the page to pay on is known: the button beside it goes there.
+        if (addCreditUrl(f)) return { messageKey: k("Your {{who}} account is out of credit. Add credit there, then try again."), params: { who: 'OpenRouter' } };
+        return { messageKey: k("Your account at the AI provider is out of credit. Add credit there, then try again.") };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
@@ -116,10 +127,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site.") };
     }
     if (f.httpStatus === 404) {
-        if (f.model) {
-            return { messageKey: k('The model "{{model}}" was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.'), params: { model: f.model } };
-        }
-        return { messageKey: k('The model was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.') };
+        return { messageKey: k("The AI model wasn't found. Pick another one in Settings → AI & Models.") };
     }
     if (TOO_LONG.test(msg)) {
         return { messageKey: k('What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.') };
@@ -137,7 +145,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("The AI model had a problem on its side. Try again in a moment.") };
     }
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
-        return { messageKey: k("Can't reach your AI model. Check that it is running, or that you are online.") };
+        return unreachable(f.endpoint);
     }
     // Only where no status came back: a refusal that has one said why itself.
     if (f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(msg)) {
@@ -153,10 +161,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("No AI model is chosen yet. Pick one in Settings → AI & Models.") };
     }
     if (f.httpStatus == null && /json|parse|unexpected token/i.test(msg)) {
-        if (!rawShown) {
-            return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often.') };
-        }
-        return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often; the reply is below.') };
+        return { messageKey: k("The AI's answer could not be used. Try again; if it keeps happening, pick another model in Settings → AI & Models.") };
     }
     return null;
 }
@@ -198,7 +203,7 @@ export function notDoneKey(f: Pick<AITaskFailure, 'kind' | 'projectId'>): string
  * under the dialog's details.
  */
 export function failureReason(f: FailureFacts, t: (key: string, params?: Record<string, unknown>) => string): string {
-    const cause = plainCause(f, { rawShown: false });
+    const cause = plainCause(f);
     if (cause) return t(cause.messageKey, cause.params);
     return (f.messageKey ? failureMessage(f) : undefined)
         ?? t("Something unexpected stopped it. Trying again usually helps.");
@@ -217,6 +222,7 @@ const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose an
  * What the reader can do about it, for the one button that matters:
  * - `credit`: pay at the provider (its page is known, `addCreditUrl`);
  * - `settings`: a key, a model or a connection to put right;
+ *   after either of them the reader comes back, so "Try again" stands beside it;
  * - `wait`: nothing to press here, it passes by itself or was said to be final;
  * - `again`: start it once more. So is a model out of reach: the reason says
  *   what to check, and trying is what comes after it.
@@ -226,7 +232,7 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (f.interrupted) return 'again';
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
-    if (outOfCredit(f) && addCreditUrl(f)) return 'credit';
+    if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || TOO_LONG.test(f.message || '')) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
     return 'again';

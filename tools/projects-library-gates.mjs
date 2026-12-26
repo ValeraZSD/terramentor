@@ -205,6 +205,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
         /** The list comes back from the server: what is on screen is then known. */
         load: async () => { await act(async () => { await useStore.getState().loadProjects(); }); await settle(act); },
+        setTasks: async (tasks) => { await act(async () => { useStore.setState({ aiTasks: tasks }); }); await settle(act); },
         setLoaded: async (yes) => { await act(async () => { useStore.setState({ projectsLoaded: yes }); }); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
@@ -315,6 +316,16 @@ section('a course that stopped before its first topic says so, and offers to go 
     let pg = await page('/projects', [stopped]);
     check('it says its topics are missing, not "0 / 0 topics"', /could not be written/.test(pg.card(stopped.name)?.textContent ?? '') && !/0 \/ 0/.test(pg.card(stopped.name)?.textContent ?? ''), pg.card(stopped.name)?.textContent);
     check('…and offers Try again, never Study', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('Study'), buttonsOf(pg, stopped.name).join(', '));
+    // The newest run of the course says why, and whether trying again can help.
+    const run = (id, createdAt, httpStatus) => ({ id, kind: 'create_project', label: stopped.name, projectId: stopped.id, projectName: stopped.name, projectColor: '#8B5CF6', nodeId: null, status: 'error', createdAt, startedAt: null, finishedAt: createdAt, progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' }, error: 'x', failure: { kind: 'create_project', label: stopped.name, projectId: stopped.id, at: createdAt, message: 'x', httpStatus, causes: [] } });
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 401), run('b', '2026-10-01T11:00:00.000Z', 500)]);
+    check('…and keeps Try again when the newest run failed by chance', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('See why'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 500), run('b', '2026-10-01T11:00:00.000Z', 401)]);
+    check('a cause to put right first is one press away, in place of a try that must fail', buttonsOf(pg, stopped.name).includes('See why') && !buttonsOf(pg, stopped.name).includes('Try again'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.press([...pg.card(stopped.name).querySelectorAll('button')].find(b => b.textContent.trim() === 'See why'));
+    const said = pg.doc.querySelector('[role="dialog"]');
+    const ways = [...(said?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim());
+    check('…and says it with Set up AI and Try again', /didn't accept your key/.test(said?.querySelector('[data-failure-reason]')?.textContent ?? '') && ways.includes('Set up AI') && ways.includes('Try again'), ways.join(', ') || 'no dialog');
     pg.close();
     pg = await page('/projects', [{ ...stopped, ai_generating: 1 }]);
     check('one still being written is no failure', !/could not be written/.test(pg.card(stopped.name)?.textContent ?? 'could not be written'), pg.card(stopped.name)?.textContent);

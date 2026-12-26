@@ -123,8 +123,8 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin, onRet
                 ? <CirclePause className="h-6 w-6 text-secondary" />
                 : <AlertTriangle className="h-6 w-6 text-warning" />}
             footer={<>
-                {/* Paid in another tab, the reader comes back to this dialog; its cross closes it. */}
-                {creditUrl && onRetry
+                {/* Paid, or put right in Settings, the reader tries again from here; its cross closes it. */}
+                {(creditUrl || fix === 'settings') && onRetry
                     ? <Button variant="neutral" onClick={onRetry}>{t("Try again")}</Button>
                     : <Button variant={next ? 'quiet' : 'neutral'} onClick={onClose}>{t("Close")}</Button>}
                 {next}

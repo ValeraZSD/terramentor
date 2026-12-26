@@ -603,6 +603,8 @@ if (!HEAD) {
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
         ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
         ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+        ['a refused key, nothing made', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Try again', 'Set up AI']],
+        ['a refused key, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Continue creating', 'Set up AI']],
         ['no credit left, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } }, false, ['Outline', 'Close', 'Continue creating', 'Add credits']],
     ];
     for (const [label, run, lesson, want] of feet) {

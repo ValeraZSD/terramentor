@@ -416,6 +416,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     ) : fix === 'settings' ? (
         <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
     ) : fix === 'wait' ? null : again('primary');
+    // Paid or set up, the reader comes back to this screen and goes on from it.
+    // With no model at all and nothing made yet, Back keeps what was typed.
+    const thenAgain = creditUrl || (fix === 'settings' && !(foot === 'setup' && run.failure?.noModel)) ? again('plain') : null;
     const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
 
     const press = open && 'pointer-events-auto';
@@ -515,10 +518,9 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : creditUrl ? (
-                                    // Paid in another tab, the reader comes back to this one.
+                                {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
                                     <>
-                                        {again('plain')}
+                                        {thenAgain}
                                         {helps}
                                     </>
                                 ) : foot === 'live-study' ? (

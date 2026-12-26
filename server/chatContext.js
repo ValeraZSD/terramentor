@@ -191,7 +191,7 @@ const KIND_WORDS = {
     embed: 'Indexing for search',
     media_describe: 'Describing imported pictures',
     recover: 'Recovering text from a PDF',
-    feed: 'Preparing feed lessons',
+    feed: 'Writing the next lessons',
     atlas: 'Naming atlas regions',
     instruments: 'Building practice for a topic',
     find_photos: 'Finding photos for topics',

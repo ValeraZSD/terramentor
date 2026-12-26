@@ -320,8 +320,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const unknownModel = { nodeId: 1, state: 'failed', reason: "model 'x' not found", httpStatus: 404, model: 'x' };
     const emptyReply = { nodeId: 1, state: 'failed', reason: 'Model "x" returned no answer. The endpoint reported no reason.', emptyReply: true, model: 'x' };
     const badShape = { nodeId: 1, state: 'failed', reason: 'Unexpected token } in JSON at position 4' };
-    check('an unknown model leads with Set up AI, and names the model', failureFix(lessonFailureFacts(unknownModel)) === 'settings'
-        && plainCause(lessonFailureFacts(unknownModel), { rawShown: false })?.params?.model === 'x');
+    check('an unknown model leads with Set up AI, and keeps its id out of the sentence', failureFix(lessonFailureFacts(unknownModel)) === 'settings'
+        && /model wasn't found/.test(plainCause(lessonFailureFacts(unknownModel))?.messageKey || '') && !plainCause(lessonFailureFacts(unknownModel))?.params);
     const noCredit = { nodeId: 1, state: 'failed', reason: 'Chat request failed (402): {"error":{"message":"Insufficient credits"}}', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' };
     check('an empty account leads with Add credits, and no model chosen with Set up AI', failureFix(lessonFailureFacts(noCredit)) === 'credit'
         && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'x', final: true, noModel: true })) === 'settings');
@@ -329,23 +329,27 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'AI is paused.', final: true, messageKey: 'AI is paused.' })) === 'wait'
         && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
     check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
-        && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply), { rawShown: false })?.messageKey || ''));
-    check('a reply out of shape points at no raw reply the page does not show',
-        !/below/.test(plainCause(lessonFailureFacts(badShape), { rawShown: false })?.messageKey || 'below')
-        && /below/.test(plainCause(lessonFailureFacts(badShape))?.messageKey || ''));
+        && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply))?.messageKey || ''));
+    check('a reply out of shape says what to do, and points at no raw reply',
+        /^The AI's answer could not be used\. Try again/.test(plainCause(lessonFailureFacts(badShape))?.messageKey || ''));
+    // Nothing answered: the thing to check, by where the model runs.
+    const nobody = (endpoint) => { const c = plainCause({ message: 'fetch failed', endpoint }); return `${c?.messageKey}|${c?.params?.who ?? ''}`; };
+    check('an address that does not answer is named, and a model app on this computer is to be opened',
+        /^The AI model app on this computer isn't running/.test(nobody('http://127.0.0.1:11434')) && /^Can't reach \{\{who\}\}.*\|api\.example\.com$/.test(nobody('https://api.example.com/v1'))
+        && /^Can't reach your AI model/.test(nobody(null)), [nobody('http://127.0.0.1:11434'), nobody('https://api.example.com/v1'), nobody(null)].join(' / '));
     // Every fact the writer records reaches the words and the order of the buttons.
     const refused = { nodeId: 1, state: 'failed', reason: 'rate limited', httpStatus: 429, attempts: 3 };
     const looped = { nodeId: 1, state: 'failed', reason: 'stopped', looped: true };
     const thought = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, reasoningTokens: 800 };
     const thoughtChars = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, thinkingChars: 900 };
     check('a rate limit that kept refusing says to wait minutes, one met once a moment',
-        /few minutes/.test(plainCause(lessonFailureFacts(refused), { rawShown: false })?.messageKey || '')
-        && /a moment/.test(plainCause(lessonFailureFacts({ ...refused, attempts: 1 }), { rawShown: false })?.messageKey || ''));
+        /few minutes/.test(plainCause(lessonFailureFacts(refused))?.messageKey || '')
+        && /a moment/.test(plainCause(lessonFailureFacts({ ...refused, attempts: 1 }))?.messageKey || ''));
     check('a model that went round in circles is said so, and Try again may help',
-        /round in circles/.test(plainCause(lessonFailureFacts(looped), { rawShown: false })?.messageKey || '') && failureFix(lessonFailureFacts(looped)) === 'again');
+        /round in circles/.test(plainCause(lessonFailureFacts(looped))?.messageKey || '') && failureFix(lessonFailureFacts(looped)) === 'again');
     check('an empty reply after reasoning says the model spent it thinking (tokens, or characters)',
-        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
-        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
+        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought))?.messageKey || '')
+        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars))?.messageKey || ''));
 
     // Source checks only: the behaviour is in the functions above; these pin
     // that the page and the store are wired to them, and the Edge walk shows

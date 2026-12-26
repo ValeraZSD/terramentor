@@ -139,11 +139,15 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
-/** AI is paused or no model is connected, and this is the app's own work or a chat turn: nobody waits for
- *  the first, and the chat says it under the question. A row here would only
- *  repeat the pause the page already states, each time the app looks. */
-const saidElsewhere = (t: AITaskSummary): boolean =>
-    t.status === 'error' && !!t.failure && (isPause(t.failure) || !!t.failure.noModel) && (t.origin?.surface === 'app' || t.origin?.surface === 'assistant');
+/** Said where it is read, so a row here would only repeat it: lessons the app
+ *  was writing ahead (nobody pressed anything, the writer tries again by
+ *  itself, and the page says it in the lesson's own place), and, while AI is
+ *  paused or no model is connected, the app's other work and a chat turn. */
+const saidElsewhere = (t: AITaskSummary): boolean => {
+    if (t.status !== 'error' || !t.failure) return false;
+    const app = t.origin?.surface === 'app';
+    return (app && t.kind === 'feed') || ((isPause(t.failure) || !!t.failure.noModel) && (app || t.origin?.surface === 'assistant'));
+};
 
 /** The one that is being worked on; a course being written before all else, it
  *  is what the learner is waiting for. */

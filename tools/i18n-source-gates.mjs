@@ -665,7 +665,7 @@ console.log('--- what a screen says when something failed ---');
             ['a thrown string', 'boom', 'FALLBACK'],
             ['a status line with its reason phrase', new Error('API error: 502 Bad Gateway'), 'FALLBACK'],
             ['a request line with its status, whatever follows it', new Error('Course import failed (422): missing title'), 'FALLBACK'],
-            ["a model refused for a cause the app knows: the cause, as the task bar says it", new Error('Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}'), 'Your account at the AI provider is out of credit. Add credit there, then try again.'],
+            ["a model refused for a cause the app knows: the cause, as the task bar says it", new Error('Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}'), 'Your OpenRouter account is out of credit. Add credit there, then try again.'],
             ["a model refused for a cause the app does not know", new Error('Chat request to https://openrouter.ai/api/v1 failed (418): {"error":{"message":"teapot"}}'), 'FALLBACK'],
             ["the database's own words", new Error('SQLITE_BUSY: database is locked'), 'FALLBACK'],
             ['a system error code', new Error('connect ECONNREFUSED 127.0.0.1:11434'), 'FALLBACK'],

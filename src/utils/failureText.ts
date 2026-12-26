@@ -13,7 +13,7 @@ const MODEL_REFUSAL = /^(?:Chat|Vision) request to (\S+) failed \((\d{3})\)/;
  */
 function modelRefusal(text: string): string | null {
     const line = MODEL_REFUSAL.exec(text);
-    const cause = line && plainCause({ message: text, endpoint: line[1], httpStatus: Number(line[2]) }, { rawShown: false });
+    const cause = line && plainCause({ message: text, endpoint: line[1], httpStatus: Number(line[2]) });
     return cause ? serverText({ error: cause.messageKey, ...cause }) ?? null : null;
 }
 

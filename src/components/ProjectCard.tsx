@@ -16,6 +16,7 @@ import { Project } from '../types';
 import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
+import TaskFailureModal from './TaskFailureModal';
 import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
@@ -27,6 +28,7 @@ import { CompactCard } from './projects/CompactCard';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
 import { countsInCards } from '../utils/projectShape';
+import { failureFix } from '../utils/failureCause';
 import { isWrittenInPhases } from '../utils/tree';
 import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
@@ -60,6 +62,19 @@ export default function ProjectCard({ project }: { project: Project }) {
     const unwritten = building || failed;
     const source = sourceOf(project);
     const [retrying, setRetrying] = useState(false);
+    // Why its writing failed, when that is something to put right first (an
+    // empty account, a refused key): the card then leads to the reason and the
+    // button that helps, for the same call again would only fail again. The
+    // newest run of the course speaks; with no record left, Try again.
+    const why = useStore(s => {
+        if (!failed) return null;
+        const last = s.aiTasks
+            .filter(task => task.projectId === project.id && (task.kind === 'create_project' || task.kind === 'short_course'))
+            .reduce<typeof s.aiTasks[number] | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
+        const failure = last?.status === 'error' ? last.failure : null;
+        return failure && ['credit', 'settings'].includes(failureFix(failure)) ? failure : null;
+    });
+    const [showWhy, setShowWhy] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);
 
     const [showMenu, setShowMenu] = useState(false);
@@ -162,8 +177,7 @@ export default function ProjectCard({ project }: { project: Project }) {
 
     // A course whose topics could not be written: the same call again, on the
     // input it was started with (the server kept it).
-    const retry = async (e: React.MouseEvent) => {
-        e.stopPropagation();
+    const retry = async () => {
         if (stoppedEmpty) { continueCreationForProject(project.id, project.name, project.color); return; }
         setRetrying(true);
         try {
@@ -325,15 +339,25 @@ export default function ProjectCard({ project }: { project: Project }) {
     ) : failed ? (
         <div className="flex items-center gap-3 text-sm">
             <span className="flex-1 min-w-0">{meta}</span>
-            <Button
-                variant="neutral"
-                busy={retrying}
-                title={t("Try again: {{name}}", { name: project.name })}
-                onClick={e => { void retry(e); }}
-                icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-            >
-                {t("Try again")}
-            </Button>
+            {why && !retrying ? (
+                <Button
+                    variant="neutral"
+                    title={t("Why “{{label}}” was not finished", { label: project.name })}
+                    onClick={e => { e.stopPropagation(); setShowWhy(true); }}
+                >
+                    {t("See why")}
+                </Button>
+            ) : (
+                <Button
+                    variant="neutral"
+                    busy={retrying}
+                    title={t("Try again: {{name}}", { name: project.name })}
+                    onClick={e => { e.stopPropagation(); void retry(); }}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                >
+                    {t("Try again")}
+                </Button>
+            )}
         </div>
     ) : (
         // How far along, said in words and drawn as the bar under them, then
@@ -407,6 +431,8 @@ export default function ProjectCard({ project }: { project: Project }) {
             >
                 <MaterialPassPanel projectId={project.id} />
             </Modal>
+
+            {showWhy && why && <TaskFailureModal failure={why} onClose={() => setShowWhy(false)} onRetry={() => { setShowWhy(false); void retry(); }} />}
 
             <ExportProjectModal
                 isOpen={showExport}

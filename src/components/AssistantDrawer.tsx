@@ -2992,6 +2992,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         action={noModelCard
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
+                        onSetUpAI={() => { navigate('/settings#ai'); if (!docked) onClose(); }}
                     />
                 )}
 

@@ -2328,8 +2328,8 @@ async function runBurst() {
             if (!handle) {
                 handle = tasks.registerExternal({
                     kind: 'feed',
-                    label: 'Preparing feed lessons',
-                    labelKey: 'Preparing feed lessons',
+                    label: 'Your next lessons',
+                    labelKey: 'Your next lessons',
                     // Nobody pressed anything: the app is writing ahead of the
                     // reader. The topic it is on is added at each step below.
                     origin: { surface: 'app', job: 'feed' },

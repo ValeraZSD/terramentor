@@ -192,7 +192,8 @@ Each file's header says why it looks the way it does.
   `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
   then measures its pairs in every theme.
 - Do say a failure in three parts: what did not happen ("Your course isn't
-  finished yet"), why in one plain sentence, and the one button that helps
+  finished yet"), why in one plain sentence, and the one button that helps,
+  with "Try again" beside a fix made elsewhere
   (`failureReason` and `failureFix` in `src/utils/failureCause.ts`). A failure
   is amber; red is for deleting, and for the small dot of a connection that
   does not answer. Paused, closed or offline is not a failure

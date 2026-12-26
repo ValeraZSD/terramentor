@@ -724,7 +724,7 @@ appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));
 
 section('4. the feed\'s task names the build it is drawing');
-const handle = tasks.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+const handle = tasks.registerExternal({ kind: 'feed', label: 'Your next lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
 const chip = () => tasks.listTasks().find(t => t.id === handle.id);
 check('a feed task names no build by default', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
 handle.building?.(`visual:${hA}`);

@@ -235,13 +235,13 @@ const stopButton = () => $$('button').find(b => (b.getAttribute('aria-label') ||
 const confirmBox = () => $$('[role=dialog]').find(d => (d.textContent || '').includes('Stop this task?'));
 const answer = (label) => click($$('[role=dialog] button').find(b => b.textContent === label));
 for (const status of ['running', 'queued']) {
-    globalThis.__pushTasks([task({ id: 't9', label: 'Preparing feed lessons', status, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } })]);
+    globalThis.__pushTasks([task({ id: 't9', label: 'Your next lessons', status, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } })]);
     const stop = stopButton();
     check(`a ${status} chip carries a Stop button`, !!stop, true);
     await click(stop);
     await settle();
     check(`pressing it on a ${status} task asks first`, !!confirmBox(), true);
-    check('...naming the task', (confirmBox()?.textContent || '').includes('Preparing feed lessons'), true);
+    check('...naming the task', (confirmBox()?.textContent || '').includes('Your next lessons'), true);
     check('...with the focus on the answer that keeps it', window.document.activeElement?.textContent, 'Keep going');
     check('...and nothing has been stopped yet', calls, []);
     await answer('Keep going');
@@ -265,17 +265,17 @@ for (const status of ['running', 'queued']) {
 }
 // The job can finish while the question is open: there is nothing left to
 // stop, so the question goes, and the finished task is not marked cancelled.
-globalThis.__pushTasks([task({ id: 't11', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't11', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
-globalThis.__pushTasks([task({ id: 't11', label: 'Preparing feed lessons', status: 'done' })]);
+globalThis.__pushTasks([task({ id: 't11', label: 'Your next lessons', status: 'done' })]);
 await settle();
 check('the question closes when the task ends under it', !!confirmBox(), false);
 check('...asks the server nothing', calls, []);
 check('...and the finished task is not marked cancelled', store.getState().aiTasks.find(t => t.id === 't11')?.status, 'done');
 globalThis.__pushTasks([]);
 // The task can leave the list altogether: the chip goes, and so does its question.
-globalThis.__pushTasks([task({ id: 't12', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't12', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
 globalThis.__pushTasks([]);
@@ -283,7 +283,7 @@ await settle();
 check('the question closes when its task leaves the list', !!confirmBox(), false);
 check('...and nothing was stopped', calls, []);
 // Another question asked over this one answers this one "no".
-globalThis.__pushTasks([task({ id: 't13', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't13', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
 let other;
@@ -755,8 +755,8 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
     const failedCourse = (over, projectId) => task({ id: 'p1', kind: 'create_project', label: 'Bridges', status: 'error', error: over.message, projectId, finishedAt: ago(1000),
         failure: { kind: 'create_project', label: 'Bridges', at: new Date().toISOString(), phase: null, lastMessage: null, produced: null, causes: [], stack: null, ...over } });
     const CASES = [
-        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /out of credit/, ['Try again', 'Add credits']],
-        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Close', 'Set up AI']],
+        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /Your OpenRouter account is out of credit/, ['Try again', 'Add credits']],
+        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Try again', 'Set up AI']],
         ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
         ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],
     ];
@@ -786,7 +786,10 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
     }
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([feedTask('app', { message: 'x', httpStatus: 500 })]);
-    check('...while one that broke still does', chips().length, 1);
+    check('nor do lessons written ahead that broke: their place on the page says it', chips().length, 0);
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([{ ...feedTask('app', { message: 'x', httpStatus: 500 }), kind: 'embed' }]);
+    check('...while other work of the app that broke does', chips().length, 1);
     globalThis.__pushTasks([]);
 }
 
@@ -832,7 +835,7 @@ console.log('\n--- a chip is coloured by its OWN project -----------------------
 // so it must not track the reader. The dock is `position: fixed` at the
 // bottom of the screen, so it inherits `--accent-rgb` from wherever it lands in
 // the tree — which is inside the open project's subtree on a dashboard and
-// outside it on the library feed. The same "Preparing feed lessons" chip would
+// outside it on the library feed. The same "Your next lessons" chip would
 // otherwise be blue on one screen and orange on the next.
 //
 // Two halves, and a fix to either alone leaves the bug: the chip has to scope
@@ -1085,7 +1088,7 @@ console.log('\n--- every task records where it came from -----------------------
     const listed = tasksMod.listTasks().find(t => t.id === task.id);
     check('the dock\'s snapshot carries it', listed?.origin, { surface: 'assistant', messageId: 9 });
     tasksMod.cancelTask(task.id);
-    const ext = tasksMod.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+    const ext = tasksMod.registerExternal({ kind: 'feed', label: 'Your next lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
     ext.setOrigin({ surface: 'app', job: 'feed', nodeId: 42, projectId: 7 });
     check('a job that walks many topics says which one it is on now',
         tasksMod.listTasks().find(t => t.id === ext.id)?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
@@ -1119,7 +1122,7 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
 
     // The feed generator, on a named topic.
     globalThis.__pushTasks([]);
-    globalThis.__pushTasks([runningTask({ id: 'o2', kind: 'feed', label: 'Preparing feed lessons', projectId: 7, nodeId: null, origin: { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 } })]);
+    globalThis.__pushTasks([runningTask({ id: 'o2', kind: 'feed', label: 'Your next lessons', projectId: 7, nodeId: null, origin: { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 } })]);
     routes.length = 0;
     await click(openButton());
     await settleLabels();
