@@ -71,6 +71,21 @@ const check = (name, got, want) => {
     if (ok) pass++; else fail++;
     console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
 };
+/**
+ * What `read` gives once it is `want`, or at the end of ten seconds. The site
+ * deletes files for 200 ms and goes on after a pause, so on a slow disk the
+ * rest are still there when a round ends.
+ */
+const soon = async (read, want) => {
+    const until = Date.now() + 10_000;
+    let got = read();
+    while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < until) {
+        await new Promise(r => setTimeout(r, 10));
+        got = read();
+    }
+    return got;
+};
+const checkSoon = async (name, read, want) => check(name, await soon(read, want), want);
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 const jpeg = (n = 30_000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(n)]);
 const pdf = (n = 60_000) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from(randomBytes(n).toString('base64').slice(0, n))]);
@@ -211,7 +226,7 @@ console.log('--- removed on the computer, freed on the site ---');
     forGood(A, gone);
     await A.sync();
     const size = Object.values(gone.files).reduce((n, f) => n + f.bytes.length, 0);
-    check('removed for good: the site frees its three files', which(site, gone.files), []);
+    await checkSoon('removed for good: the site frees its three files', () => which(site, gone.files), []);
     check('...and nothing else', which(site, keep.files), ALL);
     check('...the bytes on the site drop by exactly those files', before - bytesOf(site), size);
     console.log(`        the site: ${before} bytes before, ${bytesOf(site)} after`);
@@ -254,13 +269,13 @@ console.log('--- what another row still names stays ---');
     siteDb.prepare("INSERT INTO staged_documents (id, title, file_type, content, file_hash, created_at) VALUES ('s1', 'S', 'pdf', 'x', ?, ?)").run(staged.files.original.hash, new Date().toISOString());
     for (const c of [one, chat, staged]) forGood(A, c);
     await A.sync();
-    check('a document and a picture another course names stay', which(site, one.files), ['original', 'picture']);
+    await checkSoon('a document and a picture another course names stay', () => which(site, one.files), ['original', 'picture']);
     check('...and that course is whole', which(site, two.files), ALL);
-    check('an original a chat names stays', which(site, chat.files), ['original']);
-    check('an original waiting to be added to a course stays', which(site, staged.files), ['original']);
+    await checkSoon('an original a chat names stays', () => which(site, chat.files), ['original']);
+    await checkSoon('an original waiting to be added to a course stays', () => which(site, staged.files), ['original']);
     forGood(A, two);
     await A.sync();
-    check('the last course that names them removed too: they go', which(site, two.files), []);
+    await checkSoon('the last course that names them removed too: they go', () => which(site, two.files), []);
     siteDb.prepare('DELETE FROM chat_attachments').run();
     siteDb.prepare('DELETE FROM staged_documents').run();
 }
@@ -277,7 +292,7 @@ console.log('--- a card picture a topic shows as its photo too ---');
     check('a card picture a topic still shows as its photo stays', which(site, c.files), ALL);
     A.db.prepare('DELETE FROM node_photos WHERE hash = ?').run(c.files.picture.hash);
     await A.sync();
-    check('...and goes with the photo', which(site, c.files), ['original', 'photo']);
+    await checkSoon('...and goes with the photo', () => which(site, c.files), ['original', 'photo']);
 }
 
 console.log('--- a row that changes its file ---');
@@ -306,7 +321,7 @@ console.log('--- the library saved before a sync replaced it ---');
     check('...at every later look too', which(site, c.files), ALL);
     rmSync(file);
     await siteLooksAgain();
-    check('...and frees them once that copy is gone', which(site, c.files), []);
+    await checkSoon('...and frees them once that copy is gone', () => which(site, c.files), []);
 
     const u = course(A, 'Unreadable');
     await A.sync();
@@ -317,7 +332,7 @@ console.log('--- the library saved before a sync replaced it ---');
     check('a saved library that cannot be read may name any of them: all stay', which(site, u.files), ALL);
     rmSync(broken);
     await siteLooksAgain();
-    check('...until it is gone', which(site, u.files), []);
+    await checkSoon('...until it is gone', () => which(site, u.files), []);
 
     const d = course(site, 'Saved on the computer');
     await A.sync();
@@ -420,7 +435,7 @@ console.log('--- a push that failed, a round cut short ---');
     await siteLooksAgain();
     check('a push undone on the site writes no file down and frees none', [cut, unnamed(site), which(site, c.files)], [true, 0, ALL]);
     await A.sync();
-    check('...sent again, it frees them', which(site, c.files), []);
+    await checkSoon('...sent again, it frees them', () => which(site, c.files), []);
 
     // A refused line: the row stays, so do its files.
     const r = course(A, 'Refused');
@@ -454,7 +469,7 @@ console.log('--- a file on its way ---');
     await Z.sync();
     forGood(Z, other);
     await Z.sync();
-    check('another computer\'s removal leaves the part where it is', [which(site, other.files), siteMedia.partSize(up.files.picture.hash)], [[], FILE_PART_BYTES]);
+    await checkSoon('another computer\'s removal leaves the part where it is', () => [which(site, other.files), siteMedia.partSize(up.files.picture.hash)], [[], FILE_PART_BYTES]);
     A.net.hook = null;
     const before = A.net.requests.length;
     await A.sync();
@@ -507,9 +522,9 @@ console.log('--- a file put here for a row that comes later ---');
     siteMedia.put(c.files.picture.bytes, { rowLater: true });
     forGood(A, c);
     await A.sync();
-    check('the picture of an import still open stays; the rest goes', which(site, c.files), ['picture']);
+    await checkSoon('the picture of an import still open stays; the rest goes', () => which(site, c.files), ['picture']);
     check('...and is still written down', unnamed(site), 1);
-    freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS });
+    freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS, forMs: 60_000 });
     check('...an hour later, with no row come for it, it goes', which(site, c.files), []);
 
     // Every caller that stores a file (keepFile, storageRoom.js) and writes its row after an await says so.
@@ -630,7 +645,7 @@ console.log('--- a freed file named again by a computer that was away ---');
     const again = course(Z, 'Made offline', { original: c.files.original.bytes, picture: c.files.picture.bytes, photo: c.files.photo.bytes });
     forGood(A, c);
     await A.sync();
-    check('the site freed them', which(site, c.files), []);
+    await checkSoon('the site freed them', () => which(site, c.files), []);
     await Z.sync();
     check('the new course\'s files are sent up again', which(site, again.files), ALL);
     await A.sync();
@@ -659,6 +674,7 @@ console.log('--- the storage number ---');
     await A.sync();
     check('the removal\'s own round asks for the number', A.net.requests.filter(r => r.includes('/account')).length, 1);
     const atOnce = A.driver.status().storage.used;
+    await soon(() => which(site, c.files), []);
     clock += 71_000;
     A.driver._tick();
     await A.driver._idle();
