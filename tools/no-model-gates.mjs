@@ -564,6 +564,45 @@ try {
             check('...and whether a course can start is read against the connection the address is now, not the one used before',
                 JSON.stringify(starts) === '[true,false,false]', JSON.stringify(starts));
 
+            // A connection saved as "another server" at the address of a service
+            // with a tile is that service's: the model picked last is its model.
+            db.prepare('DELETE FROM ai_connections').run();
+            dropRow.run('ai_active_connection');
+            setRow.run('ai_openai_base_url', 'https://api.deepseek.com');
+            setRow.run('ai_openai_model', 'picked');
+            const adopted = addConnection({ kind: 'custom', baseUrl: 'https://api.deepseek.com', model: 'old' });
+            db.prepare("UPDATE ai_connections SET kind = 'custom' WHERE id = ?").run(adopted);
+            setJobRoute('conversation', [{ connectionId: adopted, model: '', effort: '' }]);
+            db.prepare("UPDATE ai_connections SET kind = 'custom', model = 'old' WHERE id = ?").run(adopted);
+            const { firstChoice } = await import('../server/aiJobs.js');
+            const reads = firstChoice('conversation', { quiet: true });
+            check('...and a service saved as another server is found as the connection in use', reads?.model === 'picked', JSON.stringify(reads?.model));
+            clearJobRoutes();
+
+            // Ollama answers, and the model picked was removed: a run on it alone
+            // is refused before it starts, one with a next model is not.
+            const local = createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ models: [{ name: 'here:1b' }] })); });
+            const localUrl = `http://127.0.0.1:${await listen(local)}`;
+            db.prepare('DELETE FROM ai_connections').run();
+            dropRow.run('ai_active_connection');
+            setRow.run('ai_provider', 'ollama');
+            setRow.run('ai_ollama_url', localUrl);
+            const tags = async (model, list = []) => {
+                setRow.run('ai_model', model);
+                setJobRoute('courses', list);
+                const s = await (await api('/api/ai/status?fresh=1')).json();
+                return [s.available, s.coursesNow];
+            };
+            const own = addConnection({ kind: 'ollama', baseUrl: localUrl, model: 'gone:1b' });
+            const entry = (model) => ({ connectionId: own, model, effort: '' });
+            const installed = [await tags('here:1b'), await tags('gone:1b'), await tags('gone:1b', [entry('gone:1b'), entry('here:1b')])];
+            check('Ollama answers without the one model picked: no course can start, and one can with it or with a next model on the list',
+                JSON.stringify(installed) === '[[true,true],[true,false],[true,true]]', JSON.stringify(installed));
+            clearJobRoutes();
+            local.closeAllConnections?.();
+            await new Promise(r => local.close(r));
+            for (const k of ['ai_ollama_url', 'ai_model']) dropRow.run(k);
+
             // The model in use changes while the old one is being asked.
             const gone = createServer(), alive = createServer();
             const gonePort = await listen(gone);

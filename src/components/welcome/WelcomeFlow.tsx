@@ -118,7 +118,8 @@ export default function WelcomeFlow() {
             navigate(to);
         });
         const { authEnabled, authenticated } = useStore.getState();
-        if (authEnabled && !authenticated) return;
+        // locked now, or locked and opened again while the page was waited for
+        if ((authEnabled && !authenticated) || !here.current) return;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
         await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
