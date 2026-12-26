@@ -21,7 +21,10 @@ import { findLearningLanguage } from './learningLanguage.js';
 
 const BY_CODE = new Map(LANGUAGES.map(l => [l.code, l]));
 
-/** The catalog entry for a code, or null — what `language.js` getLanguage returns, without its database. */
+/**
+ * The catalog entry for a code, or null — what `language.js` getLanguage returns, without its database.
+ * @param {unknown} code
+ */
 export function catalogLanguage(code) {
     return BY_CODE.get(String(code || '').toLowerCase()) || null;
 }
@@ -54,7 +57,8 @@ const LATIN_WORDS = {
 export const LATIN_SETS = Object.fromEntries(
     Object.entries(LATIN_WORDS).map(([code, words]) => [code, new Set(words.split(/\s+/))]),
 );
-/** Letters that all but name their language. Each occurrence is worth two words. */
+/** Letters that all but name their language. Each occurrence is worth two words.
+ *  @type {Record<string, RegExp>} */
 const LATIN_LETTERS = {
     pl: /[ąęłńśźż]/g,
     ro: /[ășşțţ]/g,
@@ -70,6 +74,7 @@ const LATIN_LETTERS = {
     vi: /[ơưẠ-ỹ]/g,
 };
 
+/** @param {string} text @param {RegExp} re */
 const count = (text, re) => (text.match(re) || []).length;
 
 /**
@@ -80,6 +85,9 @@ const count = (text, re) => (text.match(re) || []).length;
  * Serbian on the letters only one of them has; an ambiguous Cyrillic text takes
  * the `hint` when that is itself a Cyrillic language, else Russian). Latin text
  * needs at least two function-word hits and a lead over the runner-up.
+ *
+ * @param {unknown} text @param {{ code: string } | null} [hint]
+ * @returns {string | null}
  */
 export function detectWrittenLanguage(text, hint = null) {
     // NFC: a decomposed "ế" (e + two marks) splits the word and misses the
@@ -132,6 +140,7 @@ export function detectWrittenLanguage(text, hint = null) {
     }
 
     const words = s.match(/\p{L}+/gu) || [];
+    /** @type {[string, number][]} */
     const scores = [];
     for (const [code, set] of Object.entries(LATIN_SETS)) {
         let score = 0;
@@ -148,7 +157,8 @@ export function detectWrittenLanguage(text, hint = null) {
 
 /** The languages of an Accept-Language header that the catalog knows, most
  *  preferred first, each once. The dialog hands it `navigator.languages`, which
- *  is what the browser sends. */
+ *  is what the browser sends.
+ *  @param {unknown} header */
 export function languagesFromAcceptHeader(header) {
     const parts = String(header || '').split(',')
         .map(p => {
@@ -158,6 +168,7 @@ export function languagesFromAcceptHeader(header) {
         })
         .filter(p => p.tag && p.tag !== '*')
         .sort((a, b) => b.q - a.q);
+    /** @type {CatalogLanguage[]} */
     const out = [];
     for (const { tag } of parts) {
         const base = tag.split('-')[0];
@@ -167,7 +178,10 @@ export function languagesFromAcceptHeader(header) {
     return out;
 }
 
-/** The first language of an Accept-Language header that the catalog knows. */
+/**
+ * The first language of an Accept-Language header that the catalog knows.
+ * @param {unknown} header
+ */
 export function languageFromAcceptHeader(header) {
     return languagesFromAcceptHeader(header)[0] || null;
 }
@@ -176,8 +190,10 @@ export function languageFromAcceptHeader(header) {
  * The name as the LEARNER typed it, or '' when it is one of their files' own
  * titles: the dialog fills the Name field from a file, and a Dutch book's title
  * says which language the book is in, not which one its reader writes.
+ * @param {unknown} name @param {unknown[]} [fileTitles]
  */
 export function typedName(name, fileTitles = []) {
+    /** @param {unknown} s */
     const norm = (s) => String(s || '').trim().toLowerCase();
     const n = norm(name);
     return n && fileTitles.some(t => norm(t) === n) ? '' : String(name || '');
@@ -238,12 +254,13 @@ const PROFILE_SAMPLE_CHARS = 4000;
  *
  * @typedef {{ code: string, name: string, endonym: string, scripts: string[] }} CatalogLanguage
  * @typedef {'typed' | 'profile' | 'app' | 'browser' | 'files'} LanguageSignal
+ * @typedef {'explicit' | 'written' | 'files' | 'interface' | 'profile' | 'default'} LanguageSource
+ * @typedef {{ code: string, lang: CatalogLanguage, signals: LanguageSignal[] }} LanguageCandidate
  * @param {{ explicit?: string, name?: string, description?: string, sourceSample?: string,
  *     filesLanguage?: string | null, uiLanguage?: CatalogLanguage | null, learning?: string | null,
  *     appLanguage?: CatalogLanguage | null, browserLanguages?: CatalogLanguage[], profile?: string }} [options]
  * @returns {{ code: string, lang: CatalogLanguage,
- *     source: 'explicit' | 'written' | 'files' | 'interface' | 'profile' | 'default',
- *     candidates: { code: string, lang: CatalogLanguage, signals: LanguageSignal[] }[],
+ *     source: LanguageSource, candidates: LanguageCandidate[],
  *     signals: { typed: string|null, profile: string|null, app: string|null, browser: string[], files: string|null } }}
  */
 export function resolveCreationLanguage({
@@ -253,29 +270,35 @@ export function resolveCreationLanguage({
     const app = appLanguage === undefined ? uiLanguage : appLanguage;
     const browser = (browserLanguages || []).filter(Boolean);
     const shown = uiLanguage || app || browser[0] || null;
+    /** @param {string | null | undefined} code */
     const other = (code) => (code && code !== learning ? code : null);
     const typed = other(detectWrittenLanguage(description, shown)) || other(detectWrittenLanguage(name, shown));
     const files = sourceSample ? other(detectWrittenLanguage(sourceSample, shown)) : other(filesLanguage);
     const profileCode = other(detectWrittenLanguage(String(profile || '').slice(0, PROFILE_SAMPLE_CHARS), shown));
     const signals = { typed, profile: profileCode, app: app?.code || null, browser: browser.slice(0, 3).map(l => l.code), files };
+    /** @param {string} code a catalog code @param {LanguageSource} source @param {LanguageCandidate[]} [candidates] */
     const answer = (code, source, candidates = []) => {
-        const lang = catalogLanguage(code);
+        const lang = /** @type {CatalogLanguage} */ (catalogLanguage(code));
         return { code: lang.code, lang, source, candidates, signals };
     };
 
     if (explicit && BY_CODE.has(explicit)) return answer(explicit, 'explicit');
 
+    /** @type {LanguageCandidate[]} */
     const ranked = [];
     // The browser speaks only while the app follows it: an app language the
     // learner chose says they read it, whatever the browser asks for.
     const browserCode = app ? null : browser[0]?.code;
     // The files' language, only when the learner's own words name it.
     const filesNamed = files && findLearningLanguage({ name, description }).mentioned.includes(files) ? files : null;
-    for (const [signal, code] of [['typed', typed], ['app', app?.code], ['browser', browserCode], ['profile', profileCode], ['files', filesNamed]]) {
-        if (!code || !BY_CODE.has(code)) continue;
+    /** @type {[LanguageSignal, string | null | undefined][]} */
+    const heard = [['typed', typed], ['app', app?.code], ['browser', browserCode], ['profile', profileCode], ['files', filesNamed]];
+    for (const [signal, code] of heard) {
+        const lang = code ? BY_CODE.get(code) : null;
+        if (!code || !lang) continue;
         const had = ranked.find(c => c.code === code);
         if (had) had.signals.push(signal);
-        else ranked.push({ code, lang: catalogLanguage(code), signals: [signal] });
+        else ranked.push({ code, lang, signals: [signal] });
     }
     const candidates = ranked.length > 1 ? ranked : [];
     const [top] = ranked;
@@ -283,4 +306,5 @@ export function resolveCreationLanguage({
     if (files) return answer(files, 'files');
     return answer('en', 'default');
 }
+/** @type {Record<LanguageSignal, LanguageSource>} */
 const SOURCE_OF = { typed: 'written', app: 'interface', browser: 'interface', profile: 'profile', files: 'files' };

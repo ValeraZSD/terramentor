@@ -218,8 +218,8 @@ const undeclared = [...serverDeps].filter((d) => !declared.includes(d));
 if (undeclared.length) throw new Error(`the server or mcp/ imports packages package.json does not declare: ${undeclared.join(', ')}`);
 log(`▸ the server and mcp/ need ${keep.length} of ${declared.length} declared packages; pruning the rest`);
 // An override written `$name` takes the version declared for `name`, so it is written out
-// here: with its package no longer declared npm 10 stops, and npm 11 drops the override
-// and fetches the version a dependency asks for.
+// here: with its package no longer declared npm either stops (10.9) or drops the override
+// and fetches the version a dependency asks for (10.8, 11).
 const overrides = Object.fromEntries(Object.entries(pkg.overrides || {})
     .map(([k, v]) => [k, typeof v === 'string' && v.startsWith('$') ? pkg.dependencies[v.slice(1)] : v]));
 const stagedPkg = { ...pkg, dependencies: Object.fromEntries(keep.map((d) => [d, pkg.dependencies[d]])), devDependencies: {}, overrides };
