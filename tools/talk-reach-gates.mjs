@@ -462,6 +462,38 @@ try {
     says('Eden it is.');
     told = JSON.stringify(cards(since));
     ok('after two breaks too the first guess goes, and the tutor hears what went with it', /Eden/.test(told) && !/Flora|sage/i.test(told) && /TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+    // Asked for again by the whole sentence, it is no guess any more.
+    since = last().id;
+    heard('Rename the course to Botany and');
+    await uses('prepare_course_change', { name: 'Botany' });
+    engine.emit({ type: 'turn' });
+    heard('make it sage.');
+    await uses('prepare_course_change', { name: 'Botany' });
+    a = await uses('prepare_course_change', { colour: 'Sage' });
+    says('Both are there.');
+    told = JSON.stringify(cards(since));
+    ok('a change the whole sentence asks for again stays beside the next', /Botany/.test(told) && /sage/i.test(told) && !/TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+    // Written down without its full stop, closed by the engine, and not a word more from them.
+    since = last().id;
+    heard('Rename the course to Mosses and make it sage');
+    await uses('prepare_course_change', { name: 'Mosses' });
+    engine.emit({ type: 'turn' });
+    a = await uses('prepare_course_change', { colour: 'Sage' });
+    says('Both are there.');
+    for (let i = 0; i < 80 && !/Mosses/.test(last()?.content); i++) await wait(100);
+    told = JSON.stringify(cards(since));
+    ok('a change is no guess while they said nothing more', /name.{0,12}Mosses/.test(told) && /colou?r.{0,12}sage/i.test(told) && !/TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+    // What goes is told, also when what they asked for stands there already.
+    heard('Call the course Ferns.');
+    await uses('prepare_course_change', { name: 'Ferns' });
+    says('There.');
+    heard('And the colour sage and');
+    await uses('prepare_course_change', { colour: 'Sage' });
+    engine.emit({ type: 'turn' });
+    heard('the name Ferns.');
+    a = await uses('prepare_course_change', { name: 'Ferns' });
+    says('It stands there.');
+    ok('a guess that goes is told, also beside a change prepared already', /ALREADY PREPARED/.test(a?.response?.result ?? '') && /TAKEN OFF/.test(a?.response?.result ?? ''), a);
     // Two of one whole sentence both stay, also when its end is written down late.
     since = last().id;
     heard('Make two cards about');

@@ -407,7 +407,9 @@ export function createTalkSession({
     }
 
     /** The engine answered half a sentence: what it says next is for the whole of it. */
-    function givenUp() { broken = true; guesses = new Set([...guesses, ...early]); early = new Set(); }
+    function givenUp() { broken = true; nowGuesses(); }
+    /** They went on: what was made from the words before that was made too early. */
+    function nowGuesses() { guesses = new Set([...guesses, ...early]); early = new Set(); }
 
     /** @param {() => void} f @param {number} ms */
     const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
@@ -697,7 +699,7 @@ export function createTalkSession({
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);
-            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box, added.less) + (added.gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${added.gone}. If they want that as well, prepare it again.` : '') });
+            return 'not' in added ? refuse(added.not) : reply({ result: (added.again ? preparedAlready(made) : preparedNote(added.box, added.less)) + takenOff(added.gone) });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -749,7 +751,7 @@ export function createTalkSession({
             if (tail) tail.searched = tail.searched.filter(s => s !== looked);
             const added = addPrepared({ kind: 'setting', target: JSON.stringify([/** @type {any} */ (change).key, /** @type {any} */ (change).link?.url]), say: String(more.row.label ?? 'a setting'), row: more.row });
             if ('not' in added) return refuse(added.not);
-            if (added.again) return reply({ result: preparedAlready(added.box) });
+            if (added.again) return reply({ result: preparedAlready(added.box) + takenOff(added.gone) });
         }
         if (!found) return refuse('The search failed, so nothing was checked. Say that you could not look it up.');
         if (!found.length && !more) return reply({ result: 'Nothing in their files matches. Say so; what you add from your own knowledge is not from their files.' });
@@ -770,6 +772,9 @@ export function createTalkSession({
         });
     }
 
+    /** Told to the model, so English. @param {string} [gone] */
+    const takenOff = (gone) => (gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${gone}. If they want that as well, prepare it again.` : '');
+
     /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, what went to make room for it, or why the page would not show it.
      *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string } | { not: string }} */
     function addPrepared(made) {
@@ -781,7 +786,11 @@ export function createTalkSession({
         // Made from half a sentence, and now there is one for the whole of it. One of something else stays.
         const guess = prepared.find(p => guesses.has(p) && sameThing(p, made));
         let gone = '';
-        if (guess && !same(guess, made)) {
+        if (guess && same(guess, made)) {
+            // Asked for again with more of the sentence there.
+            guesses.delete(guess);
+            if (isHalf()) early.add(guess);
+        } else if (guess) {
             prepared = prepared.filter(p => p !== guess);
             lately = lately.filter(l => l.made !== guess);
             const both = together(guess, made);
@@ -796,7 +805,7 @@ export function createTalkSession({
         const less = holds && !same(made, newest) && before?.spoke !== spoke;
         const box = old && !less ? together(old, made) : made;
         if ('error' in box) return { not: `NOT PREPARED, and what you prepared just before still stands alone: ${box.error}` };
-        if (holds && !less) return { box, again: true };
+        if (holds && !less) return { box, again: true, gone };
         if (old) {
             prepared = prepared.filter(p => p !== old);
             lately = lately.filter(l => l.made !== old);
@@ -933,7 +942,7 @@ export function createTalkSession({
                 }
                 // The whole answer was waiting and the learner went on: the engine answers again.
                 if (held?.over) dropHeld();
-                if (broken) { misses = 0; broken = false; heldOut = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
+                if (broken) { nowGuesses(); misses = 0; broken = false; heldOut = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
                 const next = typed || (speaking && now() - speakingSince > LATE_WORDS_MS);
                 if (next) over += text;
                 else {
@@ -951,7 +960,8 @@ export function createTalkSession({
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
-                if (!speaking && !written && isHalf()) { givenUp(); return; }
+                // It is a guess only once they do go on: a whole sentence may be written down without its full stop.
+                if (!speaking && !written && isHalf()) { broken = true; return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
                     const left = sentMs - heardMs();
                     tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), boxes: new Set(prepared), before: null, lost: false, voiceAt: Infinity };
