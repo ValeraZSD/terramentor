@@ -495,7 +495,7 @@ if (!HEAD) {
     /** How tall the block of words is. */
     Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => globalThis.__block ?? 0 });
     window.Element.prototype.scrollIntoView = () => { };
-    window.Element.prototype.animate = () => ({ finished: Promise.resolve(), finish: () => { globalThis.__finished = true; } });
+    window.Element.prototype.animate = () => ++globalThis.__faded && ({ finished: Promise.resolve(), finish: () => { globalThis.__finished = true; } });
     window.HTMLCanvasElement.prototype.getContext = () => {
         if (!globalThis.__webgl) return null;
         contexts++;
@@ -530,7 +530,7 @@ if (!HEAD) {
     const { createRoot } = require('react-dom/client');
     const screen = require(screenOut);
     const scene = globalThis.__scene;
-    Object.assign(globalThis, { __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
+    Object.assign(globalThis, { __faded: 1, __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
     const store = globalThis.__store;
     const act = React.act;
     /** Moves the clock, one frame at a time. */
@@ -638,7 +638,9 @@ if (!HEAD) {
     await elapse(400);
     check('a choice that could not be saved for the next time still holds on this screen', !sea() && word('Globe').getAttribute('aria-checked') === 'true');
     globalThis.__globe = null; scene.made = 0; scene.landed = 0;
+    const faded = globalThis.__faded;
     await choose('Islands');
+    check('islands drawn under a globe that goes come in by its going, not by a fade of their own', scene.made === 1 && globalThis.__faded === faded, `${globalThis.__faded - faded} of their own`);
     check('what was counted as written is not taken back by the other picture', has('Topics: 2 of about 6'), dialog().textContent);
     globalThis.__globe = null;
     await patchRun({ phase: 'later' });
@@ -671,6 +673,34 @@ if (!HEAD) {
     globalThis.__globe = null;
     await patchRun({ phase: 'once more' });
     check('...and stand alone in the end', sea() === fading && lies(sea()) === '' && !globalThis.__globe && word('Islands').getAttribute('aria-checked') === 'true', lies(sea()));
+    await choose('Globe');
+    await globeDrawn();
+    await elapse(100);
+    await patchRun({ status: 'complete', tree: course(4) });
+    await act(async () => globalThis.__globe.onFrame({ landed: 4, said: true, begun: true, covers: true }));
+    const ready = has('Course fully created!');
+    await click(word('Islands'));
+    check('a course called ready on one picture stays ready when the other comes back with fewer', ready && has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
+    await patchRun({ status: 'live', tree: course(2) });
+    await elapse(400);
+    const tintOf = globalThis.__globe.envKey;
+    await choose('Globe');
+    store.pageTint = '#d8e8d0';
+    await patchRun({ phase: 'tint' });
+    check('a page of another tint has the globe say its ink again', globalThis.__globe.envKey !== tintOf);
+    store.pageTint = null;
+    await globeDrawn();
+    await elapse(400);
+    scene.made = 0;
+    await act(async () => globalThis.__globe.onNone());
+    await elapse(400);
+    globalThis.__globe = null;
+    await patchRun({ phase: 'gone' });
+    check('a globe that is lost after it stood is replaced by islands', scene.made === 1 && !!sea() && !globalThis.__globe && globalThis.__toasts.length === 1, `${scene.made}, ${globalThis.__toasts}`);
+    globalThis.__toasts.length = 0;
+    store.creationView = 'islands';
+    await show({});
+    scene.made = 0;
     await choose('Globe');
     await act(async () => globalThis.__globe.onNone());
     await elapse(400);
@@ -754,6 +784,19 @@ if (!HEAD) {
     await elapse(200);
     check('...and the picture once the window has it, with the page up all the while', rows()?.classList.contains('sr-only') && !!dialog().querySelector('canvas')
         && has('Topics: 3 of about 6') && !dialog().querySelector('.opacity-0'), dialog().innerHTML.slice(0, 600));
+    globalThis.__width = 260;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(200);
+    await patchRun({ color: '#118844' });
+    await elapse(40);
+    globalThis.__slow = true;
+    globalThis.__width = 1100;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(200);
+    check('a colour changed while the list stood there is the one the words come back in', button('Outline').style.color === 'rgb(17, 136, 68)', button('Outline').style.color);
+    globalThis.__slow = false;
+    await elapse(200);
+    scene.made = 1;
     const loseIt = () => act(async () => { scene.canvas.dispatchEvent(new window.Event('webglcontextlost', { cancelable: true })); });
     await loseIt(); await elapse(40);
     check('graphics taken away once: drawn again', scene.made === 2 && !!dialog().querySelector('canvas'), `${scene.made} scene(s)`);

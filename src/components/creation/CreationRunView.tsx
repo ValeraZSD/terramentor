@@ -187,8 +187,18 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envOf = (ofGlobe: boolean) => [ofGlobe, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envOf = (ofGlobe: boolean) => [ofGlobe && `globe ${pageTint}`, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     const envKey = envOf(globe);
+    const accentRgb = useMemo(() => {
+        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
+        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
+        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
+    }, [accent]);
+    // The page's tint is in the globe's colours, which are read off the document.
+    const inkOf = (ofGlobe: boolean) => ofGlobe ? globeInk(dark) : seaInk(accentRgb, dark);
+    const next = useMemo(() => inkOf(globe), [globe, accentRgb, dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
+    // The words change colour with the picture they stand on, not before it.
+    const [drawnInk, setDrawnInk] = useState(next);
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = (globe || drawable) && !narrow && noRoom !== envKey;
@@ -214,6 +224,9 @@ function RunScreen({ run }: { run: CreationRun }) {
         setFlooded(true);
         setFrame({ landed: m.done, said: m.end === 'complete', begun: true, covers: true });
     }, [pictured, m.done, m.end]);
+    // Nothing is drawn yet when a picture takes the list's place: the words keep the colours of now.
+    useLayoutEffect(() => { if (pictured) setDrawnInk(next); }, [pictured]); // eslint-disable-line react-hooks/exhaustive-deps
+    const sea = pictured ? drawnInk : next;
     // Until the first picture is drawn the words say what the run says.
     const drawn = pictured && frame.begun;
     const landed = drawn ? frame.landed : m.done;
@@ -330,27 +343,21 @@ function RunScreen({ run }: { run: CreationRun }) {
         setExtra(was => was.for !== now || needs > was.extra ? { extra: needs, for: now } : was);
     });
 
-    const accentRgb = useMemo(() => {
-        const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
-        const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
-        return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
-    }, [accent]);
-    // The page's tint is in the globe's colours, which are read off the document.
-    const inkOf = (ofGlobe: boolean) => ofGlobe ? globeInk(dark) : seaInk(accentRgb, dark);
-    const next = useMemo(() => inkOf(globe), [globe, accentRgb, dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
-    // The words change colour with the picture they stand on, not before it.
-    const [drawnInk, setDrawnInk] = useState(next);
-    const sea = pictured ? drawnInk : next;
-
+    /** How many pictures there were, and which of them is chosen: known in the press, not a frame later. */
     const turns = useRef(0);
+    const chosen = useRef(0);
     /** The picture that is seen, and what each of them last said it shows: the page counts and is coloured
      *  by the one that is seen, also while another is on its way. */
     const seen = useRef(0);
     const frames = useRef(new Map<number, SceneFrame>());
-    /** What was once shown as written stays written: the pictures count a topic at moments of their own. */
+    /** What was once shown as written stays written, and a course once ready is ready: the pictures count a
+     *  topic at moments of their own. */
     const follow = (of: number) => {
-        const now = frames.current.get(of);
-        if (now && of === seen.current) setFrame(was => ({ ...now, landed: Math.max(now.landed, Math.min(was.landed, memory.current!.done)) }));
+        const now = frames.current.get(of), { done, end } = memory.current!;
+        if (now && of === seen.current) setFrame(was => ({
+            begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)),
+            said: now.said || (was.said && end === 'complete'), covers: now.covers || was.covers,
+        }));
     };
     /** The other picture takes up where the run is, under this one until it is drawn. */
     const change = (toGlobe: boolean) => {
@@ -359,18 +366,18 @@ function RunScreen({ run }: { run: CreationRun }) {
         if (before?.globe === toGlobe) {
             // It is still there. Fading already, it comes back the way it went.
             setBefore(before.goes ? { turn, globe, goes: true, under: !before.under } : null);
-            setTurn(before.turn);
+            setTurn(chosen.current = before.turn);
             standing.current = true;
             seen.current = before.turn;
             setDrawnInk(inkOf(toGlobe));
             follow(before.turn);
             return;
         }
-        turns.current += 1;
+        chosen.current = turns.current += 1;
         if (standing.current) setBefore({ turn, globe, goes: false, under: false });
-        else seen.current = turns.current;
+        else seen.current = chosen.current;
         standing.current = false;
-        setTurn(turns.current);
+        setTurn(chosen.current);
     };
     const show = (view: typeof picked) => {
         if ((view === 'globe') === globe) return;
@@ -381,11 +388,11 @@ function RunScreen({ run }: { run: CreationRun }) {
     };
     /** A picture for the page as it is now stands there. */
     const stood = (p: { turn: number; globe: boolean }) => {
-        if (p.turn === turn) {
+        if (p.turn === chosen.current) {
             standing.current = true;
-            seen.current = turn;
-            follow(turn);
-            setBefore(was => was && was.turn !== turn ? { ...was, goes: true } : was);
+            seen.current = p.turn;
+            follow(p.turn);
+            setBefore(was => was && was.turn !== p.turn ? { ...was, goes: true } : was);
         }
         if (p.turn === seen.current) setDrawnInk(inkOf(p.globe));
     };
