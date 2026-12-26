@@ -8,7 +8,8 @@
 //   seat    a topic joins the region it is most like, beside the topics it is
 //           most like. Nothing else inside that region moves.
 //   found   three or more alike topics no region is like become a region of
-//           their own, on free ground beside the regions they are most like.
+//           their own, on free ground beside the regions they are most like and
+//           the lands of their own course, where those are about as like them.
 //   cut     a region grown past the size limit becomes two where it lies.
 //   join    past the limit on regions, a small one goes to the neighbour it is most like;
 //           where no two such lie side by side, the new topics stay guests instead.
@@ -58,6 +59,10 @@ const PAIR_SLACK = 0.04;
 const CUT_TRIM = 0.1;
 /** A rewritten topic leaves its region when it is this far below the likeness that makes a region. */
 const FAR_OUTSIDE = 0.1;
+/** A land of the topic's own course may be this much less like it than the likeliest one and still count. */
+const OWN_SLACK = 0.12;
+/** What a gap to the course's own land costs, against the way to the regions it is most like. */
+const APART = 8;
 /** Two regions lie side by side when their middles are at most this many times as far apart as they would be touching. */
 const BESIDE = 1.5;
 /** The share of the library that may still wait for a vector when a whole layout is stored. */
@@ -91,6 +96,30 @@ function nearestRegion(regions, vec) {
         if (s > sim) { sim = s; best = r; }
     }
     return { region: best, sim };
+}
+
+/** The course more than half of `members` belong to; null when there is none. */
+function courseOf(members) {
+    const counts = new Map();
+    for (const { project_id: course } of members) if (course != null) counts.set(course, (counts.get(course) || 0) + 1);
+    for (const [course, n] of counts) if (n * 2 > members.length) return course;
+    return null;
+}
+
+/** Whose land each region is: the course of more than half its topics, where its guests are nobody's. */
+const ownersOf = (regions) => new Map(regions.map(r =>
+    [r, courseOf(r.members.map(m => (r.loose.has(m.id) ? { project_id: null } : m)))]));
+
+/**
+ * The lands a course already has, of those about as like `vec` as the likeliest region.
+ * A course is written section by section, and each section is most like another region:
+ * without this its lands lie all over the globe.
+ */
+function ownLands(owners, course, vec) {
+    if (course == null) return [];
+    const regions = [...owners.keys()];
+    const { sim } = nearestRegion(regions, vec);
+    return regions.filter(r => r.centroid && owners.get(r) === course && dot(r.centroid, vec) >= sim - OWN_SLACK);
 }
 
 /** Three most alike of `items`, each weighed so that the closest one decides. */
@@ -162,15 +191,20 @@ async function settle(region, isNew) {
     }
 }
 
-/** Free ground for a new region: beside the three it is most like, off its neighbours, in the middle latitudes. */
+/**
+ * Free ground for a new region: beside the three it is most like and the lands of its own
+ * course, off its neighbours, in the middle latitudes.
+ */
 function findSpot(regions, made) {
     if (regions.length === 0) return [0, 1, 0];
     const known = regions.filter(r => r.centroid && r.u);
     const pull = pullOf(known, r => dot(r.centroid, made.centroid));
+    const own = ownLands(ownersOf(known), courseOf(made.members), made.centroid);
     let best = null, least = Infinity;
     for (const p of SPOTS) {
         let cost = 0;
         for (const { item, w } of pull) cost += (w / pull[0].w) * angleBetween(p, item.u);
+        if (own.length) cost += APART * Math.max(0, Math.min(...own.map(r => angleBetween(p, r.u) - r.cap - made.cap)));
         cost += Math.max(0, shortOfPole(Math.asin(p[2]), made.cap)) * 12;
         // Far north and south the flat map stretches land and the globe turns it away from the
         // reader. The fourth power, as the whole layout weighs it (`poleLoad`): nothing at the middle.
@@ -414,8 +448,14 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         // One whose last guests have gone to a new region is about nothing any more, and hosts nobody.
         remeasure();
         const hosts = [...map, ...made];
+        // Read once, before the guests sit down: a guest does not make a land its course's.
+        const owners = ownersOf(hosts);
         for (const g of groups) if (!founds.has(g)) for (const s of g.list) {
-            if (!s.host) seat(nearestRegion(hosts, s.topic.vec).region, s.topic, true);
+            if (!s.host) {
+                // With its own course, unless another land is much more like it.
+                const own = ownLands(owners, s.topic.project_id, s.topic.vec);
+                seat(nearestRegion(own.length ? own : hosts, s.topic.vec).region, s.topic, true);
+            }
             await breathe();
         }
     }
