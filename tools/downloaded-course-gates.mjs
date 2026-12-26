@@ -665,6 +665,29 @@ scenario('an outline keeps what was answered while the answers are on their way'
     c.check('…and at no moment it counted fewer', all.every((n) => n === 2), [early, all]);
 });
 
+scenario('an outline keeps what was answered while the computer cannot save the answers', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(3);
+    await tab.run(inPage.keep, mine.id);
+    await c.off(g, tab);
+    for (const card of mine.cards.slice(0, 2)) c.expect((await tab.run(inPage.rate, mine.node, card, 'easy')).name);
+    await tab.run((id) => t.useStore.getState().openProject(id), mine.id);
+    const seen = () => tab.run(() => t.useStore.getState().nodes[0]?.seen);
+    c.check('without the computer it counts them', await until(async () => (await seen()) === 2, 15_000), await seen());
+    await tab.run(() => { globalThis.shown = []; t.useStore.subscribe((s, was) => { if (s.nodes !== was.nodes) globalThis.shown.push(s.nodes[0]?.seen); }); });
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    await c.back(g, tab, (r) => (isCopy(r) ? 'cut' : r.id ? { status: 500 } : 'pass'));
+    await until(() => g.log.filter((r) => r.id && r.name).length >= 2);
+    await sleep(1_500);
+    c.check('back, and it cannot save them: they still count', await seen() === 2 && (await tab.run(() => globalThis.shown)).every((n) => n === 2), [await seen(), await tab.run(() => globalThis.shown)]);
+    g.rule = UP;
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…once it can, it is read again from the computer', await until(() => tab.run(() => t.useStore.getState().nodes[0]?.title === 'Renamed there'), 30_000), await tab.run(() => t.useStore.getState().nodes[0]?.title));
+    const all = await tab.run(() => globalThis.shown);
+    c.check('…and at no moment it counted fewer', all.length > 0 && all.every((n) => n === 2), all);
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);

@@ -4238,8 +4238,11 @@ onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getS
 let reachLost = false;
 const askForCourses = () => useStore.getState().loadProjects({ silent: true });
 onWaitingSent(() => {
-    void askForCourses();
-    void useStore.getState().refreshNodes().catch(() => { /* gone again: so it is asked at the next return */ });
+    // Also said after a round that did not get them all there: what is on the
+    // screen counts the rest, the computer does not. It is said once more when none is left.
+    const waits = answersToSend();
+    if (!waits || !useStore.getState().projectsLoaded) void askForCourses();
+    if (!waits || !fromHere.nodes) void useStore.getState().refreshNodes().catch(() => { /* gone again: so it is asked at the next return */ });
 });
 onServerReachChange(() => {
     if (serverDown()) { reachLost = true; return; }
