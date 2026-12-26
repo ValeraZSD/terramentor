@@ -4635,7 +4635,10 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
         // Only what is missing from a quiz that has the rest; last in the
         // prompt, as every `priorFault` is.
         const list = (items) => items.map(s => `- ${String(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n');
-        const moreBlock = more ? `\n\nTHIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
+        const moreRule = more?.retake
+            ? 'THE LEARNER HAS ALREADY BEEN ASKED THESE QUESTIONS and is about to be tested on the topic again. Test the same material with new questions: a point these leave out, or the same rule on another case with other values. Never one of these in other words:'
+            : 'THIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:';
+        const moreBlock = more ? `\n\n${moreRule}\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
 
         return {
             system: `You are a quiz generator.\nCRITICAL: Output ONLY a valid JSON array. Do not start answer options with something like "A", "A." or "A)", just answers immediately.${scopeRule}\n- For multiple_choice: exactly 4 options. correct_answer MUST match one option exactly.\n- For true_false: correct_answer MUST be exactly "True" or "False".\n- Provide clear explanations for correct answers.\n- For math, physics, chemistry or any formula, write equations as LaTeX: inline $...$ or display $$...$$ (e.g. "$E = mc^2$", "$\\\\frac{d}{dx}x^2 = 2x$"). Escape every LaTeX backslash as \\\\ so the JSON stays valid. For a multiple_choice answer, the correct_answer string must still match its option character-for-character.
@@ -5410,18 +5413,26 @@ Rules:
                 user: `Subject/topic: ${nodeTitle}\n\nQUESTION:\n${question.question}\n\nPROPOSED MODEL ANSWER:\n${question.correct_answer}\n\nEXPLANATION SHOWN WITH IT:\n${question.explanation || '(none)'}${material}`
             };
         }
+        // A typed number is compared by value (numberAnswers.js), so the
+        // solver is told what the learner sees: the unit beside the box. The
+        // rounding stays the question's, never a hint at the key's.
+        const numberBox = question.type === 'numeric';
+        const boxUnit = String(question.unit || '').trim();
+        const numberLine = numberBox
+            ? `\nANSWER BOX: takes one number${boxUnit ? `, in ${boxUnit} (shown beside the box)` : ', with no unit shown beside it'}.`
+            : '';
         return {
             system: `You are a subject expert checking a question before it is shown to a learner. You are NOT given the intended answer — work it out yourself, from the subject, as an expert would.
 CRITICAL: Output ONLY a JSON object:
 {"verdict": "ok" | "broken", "answer": "...", "eliminable": 0, "reason": "..."${asksForm ? ', "form": true | false' : ''}}
 Rules:
 1. First decide whether the question is SOUND: is its premise actually possible in this subject, is exactly one answer defensible, and is it answerable at all from subject knowledge${text ? ', or from the SOURCE TEXT when the question is about that text' : ''}? If not, verdict "broken" and say in one clause what is wrong. A question with two defensible answers, or with a premise that cannot hold, is "broken".
-2. If it is sound, verdict "ok" and put YOUR answer in "answer" — for multiple choice copy the winning option's text EXACTLY as written; for true/false exactly "True" or "False"; for an open question one or two sentences.
+2. If it is sound, verdict "ok" and put YOUR answer in "answer" — for multiple choice copy the winning option's text EXACTLY as written; for true/false exactly "True" or "False"; ${numberBox ? 'for a question with an ANSWER BOX the number alone, in the unit shown beside the box and rounded as the question asks (when it asks for no rounding, unrounded or to at least 4 significant figures): no words, no working' : 'for an open question one or two sentences'}.
 3. Judge by the subject itself, not by what a lesson might have claimed. If a widely taught simplification conflicts with what is actually correct, follow what is correct.
 4. Do not be agreeable. Rejecting a flawed question is the job; there is no cost to saying "broken".
 5. "reason" is one short sentence. No deliberation, no alternatives, no restating the question.${sourceRule(6)}
 ${6 + added}. LAST, after you have settled your answer: "eliminable" is how many options a learner who knows NOTHING about this subject could still throw away — because the question stem itself states a rule that option breaks, because it is the odd one out in form or units, because it is absurd, or because it is "all/none of the above". Count only options a total novice discards with no subject knowledge whatsoever; an option that merely looks less likely to someone who has studied the topic does NOT count. This does not change your verdict — report the number and nothing else.${text ? ' For "eliminable", the text counts as knowledge the novice does NOT have: count only options thrown away without reading the text.' : ''}${lessons ? (text ? ' The lessons count the same way.' : ' For "eliminable", the lessons count as knowledge the novice does NOT have: count only options thrown away without reading them.') : ''}${asksForm ? formRule(7 + added) : ''}`,
-            user: `Subject/topic: ${nodeTitle}\n\nQUESTION:\n${question.question}${opts}${material}`
+            user: `Subject/topic: ${nodeTitle}\n\nQUESTION:\n${question.question}${opts}${numberLine}${material}`
         };
     },
 

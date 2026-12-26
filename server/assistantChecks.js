@@ -32,6 +32,7 @@ import db from './database.js';
 import { generateResponse, AI_PROMPTS, TAUGHT_TEXT_CHARS } from './ai.js';
 import { lessonSourcesFor, passagesForReading, taughtLesson } from './lessonSources.js';
 import { sourceFor, languagePiece } from './promptContext.js';
+import { getNodeLanguage } from './language.js';
 import { storedSpaceIsStale, vecTableExists } from './embeddings.js';
 import { parseObjectOrNull } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
@@ -197,6 +198,7 @@ async function cardCheckReading(nodeId, group) {
     return {
         source: sourceFor(nodeId, { lessons: taughtLesson(nodeId, TAUGHT_TEXT_CHARS), passages: passagesForReading(grounding.passages) }).text,
         language: languagePiece(nodeId).text,
+        locale: getNodeLanguage(nodeId)?.code,
     };
 }
 
@@ -247,13 +249,14 @@ const asCode = (line) => line.trim().replace(IN_MARKS, '$1').replace(/\)\.$/, ')
 /**
  * The two say the same. Where either has several lines, only the same lines do,
  * and code only in the same letters: the comparisons drop every space and the
- * case. What differs is not refused, it goes to the closer look.
+ * case. What differs is not refused, it goes to the closer look. The front and
+ * the course language say how a number reads.
  */
-const matches = (answer, back) => {
+const matches = (answer, back, { stem = '', language = '' } = {}) => {
     const [a, b] = [asLines(answer), asLines(back)];
     if (a.includes('\n') || b.includes('\n')) return a === b;
     if (isCode(a) || isCode(b)) return asCode(a) === asCode(b);
-    return sameOption(answer, back) || sameAnswer(answer, back);
+    return sameOption(answer, back) || sameAnswer(answer, back, { stem, language });
 };
 
 /**
@@ -290,7 +293,7 @@ function pairWord(x, key) {
     return against && (a === against[0] || b === against[1]) ? '' : word;
 }
 
-async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
+async function checkTopicCards(title, group, { signal, source = '', language = '', locale = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
     try {
@@ -311,7 +314,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         if (theirs && c.back.includes('\t') && !c.back.includes('\\t')) theirs = theirs.replaceAll('\\t', '\t');
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         if (calledOpen(theirs)) return { verdict: 'open', theirs };
-        if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };
+        if (matches(theirs, c.back, { stem: c.front, language: locale })) return { verdict: 'ok', reason: null };
         return { verdict: 'contested', theirs };
     });
     /** One more look at `count` cards, as `n` → its word; null when it could not be had. */

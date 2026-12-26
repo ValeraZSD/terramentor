@@ -208,7 +208,7 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
             const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write', manifest });
             const exercise = validatePaperExercise(parseObjectResponse(resp));
             if (!exercise) continue;
-            const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source });
+            const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source, locale: lang?.code });
             if (!audit.ok) {
                 console.warn(`[Paper] Discarded an exercise on "${nodeTitle}": its reference solution failed the audit (${audit.reason})`);
                 continue;

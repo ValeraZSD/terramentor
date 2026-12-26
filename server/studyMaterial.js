@@ -24,10 +24,12 @@ import {
 } from './questionTrust.js';
 import { KeyedError } from './clientError.js';
 import { rejected as turnedDown } from './failureFacts.js';
-import { getLanguage } from './language.js';
+import { getLanguage, getNodeLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 import { parseJsonOrNull } from './jsonRepair.js';
+import { bankOf, checkOpenFor } from './questionLog.js';
+import { sameWords } from './reask.js';
 
 /**
  * What a saved bank is called in the library: its topic's title (as an imported
@@ -75,19 +77,38 @@ export function bankLessons(quizId) {
     return row?.origin === 'lesson' ? taughtLesson(row.node_id, TAUGHT_TEXT_CHARS) : '';
 }
 
+// `quizzes.generated_by` exists since this day. An older row without it is the
+// app's own: a person's bank arrives in a course file, and those came later.
+const BANKS_NAME_THEIR_MODEL_SINCE = '2026-09-14';
+
 /**
  * The app's banks of a topic that were written before it had lessons to write
  * from (`origin` NULL, `generated_by` set) and that no learner has answered:
- * no question of theirs in `question_log`, no `quiz_attempts` row. Once the
+ * no question of theirs in `question_log` (a copy asked elsewhere has the same
+ * uuid), no `quiz_attempts` row. Once the
  * topic is taught, a bank written from its lessons replaces them
  * (`generateMaterial`). A bank with an answer stays, and so does a person's
  * bank (no `generated_by`).
+ * A bank older than the `generated_by` column counts as the app's too, unless
+ * a course file put a question in it (`course_base`, as `topic/question`). It is also older than
+ * `question_log`, so any check or quiz evidence on its topic keeps it.
  */
 export function unansweredOutlineBanks(nodeId) {
     return db.prepare(`
         SELECT q.id FROM live_quizzes q
-        WHERE q.node_id = ? AND q.generated_by IS NOT NULL AND q.origin IS NULL
+        WHERE q.node_id = ? AND q.origin IS NULL
+          AND (q.generated_by IS NOT NULL OR (
+              q.created_at < '${BANKS_NAME_THEIR_MODEL_SINCE}'
+              AND NOT EXISTS (SELECT 1 FROM mastery_evidence e WHERE e.node_id = q.node_id AND e.evidence_type IN ('mastery_check', 'quiz'))
+              AND NOT EXISTS (
+                  SELECT 1 FROM json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) je
+                  JOIN live_nodes n ON n.id = q.node_id
+                  JOIN course_base b ON b.kind = 'question' AND b.uuid = n.uuid || '/' || json_extract(je.value, '$.uuid'))
+          ))
           AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) je
+              JOIN question_log l ON l.question_uuid = json_extract(je.value, '$.uuid'))
           AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id)
         ORDER BY q.id
     `).pluck().all(nodeId);
@@ -108,6 +129,8 @@ export function checkWantsLessons(nodeId) {
     return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
 }
 
+const retireLater = new Map(); // nodeId -> timer
+
 /**
  * Withdraw a taught topic's `unansweredOutlineBanks` once its banks from the
  * lessons can hold a check by themselves: at least MIN_GATE_QUESTIONS
@@ -117,6 +140,8 @@ export function checkWantsLessons(nodeId) {
  * way (soft delete, BY_APP, never offered for Restore), with the feed plan's
  * placement of their questions by part (`bankParts`), so the stream places the
  * bank it asks now. A bank answered meanwhile is no longer named and stays.
+ * A bank whose check may be open on a screen waits until it is answered or an
+ * hour has gone by: withdrawn in between, those answers would prove nothing.
  * No model call. Returns how many banks went.
  */
 export function retireOutlineBanks(nodeId) {
@@ -125,7 +150,14 @@ export function retireOutlineBanks(nodeId) {
         return n + (Array.isArray(qs) ? qs.filter(q => q && !q.isGhost && !isUnverified(q)).length : 0);
     }, 0);
     if (proven < MIN_GATE_QUESTIONS || !checkLessons(nodeId)) return 0;
-    const old = unansweredOutlineBanks(nodeId);
+    const all = unansweredOutlineBanks(nodeId);
+    const old = all.filter(id => !checkOpenFor(id));
+    if (old.length < all.length && !retireLater.has(nodeId)) {
+        retireLater.set(nodeId, setTimeout(() => {
+            retireLater.delete(nodeId);
+            try { retireOutlineBanks(nodeId); } catch (err) { console.warn('[StudyMaterial] An older bank was not replaced:', err?.message); }
+        }, Math.max(...all.map(checkOpenFor)) + 1000).unref());
+    }
     if (!old.length) return 0;
     let retired = 0;
     db.transaction(() => {
@@ -149,7 +181,8 @@ export function retireOutlineBanks(nodeId) {
  * `call` is the contract row the prompt is sent as (promptContract.js); the
  * topic context's `manifest` comes back with it, for the call's options.
  * `more`: what this quiz has already (`written`, the stems) and which of those
- * failed their check (`failed`), when the call only replaces those.
+ * failed their check (`failed`), when the call only replaces those; with
+ * `retake`, `written` is what the learner was asked before.
  */
 export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'material.check', more = null) {
     const { text: context, manifest } = nodeContext(nodeId, { call });
@@ -199,7 +232,7 @@ export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
  * language line (promptContext.js).
  */
 export function cardCheckSource(nodeId, { lessons = true } = {}) {
-    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text };
+    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text, locale: getNodeLanguage(nodeId)?.code };
 }
 
 /**
@@ -275,8 +308,26 @@ export function readQuizQuestion(text, nodeId, { questionType = null } = {}) {
     } catch { return null; }
 }
 
-/** Parse the model's whole reply into normalized questions; throws when none can be used. */
-export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {}) {
+/** A key without what only typesets the whole of it: "$0.5$" is "0.5". */
+const plainKey = (q) => (typeof q?.correct_answer === 'string'
+    ? q.correct_answer.replace(/^\s*(?:(\$+|`+|\*\*)([^$`]+)\1|\\\((.+)\\\))\s*$/su, '$2$3').trim() : JSON.stringify(q?.correct_answer ?? null));
+const numbersIn = (text) => (text.match(/\p{Nd}+(?:[.,]\p{Nd}+)*/gu) ?? []).sort().join(' ');
+
+/** The same words with the same answer. */
+const sameTask = (a, b) => stemOf(a) === stemOf(b) && JSON.stringify(a?.template ?? null) === JSON.stringify(b?.template ?? null) && plainKey(a) === plainKey(b);
+
+/** Does one question ask what the other asked: the same task, or nearly its words again with the same numbers and answer? */
+function asksAgain(a, b) {
+    if (sameTask(a, b)) return true;
+    const [x, y] = [a, b].map(q => ({ question: `${q?.question ?? ''} ${typeof q?.template === 'string' ? q.template : JSON.stringify(q?.template ?? '')}` }));
+    return plainKey(a).toLowerCase() === plainKey(b).toLowerCase() && numbersIn(x.question) === numbersIn(y.question) && sameWords(x, y);
+}
+
+/**
+ * Parse the model's whole reply into normalized questions; throws when none can
+ * be used. `known`: questions the topic has already, one asking the same is dropped.
+ */
+export function shapeQuizReply(nodeId, aiResponse, { questionType = null, known = [] } = {}) {
     const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
 
@@ -287,13 +338,12 @@ export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {})
     const allow = formatsFor(questionType);
     let gateDropped = false;
     const questions = [];
-    const seen = new Set();
     for (const raw of written) {
         const { question, defects } = shapeQuestion(raw, nodeId, allow);
         if (question) {
+            if (known.some(k => asksAgain(k, question))) continue;
             // The same question twice in one reply would be asked twice.
-            if (!seen.has(askedKey(question))) questions.push(question);
-            seen.add(askedKey(question));
+            if (!questions.some(q => sameTask(q, question))) questions.push(question);
         }
         else if (defects) {
             console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);
@@ -328,8 +378,8 @@ export function appendToQuiz(quizId, questions) {
  * Parse the model's raw output into normalized questions, optionally interleave
  * ghost (review) questions, persist the quiz, and return { id, questions }.
  */
-export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false } = {}) {
-    const questions = shapeQuizReply(nodeId, aiResponse, { questionType });
+export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false, known = [] } = {}) {
+    const questions = shapeQuizReply(nodeId, aiResponse, { questionType, known });
 
     // Interleave a couple of ghost questions from previously-mastered topics
     // whose mastery is decaying. Opt-in: off for the mastery check gate, which
@@ -403,13 +453,14 @@ const VERIFY_CONCURRENCY = 2;
 export function questionChecker(nodeId, { taught = '', signal } = {}) {
     const title = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId)?.title || 'this topic';
     const material = questionSource(nodeId, { lessons: !taught });
+    const locale = getNodeLanguage(nodeId)?.code;
     return async (stored) => {
         // Asked about the question, never about its stamp.
         const { unverified: _stamp, ...question } = stored;
-        const verdict = await verifyQuestion(title, question, { signal, source: material, taught });
+        const verdict = await verifyQuestion(title, question, { signal, source: material, taught, locale });
         // No verdict is not a pass: ask once more before keeping the
         // question on the strength of nothing.
-        return verdict?.available === false ? verifyQuestion(title, question, { signal, source: material, taught }) : verdict;
+        return verdict?.available === false ? verifyQuestion(title, question, { signal, source: material, taught, locale }) : verdict;
     };
 }
 
@@ -651,6 +702,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
     return { count: insertedIds.length, ids: insertedIds, skipped, rejected };
 }
 
+/** How many earlier questions a retake's writer is shown, newest first kept. The reply is held against all of them. */
+const RETAKE_STEMS = 30;
+
 /**
  * The two kinds of study material a topic needs at the END of its stream, and the one call
  * that writes either.
@@ -666,6 +720,9 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
  * server/itemReports.js), put LAST in the prompt as the generators' `priorFault` convention
  * does.
  *
+ * `retake`: the check is about to be taken again, so its writer is shown what the topic's banks
+ * hold and writes other questions (feedGen.js `needsFreshCheck`).
+ *
  * @param {number} nodeId
  * @param {'mastery_check'|'flashcards'} kind
  * @returns {Promise<{kind: string, count: number, replaced?: number, noLesson?: boolean}>}
@@ -673,14 +730,16 @@ export async function finalizeFlashcards(nodeId, aiResponse, { signal, check = n
  *   replaced (`retireOutlineBanks`), and for cards written ahead whether the
  *   lesson had no text to write them from
  */
-export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false } = {}) {
+export async function generateMaterial(nodeId, kind, { questionCount = 10, cardCount = 8, decayDays = 14, signal, priorFault = null, capped = false, retake = false } = {}) {
     const withFault = (user) => priorFault
         ? `${user}\n\nA PREVIOUS VERSION WAS REPORTED BY THE LEARNER. Write a DIFFERENT one — not a reworded version of the same one — and do not repeat this fault:\n${priorFault}`
         : user;
     if (kind === 'mastery_check') {
-        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, 'both', 'material.check');
+        const known = retake ? bankOf(nodeId).map(b => b.question) : [];
+        const { system, user, taught, manifest } = buildQuizPrompt(nodeId, questionCount, 'both', 'material.check',
+            known.length ? { written: known.slice(-RETAKE_STEMS).map(q => q.question), failed: [], retake: true } : null);
         const raw = await generateResponse(withFault(user), system, [], { signal, operation: 'questions', callId: 'material.check', manifest });
-        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught }), { signal });
+        const vetted = await vetQuiz(nodeId, finalizeQuiz(nodeId, raw, false, { decayDays, fromLessons: !!taught, known }), { signal });
         const count = vetted.questions.filter(q => !q.isGhost).length;
         return { kind, count, replaced: taught ? retireOutlineBanks(nodeId) : 0 };
     }
