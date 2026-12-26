@@ -1115,17 +1115,18 @@ export const api = {
     /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
     talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal) =>
         request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId }), timeout: 45000, signal }),
-    /** `keepalive`: the end sent as the page goes away outlives the page. */
-    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false) =>
-        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}', keepalive }),
+    /** `keepalive`: the end sent as the page goes away outlives the page. `heard`, here and below: how much of
+     *  the tutor's voice the page has played, in ms; null when it cannot tell. */
+    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false, heard: number | null = null) =>
+        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ heard }), keepalive }),
     /** Ends the talk another page or device runs: the one the `busy` answer named, not one begun since. */
     talkEndRunning: (talk: number | null) => request<{ ok: true }>('/talk/end', { method: 'POST', body: JSON.stringify({ talk }) }),
-    talkStop: (id: string) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+    talkStop: (id: string, heard: number | null) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ heard }) }),
     /** A turn typed instead of said. */
-    talkSay: (id: string, text: string) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text }) }),
+    talkSay: (id: string, text: string, heard: number | null) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text, heard }) }),
     /** Microphone sound (16 kHz 16-bit) captured in `epoch`; a lost piece is not sent again. */
-    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal) =>
-        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
+    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal, heard: number | null = null) =>
+        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}${heard === null ? '' : `&h=${heard}`}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
     /** The talk's events, as `liveEvents` reads the screen teacher's. */
     talkEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<TalkEvent> {
         const res = await apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/events`, { signal }, true);
