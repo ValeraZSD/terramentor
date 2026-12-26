@@ -138,9 +138,23 @@ export function entryHome(home: Home): { coming: boolean; gone: () => void } {
     return { coming: film !== null, gone: () => film?.home(null) };
 }
 
+/** Enter still down from the press goes on pressing whatever has the focus, and
+ *  that is New course by then: nothing, until the key is let go. */
+function keepHeldEnter(): void {
+    const over = () => { window.removeEventListener('keydown', held, true); window.removeEventListener('keyup', up, true); };
+    const up = (e: KeyboardEvent) => { if (e.key === 'Enter') over(); };
+    const held = (e: KeyboardEvent) => {
+        if (!e.repeat) over();
+        else if (e.key === 'Enter') e.preventDefault();
+    };
+    window.addEventListener('keydown', held, true);
+    window.addEventListener('keyup', up, true);
+}
+
 /** Leave the welcome by `button`; `open` shows the Courses page. */
 export function enterThroughWater(button: HTMLElement | null, open: () => void): void {
     focusUntil = performance.now() + FOCUS_MS;
+    keepHeldEnter();
     const ready = made;
     // Made for a window of another width: the line was set for that one.
     if (film || !button || !ready?.able || ready.page.w !== window.innerWidth || !ready.water.ready() || stillOnly() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
@@ -287,7 +301,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
             // the page is there again: a press goes to the page
             if (seen >= 1) { free = true; over.style.pointerEvents = 'none'; }
         }
-        water.draw({ t, gone, said: saidAt < 0 ? -1 : t - saidAt, from, plain, home: into });
+        water.draw({ t, gone, said: saidAt < 0 ? -1 : t - saidAt, from, home: into });
         frame = requestAnimationFrame(draw);
     };
     let frame = 0;
