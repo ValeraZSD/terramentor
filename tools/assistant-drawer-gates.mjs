@@ -1812,6 +1812,7 @@ section('a change the tutor prepared, with the assistant closed');
     let root = null;
     await p.act(async () => { root = mountTalk(header); await settle(); });
     await open(false);
+    check('with no talk a screen reader hears nothing', said() === '', said());
     await set({ phase: 'live', conversationId: 7, begun: 1, prepared: 7, kept: 1 });
     check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
     check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());

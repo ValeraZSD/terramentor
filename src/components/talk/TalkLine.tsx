@@ -60,11 +60,12 @@ export default function TalkLine() {
 function Said() {
     const { t } = useTranslation();
     const covered = useAssistantCovered();
+    const idle = useTalk(s => s.phase === 'idle');
     const prepared = useTalk(s => s.prepared !== null);
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const news = useTalkNews();
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? [waits, news].filter(Boolean).join(' ') : news || t("The talk goes on.")}</p>, document.body);
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
 }
 
 /** How many it prepared; the assistant shows what each is. */
