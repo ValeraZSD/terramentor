@@ -6,7 +6,7 @@ import { mapArrivals } from '../atlasArrivals.js';
 import { clearRegionName, regionNameStats, setRegionName, validateUserName } from '../regionNaming.js';
 import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
-import { errorBody, k, keyed, sendError } from '../clientError.js';
+import { apiError, errorBody, k, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('atlas');
 
@@ -44,7 +44,7 @@ app.post('/api/atlas/redraw', async (req, res) => {
 app.post('/api/atlas/arrivals', async (req, res) => {
     try {
         const projectId = Number(req.body?.projectId);
-        if (!Number.isInteger(projectId) || projectId < 1) return res.status(400).json(keyed('Not a course.'));
+        if (!Number.isInteger(projectId) || projectId < 1) return res.status(400).json(apiError('projectId is required'));
         res.json(await mapArrivals(projectId));
     } catch (err) {
         console.error('[Atlas] Error:', err.message);

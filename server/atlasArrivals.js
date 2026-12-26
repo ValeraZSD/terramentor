@@ -10,6 +10,7 @@
 
 import db from './database.js';
 import { buildAtlas } from './atlas.js';
+import { embeddingRefused } from './embeddings.js';
 import { syncNodeEmbeddings } from './nodeEmbeddings.js';
 
 /** @typedef {{ id: number, parent_id: number | null }} Row */
@@ -85,6 +86,8 @@ async function arrivalsNow(projectId) {
     // A sweep that failed altogether gives nothing back.
     const sweep = /** @type {{ status?: string | null, skipped?: unknown } | undefined} */ (await syncNodeEmbeddings());
     // Naming regions is a model call each: it waits for the run's own model to be free.
-    const atlas = await buildAtlas({ names: false });
+    const map = await buildAtlas({ names: false });
+    // What is on the map stays there, but nothing new gets a place: a picture of the run cannot be made of it.
+    const atlas = embeddingRefused() ? { ...map, off: true } : map;
     return { atlas, nodes: creationPaths(projectId), ready: !!sweep && !sweep.status && !sweep.skipped };
 }

@@ -2460,6 +2460,8 @@ export interface EmbeddingStatus {
         vectors: number;
     };
     probe: { ok: boolean; dim?: number | null; model?: string | null; reason?: string; error?: string; messageKey?: string; noModel?: boolean } | null;
+    /** The connection makes no embeddings at all (a chat-only one, or none). */
+    refused?: boolean;
 }
 
 // Per-file result returned by POST /api/documents/upload.

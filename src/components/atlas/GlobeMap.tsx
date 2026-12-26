@@ -2989,6 +2989,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             canvas.setPointerCapture(e.pointerId);
             pinches.set(e.pointerId, local(e));
             if (pinches.size >= 2) {
+                if (stageRef.current) takeCamera();
                 // A third finger holds the gesture where it is (no move reads
                 // it) and leaves it a pinch: it was a fresh tap before, and
                 // lifting it selected whatever was under it.
@@ -3009,7 +3010,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             flick = 0;
             handPx = 0;
             flickAt = 0;
-            takeCamera();
+            // On a stage a press by itself does nothing, so it does not stop the planet either.
+            if (!stageRef.current) takeCamera();
             canvas.style.cursor = 'grabbing';
         };
 
@@ -3036,7 +3038,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (pinches.size > 2) return;
             if (dragging) {
                 const dx = p.x - last.x, dy = p.y - last.y;
+                const before = moved;
                 moved += Math.hypot(dx, dy);
+                if (stageRef.current && before <= CLICK_SLOP) {
+                    if (moved <= CLICK_SLOP) { last = { ...p, t: performance.now() }; return; }
+                    takeCamera();
+                }
                 const cam = camRef.current;
                 const wasYaw = cam.yaw;
                 pan(dx, dy);
@@ -3472,8 +3479,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         >
             <canvas
                 ref={canvasRef}
-                tabIndex={stage ? -1 : 0}
-                role="application"
+                // A stage is a picture behind a page's words: neither the keyboard nor a reader's voice stops at it.
+                tabIndex={stage ? undefined : 0}
+                role={stage ? undefined : 'application'}
                 aria-label={flat
                     ? tr("Topic map. Drag to move, scroll or pinch to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit, f for full screen. The atlas index carries the same information as text.")
                     : tr("The library as a planet. Drag to turn it, scroll or pinch to zoom, arrow keys to turn, plus and minus to zoom, 0 to reset, f for full screen. The atlas index carries the same information as text.")}

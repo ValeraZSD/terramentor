@@ -187,20 +187,23 @@ function dropStaleRows() {
     return removed;
 }
 
-const upsertRow = () => db.prepare(`
+const UPSERT_ROW = `
     INSERT INTO node_embeddings (node_id, text_hash, model, status, updated_at)
     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(node_id) DO UPDATE SET
         text_hash = excluded.text_hash,
         model = excluded.model,
         status = excluded.status,
-        updated_at = CURRENT_TIMESTAMP
-`);
+        updated_at = CURRENT_TIMESTAMP`;
+const upsertRow = () => db.prepare(UPSERT_ROW);
 
 // A failed batch still records a row so Settings can report it, with an EMPTY
-// hash no real text produces, so the next reconcile picks the topic up again.
+// hash no real text produces, so the next reconcile picks the topic up again. One
+// that failed the same way before is left as it is: the atlas reads a newer date as
+// a change, and would be built again after every try.
 function markFailed(nodes, status, model) {
-    const stmt = upsertRow();
+    const stmt = db.prepare(`${UPSERT_ROW}
+        WHERE text_hash != excluded.text_hash OR status IS NOT excluded.status OR model IS NOT excluded.model`);
     db.transaction(() => { for (const n of nodes) stmt.run(n.id, '', model, status); })();
 }
 

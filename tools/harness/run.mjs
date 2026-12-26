@@ -2440,6 +2440,23 @@ console.log('\n--- new land under a still of the old ---');
     veiled = true;
     const kept = await shown(atlas.regions.slice(0, -1));
     check('…and the names that were there stay meanwhile', kept.size > 2 && [...kept].every(t => after.has(t)), `${kept.size} of ${after.size} lines`);
+    // It is a picture behind a page's words: a press on it does nothing, so it does not stop the planet.
+    {
+        const land = el7.querySelector('canvas'), own = stage.onTake;
+        let taken = 0;
+        stage.onTake = () => { taken++; };
+        const at = (type, x, pointerId = 1) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId })));
+        const from = g.ref.current.camera();
+        at('pointerdown', 450); at('pointermove', 452); at('pointermove', 453); at('pointerup', 453);
+        const cam = g.ref.current.camera();
+        check('a press on a page\'s planet does not take it in hand', taken === 0 && cam.yaw === from.yaw && cam.pitch === from.pitch, `${taken} ${cam.yaw - from.yaw}`);
+        at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
+        check('…and a drag does, and turns it', taken === 1 && Math.abs(g.ref.current.camera().yaw - from.yaw) > 0.05, `${taken} ${g.ref.current.camera().yaw - from.yaw}`);
+        at('pointerdown', 450, 1); at('pointerdown', 500, 2); at('pointerup', 450, 1); at('pointerup', 500, 2);
+        check('…and two fingers do', taken === 2, taken);
+        check('…and neither the keyboard nor a reader\'s voice stops at it', !land.hasAttribute('tabindex') && !land.hasAttribute('role'));
+        stage.onTake = own;
+    }
     globalThis.__act(() => g.root.unmount());
     el7.remove();
 }

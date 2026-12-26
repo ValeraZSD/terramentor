@@ -65,7 +65,7 @@ const CreationGlobe = lazy(() => import('./CreationGlobe'));
  *  pictures takes room beside the buttons: known before the screen opens, the first picture leaves it free. */
 let givesPlaces: boolean | null = null;
 export const askForPlaces = () => api.getEmbeddingStatus({ probe: false }).then(
-    s => { givesPlaces = s.config.enabled && s.config.vecAvailable; }, () => { });
+    s => { givesPlaces = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
 
 /** `pressed`: the words have begun to go and the page under it is still the old
  *  one. From `waiting` on it is no dialog any more: the next page is opened. */
@@ -177,7 +177,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         return () => { gone = true; };
     }, []);
     const globe = picked === 'globe' && mapped !== false;
-    /** Pressed on this screen: a picture that then cannot come is not left without a word. */
+    /** Pressed on this screen: a picture that then cannot come is not left without a word, nor is one that stood there. */
     const pressed = useRef(false);
 
     const [drawable, setDrawable] = useState(true);
@@ -566,7 +566,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                                 if (ever) { unmapped.current = true; setMapped(false); }
                                                 setPicked('islands');
                                                 change(false);
-                                                if (pressed.current) addToast('info', t("The globe cannot be drawn right now."));
+                                                if (pressed.current || frame.begun) addToast('info', t("The globe cannot be drawn right now."));
                                             }}
                                         />
                                     </Suspense>

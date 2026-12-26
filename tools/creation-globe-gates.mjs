@@ -37,15 +37,18 @@ const vectorOf = (text) => {
     return unit((s[0] < 0 ? some() : SUBJECTS[s[1]]).map((x, d) => x + own[d] * 0.2));
 };
 let named = 0, embedded = 0, down = false;
+/** Set to hold an answer back: `reached` is called when the question is there, and it is answered when `go` is over. */
+let held = null;
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
-    req.on('end', () => {
+    req.on('end', async () => {
         const say = (code, json) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
         if (!req.url.endsWith('/embeddings')) { named++; return say(200, { choices: [{ message: { content: '{"name":"A land"}' } }] }); }
         if (down) return say(503, { error: { message: 'stub: down' } });
         const input = [].concat(JSON.parse(body).input);
         embedded += input.length;
+        if (held) { const { reached, go } = held; held = null; reached(); await go; }
         say(200, { data: input.map((text, index) => ({ index, embedding: vectorOf(text) })) });
     });
 });
@@ -59,6 +62,7 @@ const { default: db, vecAvailable } = await import(B + 'database.js');
 const { buildAtlas } = await import(B + 'atlas.js');
 const { creationPaths, mapArrivals } = await import(B + 'atlasArrivals.js');
 const { routes } = await import(B + 'routes/atlas.js');
+const { routes: embeddingRoutes } = await import(B + 'routes/embeddings.js');
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -135,18 +139,50 @@ else {
     check('the next part joins, and the first one is still there', more.every(id => later.has(id)) && topics.every(id => later.has(id)));
 
     // A page that gave up on its request asks again.
-    const asks = [mapArrivals(course)], late = addNode(course, phase, 'Coins saved meanwhile', 8);
+    addNode(course, phase, 'Coins of the first question', 7);
+    let go;
+    const reached = new Promise(r => { held = { reached: r, go: new Promise(done => { go = done; }) }; });
+    const asks = [mapArrivals(course)];
+    await reached;
+    const late = addNode(course, phase, 'Coins saved meanwhile', 8);
     asks.push(mapArrivals(course), mapArrivals(course));
     check('asked again while it works, one more waits, and no third', asks[0] !== asks[1] && asks[1] === asks[2]);
-    await asks[0];
+    go();
+    check('the one that runs has what was saved before it', !placesOf((await asks[0]).atlas).has(late));
     const has = placesOf((await asks[1]).atlas).has(late), fresh = mapArrivals(course);
     check('...which has what was saved since, and what is asked later is a question of its own', has && fresh !== asks[1] && (await fresh).ready);
 
     addNode(course, phase, 'Coins of a model that is away', 9);
     down = true;
     const without = await mapArrivals(course);
-    check('a model that does not answer is said, with the map there is', without.ready === false && without.atlas.regions.length > 0);
+    check('a model that does not answer is said, with the map there is', without.ready === false && without.atlas.regions.length > 0 && !without.atlas.off);
+    // The date of a failure is part of what the map is read by: a new one after every try built it again.
+    const LONG_AGO = '2026-01-01 00:00:00';
+    db.prepare("UPDATE node_embeddings SET updated_at = ? WHERE status = 'error' OR status = 'unavailable'").run(LONG_AGO);
+    await mapArrivals(course);
+    const dates = db.prepare("SELECT updated_at FROM node_embeddings WHERE status = 'error' OR status = 'unavailable'").pluck().all();
+    check('...and asked again without an answer, the map is not worked out again', dates.length === 1 && dates[0] === LONG_AGO, dates.join());
     down = false;
+
+    // A connection for chat only: nothing will ever answer.
+    const status = async () => {
+        let said = null;
+        await embeddingRoutes.calls.find(c => c.method === 'get' && c.args[0] === '/api/embeddings/status').args.at(-1)({ query: { probe: 'false' } }, { json: (j) => { said = j; }, status() { return this; } });
+        return said;
+    };
+    const base = process.env.AI_BASE_URL, asked = embedded, before_ = await status();
+    delete process.env.AI_BASE_URL;
+    const refused = await mapArrivals(course), after_ = await status();
+    process.env.AI_BASE_URL = base;
+    check('a connection that makes no vectors at all is said for good, before the globe is offered too',
+        refused.atlas.off === true && refused.ready === false && embedded === asked && before_.refused === false && after_.refused === true, JSON.stringify([refused.atlas.off, before_.refused, after_.refused]));
+    check('...and that is not kept when there is one again', !(await mapArrivals(course)).atlas.off);
+
+    // The names that were not asked for meanwhile come with the first look at the library.
+    named = 0;
+    await buildAtlas();
+    for (let i = 0; i < 100 && !named; i++) await new Promise(r => setTimeout(r, 20));
+    check('the library asks for the names the run did without', named > 0);
 }
 
 // ---- the request ------------------------------------------------------------
@@ -292,6 +328,33 @@ console.log('\n--- the lights ---');
     }
     const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
     const mid = L.placeAt(glide, 5.35);
+    // What is drawn, on a sheet that keeps the calls.
+    {
+        const calls = [], state = {};
+        const sheet = new Proxy({}, {
+            get: (_, k) => k in state ? state[k] : k === 'measureText' ? (s) => ({ width: s.length * 10 })
+                : k === 'createRadialGradient' ? () => ({ addColorStop() { } }) : (...args) => { calls.push({ k, args, alpha: state.globalAlpha, direction: state.direction }); },
+            set: (_, k, v) => { state[k] = v; return true; },
+        });
+        const had = globalThis.document;
+        globalThis.document = { createElement: () => ({ getContext: () => sheet }) };
+        const lights = L.createLights({ w: 800, h: 700, dark: true, still: false, em: 1, font: 'x', accent: [0, 0, 1], ink: '#000', ring: '#fff', top: 60, bottom: 600 });
+        if (had === undefined) delete globalThis.document; else globalThis.document = had;
+        const view = { cx: 400, cy: 300, R: 250, k: 1, spot: (u, lift = 0) => ({ x: 400 + u[0] * 250 * (1 + lift), y: 300 - u[1] * 250 * (1 + lift), front: u[2] }) };
+        const at = (x, front = 1) => { const u = [x, 0, front * Math.sqrt(1 - x * x)]; return { u, from: u, movedAt: -1, at: 0 }; };
+        let c = L.foldScene(null, run(['pending', 'pending', 'pending']), 0, 'create');
+        c = L.foldScene(c, run(['created', 'created', 'generating']), 10);
+        const drawAt = (memory, now, places) => { calls.length = 0; lights.draw(sheet, view, L.sceneAt(memory, now), places, 1); return calls.filter(x => x.k === 'arc' && x.args[1] === 300 && x.args[2] < 20).map(x => [Math.round(x.args[0]), Math.round(x.args[2] * 10) / 10]); };
+        const places = new Map([['p0s0t0', at(0)], ['p0s0t1', at(0.4, -1)], ['p0s0t2', at(-0.4)]]);
+        const spots = drawAt(c, 30, places);
+        check('a written topic is drawn at its place, the one in work too, and one round the back is not', spots.some(s => s[0] === 400) && spots.some(s => s[0] === 300) && !spots.some(s => s[0] === 500), JSON.stringify(spots));
+        const said = calls.filter(x => x.k === 'fillText');
+        check('the topic in work has its title, and says where it stands', said.length === 1 && said[0].args[0] === 'T2' && lights.title()?.y1 < 300, JSON.stringify(said.map(s => s.args[0])));
+        const name = (title) => { const n = structuredClone(c); n.tree[0].sections[0].topics[2].title = title; drawAt(n, 30, places); return calls.find(x => x.k === 'fillText'); };
+        const arabic = name('\u0645\u0642\u062f\u0645\u0629'), long = name('A' + '\u{1F30A}'.repeat(60)).args[0];
+        check('a title is written in its own direction', arabic.direction === 'rtl' && name('Tides').direction === 'ltr');
+        check('...and cut between characters', long.endsWith('\u2026') && [...long].length > 9 && [...long].slice(1, -1).every(s => s === '\u{1F30A}') && long.length < 60, [...long].length);
+    }
     check('a light on land that moved glides with it', L.placeAt(glide, 5)[1] > 0.999 && L.placeAt(glide, 9)[0] === 1 && Math.abs(Math.hypot(...mid) - 1) < 1e-6 && mid[0] > 0.3 && mid[1] > 0.3);
 }
 
@@ -412,13 +475,19 @@ console.log('\n--- the globe on the page ---');
 
     // Answers that fail.
     let away = true;
-    p = await open(['created', 'generating'], { arrivals: async (n) => { if (!away) return with_(3); if (n % 2) throw new Error('gone'); return { ...with_(3), ready: false }; } });
+    p = await open(['created', 'generating'], { atlas: async () => ({ regions: land([1, 2, 99]) }), arrivals: async (n) => { if (!away) return with_(3); if (n % 2) throw new Error('gone'); return { ...with_(3), ready: false }; } });
     await elapse(80_000);
     const gaps = p.said.asked.slice(1).map((t, i) => (t - p.said.asked[i]) / 1000);
     check('a model that does not answer is asked again less and less often, and the globe stays', p.said.none.length === 0 && !!host() && gaps.length === 4 && gaps[0] < 3 && gaps[1] >= 10 && gaps[2] >= 30 && gaps[3] >= 30, gaps.map(g => g.toFixed(1)).join(' '));
+    check('...with what has its place already on it', G.faced.length > 0 && G.props.stage.lights().length === 2, G.props.stage.lights().length);
     away = false;
     await elapse(45_000);
     check('...and its answer is taken when it is back', G.props.regions[0].topics.includes(3) && p.said.none.length === 0);
+    p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), ready: false }) });
+    await elapse(5000);
+    const waited = p.said.none.length;
+    await elapse(12_000);
+    check('a globe that gets nothing of the course is given up after three answers, for now', waited === 0 && p.said.none.join() === 'false' && p.said.asked.length === 3, `${p.said.none.join()}, asked ${p.said.asked.length}`);
     p = await open(['created', 'generating'], { arrivals: async () => ({ ready: true, atlas: { off: true }, nodes: [] }) });
     await elapse(5000);
     check('a computer that makes no map after all is said once, for good', p.said.none.join() === 'true', p.said.none.join());

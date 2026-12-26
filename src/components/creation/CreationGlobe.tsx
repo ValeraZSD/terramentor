@@ -47,6 +47,8 @@ const AGAIN_MS = 1500;
 const FAILED_MS = [AGAIN_MS, 10_000, 30_000];
 /** A globe that is not there yet is waited for this many times after an answer that failed. */
 const TRIES = 1;
+/** And one with nothing of the course on it this many: the lights are what it is there for. */
+const BARE_TRIES = 2;
 /** A course that is on the map already is waited for this long before the planet comes in without it. */
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
@@ -145,14 +147,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     // ---- the library's map, and then the course's own places
     const now = useCallback(() => Math.max(0, (performance.now() - openedAt.current) / 1000), [openedAt]);
     const changedAt = useRef(-Infinity);
-    /** Counts the times the places were read. */
+    /** Counts the times the places were read and one was new or another. */
     const readings = useRef(0);
 
     /** Takes over where every node is now; what has just come begins here. */
     const readPlaces = useCallback((fresh: boolean) => {
         const g = globe.current;
         if (!g) return;
-        readings.current++;
+        let news = false;
         const t = now();
         const plain = memory.current?.tree[0]?.plain;
         for (const { id, path } of nodes.current) {
@@ -162,10 +164,11 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const key = plain ? `p0s0t${path.slice(1)}` : path;
             const was = places.current.get(key);
             if (!was) places.current.set(key, { u, from: u, movedAt: -1, at: fresh ? t : 0 });
-            else if (was.u[0] !== u[0] || was.u[1] !== u[1] || was.u[2] !== u[2]) {
-                places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
-            }
+            else if (was.u[0] === u[0] && was.u[1] === u[1] && was.u[2] === u[2]) continue;
+            else places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
+            news = true;
         }
+        if (news) readings.current++;
     }, [memory, now]);
 
     useEffect(() => {
@@ -274,7 +277,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     if (gone) return;
                     if (got?.atlas.off) { live.current.onNone(true); return; }
                     if (!got?.ready) {
-                        failed++;
+                        // What has its place already is lit meanwhile.
+                        if (got?.nodes.length && !nodes.current.length) { nodes.current = got.nodes; readPlaces(false); }
+                        if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
                         await later();
                         continue;
                     }
@@ -353,6 +358,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         const key = `${t ? [t.x0, t.y0, t.x1].map(Math.round).join() : ''}|${readings.current}`;
         if (key !== asked.current) { asked.current = key; globe.current?.redraw(); }
     }, [box, env, lights, memory, now]);
+    // The planet keeps its picture when only the page's height changes: the lights are drawn again with it.
+    useEffect(() => { globe.current?.redraw(); }, [lights]);
     const painter = useRef(paint);
     painter.current = paint;
     const faceNow = useRef(face);
@@ -364,7 +371,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const standing = regions !== null && env !== null;
     useEffect(() => {
         if (!standing) return;
-        let frame = 0, drawnAt = 0, shown: SceneMemory | null = null, shownAt = 0;
+        let frame = 0, drawnAt = 0, shown: SceneMemory | null = null, shownAt = 0, built = true;
         const tick = (t: number) => {
             frame = requestAnimationFrame(tick);
             // A planet that moves draws the lights with itself, once a frame.
@@ -382,6 +389,10 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
+            // Cities that took longer than the land was held for move a place into their middle.
+            const stands = g.citiesSettled();
+            if (stands && !built && !holding.current) readPlaces(false);
+            if (!stands || !holding.current) built = stands;
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
             // The planet draws itself in its new place a frame later: the lights wait for it.
