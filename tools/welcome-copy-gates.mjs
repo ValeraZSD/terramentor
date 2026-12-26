@@ -90,8 +90,9 @@ const bundle = (await esbuild.build({
             };
             const Way = () => {
                 const at = useShownLocation().pathname, done = useStore((s) => s.welcome) === 'done';
+                const locked = useStore((s) => s.authEnabled && !s.authenticated);
                 if (done && at !== '/projects') window.__today = true;
-                return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
+                return locked ? null : at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
             };
             window.__gate = { entry, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
@@ -795,6 +796,19 @@ for (const [why, how, leaves] of [
     await p.act(async () => { p.w.__gate.useStore.getState().lockApp(); await settle(); });
     const e = p.key('a');
     check('the lock screen takes the page: the water is gone, the first key is not eaten, and Courses is not opened', !p.over() && !e.defaultPrevented && p.path() === '/', JSON.stringify([!!p.over(), e.defaultPrevented, p.path()]));
+    p.close();
+}
+{
+    // the lock comes while About you still waits for the status
+    let tell = () => { };
+    const late = new Promise((r) => { tell = r; });
+    const p = await wayIn({ status: (n) => (n === 1 ? late : FIXED) });
+    await p.press();
+    await p.act(async () => { p.w.__gate.useStore.getState().lockApp(); await settle(); });
+    await p.act(async () => { tell(FIXED); await settle(); });
+    await p.to(1);
+    check('an answer that comes under the lock screen opens nothing, and the welcome is still to be finished', !p.over() && p.path() === '/' && p.w.__gate.useStore.getState().welcome !== 'done' && p.w.sessionStorage.getItem('terramentor-welcome-step') === '1',
+        JSON.stringify([!!p.over(), p.path(), p.w.__gate.useStore.getState().welcome, p.w.sessionStorage.getItem('terramentor-welcome-step')]));
     p.close();
 }
 for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphics card too slow for it', { frameMs: 40 }]]) {
