@@ -109,6 +109,8 @@ let bringing: Listed | null = null;
 
 /** One to have on every device: being studied, and made. */
 export const isStudied = ({ status, creation_state }: { status?: string; creation_state?: Project['creation_state'] }): boolean => (status ?? 'active') === 'active' && !creation_state;
+/** One that would be on this device if there were room: not taken off it by hand, and written. */
+export const isWanted = (c: Pick<Project, 'uuid' | 'status' | 'ai_generating' | 'creation_state'>): boolean => isStudied(c) && !c.ai_generating && !said().not?.includes(c.uuid ?? '');
 /** Those that come by themselves as things are, in their turn. */
 function toCome(): Listed[] {
     if (automatic() !== 'on' || !signedIn() || serverDown()) return [];

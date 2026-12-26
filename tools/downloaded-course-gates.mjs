@@ -3797,6 +3797,13 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await until(() => p.card(one));
     c.check('…nor where all that are being studied are here', await line() === null && await p.has(one, two), [await line(), await p.held()]);
     statusOf(three, 'active');
+    const { uuid } = db.prepare('SELECT uuid FROM projects WHERE id = ?').get(three.id);
+    const leftOut = (not) => p.tab.run((u) => { const r = JSON.parse(localStorage.getItem('terramentor.keepAll')); if (u) r.not = [u]; else delete r.not; localStorage.setItem('terramentor.keepAll', JSON.stringify(r)); return !!r.full; }, not);
+    const stillFull = await leftOut(uuid);
+    await p.go('/projects', true);
+    await until(() => p.card(three));
+    c.check('…nor where the only one that is not here was taken off by hand', stillFull && await line() === null, [stillFull, await line()]);
+    await leftOut(null);
     await p.go('/settings#downloads');
     await p.lists([one, two, three], (d) => (d === three ? ['Not downloaded'] : HERE));
     await p.set('full', false);
