@@ -1260,7 +1260,7 @@ if (C) {
 
 section('5. where it is mounted, and what SECURITY.md says it sends');
 {
-    const sec = read('SECURITY.md').replace(/\s+/g, ' ');
+    const sec = read('docs/SECURITY.md').replace(/\s+/g, ' ');
     const says = /Text you select in a lesson, in a question you have answered, on a flashcard whose answer is shown, or in a topic's overview, material or your notes on it goes there when you press Explain on it.*?the answer is not stored\./.exec(sec)?.[0] ?? '';
     const routeSrc = read('server/routes/quizzes.js');
     const capOf = name => Number(new RegExp(`${name} = (\\d+)`).exec(routeSrc)?.[1]).toLocaleString('en-US');

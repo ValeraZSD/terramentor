@@ -627,7 +627,7 @@ console.log('--- the mastery check ---');
     check('fixture: the check reached its last question with an answer box', !!box);
     check('a lost check of one answer: nothing is submitted with a made-up verdict', submitted.length === 0,
         submitted.map(s => `score ${s.score}/${s.total}`).join(', '));
-    check('...no result screen, the reason is said', !/Mastery check passed|Not Yet Mastered/.test(m.host.textContent) && UNCHECKED.test(m.host.textContent),
+    check('...no result screen, the reason is said', !/Mastery check passed|Not yet mastered/.test(m.host.textContent) && UNCHECKED.test(m.host.textContent),
         m.host.textContent.slice(0, 300));
     check('...and the typed answer is still there', m.host.querySelector('textarea')?.value === RIGHT);
     check('...and the note says the answers are kept', /answers are still here/i.test(m.host.textContent), m.host.textContent.slice(0, 300));
@@ -871,7 +871,7 @@ for (const [how, broken] of [
     const text = m.host.textContent;
     check('a mastery check whose open answer timed out on a computer that is there: nothing submitted, it says it took too long',
         sent.length === 0 && /took too long/.test(m.host.querySelector('[data-unchecked-note]')?.textContent ?? '')
-            && !/were not saved/.test(text) && !/Mastery check passed|Not Yet Mastered/.test(text),
+            && !/were not saved/.test(text) && !/Mastery check passed|Not yet mastered/.test(text),
         `sent=${sent.length}; ${text.slice(0, 300)}`);
     m.done();
 }
@@ -1033,7 +1033,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
         const w = d.window;
         w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
-        w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+        w.ResizeObserver = w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
         w.IS_REACT_ACT_ENVIRONMENT = true;
         w.MessageChannel = MessageChannel;
         w.fetch = async (url) => answer(new URL(String(url), 'http://localhost/').pathname);

@@ -36,7 +36,7 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
 const authSrc = read('server/auth.js');
 const aiSrc = read('server/ai.js');
 const webCtxSrc = read('server/webContext.js');
-const secMd = read('SECURITY.md');
+const secMd = read('docs/SECURITY.md');
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {

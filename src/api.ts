@@ -20,7 +20,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -1107,17 +1107,18 @@ export const api = {
     /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
     talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal) =>
         request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId }), timeout: 45000, signal }),
-    /** `keepalive`: the end sent as the page goes away outlives the page. */
-    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false) =>
-        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}', keepalive }),
+    /** `keepalive`: the end sent as the page goes away outlives the page. `heard`, here and below: how much of
+     *  the tutor's voice the page has played, in ms; null when it cannot tell. */
+    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false, heard: number | null = null) =>
+        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ heard }), keepalive }),
     /** Ends the talk another page or device runs: the one the `busy` answer named, not one begun since. */
     talkEndRunning: (talk: number | null) => request<{ ok: true }>('/talk/end', { method: 'POST', body: JSON.stringify({ talk }) }),
-    talkStop: (id: string) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+    talkStop: (id: string, heard: number | null) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ heard }) }),
     /** A turn typed instead of said. */
-    talkSay: (id: string, text: string) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text }) }),
+    talkSay: (id: string, text: string, heard: number | null) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text, heard }) }),
     /** Microphone sound (16 kHz 16-bit) captured in `epoch`; a lost piece is not sent again. */
-    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal) =>
-        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
+    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal, heard: number | null = null) =>
+        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}${heard === null ? '' : `&h=${heard}`}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
     /** The talk's events, as `liveEvents` reads the screen teacher's. */
     talkEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<TalkEvent> {
         const res = await apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/events`, { signal }, true);
@@ -1387,6 +1388,10 @@ export const api = {
     /** Is this project finished, and what did finishing it take? */
     getProjectCompletion: (projectId: number) =>
         request<ProjectCompletion>(`/projects/${projectId}/completion`),
+
+    /** The course as a dated walk, for the globe on that screen. */
+    getCompletionScene: (projectId: number) =>
+        request<CompletionScene>(`/projects/${projectId}/completion/scene`),
 
     /** "I have seen the summary." Does NOT change the project's status — moving
      *  it to Completed is a separate decision, made with a separate button. */
