@@ -19,7 +19,7 @@ import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { cardChange, COVER_NAME_MAX, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nameThere, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { cardChange, COVER_NAME_MAX, MAX_COVERS, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nameThere, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { shortcutLetter } from '../../utils/escapeKey';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { openFound } from '../../utils/openPicture';
@@ -81,6 +81,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [namesRead, setNamesRead] = useState(false);
     /** Found labels whose cover was taken away: not wanted, so not offered again. A press on one still covers it. */
     const [declined, setDeclined] = useState<ReadonlySet<FoundLabel>>(new Set());
+    /** Those whose cover the learner took away here. On a saved picture every label is declined from the start. */
+    const [takenOff, setTakenOff] = useState<ReadonlySet<FoundLabel>>(new Set());
     const [busy, setBusy] = useState(false);
     const [saveError, setSaveError] = useState<{ text: string; stale: boolean } | null>(null);
     /** Names this picture's cards until they are made: Save pressed again after a lost answer makes no second set. */
@@ -177,6 +179,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setUnsure(new Set());
         setNamesRead(false);
         setDeclined(new Set());
+        setTakenOff(new Set());
     };
     const otherPicture = async () => {
         if (shapes.length && !(await showConfirm({
@@ -227,7 +230,9 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setShapes(drawn);
         setUnsure(back.unsure);
         // A cover that is back was not taken away: its label is offered again if the cover goes another way.
-        setDeclined(was => new Set([...was].filter(l => labelsLeft([l], drawn).length)));
+        const stillOff = (was: ReadonlySet<FoundLabel>) => new Set([...was].filter(l => labelsLeft([l], drawn).length));
+        setDeclined(stillOff);
+        setTakenOff(stillOff);
         setChosen(null);
     };
     const bare = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
@@ -238,9 +243,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
     /** Found labels covered, each with the name its part had before, or the one read there. One pressed label takes the others that say the same with it. */
     const coverLabels = (pressed: FoundLabel[], typing: boolean) => {
-        remember();
         const first = freeNumber();
-        const found = withTwins(pressed, left);
+        const found = withTwins(pressed, bare.filter(l => !takenOff.has(l))).slice(0, Math.max(0, MAX_COVERS - shapes.length));
+        if (!found.length) return;
+        remember();
         const made = coversOn(found, labels ?? [], shapes, first, earlier());
         setShapes([...shapes, ...made]);
         const read = made.filter((s, i) => s.name && s.name === found[i].name);
@@ -287,7 +293,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const removePart = (n: number) => {
         remember();
         const under = (labels ?? []).filter(l => shapes.some(s => s.n === n && shareUnder(l.at, s.at) > 0.5));
-        if (under.length) setDeclined(was => new Set([...was, ...under]));
+        if (under.length) {
+            setDeclined(was => new Set([...was, ...under]));
+            setTakenOff(was => new Set([...was, ...under]));
+        }
         setShapes(shapes.filter(s => s.n !== n));
         setChosen(null);
     };

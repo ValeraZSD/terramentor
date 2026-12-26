@@ -49,8 +49,9 @@ async function searchNamesFirst(phrases, ask) {
     const round = async (searches, how) => {
         const lists = [], before = all;
         for (const search of searches) {
-            if (!search || asked.has(search)) continue;
-            asked.add(search);
+            const asks = `${how?.titles ? 'titles' : 'text'} ${search}`;
+            if (!search || asked.has(asks)) continue;
+            asked.add(asks);
             try {
                 lists.push(await searchCommons(search, { ...many, patient: false, ...how }));
             } catch (err) {

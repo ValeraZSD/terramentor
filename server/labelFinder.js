@@ -95,6 +95,8 @@ async function look(buf, signal) {
             w.thread.postMessage(new Uint8Array(buf));
         });
         if (!m.failed) return m;
+        // It is still on this picture, given up on or not: its answer would come as the next one's.
+        if (m.failed === 'time') await stopLabelFinder();
         if (m.failed === 'stopped' || signal?.aborted) throw stopped();
         if (m.failed === 'picture') throw notAPicture();
         if (m.failed === 'time') throw refusal(504, 'too_slow', 'Finding the labels took too long. Cover them by hand.');
@@ -104,7 +106,7 @@ async function look(buf, signal) {
         }
         throw new Error(`label finder: ${m.error}`);
     } catch (err) {
-        // Out of time, without its models, or failed inside the engine: the next picture gets a new worker.
+        // Without its models, or failed inside the engine: the next picture gets a new worker.
         if (err.name !== 'AbortError' && err.reason !== 'unreadable') await stopLabelFinder();
         throw err;
     } finally {

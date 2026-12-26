@@ -1,5 +1,5 @@
 import type { PhotoCreditFields } from '../types';
-import { COVER_NAME_MAX, coverNumbers, coveredAgain, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
+import { COVER_NAME_MAX, MAX_COVERS, coverNumbers, coveredAgain, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
 
 /**
  * Pictures with covered parts, as the page draws and edits them. The rules (what
@@ -21,7 +21,7 @@ export interface CardCovers { ask: number; hide: 'all' | 'one'; w: number | null
 
 export const parseCovers = (raw: unknown) => parse(raw) as CardCovers | null;
 export const coverState = (shape: Cover, covers: CardCovers, flipped: boolean) => stateOf(shape, covers, flipped) as 'asked' | 'covered' | 'answer' | null;
-export { COVER_NAME_MAX, nameOfCover, nextCoverNumber };
+export { COVER_NAME_MAX, MAX_COVERS, nameOfCover, nextCoverNumber };
 
 /**
  * How many cards a save makes and deletes. A part whose cover was taken off and
@@ -91,6 +91,11 @@ const isWord = (l: FoundLabel) => !l.name || /\p{L}/u.test(l.name);
 const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5);
 /** The sure names of the found labels under a cover. */
 const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
+/** Is the cover about as large as the one word under it? Over a much larger place the learner covered more than was read there. */
+const coversJust = (labels: FoundLabel[], s: Cover) => {
+    const words = labelsUnder(labels, s).filter(isWord);
+    return words.length === 1 && shareUnder(s.at, words[0].at) > 0.3;
+};
 
 /** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */
 export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabel[] {
@@ -107,7 +112,7 @@ export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabe
  */
 export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
     const partOf = new Map<string, { n: number; name: string }>();
-    for (const s of shapes) if (labelsUnder(labels, s).filter(isWord).length === 1) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    for (const s of shapes) if (coversJust(labels, s)) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
     return chosen.map((l): Cover => {
         const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
         if (said) partOf.set(said, part);

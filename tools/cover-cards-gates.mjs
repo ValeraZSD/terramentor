@@ -978,6 +978,7 @@ section('the page: moving, stretching, listing');
         same('a name printed twice is one part with two covers', page.coversOn(hand, hand, [], 4).map(s => [s.n, s.name]), [[4, 'Phalanges'], [5, 'Wrist'], [4, 'Phalanges'], [6, 'phalanges']]);
         const fingers = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
         same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, fingers, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
+        same('…but a cover over much more than the word is not its twin', page.coversOn([hand[2]], hand, [{ n: 2, kind: 'box', at: [0.02, 0.02, 0.5, 0.28], name: 'Whole hand' }], 4).map(s => [s.n, s.name]), [[4, 'PHALANGES']]);
         same('…and a part covered again has the name the learner gave it, not the one read there', page.coversOn([hand[1], hand[2]], hand, [], 4, [[{ n: 1, kind: 'box', at: hand[1].at, name: 'Carpus' }], fingers]).map(s => s.name), ['Carpus', 'PHALANGES']);
         // A province in large letters, broken around the town between its halves.
         const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];

@@ -373,6 +373,14 @@ section('one at a time, stopped, out of time, missing');
     same('past the time limit it stops, and says so', [late?.status, late?.reason], [504, 'too_slow']);
     LABEL_FINDER.limitMs = usual.limitMs;
     ok('…and the next one is answered', (await findLabels(plantPng)).labels.length === plant.labels.length);
+    // Given up on, and out of time before the engine noticed: its late answer is not the next picture's.
+    forgetLabels();
+    LABEL_FINDER.limitMs = 1;
+    const both = new AbortController(), leaving = refusal(findLabels(plantPng, { signal: both.signal }));
+    both.abort();
+    await leaving;
+    LABEL_FINDER.limitMs = usual.limitMs;
+    same('…also when the late one was given up on', (await findLabels(dot(7))).labels, []);
 
     forgetLabels();
     LABEL_FINDER.idleMs = 50;
