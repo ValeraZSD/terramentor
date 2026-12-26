@@ -129,6 +129,23 @@ section('the topic whose links are looked for is the one in hand');
     check('a written topic is not taken back', statusOf(twice, 'Wavelength') === 'created');
 }
 
+section('a continued run looking for the links of a written topic says where it is');
+for (const [as, settled] of [['cancelled', client.markStoppedAsCancelled], ['error', client.markStoppedAsFailed]]) {
+    const rows = [
+        { id: 1, parent_id: null, title: 'Waves' }, { id: 2, parent_id: 1, title: 'Waves basics' }, { id: 3, parent_id: 2, title: 'Wavelength' }, { id: 4, parent_id: 2, title: 'Frequency' },
+        { id: 5, parent_id: null, title: 'Optics' }, { id: 6, parent_id: 5, title: 'Lenses' },
+    ];
+    const hunt = client.markSubElementGenerating(client.resumeTreeFromDB(rows), 0, 0, 1);
+    const shown = (tree) => allNodes(tree).map(n => [n.title, n.status]);
+    check(`${as}: its phase and section are in work, the topic stays written`,
+        statusOf(hunt, 'Waves') === 'generating' && statusOf(hunt, 'Waves basics') === 'generating' && statusOf(hunt, 'Frequency') === 'created', JSON.stringify(shown(hunt)));
+    const reloaded = client.stoppedTreeFromDB(rows, { currentCategoryIndex: 0, currentElementIndex: 0, currentSubElementIndex: 1 }, as);
+    check(`${as}: stopped there, it says the same as after a reload`,
+        JSON.stringify(shown(settled(hunt))) === JSON.stringify(shown(reloaded)) && client.stoppedLeaf(settled(hunt))?.title === 'Waves basics', JSON.stringify([shown(settled(hunt)), shown(reloaded)]));
+    const found = client.markSubElementDone(hunt, 0, 0, 1, 2);
+    check(`${as}: with the links found, the phase is written again`, statusOf(found, 'Waves') === 'created' && statusOf(found, 'Waves basics') === 'created');
+}
+
 section('a run that failed opens the outline on the topic it failed on');
 {
     const run = await play([...written, { phase: 'error', runId: 'r1', error: 'The model stopped answering' }]);
@@ -514,7 +531,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = (accent) => ({ ink: 'rgb(' + accent.map(v => Math.round(v * 255)).join(', ') + ')', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw new Error('no picture'); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw Object.assign(new Error('no picture'), g.__throws); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -1017,13 +1034,67 @@ if (!HEAD) {
     const ofScene = console.warn;
     console.warn = () => { };
     await show(finished, { landed: 4 });
-    globalThis.__throws = true;
+    globalThis.__throws = {};
     await elapse(200);
     check('a picture that breaks gives way to the list, and its context is given back', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
     await show(finished, { landed: 4 });
     check('...also one that never drew at all', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
-    globalThis.__throws = false;
     console.warn = ofScene;
+    globalThis.__throws = { noRoom: true };
+    await show({ tree: course(3) }, { landed: 3 });
+    await elapse(200);
+    const crowded = !rows().classList.contains('sr-only') && !dialog().querySelector('canvas');
+    globalThis.__throws = false;
+    globalThis.__width = 1100;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(400);
+    check('more islands than the page holds: the list, and the picture again on a page that holds them', crowded && !!dialog().querySelector('canvas'), `${crowded}, ${!!dialog().querySelector('canvas')}`);
+    globalThis.__width = 1000;
+
+    section('a stop, a failure and carrying on, by keyboard and by ear');
+    const heard = () => dialog().querySelector('p[role="status"]').textContent;
+    await show({ tree: course(2) }, { landed: 2 });
+    button('Stop creating').focus();
+    const quiet = heard();
+    await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
+    await elapse(40);
+    check('stopped: said in the line that was there before, with what is saved', quiet === '' && heard().startsWith('Creation stopped') && heard().includes('2 topics were written'), JSON.stringify([quiet, heard()]));
+    check('...and the keyboard is still on this screen when Stop is gone', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
+    button('Continue creating').focus();
+    await patchRun({ status: 'starting' });
+    await elapse(40);
+    check('...and when Continue is', doc.activeElement === dialog() && !button('Continue creating'), doc.activeElement?.outerHTML.slice(0, 80));
+    await show({ tree: course(4), track: { ...track(4, true), topicsDone: 2 } }, { landed: 4 });
+    await click(button('Outline'));
+    check('topics that only wait for their links are written in the Outline as on the page', !doc.body.textContent.includes('Topics: 2 of 4') && doc.body.textContent.split('Topics: 4 of 4').length === 3, doc.body.textContent.slice(0, 400));
+    doc.activeElement.blur();
+    await patchRun({ status: 'cancelled', tree: course(4, 'cancelled') });
+    await elapse(40);
+    check('...and in what it says once stopped', doc.body.textContent.split('4 topics were written').length >= 4 && !doc.body.textContent.includes('2 topics were written'), doc.body.textContent.slice(0, 400));
+    check('a run that ends under the Outline does not take the keyboard from it', doc.activeElement === doc.body, doc.activeElement?.outerHTML.slice(0, 80));
+    await show({ tree: course(4), track: { ...track(3, false), topicsDone: 2 } }, { landed: 4 });
+    await click(button('Outline'));
+    check('more topics than the estimate: the estimate goes up with them', doc.body.textContent.includes('Topics: 4 of about 4') && !doc.body.textContent.includes('about 3'), doc.body.textContent.slice(0, 400));
+    await show({ tree: course(2) }, { landed: 1 });
+    await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
+    await elapse(40);
+    const first = heard();
+    scene.landed = 2;
+    await elapse(200);
+    check('a stop with a topic still in the air is told once, with every topic in it', first.includes('2 topics were written') && heard() === first, JSON.stringify([first, heard()]));
+    const { showConfirm } = store;
+    const inQuestion = doc.body.appendChild(doc.createElement('button'));
+    let answer;
+    store.showConfirm = () => { inQuestion.focus(); return new Promise(r => { answer = r; }); };
+    await show({ tree: course(2) }, { landed: 2 });
+    await click(button('Stop creating'));
+    await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
+    await elapse(40);
+    // As the real question goes: answered first, gone and its focus with it after.
+    await act(async () => { answer(false); for (let i = 0; i < 4; i++) await null; inQuestion.remove(); });
+    await elapse(40);
+    check('ended while the question to stop it was open: the keyboard comes back to this screen', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
+    store.showConfirm = showConfirm;
 
     section('what it says of itself');
     const turning = () => !!dialog().querySelector('.animate-spin:not(ol *)');

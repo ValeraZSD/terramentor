@@ -179,9 +179,13 @@ export function markElementGenerating(
     });
 }
 
-/** Links are looked for one topic at a time: that topic is the one in hand. */
+/**
+ * Links are looked for one topic at a time: that topic is the one in hand. A
+ * continued run also looks for the links of a topic written before it: the topic
+ * stays written, and its section and phase say where the run is.
+ */
 export function markSubElementGenerating(tree: LiveNode[], categoryIndex: number, elementIndex: number, subElementIndex: number): LiveNode[] {
-    const at = (nodes: LiveNode[], [i, ...rest]: number[]): LiveNode[] => nodes.map((n, ni) => ni !== i || n.status === 'created' ? n
+    const at = (nodes: LiveNode[], [i, ...rest]: number[]): LiveNode[] => nodes.map((n, ni) => ni !== i || (!rest.length && n.status === 'created') ? n
         : { ...n, status: 'generating' as const, children: rest.length ? at(n.children, rest) : n.children });
     return at(tree, [categoryIndex, elementIndex, subElementIndex]);
 }
@@ -224,6 +228,10 @@ export function countNodes(tree: LiveNode[]): { created: number; total: number }
     walk(tree);
     return { created, total };
 }
+
+/** Topics written, as the outline ticks them. */
+export const topicsWritten = (tree: LiveNode[]): number =>
+    tree.reduce((n, node) => n + (node.depth === 2 ? Number(node.status === 'created') : topicsWritten(node.children)), 0);
 
 /** The deepest node being written: the topic, not the phase that holds it. */
 export function activeLeaf(nodes: LiveNode[]): LiveNode | null {

@@ -1408,6 +1408,8 @@ export function createIslands(canvas, env) {
     function layout(st, t) {
         const soft = (d) => (still ? 0.4 : d),
             ph = plan(st.tree);
+        // more islands than this sea holds even at their smallest: the last ones would lie under the page's words
+        if (ph.some((f) => f.sy > floor)) throw Object.assign(new Error('no room for this many islands'), { noRoom: true });
         for (const o of items.values()) o.seen = 0;
         for (const o of pads.values()) o.seen = 0;
         things = [];

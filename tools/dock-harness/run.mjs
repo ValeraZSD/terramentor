@@ -990,6 +990,8 @@ const CLOCK = Date.now();
 check('a percentage and a clock make an estimate',
     taskEta(at({ startedAt: new Date(CLOCK - 60000).toISOString(), progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }), CLOCK),
     { ms: 90000, measured: false });
+check('...but not for a course whose own time has not settled yet',
+    taskEta(at({ kind: 'create_project', startedAt: new Date(CLOCK - 60000).toISOString(), progress: { percent: 4, content: 0, thinking: 0, phase: '', message: '', etaMs: null } }), CLOCK), null);
 check('nothing is estimated from 0%',
     taskEta(at({ progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' } })), null);
 check('nor from three seconds of evidence',
