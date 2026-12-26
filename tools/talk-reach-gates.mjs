@@ -429,6 +429,39 @@ try {
     says('It is there.');
     let told = JSON.stringify(cards(since));
     ok('a change made from half a sentence makes room for the one they asked for', /Real step/.test(told) && !/Guessed step/.test(told), told);
+    // What the first half asked for by itself stays beside what the rest asks for.
+    since = last().id;
+    heard('Switch to the light theme and');
+    await uses('set_look', { setting: 'theme', value: 'light' });
+    engine.emit({ type: 'audio', data: second }); engine.emit({ type: 'said', text: 'Light it is.' });
+    engine.emit({ type: 'voice', on: true }); engine.emit({ type: 'interrupted' }); engine.emit({ type: 'turn' });
+    heard('make a card on stems.');
+    await uses('prepare_card', { front: 'What is a stem?', back: 'It holds the leaves' });
+    await uses('prepare_card', { front: 'What is bark?', back: 'The skin of a tree' });
+    says('All there.');
+    told = JSON.stringify(cards(since));
+    ok('a change of its own from the first half stays', /set:theme:light/.test(told) && /a stem/.test(told) && /bark/.test(told), told);
+    since = last().id;
+    heard('Make two cards, one on sap and one on resin');
+    await uses('prepare_card', { front: 'What is sap?', back: 'Sugar water' });
+    engine.emit({ type: 'turn' });
+    await uses('prepare_card', { front: 'What is resin?', back: 'Tree glue' });
+    says('Two cards.');
+    for (let i = 0; i < 80 && !/resin/.test(last()?.content); i++) await wait(100);
+    told = JSON.stringify(cards(since));
+    ok('...and so do two cards the engine prepares in two goes', /sap/.test(told) && /resin/.test(told) && /What is sap/.test(told), told);
+    // Two breaks in one sentence; and what goes from a box is said to the tutor, who can ask for it again.
+    since = last().id;
+    heard('Rename the course to');
+    await uses('prepare_course_change', { name: 'Flora', colour: 'Sage' });
+    engine.emit({ type: 'turn' });
+    heard('the name of');
+    engine.emit({ type: 'turn' });
+    heard('my garden, Eden.');
+    a = await uses('prepare_course_change', { name: 'Eden' });
+    says('Eden it is.');
+    told = JSON.stringify(cards(since));
+    ok('after two breaks too the first guess goes, and the tutor hears what went with it', /Eden/.test(told) && !/Flora|sage/i.test(told) && /TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
     // Two of one whole sentence both stay, also when its end is written down late.
     since = last().id;
     heard('Make two cards about');
@@ -447,7 +480,8 @@ try {
     engine.emit({ type: 'said', text: 'Light is energy that travels in waves.' }); engine.emit({ type: 'audio', data: Buffer.alloc(480_000).toString('base64') }); engine.emit({ type: 'turn' });
     engine.emit({ type: 'voice', on: true });
     await uses('prepare_card', { front: 'What is a lens?', back: 'Glass that bends light' });
-    engine.emit({ type: 'voice', on: false });
+    // A breath.
+    engine.emit({ type: 'voice', on: false }); engine.emit({ type: 'voice', on: true }); engine.emit({ type: 'voice', on: false });
     heard('Make a card about lenses.');
     says('I made one.');
     for (let i = 0; i < 40 && !/made one/.test(last()?.content); i++) await wait(100);
@@ -458,7 +492,9 @@ try {
     heard('Make a card about seeds');
     await uses('prepare_card', { front: 'What is a seed?', back: 'A plant in a coat' });
     engine.emit({ type: 'turn' });
-    for (let i = 0; i < 130 && !/a seed/.test(last()?.content); i++) await wait(100);
+    await wait(9000);
+    ok('it waits while they may still go on', cards(since).length === 0, cards(since));
+    for (let i = 0; i < 150 && !/a seed/.test(last()?.content); i++) await wait(100);
     const quiet = cards(since);
     ok('a change nobody spoke of stands under the words that asked for it', quiet.length === 2 && quiet[0].role === 'user' && /seeds/.test(quiet[0].content) && /a seed/.test(quiet[1].content), quiet);
     }

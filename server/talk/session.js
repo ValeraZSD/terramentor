@@ -407,7 +407,7 @@ export function createTalkSession({
     }
 
     /** The engine answered half a sentence: what it says next is for the whole of it. */
-    function givenUp() { broken = true; guesses = early; early = new Set(); }
+    function givenUp() { broken = true; guesses = new Set([...guesses, ...early]); early = new Set(); }
 
     /** @param {() => void} f @param {number} ms */
     const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
@@ -480,6 +480,7 @@ export function createTalkSession({
         if (!wait) return;
         clearTimeout(wait.timer);
         wait = null;
+        if (tail) tail.before = null;
         played = { ms: played.ms, at: now() + PLAY_LAG_MS };
         send({ type: 'go-on' });
         if (tail) { tail.until = now() + sentMs - played.ms + WORDS_MS; tail.timer = later(heardOut, sentMs - played.ms); return; }
@@ -696,7 +697,7 @@ export function createTalkSession({
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);
-            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box, added.less) });
+            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box, added.less) + (added.gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${added.gone}. If they want that as well, prepare it again.` : '') });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -769,19 +770,22 @@ export function createTalkSession({
         });
     }
 
-    /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, or why the page would not show it.
-     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean } | { not: string }} */
+    /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, what went to make room for it, or why the page would not show it.
+     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string } | { not: string }} */
     function addPrepared(made) {
         forget();
         // Every change of a setting is given a `ref` of its own.
         const what = (/** @type {Prepared} */ p) => JSON.stringify(p.text ?? { .../** @type {any} */ (p.row?.change), ref: null });
         const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && what(a) === what(b);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
-        // Made from half a sentence, and now there is one for the whole of it.
-        const guessed = prepared.filter(p => guesses.has(p) && p.kind === made.kind);
-        if (guessed.length && !guessed.some(p => same(p, made))) {
-            prepared = prepared.filter(p => !guessed.includes(p));
-            lately = lately.filter(l => !guessed.includes(l.made));
+        // Made from half a sentence, and now there is one for the whole of it. One of something else stays.
+        const guess = prepared.find(p => guesses.has(p) && sameThing(p, made));
+        let gone = '';
+        if (guess && !same(guess, made)) {
+            prepared = prepared.filter(p => p !== guess);
+            lately = lately.filter(l => l.made !== guess);
+            const both = together(guess, made);
+            if ('error' in both || !same(both, made)) gone = guess.say;
         }
         const old = prepared.find(p => sameThing(p, made));
         const before = lately.findLast(l => sameThing(l.made, made)), newest = before?.made;
@@ -805,7 +809,7 @@ export function createTalkSession({
         lately.push({ made: box, at: now(), spoke });
         counts.prepared++;
         // Not stored yet, the earlier one was just taken out.
-        return { box, less: less && !old };
+        return { box, less: less && !old, gone };
     }
 
     /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */
@@ -960,7 +964,7 @@ export function createTalkSession({
             case 'voice':
                 voiceOn = !!e.on;
                 if (voiceOn) {
-                    if (tail) { tail.voiceAt = tail.events.length; tail.before = new Set(prepared); }
+                    if (tail) { tail.voiceAt = tail.events.length; tail.before ??= new Set(prepared); }
                     if ((tail || goingOn) && !wait) breakIn();
                 }
                 // Its words are written down as it ends, or not at all.
@@ -1174,7 +1178,7 @@ export function createTalkSession({
             if (state !== 'connecting' && !pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
             if (unkept.length && !store()) sayState();
             // Prepared, and not a word came with it.
-            if (prepared.length && !speaking && !held && !tail && !running.size && now() - preparedAt > UNSAID_MS) {
+            if (prepared.length && !speaking && !held && !tail && !running.size && now() - preparedAt > (isHalf() ? HOLD_MAX_MS : UNSAID_MS)) {
                 // Under the words that asked for it, once those are all there.
                 if (!tidy(asked)) keepPrepared();
                 else if (!voiceOn && !typed && now() - lastLoud > LOUD_MS) {
