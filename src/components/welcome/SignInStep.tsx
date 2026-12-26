@@ -10,7 +10,7 @@ import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { ConnectProblem, hostOf, OUR_HOST } from '../settings/SyncSettings';
 import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf } from '../feed/ArrivingCourses';
-import type { SyncBeginRefusal } from '../../types';
+import type { SyncBeginRefusal, SyncState } from '../../types';
 
 // Why the browser came back without a connection, said beside this step's own button.
 const AGAIN_TEXT: Record<string, string> = {
@@ -47,7 +47,14 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
     onChoose: () => void;
 }) {
     const { t } = useTranslation();
-    const state = useSyncState(true);
+    const now = useSyncState(true);
+    // Asked again (a retry, by itself or pressed), an account that has not
+    // answered yet passes through "checking": what the reader has in front of
+    // them, and its button, stay until there is something else to say.
+    const [held, setHeld] = useState<SyncState | null>(null);
+    const asking = !!now?.connection && !!now.awaiting && now.phase !== 'waiting' && !arrivalOf(now, true);
+    const state = asking && held ? held : now;
+    useEffect(() => { if (!asking) setHeld(now?.awaiting && arrivalOf(now, true) ? now : null); }, [now, asking]);
     const projects = useStore(s => s.projects);
     const courses = projects.length;
     const [busy, setBusy] = useState(false);

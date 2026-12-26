@@ -62,6 +62,7 @@ try {
                 import AccountCard from './src/components/feed/AccountCard';
                 import AiSetupCard from './src/components/feed/AiSetupCard';
                 import ArrivingCourses from './src/components/feed/ArrivingCourses';
+                import FeedView from './src/components/feed/FeedView';
                 import ProjectsGrid from './src/components/ProjectsGrid';
                 import AtlasView from './src/components/AtlasView';
                 import { refreshSyncState } from './src/hooks/useSyncState';
@@ -75,7 +76,7 @@ try {
                 go.reload = () => { window.__reloaded = (window.__reloaded ?? 0) + 1; };
                 const mount = (el, what) => {
                     const r = createRoot(el);
-                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : what === 'welcome' ? h(WelcomeFlow) : what === 'account-card' ? h(AccountCard) : what === 'ai-card' ? h(AiSetupCard) : what === 'today' ? h(ArrivingCourses, null, 'Create your first course') : what === 'courses' ? h(ProjectsGrid) : what === 'atlas' ? h(AtlasView) : h(SyncSettings, { active: true }))));
+                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : what === 'welcome' ? h(WelcomeFlow) : what === 'account-card' ? h(AccountCard) : what === 'ai-card' ? h(AiSetupCard) : what === 'today' ? h(ArrivingCourses, null, 'Create your first course') : what === 'courses' ? h(ProjectsGrid) : what === 'feed' ? h(FeedView, { breaks: { data: null, asked: true } }) : what === 'atlas' ? h(AtlasView) : h(SyncSettings, { active: true }))));
                     return r;
                 };
                 window.__gate = { refreshSyncState, setReauthHandler, mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
@@ -1526,6 +1527,27 @@ if (bundle) {
             check(`${what}, account asked and empty: New course is there`, !!s.button('New course'), s.text());
             s.close();
         }
+        {
+            // The page itself, not only the card in it.
+            const s = await open('feed', early('offline', { offline: 'offline' }));
+            await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ loadFeed: async () => { }, projects: [], projectsLoaded: true, feedCards: [], feedHeader: {}, feedLoading: false }); });
+            check('the Today page asks for no first course while they are to come', s.text().includes('Your courses are on their way') && !s.text().includes('Create your first course'), s.text());
+            await s.now(on({ awaiting: false }));
+            check('…and does once the account was asked', s.text().includes('Create your first course'), s.text());
+            s.close();
+        }
+        for (const [phase, more, title, way] of [['paused', { paused: { refused: 'other', side: 'sender' } }, 'Your courses are not here yet', 'Try again'], ['offline', { offline: 'offline' }, 'Your courses are on their way', 'Continue']]) {
+            const s = await open('welcome', { ...base });
+            await s.press(s.button('I already have an account'));
+            await s.now(early(phase, more));
+            for (const again of ['checking', 'syncing', 'idle']) {
+                await s.now(early(again));
+                check(`the welcome, ${phase}, asked again (${again}): it stays as it was`, s.h1() === title && !!s.button(way), `${s.h1()} ${s.text()}`);
+            }
+            await s.now(on({ awaiting: false }));
+            check('…until the answer', s.h1() === 'This account has no courses yet', s.h1());
+            s.close();
+        }
         const s = await open('welcome', { ...base });
         await s.press(s.button('I already have an account'));
         await s.now(early('idle'));
@@ -1631,6 +1653,8 @@ if (bundle) {
         check('it is there after a first lesson', s.text().includes(TITLE), s.text());
         await s.press(s.button('Not now'));
         check('its cross puts it away and saves that', !s.text().includes(TITLE) && s.sent('PUT', '/api/settings/account_offer_dismissed')[0]?.body?.value === 'true', JSON.stringify(s.calls.at(-1)));
+        await s.w.__gate.act(async () => { await s.w.__gate.useStore.getState().toasts.at(-1).action.run(); });
+        check('Undo brings it back, with the focus on it', s.text().includes(TITLE) && s.w.document.activeElement?.tagName === 'SECTION', s.w.document.activeElement?.tagName);
         s.close();
         for (const [name, rows, state] of [['put away before', { ...read, account_offer_dismissed: 'true' }], ['no lesson read yet', {}], ['already connected', read, on({})],
             ['a server that is not ours', read, { ...base, defaultMaster: 'https://sync.example.org' }]]) {

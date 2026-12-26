@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Smartphone } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
@@ -40,14 +40,25 @@ export default function AccountCard() {
         return () => { live = false; };
     }, []);
 
+    // The button pressed is gone with the toast or the card: focus goes to the card it brought back.
+    const card = useRef<HTMLElement>(null);
+    const focusOnReturn = useRef(false);
+    useEffect(() => {
+        if (!show || !focusOnReturn.current) return;
+        focusOnReturn.current = false;
+        card.current?.focus({ preventScroll: true });
+    }, [show]);
+
     const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !sync.connection && (sync.phase ?? 'off') === 'off'
         // What is said of the account is true of ours, not of a server someone else runs.
         && hostOf(sync.defaultMaster ?? '') === OUR_HOST;
     if (!show || !canSignIn) return null;
 
     const put = async (dismissed: boolean) => {
+        focusOnReturn.current = !dismissed;
         setShow(!dismissed);
         try { await api.setSetting(DISMISS_KEY, String(dismissed)); } catch {
+            focusOnReturn.current = dismissed;
             setShow(dismissed);
             addToast('error', t("Could not save"));
             return;
@@ -56,7 +67,7 @@ export default function AccountCard() {
     };
 
     return (
-        <LineCard icon={<Smartphone className="w-4 h-4" />} title={t("Study on your phone too")} action={t("Set up")}
+        <LineCard ref={card} icon={<Smartphone className="w-4 h-4" />} title={t("Study on your phone too")} action={t("Set up")}
             onAction={() => navigate('/settings#sync')} onDismiss={() => void put(true)}>
             {t("With a free account your courses are also online: on your phone, in any browser and on your other computers.")}
         </LineCard>
