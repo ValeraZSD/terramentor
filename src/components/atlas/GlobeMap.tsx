@@ -377,6 +377,9 @@ const LIFT_OMEGA = 6;
 const HOLD_MS = 400;
 /** A course is brought this much closer at most to spare the sheet a band under its edge. */
 const COVER_STRETCH = 1.12;
+/** …and on a map taller than it is wide this much closer: the names are as large there as on a
+ *  wide one, and at the wide map's distance those of the course's own regions stand in each other's way. */
+const UPRIGHT_CLOSER = 1.2;
 // The window it holds, its dead bands and the zoom's and the ending's arms are
 // `journeyStyle.ts`, measured once and read from there by both surfaces. The ending is
 // still the softest arm here, and its zoom still the stiffer half, so the planet
@@ -3085,6 +3088,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // map's: a course that leaves only a thin band there comes that much closer instead.
         const { w, h } = sizeRef.current;
         if (flatRef.current && w && h) {
+            if (w < h) fit *= UPRIGHT_CLOSER;
             const above = viewAbove(w, h, insetRef.current);
             const covers = (h / 2 + above.lift) / (FLAT_HALF_H * flatUnit(w, above.h));
             if (fit < covers && fit * COVER_STRETCH >= covers) fit = covers;
