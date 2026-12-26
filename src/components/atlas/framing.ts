@@ -32,3 +32,24 @@ export function viewAbove(w: number, h: number, inset: number): { w: number; h: 
 export function discView(w: number, h: number, lift: number): { cx: number; cy: number; side: number } {
     return { cx: w / 2, cy: h / 2 - lift, side: Math.max(1, Math.min(w, h - 2 * lift)) };
 }
+
+/** The lift that keeps the sheet's middle at `cy` in a frame `h` high: what a course let go leaves
+ *  behind, so the land stands still when the player goes and the phone's list grows. Below zero
+ *  in a frame that got shorter. The box a scale is worked out for, `h - 2 * lift`, is then the
+ *  same one, so the scale is too. */
+export function liftAt(h: number, cy: number): number {
+    return h / 2 - cy;
+}
+
+/** How much of such a lift is left, of `had`, once the reader has zoomed from scale `was` to `R`:
+ *  none at `floor` (where the sheet fills the frame only around the frame's own middle) and
+ *  none twice as close as the `held` scale the course left. It never comes back, and one step of
+ *  the wheel never takes more than its share: started from just above the floor, the first notch
+ *  would be a jump. */
+export function liftLeft(had: number, was: number, R: number, held: number, floor: number): number {
+    const due = R < held ? (R - floor) / Math.max(1e-9, held - floor) : 1 - Math.log2(R / held);
+    const step = Math.abs(Math.log(R / was)) / Math.log(LIFT_OVER);
+    return Math.min(had, Math.max(0, due, had - step));
+}
+/** The least zoom the whole of a lift is given back over. */
+const LIFT_OVER = 1.15;

@@ -231,9 +231,14 @@ Two consumers:
   [TECHNICAL_DOCUMENTATION §7.3](TECHNICAL_DOCUMENTATION.md#73-mastery-transfer-servermasterytransferjs).
 - **`atlas.js`**: the library drawn as one space, grouped into regions by
   meaning, on a flat map and on a sphere (the *Terra* view). Drawing it calls no
-  model, so it draws identically every visit; only a region's *name* is a model
-  enrichment, and it falls back to the region's most central topic. How it is
-  laid out and kept bounded:
+  model; only a region's *name* is a model enrichment, and it falls back to the
+  region's most central topic. The map keeps its places (`mapPlaces.js`): a new
+  topic is seated beside what it is like and the rest stays, but for three
+  things growth asks for: a neighbour in the way is nudged aside, a region grown
+  too large is cut in two where it lies, and at the limit on regions two
+  neighbours become one. The whole map is laid out again when the learner
+  presses *Redraw the map*, or once a new embedding model has written its
+  vectors. How it is laid out and kept bounded:
   [TECHNICAL_DOCUMENTATION §7.2](TECHNICAL_DOCUMENTATION.md#72-atlas-serveratlasjs).
 
 ### The degradation contract

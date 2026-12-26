@@ -451,11 +451,12 @@ console.log('--- the Atlas line opens the map on the topic ---');
         stdin: {
             contents: `
                 import AtlasView from './src/components/AtlasView';
+                import { useStore } from './src/store';
                 import { createElement as h, act, StrictMode } from 'react'; import { createRoot } from 'react-dom/client';
                 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
                 function Where() { window.__at = useLocation(); window.__go = useNavigate(); return null; }
                 function Page() { return useLocation().pathname === '/atlas' ? h(AtlasView) : null; }
-                window.__gate = { act, mount: (el, entries) => { const r = createRoot(el); act(() => r.render(h(StrictMode, null, h(MemoryRouter, { initialEntries: entries, initialIndex: entries.length - 1 }, h(Where), h(Page))))); return r; } };`,
+                window.__gate = { act, useStore, mount: (el, entries) => { const r = createRoot(el); act(() => r.render(h(StrictMode, null, h(MemoryRouter, { initialEntries: entries, initialIndex: entries.length - 1 }, h(Where), h(Page))))); return r; } };`,
             resolveDir: ROOT, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -468,8 +469,8 @@ console.log('--- the Atlas line opens the map on the topic ---');
                     loader: 'tsx', resolveDir: join(ROOT, 'src/components/atlas'),
                     contents: `import { forwardRef, useImperativeHandle } from 'react';
                         export default forwardRef(function GlobeMap(props, ref) {
-                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null }));
-                            return <div data-map={String(props.selectedId)} />;
+                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse() { window.__framed++; } }));
+                            return <div data-map={String(props.selectedId)}>{props.player}</div>;
                         });`,
                 }));
                 b.onLoad({ filter: /[\\/]utils[\\/]scrollWithin\.ts$/ }, () => ({
@@ -487,7 +488,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
     const MAP = { available: true, regions: [region(0, [1, 2]), region(1, [3, 10, 4])], bridges: [], next: [], topicCount: 5, projectCount: 1, stats: {}, links: [] };
     const NONE = { available: false, reason: 'No topics have been mapped yet.', regions: [], bridges: [], next: [] };
     /** The page at `entries`' last address, the server's atlas being `atlas`. */
-    const atlasPage = async (entries, atlas, width = 1280) => {
+    const atlasPage = async (entries, atlas, width = 1280, shown = null) => {
         const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
         const w = d.window;
         w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
@@ -495,9 +496,23 @@ console.log('--- the Atlas line opens the map on the topic ---');
         Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width });
         w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: 700, width, height: 700 });
         w.IS_REACT_ACT_ENVIRONMENT = true; w.MessageChannel = MessageChannel;
-        w.__flights = []; w.__rows = [];
-        let held = null;
-        w.fetch = async (url) => {
+        w.__flights = []; w.__rows = []; w.__framed = 0;
+        // The courses this device's map has shown before.
+        if (shown) w.localStorage.setItem('terramentor-map-seen', JSON.stringify(shown));
+        let held = null, drawnAnew = null;
+        // How long each request may take, and a way to have that time over.
+        const limits = [], clock = w.setTimeout.bind(w);
+        w.setTimeout = (fn, ms, ...rest) => { if (ms >= 30_000) limits.push({ fn, ms }); return clock(fn, ms, ...rest); };
+        w.fetch = async (url, init) => {
+            if (/\/atlas\/redraw$/.test(String(url))) {
+                const limit = limits.at(-1);
+                drawnAnew.asked = (drawnAnew.asked ?? 0) + 1;
+                (drawnAnew.presses ??= []).push(JSON.parse(init.body).press);
+                drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
+                const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
+                const map = await Promise.race([drawnAnew.answer, over]);
+                return new Response(JSON.stringify(map === 'refused' ? { error: 'Not now' } : map), { status: map === 'refused' ? 409 : 200, headers: { 'content-type': 'application/json' } });
+            }
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
             const mine = isAtlas && held;
             if (mine) await mine.wait;
@@ -512,7 +527,19 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const at = () => w.__at.pathname + w.__at.search;
         return { w, flush, at,
             /** The server answers nothing about the atlas until `release`, then `next`. */
-            hold: () => { let open; held = { wait: new Promise(r => { open = r; }) }; const mine = held; return async (next) => { mine.body = atlas = next; if (held === mine) held = null; open(); await flush(); }; },
+            hold: () => { let open; held = { wait: new Promise(r => { open = r; }) }; const mine = held; return async (next, then = next) => { mine.body = next; atlas = then; if (held === mine) held = null; open(); await flush(); }; },
+            /** Press "Redraw the map" and say yes: the server draws until `release(map)`. */
+            redraw: async () => {
+                let open; drawnAnew = { answer: new Promise(r => { open = r; }) };
+                await w.__gate.act(async () => { w.__gate.useStore.setState({ showConfirm: async () => true }); });
+                await w.__gate.act(async () => { [...w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent)).click(); });
+                const mine = drawnAnew;
+                return Object.assign(async (next) => { open(next); await flush(); }, { giveUp: async () => { await w.__gate.act(async () => { mine.giveUp(); }); await flush(); } });
+            },
+            askedAnew: () => drawnAnew.asked,
+            presses: () => drawnAnew.presses,
+            /** The redraw's time is over before the server is done with it. */
+            giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
             again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
@@ -598,9 +625,134 @@ console.log('--- the Atlas line opens the map on the topic ---');
         p.close();
     }
     {
+        // The map is drawn again, and a link asks for it meanwhile: that answer comes in last, from before.
+        const DRAWN = { ...MAP, regions: [region(6, [1, 2, 3, 10, 4]), region(7, [88])] };
+        const p = await atlasPage(['/atlas'], MAP);
+        const drawn = await p.redraw();
+        const slow = p.hold();
+        await p.go('/atlas?topic=88');
+        await drawn(DRAWN);
+        check('the map drawn again is shown as soon as it is there', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()), p.text().slice(0, 200));
+        await slow(MAP, DRAWN);
+        check('...and stays when an answer asked for meanwhile brings the old one', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()), p.text().slice(0, 200));
+        check('...which costs the link nothing', p.w.__flights.join() === '7' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        // The same, with a link to a topic neither map has: it is asked for once more and then let go.
+        const again = await p.redraw(), late = p.hold();
+        await p.go('/atlas?topic=99');
+        await again(DRAWN); await late(MAP, DRAWN);
+        check('...also one that has nowhere to go', p.at() === '/atlas' && p.w.__flights.join() === '7' && /Region 6/.test(p.text()), `${p.w.__flights} ${p.at()}`);
+        p.close();
+    }
+    {
+        // A big library is drawn for longer than one request waits; the server goes on, and asked again it is the same redraw.
+        const DRAWN = { ...MAP, regions: [region(6, [1, 2, 3, 10, 4])] };
+        const p = await atlasPage(['/atlas'], MAP);
+        const failed = () => p.w.__gate.useStore.getState().toasts.filter(t => t.type === 'error').length;
+        const drawn = await p.redraw(), patience = await p.giveUp();
+        const button = [...p.w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent));
+        check('a redraw longer than the page waits is not called failed: the page asks for it again and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
+        await p.giveUp();
+        await drawn(DRAWN);
+        check('...saying that it is the same one', p.presses().length === 3 && !!p.presses()[0] && new Set(p.presses()).size === 1, p.presses().join());
+        check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
+        const refuse = await p.redraw();
+        await p.giveUp(); await refuse('refused');
+        check('...while one the server gives up in the end is', failed() === 1 && /Region 6/.test(p.text()), `${failed()} error(s)`);
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        await (await p.redraw())('refused');
+        check('...and one it refuses at once, which is not asked again', failed() === 1 && p.askedAnew() === 1, `${failed()} error(s), asked ${p.askedAnew()} time(s)`);
+        // The page is left and opened again, and the button pressed once more.
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        const old = await p.redraw();
+        await p.again(['/atlas'], MAP);
+        const other = await p.redraw();
+        await old.giveUp();
+        const asked = p.askedAnew();
+        await other(DRAWN);
+        check('a press after it is the one that counts: the first is not asked for again', asked === 1 && failed() === 0 && /Region 6/.test(p.text()), `asked ${asked} time(s), ${failed()} error(s)`);
+        p.close();
+    }
+    {
         const p = await atlasPage(['/atlas?topic=10'], 'gone');
         check('the atlas could not be read: the page says so and keeps the address for its own retry', p.at() === '/atlas?topic=10' && /Couldn't load the atlas|Waiting for the atlas/.test(p.text()), `${p.at()} ${p.text().slice(0, 200)}`);
         p.close();
+    }
+
+    console.log('--- closing the course the map opened on by itself ---');
+    // On a phone the panel under the map is folded further while a course is shown: its search
+    // field goes, the two tabs stay. How it stands after the course is closed.
+    const bird = { ...topic(20), projectId: 2, projectName: 'Birds' };
+    const GROWN = { ...MAP, regions: [...MAP.regions, { ...region(2, []), size: 1, topics: [bird], projects: [{ id: 2, name: 'Birds', color: '#0ea5e9', count: 1 }] }] };
+    const panel = async (size, width, shown) => {
+        const p = await atlasPage(['/atlas'], GROWN, width, shown);
+        const $ = (q) => p.w.document.querySelector(q);
+        const press = async (el) => { p.w.__gate.act(() => el.click()); await p.flush(); };
+        const at = {
+            player: () => !!$('[aria-label="Course player"]'), search: () => !!$('input[type=search]'),
+            open: () => $('[data-sheet-handle]')?.getAttribute('aria-expanded') === 'true',
+            tabs: () => [...p.w.document.querySelectorAll('aside [role=radio], aside [role=tab], aside button')].filter(b => /^(Regions|Courses)$/.test(b.textContent)),
+        };
+        for (let i = 0; i < 40 && shown && !at.player(); i++) await p.flush();
+        return { p, press, ...at, x: () => press($('[aria-label="Stop tracing this course"]')), handle: () => press($('[data-sheet-handle]')) };
+    };
+    {
+        const a = await panel('phone', 390, [1]);
+        check('phone: the map opens on the new course, the panel folded to its tabs', a.player() && !a.search() && !a.open() && a.tabs().length === 2, `${a.player()} ${a.search()} ${a.open()} ${a.tabs().length}`);
+        await a.x();
+        check('...and closing it leaves the panel as it stood', !a.player() && !a.search() && !a.open() && a.tabs().length === 2, `${a.player()} ${a.search()} ${a.open()} ${a.tabs().length}`);
+        await a.handle();
+        check('...until it is pulled up', a.open() && a.search());
+        await a.handle();
+        check('...and folded again it is the usual one', !a.open() && a.search());
+        // Now a course picked by hand.
+        await a.press(a.tabs().find(b => b.textContent === 'Courses'));
+        await a.press([...a.p.w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => /Birds/.test(o.textContent)));
+        const low = a.player() && !a.search() && !a.open();
+        await a.x();
+        check('a course picked by hand and closed brings the usual panel back', low && !a.player() && a.search(), `${low} ${a.player()} ${a.search()}`);
+        a.p.close();
+    }
+    {
+        const a = await panel('phone', 390, [1]);
+        await a.press(a.p.w.document.querySelector('[aria-label="Course player"] button[aria-label*="lay"]'));
+        await a.x();
+        check('...as it does not after the replay of the course the map opened on', !a.player() && !a.search() && !a.open());
+        await a.p.again(['/atlas'], GROWN);
+        check('coming back to the Atlas opens the usual panel', !a.player() && a.search() && !a.open(), `${a.player()} ${a.search()}`);
+        a.p.close();
+    }
+    {
+        const a = await panel('computer', 1280, [1]);
+        const before = a.player() && a.search();
+        await a.x();
+        check('computer: the list beside the map keeps its search throughout', before && !a.player() && a.search());
+        a.p.close();
+    }
+
+    console.log('--- the map goes to a picked course unless the reader takes it first ---');
+    // On a phone the framing waits two frames for the list to fold. What the reader does in them,
+    // with the frames handed out by hand.
+    for (const [what, gesture, goes] of [
+        ['nothing', () => { }, true],
+        ['a finger on the map', (a, w) => a.map().dispatchEvent(new w.Event('pointerdown', { bubbles: true })), false],
+        ['the wheel over the map', (a, w) => a.map().dispatchEvent(new w.Event('wheel', { bubbles: true })), false],
+        ['a key on the map', (a, w) => a.map().dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })), false],
+        ['the list still rolling', (a, w) => w.document.querySelector('aside').dispatchEvent(new w.Event('wheel', { bubbles: true })), true],
+    ]) {
+        const a = await panel('phone', 390, [1, 2]);
+        const w = a.p.w, map = () => w.document.querySelector('[data-map]');
+        await a.handle();
+        await a.press(a.tabs().find(b => b.textContent === 'Courses'));
+        let frames = [];
+        w.requestAnimationFrame = (f) => frames.push(f);
+        const next = () => w.__gate.act(() => { const due = frames; frames = []; due.forEach(f => f(w.performance.now())); });
+        const row = [...w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => /Birds/.test(o.textContent));
+        row.dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+        await a.press(row);
+        const first = w.__framed;
+        next(); w.__gate.act(() => { gesture({ map }, w); }); next(); next();
+        check(`${what}: ${goes ? 'the map goes there' : 'the map stays with the reader'}`, a.player() && first === 0 && w.__framed === (goes ? 1 : 0), `${a.player()} ${first} ${w.__framed}`);
+        a.p.close();
     }
 }
 
