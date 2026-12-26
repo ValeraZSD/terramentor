@@ -226,7 +226,7 @@ const calledOpen = (answer, card) => AS_TOLD.test(answer)
  */
 function byNumber(list, count, value) {
     const numbers = list.map(x => (/^\d+$/.test(String(x?.n ?? '')) ? Number(x.n) : null));
-    if (numbers.every(n => n === null)) return list.length === count ? new Map(list.map((x, k) => [k + 1, value(x)])) : null;
+    if (list.every(x => x?.n == null)) return list.length === count ? new Map(list.map((x, k) => [k + 1, value(x)])) : null;
     const out = new Map();
     for (const [k, n] of numbers.entries()) {
         if (n === null || n < 1 || out.has(n)) return null;
@@ -242,9 +242,9 @@ function byNumber(list, count, value) {
 function pairWord(x) {
     const of = (v) => String(v ?? '').trim().toLowerCase();
     const word = of(x?.correct), a = of(x?.A), b = of(x?.B);
-    if (!['right', 'wrong'].includes(a) || !['right', 'wrong'].includes(b)) return word;
-    const follows = a === 'right' ? (b === 'right' ? ['both', 'different'] : ['a']) : (b === 'right' ? ['b'] : ['neither']);
-    return follows.includes(word) ? word : '';
+    // One it left out is no contradiction.
+    const against = { a: ['wrong', 'right'], b: ['right', 'wrong'], both: ['wrong', 'wrong'], different: ['wrong', 'wrong'], neither: ['right', 'right'] }[word];
+    return against && (a === against[0] || b === against[1]) ? '' : word;
 }
 
 async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
@@ -264,14 +264,14 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     const verdicts = group.map((c, i) => {
         const theirs = cold.get(i + 1);
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
+        if (calledOpen(theirs, c)) return { verdict: 'open', theirs };
         if (sameOption(theirs, c.back) || sameAnswer(theirs, c.back)) return { verdict: 'ok', reason: null };
-        return { verdict: calledOpen(theirs, c) ? 'open' : 'contested', theirs };
+        return { verdict: 'contested', theirs };
     });
     /** One more look at `count` cards, as `n` → its word; null when it could not be had. */
-    async function look({ system, user }, count, callId, wordOf) {
+    async function look(reply, count, wordOf) {
         try {
-            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId });
-            const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
+            const list = parseObjectOrNull(await reply, 'verdicts')?.verdicts;
             return Array.isArray(list) ? byNumber(list, count, wordOf) : null;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
@@ -281,7 +281,8 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
 
     async function withTheBack(open) {
         if (!open.length) return;
-        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), open.length, 'verify.card_open', x => String(x?.verdict || '').trim().toLowerCase());
+        const { system, user } = AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language });
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_open' }), open.length, x => String(x?.verdict || '').trim().toLowerCase());
         open.forEach(({ i }, k) => {
             const word = words?.get(k + 1);
             verdicts[i] = Object.hasOwn(OPEN_VERDICT, word ?? '') ? OPEN_VERDICT[word] : { verdict: 'unchecked', reason: 'a second look could not be had' };
@@ -297,7 +298,8 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
             return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
                 a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
         });
-        const words = await look(AI_PROMPTS.card_arbiter(title, rows, { source, language }), rows.length, 'verify.card_arbiter', pairWord);
+        const { system, user } = AI_PROMPTS.card_arbiter(title, rows, { source, language });
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' }), rows.length, pairWord);
         for (const r of rows) {
             const word = words?.get(r.n);
             if (!['a', 'b', 'both', 'different', 'neither'].includes(word)) {

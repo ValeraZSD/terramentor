@@ -333,6 +333,10 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         check(`"${word}" on a card about ambiguity is the verdict, not an answer`, v?.verdict === 'disputed' && !lastOf('second look'), JSON.stringify(v));
     }
 
+    COLD.set('Give an example of an ambiguous word.', 'AMBIGUOUS'); OPEN.set('Give an example of an ambiguous word.', 'wrong');
+    [v] = await ask(['Give an example of an ambiguous word.', 'Ambiguous']);
+    check('...also when the back is that very word', v?.verdict === 'disputed', JSON.stringify(v));
+
     // Control: the same word as an answer to the question is an answer like any other.
     for (const [front, back, cold] of [
         ['Is a grammar with two parse trees for one string ambiguous or unambiguous?', 'Unambiguous', 'Ambiguous'],
@@ -359,6 +363,13 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         openSays = [{ n: '2', verdict: 'one' }];
         let two = await ask([a, 'Yes'], [b, 'No']);
         check('a number written as text is that number, and the card left out stays unchecked', two.map(x => x?.verdict).join() === 'unchecked,ok', JSON.stringify(two));
+        for (const n of [-1, 1.5, 'first']) {
+            const front = `Numbered ${n}?`;
+            coldSays = [{ n, answer: 'Paris' }];
+            const [odd] = await ask([front, 'Paris']);
+            coldSays = null;
+            check(`the number ${JSON.stringify(n)} is no number of a card, and not a missing one`, odd?.verdict === 'unchecked', JSON.stringify(odd));
+        }
         openSays = [{ verdict: 'one' }];
         two = await ask([a, 'Yes'], [b, 'Nope']);
         openSays = null;
@@ -424,7 +435,7 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
     check('the first pass is told that a front which asks for any one of several has no single answer', /any one of several/.test(lastOf('cold')?.system ?? ''));
     check('two right answers that name different things: the question has other right answers', v?.verdict === 'disputed' && /other right answers/.test(v.reason) && !v.detail, JSON.stringify(v));
 
-    for (const [i, said] of [{ A: 'right', B: 'right', correct: 'B' }, { A: 'wrong', B: 'wrong', correct: 'both' }, { A: 'right', B: 'wrong', correct: 'neither' }].entries()) {
+    for (const [i, said] of [{ A: 'right', B: 'right', correct: 'B' }, { A: 'wrong', B: 'wrong', correct: 'both' }, { A: 'right', B: 'wrong', correct: 'neither' }, { A: 'wrong', correct: 'both' }, { B: 'right', correct: 'A' }].entries()) {
         COLD.set(`At odds ${i}?`, 'Something else'); PAIR.set(`At odds ${i}?`, said);
         [v] = await ask([`At odds ${i}?`, 'A back']);
         check(`a look at odds with itself (${Object.values(said).join(', ')}) decides nothing`, v?.verdict === 'unchecked', JSON.stringify(v));
