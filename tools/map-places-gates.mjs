@@ -600,6 +600,12 @@ console.log('\n--- a course keeps together ---');
     crowded = await grow(crowded, section(1550, sectionOf(1), 2));
     check('a land stays its course\'s while many of its topics wait there', homeIn(crowded, 1500).loose.size === 4 && placesOfCourse(crowded, 2) === 1 && gap(homeIn(crowded, 1500), homeIn(crowded, 1550)) < 8,
         `${homeIn(crowded, 1500).loose.size} wait, the next land ${gap(homeIn(crowded, 1500), homeIn(crowded, 1550)).toFixed(1)}° away`);
+    // The same on the day the land is made: the topics waiting there are another course's.
+    let hosting = await grow(library(), section(1500, sectionOf(0), 2));
+    const waiting = S.slice(8, 12).flatMap((s, i) => section(1560 + i, mix([sectionOf(1), 1], [s, 0.95]), 3, 1));
+    hosting = await grow(hosting, [...section(1570, sectionOf(1), 2), ...waiting]);
+    const host = homeIn(hosting, 1570), guests = waiting.filter(t => host.members.some(m => m.id === t.id)).length;
+    check('...and as many of another course waiting on new land do not take it away', guests >= 4 && gap(homeIn(hosting, 1500), host) < 8, `${guests} wait, the course's other land ${gap(homeIn(hosting, 1500), host).toFixed(1)}° away`);
     const stranger = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1520, mix([known[2], 1], [S[7], 1.1]), 2, 1));
     check('...but goes where it is much more like the topics', homeIn(stranger, 1520).id === 3);
     seed = drawn;
