@@ -362,7 +362,7 @@ const itemScenarios = (C) => [
         { nodeId: C.topic, front: 'Near side', back: 'Always faces the planet' },
     ]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_arbiter')],
     // A front the cold pass calls ambiguous is read once more with its back.
-    ['card check, open question', () => checkCards([{ nodeId: C.topic, front: OPEN_FRONT, back: 'It stays locked' }]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_open')],
+    ['card check, open question', () => checkCards([{ nodeId: C.topic, front: OPEN_FRONT, back: 'It stays locked' }]), (c, i) => (i === 0 ? 'verify.card' : /checking flashcards before a learner keeps them/.test(c.system) ? 'verify.card_open' : 'verify.card_arbiter')],
     ['caption', () => post('/api/ai/visual/caption', { kind: 'mermaid', spec: 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', nodeId: C.topic }), () => 'visual.caption'],
     // A background task: the stream ends when the model call has.
     ['revise', () => post('/api/ai/repair-visual', { kind: 'mermaid', code: 'graph TD; A-->B', feedback: 'label the torque', origin: ORIGIN(C) }), () => 'visual.revise'],

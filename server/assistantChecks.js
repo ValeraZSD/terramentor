@@ -8,7 +8,7 @@
  *   - a CARD is answered cold by a second call that never sees its back
  *     (`feed_drill_check`, the free pass the feed's own drills and cards go
  *     through), and a cold answer that differs gets one more look with both
- *     shown side by side and unlabelled (`feed_drill_arbiter`). A front the cold
+ *     shown side by side and unlabelled (`card_arbiter`). A front the cold
  *     pass calls ambiguous is read once more WITH its back (`card_open_check`):
  *     most such questions only have answers of different depth. Only what that
  *     look rejects is DISPUTED — a back that is wrong, or a question with other
@@ -207,21 +207,33 @@ const OPEN_VERDICT = {
     wrong: { verdict: 'disputed', reason: 'a second AI checked the answer on the back and found it wrong' },
 };
 
+/**
+ * The cold pass's word for a front with no single answer: with a full stop, in
+ * bold, or with its reason behind it. "Ambiguous grammar" is an answer, and so
+ * is the word itself on a card about ambiguity.
+ */
+const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
+const calledOpen = (answer, card) => NO_SINGLE_ANSWER.test(answer) && !/ambig/i.test(`${card.front} ${card.back}`);
+
+/** A reply's entries by their number, 1 to `count`; null when the numbers do not say whose each is (from 0, one twice). */
+function byNumber(list, count, value) {
+    const out = new Map();
+    for (const [k, x] of list.entries()) {
+        const n = Number.isInteger(x?.n) ? x.n : k + 1;
+        if (n < 1 || n > count || out.has(n)) return null;
+        out.set(n, value(x));
+    }
+    return out;
+}
+
 async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
+        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { cards: true, source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
         const answers = parseObjectOrNull(resp, 'answers')?.answers;
-        if (Array.isArray(answers)) {
-            cold = new Map();
-            answers.forEach((a, k) => {
-                const n = Number.isInteger(a?.n) ? a.n : k + 1;
-                const answer = a?.answer == null ? '' : String(a.answer).trim();
-                if (n >= 1 && n <= group.length && answer) cold.set(n - 1, answer);
-            });
-        }
+        if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null ? '' : String(a.answer).trim()));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
         return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})` }));
@@ -229,18 +241,17 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     if (!cold || cold.size === 0) return group.map(() => ({ verdict: 'unchecked', reason: 'the checking model gave no usable answer' }));
 
     const verdicts = group.map((c, i) => {
-        if (!cold.has(i)) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
-        const theirs = cold.get(i);
+        const theirs = cold.get(i + 1);
+        if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         if (sameOption(theirs, c.back) || sameAnswer(theirs, c.back)) return { verdict: 'ok', reason: null };
-        // The word may come with a full stop, in bold or with its reason behind it.
-        return { verdict: /^\W*ambiguous\b/i.test(theirs) ? 'open' : 'contested', theirs };
+        return { verdict: calledOpen(theirs, c) ? 'open' : 'contested', theirs };
     });
-    /** One more look, as `n` → its word; null when it could not be had. */
-    async function look({ system, user }, callId, word) {
+    /** One more look at `count` cards, as `n` → its word; null when it could not be had. */
+    async function look({ system, user }, count, callId, word) {
         try {
             const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId });
             const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
-            return Array.isArray(list) ? new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.[word] || '').trim().toLowerCase()])) : null;
+            return Array.isArray(list) ? byNumber(list, count, x => String(x?.[word] || '').trim().toLowerCase()) : null;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             return null;
@@ -249,8 +260,11 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
 
     async function withTheBack(open) {
         if (!open.length) return;
-        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), 'verify.card_open', 'verdict');
-        open.forEach(({ i }, k) => { verdicts[i] = OPEN_VERDICT[words?.get(k + 1)] ?? { verdict: 'unchecked', reason: 'a second look could not be had' }; });
+        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), open.length, 'verify.card_open', 'verdict');
+        open.forEach(({ i }, k) => {
+            const word = words?.get(k + 1);
+            verdicts[i] = Object.hasOwn(OPEN_VERDICT, word ?? '') ? OPEN_VERDICT[word] : { verdict: 'unchecked', reason: 'a second look could not be had' };
+        });
     }
 
     async function sideBySide(contested) {
@@ -262,13 +276,15 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
             return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
                 a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
         });
-        const words = await look(AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language }), 'verify.card_arbiter', 'correct');
+        const words = await look(AI_PROMPTS.card_arbiter(title, rows, { source, language }), rows.length, 'verify.card_arbiter', 'correct');
         for (const r of rows) {
             const word = words?.get(r.n);
-            if (!['a', 'b', 'both', 'neither'].includes(word)) {
+            if (!['a', 'b', 'both', 'different', 'neither'].includes(word)) {
                 verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
             } else if (word === 'both' || word === r.keyLabel) {
                 verdicts[r.i] = { verdict: 'ok', reason: null };
+            } else if (word === 'different') {
+                verdicts[r.i] = OPEN_VERDICT.many;
             } else if (word === 'neither') {
                 // It sided with nobody: the other answer is not shown as the right one.
                 verdicts[r.i] = OPEN_VERDICT.wrong;
