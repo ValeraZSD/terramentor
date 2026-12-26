@@ -180,13 +180,28 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
         if (el) el.scrollTop = el.scrollHeight;
     }, [release]);
 
-    /** Go to the newest message and stay there while it grows, until the reader touches the log. Returns the way to stop. */
-    const holdBottom = useCallback(() => {
-        toBottom();
+    /**
+     * Go to the newest message and stay there while it grows, until the reader touches the log. Returns the way to stop.
+     * With `of`, the last row matching it stays whole in sight instead, however much is written under it; of one taller
+     * than the view, its foot.
+     */
+    const holdBottom = useCallback((of?: string) => {
+        const go = () => {
+            toBottom();
+            const el = ref.current;
+            const rows = of ? contentRef.current?.querySelectorAll<HTMLElement>(of) : undefined;
+            const row = rows?.[rows.length - 1]?.getBoundingClientRect();
+            if (!el || !row?.height) return;
+            const pad = padding(el);
+            const top = scrollTargetFor(row.top, el.getBoundingClientRect().top, el.scrollTop, pad.top);
+            const over = row.height - (el.clientHeight - pad.top - pad.bottom);
+            el.scrollTop = Math.min(el.scrollTop, top + Math.max(0, over));
+        };
+        go();
         const el = ref.current;
         const content = contentRef.current;
         if (!el || !content || typeof ResizeObserver === 'undefined') return () => { };
-        const watch = new ResizeObserver(toBottom);
+        const watch = new ResizeObserver(go);
         watch.observe(content);
         const touches = ['pointerdown', 'wheel', 'keydown'] as const;
         const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, stop); };

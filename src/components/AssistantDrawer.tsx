@@ -2366,12 +2366,17 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const preparedIn = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
     const covered = useAssistantCovered();
+    // It waited while the assistant was out of sight: more may have been said since, so its box is what opens.
+    const waitedRef = useRef(preparedIn !== null);
     useEffect(() => {
+        if (!open || covered) waitedRef.current = preparedIn !== null;
         if (!open || covered || streaming || preparedIn === null) return;
         if (preparedIn === conversationId) {
             if (showList || loadingHistory) return;
             clearPrepared();
-            if (!talking || followTalkRef.current) setBoxShown({ in: conversationId });
+            const waited = waitedRef.current;
+            waitedRef.current = false;
+            if (waited || !talking || followTalkRef.current) setBoxShown({ in: conversationId, waited });
         }
         else if (bringPrepared && !talking && !loadingHistory) {
             useTalk.setState({ showPrepared: false });
@@ -2380,12 +2385,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [open, covered, streaming, preparedIn, bringPrepared, conversationId, showList, loadingHistory, talking]);
     // Its box grows after it is drawn (a card says what its check found): the button
     // at its foot stays in sight until the reader touches the log.
-    const [boxShown, setBoxShown] = useState<{ in: number } | null>(null);
+    const [boxShown, setBoxShown] = useState<{ in: number; waited: boolean } | null>(null);
     useEffect(() => {
         if (!boxShown) return;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
-        return scroll.holdBottom();
+        return scroll.holdBottom(boxShown.waited ? '[data-prepared]' : undefined);
     }, [boxShown, open, streaming, showList, conversationId, scroll]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
@@ -2727,7 +2732,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const turnKey = String(savedId);
                     const mark = marks.get(m.id);
                     return (
-                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
+                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId} data-prepared={(m.role === 'assistant' && prepared) || undefined}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {mark && <ModelMarkLine mark={mark} />}
                         {/* `relative`: "You said:" / "Assistant said:" are

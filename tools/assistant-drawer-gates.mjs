@@ -1804,7 +1804,7 @@ section('a change the tutor prepared, with the assistant closed');
     const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
     const press = (name, at) => [...line(at).querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
     const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
-    const card = 'It is on your screen.\n\n```card\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
+    const card = 'It is on your screen.\n\n```card\ntopic: 1:12\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
     const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); };
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
@@ -1868,6 +1868,29 @@ section('a change the tutor prepared, with the assistant closed');
     log.scrollTop = 200;
     await grow(1700);
     check('opened again later, the log stays where the reader is', held === 1500 && log.scrollTop === 200, [held, log.scrollTop]);
+
+    // Words after the box (a spoken yes, the tutor's answer) push it up the log: the press brings the box itself, not the log's end.
+    const placed = async (boxTop, boxHeight) => {
+        await open(false);
+        await set({ prepared: 7 });
+        await p.fire(press('Show'), 'click');
+        await open(true); await read(); findLog();
+        Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+        log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
+        const box = [...log.querySelectorAll('[data-turn-id][data-prepared]')].at(-1);
+        if (box) box.getBoundingClientRect = () => ({ top: 50 + boxTop - log.scrollTop, bottom: 50 + boxTop - log.scrollTop + boxHeight, height: boxHeight });
+        await grow(2000);
+        return log.scrollTop;
+    };
+    const tops = [await placed(1500, 200), await placed(1500, 700), await placed(1900, 100)];
+    check('Show brings the whole box into view, not the words after it', tops[0] === 1500, tops);
+    check('...the foot of one taller than the view, where its button is', tops[1] === 1900, tops);
+    check('...which stays there while the talk goes on, and is let go at a touch', await (async () => {
+        await placed(1500, 200); await grow(2600); const kept = log.scrollTop === 1500;
+        await p.act(async () => { log.dispatchEvent(new p.w.Event('wheel', { bubbles: true })); await settle(); });
+        log.scrollTop = 900; await grow(2700);
+        return kept && log.scrollTop === 900;
+    })(), log.scrollTop);
 
     await open(false);
     await set({ prepared: 7 });
