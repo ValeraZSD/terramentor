@@ -1815,7 +1815,11 @@ section('a change the tutor prepared, with the assistant closed');
     await set({ phase: 'live', conversationId: 7, begun: 1, prepared: 7, kept: 1 });
     check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
     check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());
+    await set({ preparedCount: 2 });
+    check('more than one is counted', /: 2\. Nothing changes until you confirm them/.test(line()?.textContent ?? ''), line()?.textContent);
+    await set({ preparedCount: 1 });
     await set({ phase: 'paused', why: 'quiet' });
+    check('a talk that paused by itself is said in the same line', /nobody spoke/.test(line()?.textContent ?? ''), line()?.textContent);
     check('...who also hears that the talk paused meanwhile', /Nothing changes until/.test(said()) && /nobody spoke/.test(said()), said());
     await set({ phase: 'live', why: '' });
     // A card review lies over the assistant too: opening it would show nothing.
@@ -1842,15 +1846,27 @@ section('a change the tutor prepared, with the assistant closed');
     check('Show opens the conversation that holds it', p.useStore.getState().assistantOpen && p.text().includes('It is on your screen.') && useTalk.getState().prepared === null, p.text().slice(-300));
 
     // The box grows while its change is checked: the button under it stays in sight, until the reader takes over.
-    const log = p.w.document.querySelector('#root [role="log"]');
-    let height = 900;
-    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    let log = null, height = 900;
+    /** The panel's log, a new one each time it opens. */
+    const findLog = () => { log = p.w.document.querySelector('#root [role="log"]'); Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height }); };
+    findLog();
     const grow = (to) => p.act(async () => { height = to; for (const [one, els] of [...watched]) if (els.some(el => log.contains(el))) one.f([]); await settle(); });
     await grow(1000);
     check('the box is kept whole in sight while it grows', log.scrollTop === 1000, log.scrollTop);
     await p.act(async () => { log.dispatchEvent(new p.w.Event('pointerdown', { bubbles: true })); await settle(); });
     await grow(1300);
     check('...and nothing moves once the reader has touched the log', log.scrollTop === 1000, log.scrollTop);
+
+    // Left and opened again: it was seen, so nothing holds the log at its end any more.
+    await open(false);
+    await set({ prepared: 7 });
+    await open(true); await read(); findLog();
+    await grow(1500);
+    const held = log.scrollTop;
+    await open(false); await open(true); await read(); findLog();
+    log.scrollTop = 200;
+    await grow(1700);
+    check('opened again later, the log stays where the reader is', held === 1500 && log.scrollTop === 200, [held, log.scrollTop]);
 
     await open(false);
     await set({ prepared: 7 });

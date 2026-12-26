@@ -80,7 +80,7 @@ import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
-import { askInTalk, clearPrepared, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
+import { askInTalk, clearPrepared, clearTalkNotice, forgetPreparedIn, takeTalkDraft, useTalk } from './talk/talk';
 import { useAssistantCovered } from './talk/TalkLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
@@ -1026,6 +1026,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 rows = await api.getConversationMessages(id);
             } catch (e: any) {
                 if (!/not found/i.test(String(e?.message))) throw e;
+                forgetPreparedIn(id);
                 if (conversationIdRef.current !== id) return null;
                 setAsking(null);
                 switchTo(null);
@@ -2370,7 +2371,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (preparedIn === conversationId) {
             if (showList || loadingHistory) return;
             clearPrepared();
-            if (!talking || followTalkRef.current) setBoxShown(n => n + 1);
+            if (!talking || followTalkRef.current) setBoxShown({ in: conversationId });
         }
         else if (bringPrepared && !talking && !loadingHistory) {
             useTalk.setState({ showPrepared: false });
@@ -2379,12 +2380,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [open, covered, streaming, preparedIn, bringPrepared, conversationId, showList, loadingHistory, talking]);
     // Its box grows after it is drawn (a card says what its check found): the button
     // at its foot stays in sight until the reader touches the log.
-    const [boxShown, setBoxShown] = useState(0);
+    const [boxShown, setBoxShown] = useState<{ in: number } | null>(null);
     useEffect(() => {
-        if (!boxShown || !open) return;
-        if (streaming) { setBoxShown(0); return; }
+        if (!boxShown) return;
+        // Away from it, or on to the next question: it has been seen.
+        if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom();
-    }, [boxShown, open, streaming, scroll]);
+    }, [boxShown, open, streaming, showList, conversationId, scroll]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
@@ -2393,6 +2395,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (c.id === conversationIdRef.current) setAsking(null);
         try {
             await api.deleteConversation(c.id);
+            forgetPreparedIn(c.id);
             setConversations(prev => prev.filter(x => x.id !== c.id));
             setSearchFound(prev => (prev ? { ...prev, rows: prev.rows.filter(x => x.id !== c.id) } : prev));
             if (c.id === conversationIdRef.current) { switchTo(null); resetView(); setShowList(true); }
