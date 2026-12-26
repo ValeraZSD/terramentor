@@ -133,11 +133,13 @@ const LEAVE_SLACK_MS = 1000;
  * welcome comes first it draws nothing. Then the drawing fades out and the app
  * in.
  * Resolves when it is shown. `covered`: something opaque is over the whole page
- * meanwhile (the film of an update, utils/updateMoment.ts). Then everything is
- * waited for up to the cap, the stream's cards too, so that it never leaves to
- * show a spinner; and nothing fades, since what covers the page reveals it.
+ * meanwhile (the film of an update, utils/updateMoment.ts, or the water of a
+ * reload, utils/reloadWater.ts). Then every read is waited for up to the cap,
+ * and nothing fades, since what covers the page reveals it. `cards`: the
+ * stream's cards too, so that a film never leaves to show a spinner; a reload
+ * does not keep anyone for a model that is writing them.
  */
-export function revealFirstScreen({ covered = false } = {}): Promise<void> {
+export function revealFirstScreen({ covered = false, cards = covered }: { covered?: boolean; cards?: boolean } = {}): Promise<void> {
     const root = document.documentElement;
     let shown = () => {};
     const promise = new Promise<void>((resolve) => { shown = resolve; });
@@ -185,7 +187,7 @@ export function revealFirstScreen({ covered = false } = {}): Promise<void> {
         if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
         const unfinished = covered || waited < FIRST_SCREEN_READS_MS
-            ? readsOpenSince(0) > 0 || screenBusy('#root') || (covered && !!document.querySelector('#root [data-feed-building]'))
+            ? readsOpenSince(0) > 0 || screenBusy('#root') || (cards && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
