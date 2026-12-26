@@ -261,6 +261,10 @@ app.get('/api/talk/:id/events', theTalk, (req, res) => {
     session.open();
 });
 
+/** How much of the tutor's voice the page has played, in ms, as it says with each thing it sends. @param {unknown} v */
+const msOf = (v) => (/^\d{1,9}$/.test(String(v ?? '')) ? Number(v) : null);
+const heardIn = (/** @type {any} */ req, /** @type {unknown} */ v) => req.talk.heardTo(msOf(v));
+
 const rawAudio = express.raw({ type: 'application/octet-stream', limit: AUDIO_LIMIT });
 app.post('/api/talk/:id/audio', theTalk, rawAudio, (req, res) => {
     const body = req.body;
@@ -268,6 +272,7 @@ app.post('/api/talk/:id/audio', theTalk, rawAudio, (req, res) => {
     if (e === null) return res.status(400).json(apiError('expected the epoch the audio was captured in'));
     if (!Buffer.isBuffer(body) || !body.length || body.length % 2) return res.status(400).json(apiError('expected 16-bit PCM audio'));
     if (!(/** @type {any} */ (req).talk.audio(body, e))) return res.status(409).json({ ...apiError('captured before the talk last paused'), reason: 'stale' });
+    heardIn(req, req.query.h);
     res.status(204).end();
 });
 
@@ -275,12 +280,14 @@ app.post('/api/talk/:id/say', theTalk, (req, res) => {
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim()) return res.status(400).json(apiError('expected the words to say'));
     if (text.length > SAY_MAX) return refuse(res, 413, 'long', k('That is too long to say in one turn. Shorten it, or ask it in the chat after the talk.'));
+    heardIn(req, req.body.heard);
     if (!(/** @type {any} */ (req).talk.say(text))) return refuse(res, 409, 'not-live', k('The talk is paused. Resume it first.'));
     // A body, not a 204: the page reads this answer as JSON.
     res.json({ ok: true });
 });
 
 app.post('/api/talk/:id/stop', theTalk, (req, res) => {
+    heardIn(req, req.body?.heard);
     /** @type {any} */ (req).talk.hush();
     res.status(204).end();
 });
@@ -289,6 +296,7 @@ for (const what of /** @type {const} */ (['pause', 'resume'])) {
     app.post(`/api/talk/:id/${what}`, theTalk, (req, res) => {
         // Switched off during the pause: a resume would send the topic again before the ticker looks.
         if (what === 'resume' && !talkOn()) { endTalk('labs-off'); return refuseOff(res); }
+        heardIn(req, req.body?.heard);
         /** @type {any} */ (req).talk[what]('learner');
         res.json(shown());
     });
@@ -296,7 +304,7 @@ for (const what of /** @type {const} */ (['pause', 'resume'])) {
 
 // Also for a talk that is over: it says which words the library did not take.
 app.post('/api/talk/:id/end', (req, res) => {
-    if (current?.session.id === req.params.id) current.session.end('learner');
+    if (current?.session.id === req.params.id) { current.session.heardTo(msOf(req.body?.heard)); current.session.end('learner'); }
     const answer = ended.get(req.params.id);
     if (!answer) return res.status(404).json(apiError('no such talk'));
     res.json(answer);
