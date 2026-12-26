@@ -263,7 +263,7 @@ const advance = (ms, chunk = 50) => {
 };
 
 for (const k of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MouseEvent',
-    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver',
+    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver', 'MutationObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'devicePixelRatio', 'matchMedia', 'getComputedStyle']) {
     Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
 }
@@ -687,6 +687,89 @@ check('and "f" does the same from the keyboard', fsToggles === 2, `${fsToggles} 
 const renderWith = (props) => globalThis.__act(() => handle.root.render(globalThis.__element({
     ...sheetProps, ref: handle.ref, ...props,
 })));
+
+console.log('\n--- a press of + or - ---');
+// One zoom, not a cut: soft at its first frame, there in a fifth of a second, and presses that
+// come faster than that add up to one longer zoom, never a queue of them.
+{
+    home();
+    const press = (re) => globalThis.__act(() => named(re).dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const run = (n) => Array.from({ length: n }, () => { flush(1); return cam().k; });
+    idle(5000);
+    const k0 = cam().k;
+    press(/^Zoom in$/);
+    const ks = [k0, ...run(30)];
+    const most = Math.max(...ks.slice(1).map((k, i) => k / ks[i]));
+    check('a press of + is a zoom, not a cut', most < 1.08 && ks.every((k, i) => !i || k >= ks[i - 1] - 1e-9), `x${most.toFixed(3)} in a frame at most`);
+    check('…there in about a fifth of a second', Math.log(ks[14] / k0) > 0.9 * Math.log(1.4) && Math.abs(ks.at(-1) / k0 - 1.4) < 1e-6, `x${(ks[14] / k0).toFixed(3)} after 13 frames, x${(ks.at(-1) / k0).toFixed(3)} in the end`);
+    home(); idle(5000);
+    for (let i = 0; i < 3; i++) { press(/^Zoom in$/); run(3); }
+    const after = run(24);
+    check('three quick presses add up, and end as soon as one does', Math.abs(after.at(-1) / k0 - 1.4 ** 3) < 1e-6 && after[15] / k0 > 1.4 ** 3 * 0.96, `x${(after[15] / k0).toFixed(3)} 16 frames after the last, x${(after.at(-1) / k0).toFixed(3)} in the end`);
+    press(/^Zoom in$/); run(2); press(/^Zoom out$/); run(40);
+    check('…and one the other way takes it back', Math.abs(cam().k / k0 - 1.4 ** 3) < 1e-6, `x${(cam().k / k0).toFixed(3)}`);
+    const stood = cam().k;
+    press(/^Zoom in$/); press(/^Zoom out$/);
+    check('…also before the first has moved', run(30).every(k => Math.abs(k / stood - 1) < 1e-3), `x${(cam().k / stood).toFixed(3)}`);
+    press(/^Zoom out$/); flush(1);
+    for (let i = 0; i < 6; i++) { idle(300); flush(1); }
+    check('a screen that draws three times a second gets there too', Math.abs(cam().k / stood - 1 / 1.4) < 1e-3, `x${(cam().k / stood).toFixed(3)}`);
+    for (let i = 0; i < 30; i++) press(/^Zoom in$/);
+    run(60);
+    const top = cam().k;
+    home(); idle(5000);
+    // While they are still under way: at rest nothing saved up would be left to see.
+    for (let i = 0; i < 30; i++) press(/^Zoom in$/);
+    run(4); press(/^Zoom out$/); run(60);
+    check('presses past the end are not saved up', Math.abs(cam().k / top - 1 / 1.4) < 1e-6, `from ${top.toFixed(2)} to ${cam().k.toFixed(2)}`);
+    home(); idle(5000);
+    for (let i = 0; i < 3; i++) press(/^Zoom in$/);
+    run(4);
+    const left = cam().k;
+    const key = (k) => globalThis.__act(() => canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true })));
+    key('0');
+    const back = run(120);
+    check('the whole map asked for mid-press never zooms in first', left > k0 * 1.1 && Math.max(...back) <= left * 1.001 && Math.abs(back.at(-1) / k0 - 1) < 1e-3, `x${(left / k0).toFixed(3)}, then x${(Math.max(...back) / k0).toFixed(3)} at most`);
+    home(); idle(5000);
+    const yaw0 = cam().yaw;
+    press(/^Zoom in$/); run(3); key('ArrowRight'); run(30);
+    check('an arrow lets the zoom under way finish', Math.abs(cam().k / k0 - 1.4) < 1e-6 && Math.abs(cam().yaw - yaw0) > 1e-3, `x${(cam().k / k0).toFixed(3)}`);
+    press(/^Zoom in$/); run(3); pointer('pointerdown', 300, 300); const caught = cam().k; run(20);
+    check('a hand on the map stops it there', Math.abs(cam().k - caught) < 1e-9);
+    pointer('pointermove', 320, 300); pointer('pointerup', 320, 300);
+    // Close in, where topics are named.
+    const at = regionLabel(home());
+    wheelTo(8, at?.x ?? 450, at?.y ?? 300); flush(120);
+    const lit = () => { reset(); flush(1); return snapshot().texts.filter(isTopicName).filter(t => t.a > 0.8).length; };
+    pointer('pointermove', 3, 3); // At rest nothing is drawn until something asks.
+    const named0 = lit();
+    press(/^Zoom out$/);
+    const during = Array.from({ length: 14 }, lit);
+    check('the topics keep their names while it zooms', named0 > 0 && Math.min(...during) >= named0 / 2, `${named0} at rest, ${Math.min(...during)} at the fewest`);
+    home();
+
+    // Terra, and a reader who asked for less motion.
+    for (const less of [false, true]) {
+        if (less) window.document.documentElement.setAttribute('data-motion', 'reduce');
+        const box = window.document.createElement('div');
+        box.style.width = '900px'; box.style.height = '600px';
+        window.document.body.appendChild(box);
+        const g = globalThis.__mountGlobe(box, sheetProps);
+        flush(60);
+        const k = g.ref.current.camera().k;
+        globalThis.__act(() => [...box.querySelectorAll('button')].find(b => /^Zoom in$/.test(b.getAttribute('aria-label') ?? ''))
+            .dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+        flush(2);
+        const soon = g.ref.current.camera().k / k;
+        flush(40);
+        const end = g.ref.current.camera().k / k;
+        check(less ? 'with less motion asked for, a press is there at once' : 'Terra zooms the same way',
+            Math.abs(end - 1.4) < 1e-3 && (less ? Math.abs(soon - 1.4) < 1e-3 : soon < 1.15), `x${soon.toFixed(3)} after two frames, x${end.toFixed(3)} in the end`);
+        globalThis.__act(() => g.root.unmount());
+        box.remove();
+        window.document.documentElement.removeAttribute('data-motion');
+    }
+}
 
 console.log('\n--- search lights up the map ---');
 // A search must HIGHLIGHT rather than filter: a map that deletes everything you
@@ -1656,6 +1739,308 @@ console.log('\n--- a course framed above the player ---');
     renderWith({ trace: null, journeyStep: null });
 }
 
+console.log('\n--- a course let go leaves the land where it is ---');
+// The player goes, and on a phone the list grows back under the map: the frame changes, the land
+// does not. The sheet is bent away from its middle, so a camera that turns to a new middle can
+// hold the ground there and still move every country at the edges: they are what is measured.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const player = globalThis.__h('div', null, 'player');
+    // The strip along the bottom, 120px of the map as it is on a phone.
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    window.Element.prototype.getBoundingClientRect = function () {
+        const box = boxOf.call(this);
+        return this.closest('[data-map-chrome]') ? { ...box, y: frameBox.h - 120, top: frameBox.h - 120, bottom: frameBox.h - 120 } : box;
+    };
+    /** One frame: the lines of its grid, eleven of 73 points each wherever the camera is, so one
+     *  place is the same point in every frame, and the outline of every territory. */
+    const lands = (hand = [3, 3]) => {
+        reset(); pointer('pointermove', ...hand); flush(1);
+        const snap = snapshot();
+        return { grid: snap.strokes.filter(s => s.pts.length === 73).slice(-11).map(s => s.pts), land: landColours(snap).map(f => f.pts) };
+    };
+    /** How far the land moved between two frames, by the edge of the frame it stood near. */
+    const moved = (a, b, w, h) => {
+        const by = { left: [], right: [], top: [], bottom: [], middle: [] };
+        if (a.grid.length !== 11 || b.grid.length !== 11) return { worst: Infinity, seen: 0, by: {} };
+        // What goes out over one side of the sheet comes back in at the other.
+        const xs = a.grid.flat().map(p => p.x), world = Math.max(...xs) - Math.min(...xs);
+        const measure = (was, now) => was.forEach((p, j) => {
+            const q = now[j];
+            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h || Math.abs(q.x - p.x) > world / 2) return;
+            const near = [['left', p.x / w], ['right', 1 - p.x / w], ['top', p.y / h], ['bottom', 1 - p.y / h]].filter(e => e[1] < 0.25);
+            for (const [edge] of near.length ? near : [['middle']]) by[edge].push(Math.hypot(q.x - p.x, q.y - p.y));
+        });
+        a.grid.forEach((line, i) => measure(line, b.grid[i]));
+        // A camera that moved draws its coasts through other points: those say nothing.
+        if (a.land.length === b.land.length && a.land.every((l, i) => l.length === b.land[i].length)) a.land.forEach((l, i) => measure(l, b.land[i]));
+        const most = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, Math.max(0, ...v)]));
+        return { worst: Math.max(...Object.values(most)), seen: Object.values(by).filter(v => v.length).length, by: most };
+    };
+    const say = (m) => Object.entries(m.by).map(([k, v]) => `${k} ${Number(v).toFixed(1)}`).join(', ');
+    const pick = () => { renderWith({ trace, journeyStep: null, player }); frameCourse(); };
+    const letGo = () => renderWith({ trace: null, journeyStep: null });
+    const cases = [
+        { name: 'a computer\'s map', w: 900, h: 600, to: 600 },
+        { name: 'a phone\'s map', w: 390, h: 564, to: 564 },
+        { name: 'a phone\'s map as its list grows back', w: 390, h: 564, to: 431 },
+    ];
+    for (const c of cases) {
+        resizeTo(c.w, c.h);
+        pick();
+        const stood = lands();
+        letGo();
+        if (c.to !== c.h) resizeTo(c.w, c.to);
+        let worst = moved(stood, lands(), c.w, c.to);
+        for (let i = 0; i < 40; i++) { const m = moved(stood, lands(), c.w, c.to); if (m.worst > worst.worst) worst = m; }
+        check(`${c.name}: no land moves, at no edge`, worst.seen === 5 && worst.worst <= 2, `px at most: ${say(worst)}`);
+
+        // The reader's own move starts from there too: a hand, the wheel, the way home.
+        const at = [c.w / 2, c.to / 2];
+        const held = lands();
+        pointer('pointerdown', ...at);
+        const drag = moved(held, lands([at[0] + 2, at[1]]), c.w, c.to);
+        // Not a tap, which would open a card.
+        pointer('pointermove', at[0] + 12, at[1]); pointer('pointerup', at[0] + 12, at[1]);
+        check(`${c.name}: …and a hand laid on it takes it from there`, drag.worst > 0 && drag.worst < 12, `px for a drag of 2: ${say(drag)}`);
+        const before = lands();
+        wheelTo(cam().k * 1.01, ...at);
+        const zoomed = moved(before, lands(), c.w, c.to);
+        check(`${c.name}: …as does the wheel`, zoomed.worst > 0 && zoomed.worst < 12, `px for a hundredth of zoom: ${say(zoomed)}`);
+        // From before the press: a jump in the very frame of it counts too.
+        let last = lands(), first = 0;
+        globalThis.__act(() => handle.ref.current.reset());
+        for (let i = 0; i < 3; i++) { const now = lands(); first = Math.max(first, moved(last, now, c.w, c.to).worst); last = now; }
+        check(`${c.name}: …and the way home begins softly`, first < 30, `${first.toFixed(1)} px in a frame`);
+
+        // Zoomed all the way out, the sheet fills the frame as it always does.
+        home();
+        const opened = lands();
+        pick(); letGo(); if (c.to !== c.h) resizeTo(c.w, c.to);
+        lands();
+        for (const k of [0.1, 1]) { wheelTo(k, ...at); flush(60); }
+        const out = lands(), top = (l) => Math.min(...l.grid.flat().map(p => p.y));
+        check(`${c.name}: …and zoomed out the sheet stands in the middle again`, Math.abs(cam().k - 1) < 1e-6 && Math.abs(cam().pitch) < 1e-9
+            && Math.abs(top(out) - top(opened)) < 0.5, `k ${cam().k}, pitch ${cam().pitch}, its top at ${top(out).toFixed(1)}, opened at ${top(opened).toFixed(1)}`);
+        renderWith({ trace: null, journeyStep: null });
+        home();
+    }
+    resizeTo(900, 600);
+    // Let go on the way there, it stops there.
+    const wide = (l) => { const xs = l.grid.flat().map(p => p.x); return Math.max(...xs) - Math.min(...xs); };
+    const middle = (l) => { const ys = l.grid.flat().map(p => p.y); return (Math.min(...ys) + Math.max(...ys)) / 2; };
+    /** The most any land moves in one frame of the next `n`. */
+    const quickest = (n, w, h) => { let last = lands(), most = 0; for (let i = 0; i < n; i++) { const now = lands(); most = Math.max(most, moved(last, now, w, h).worst); last = now; } return most; };
+    home();
+    renderWith({ trace, journeyStep: null, player });
+    globalThis.__act(() => handle.ref.current.frameOnCourse(trace));
+    flush(12);
+    const under = lands(), going = moved(under, lands(), 900, 600).worst;
+    const last = lands();
+    letGo();
+    let stopped = 0;
+    for (let i = 0; i < 40; i++) stopped = Math.max(stopped, moved(last, lands(), 900, 600).worst);
+    check('a course let go on the way there stops the map there', going > 2 && stopped <= 2, `${going.toFixed(1)} px a frame before, ${stopped.toFixed(1)} px after`);
+
+    // Already as far out as it goes, one more step out still brings the middle back.
+    for (const [w, h] of [[900, 600], [390, 564]]) {
+        resizeTo(w, h);
+        home(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        const least = lands();
+        pick(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        letGo(); lands();
+        const off = Math.abs(middle(lands()) - middle(least));
+        wheel(200, w / 2, h / 2);
+        const soft = quickest(4, w, h);
+        flush(120);
+        const left = Math.abs(middle(lands()) - middle(least));
+        check(`zoomed out as far as it goes at ${w}x${h}, a step out still brings the middle back`, off > 20 && left < 0.5 && soft < 30, `${off.toFixed(1)} px off, ${left.toFixed(1)} after, ${soft.toFixed(1)} px in a frame`);
+        home();
+    }
+
+    // The list was open over the map when the course went, and folds: a taller map than it left.
+    resizeTo(390, 385);
+    pick(); letGo(); flush(40);
+    const mids = [lands()];
+    resizeTo(390, 564);
+    for (let i = 0; i < 120; i++) mids.push(lands());
+    const hops = mids.slice(1).map((l, i) => Math.abs(middle(l) - middle(mids[i])));
+    check('a map made taller than the course left it eases to its middle, never at once', Math.max(...hops) < 40 && Math.abs(middle(mids.at(-1)) - 282) < 0.5,
+        `${Math.max(...hops).toFixed(1)} px in a frame at most, its middle at ${middle(mids.at(-1)).toFixed(1)} of 564`);
+
+    // A country picked next is never further off than the reader stands.
+    home(); resizeTo(390, 564); pick(); letGo(); resizeTo(390, 300); lands(); wheelTo(cam().k * 1.4, 195, 150); flush(2);
+    const stands = wide(lands());
+    const broad = atlas.regions.reduce((a, b) => (b.topics.length > a.topics.length ? b : a));
+    globalThis.__act(() => handle.ref.current.flyTo(broad.id)); flush(200);
+    const flew = wide(lands());
+    check('a country picked after it never backs the map out', flew >= stands * 0.999, `the world ${stands.toFixed(0)} px wide, then ${flew.toFixed(0)}`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
+    // Closer than the zoom goes, a step in on a course just closed never draws the land smaller.
+    home(); resizeTo(390, 900); pick(); wheelTo(15.9, 195, 100); flush(60);
+    letGo(); resizeTo(390, 144); lands();
+    const sizes = [wide(lands())];
+    for (let i = 0; i < 12; i++) { wheelTo(cam().k * 1.01, 195, 72); sizes.push(wide(lands())); }
+    check('zooming in as far as it goes on a course just closed never shrinks the land', sizes[0] > 0 && sizes.every((s, i) => !i || s >= sizes[i - 1] * 0.9999) && sizes.at(-1) > sizes[0],
+        sizes.map(s => s.toFixed(1)).join(' '));
+    // …and what is left of the lift is given back on the way out, as after any other zoom.
+    for (const k of [0.1, 1]) { wheelTo(k, 195, 72); flush(60); }
+    const backOut = middle(lands());
+    check('...and zoomed out from there the sheet stands in the middle again', Math.abs(backOut - 72) < 0.5, `${backOut.toFixed(1)} of 144`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
+    // Home asked for in the very frame a course goes is not lost with it.
+    pick(); letGo();
+    const back = home() && cam();
+    check('a move asked for as the course goes still happens', back.k === 1 && back.pitch === 0, JSON.stringify(back));
+    window.Element.prototype.getBoundingClientRect = boxOf;
+
+    // The task dock stands in the middle of the map. A language that reads the other way puts the
+    // list on the other side of it: the map moves and keeps its size.
+    const page = document.documentElement, dockX = () => page.style.getPropertyValue('--task-dock-x');
+    window.Element.prototype.getBoundingClientRect = function () { return { ...boxOf.call(this), left: page.dir === 'rtl' ? 0 : 350 }; };
+    renderWith({ trace: null, journeyStep: null, clearDock: true });
+    const reading = dockX();
+    page.dir = 'rtl'; await Promise.resolve();
+    const other = dockX();
+    page.dir = ''; await Promise.resolve();
+    check('the task dock goes with the map to the other side of the page', reading === '800px' && other === '450px' && dockX() === reading, `${reading}, ${other}, ${dockX()}`);
+    renderWith({ trace: null, journeyStep: null, clearDock: false });
+    page.dir = 'rtl'; await Promise.resolve();
+    check('...and is let go with the map', dockX() === '', dockX());
+    page.removeAttribute('dir');
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
+}
+
+console.log('\n--- a framed course stands clear of the surface switch ---');
+// Far out the sheet does not tip, so a northern course stands high on a phone's map, where the
+// Map | Terra switch is. The switch is put over the top of the course's own land, wherever this
+// library has it: the course has to come down from under it, and nothing may change its size.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    let sw = { x: 0, w: 0, bottom: 0 };
+    window.Element.prototype.getBoundingClientRect = function () {
+        return this.id === 'a-switch' ? { x: sw.x, y: 0, left: sw.x, right: sw.x + sw.w, top: 0, bottom: sw.bottom, width: sw.w, height: sw.bottom, toJSON() { } } : boxOf.call(this);
+    };
+    const children = globalThis.__h('div', { id: 'a-switch' }, 'switch');
+    /** The course's lands: the ones at full strength. */
+    const its = () => { const all = landColours(frameCourse()); const most = Math.max(...all.map(f => f.a)); return all.filter(f => f.a > most - 0.01).flatMap(f => f.pts); };
+    resizeTo(390, 564);
+    home();
+    renderWith({ trace, journeyStep: null, children });
+    const free = its(), high = free.reduce((a, b) => (b.y < a.y ? b : a));
+    const span = (pts) => Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y));
+    check('its land is seen, in the middle of the width', free.length > 8 && Math.abs(Math.min(...free.map(p => p.x)) + Math.max(...free.map(p => p.x)) - 390) < 4,
+        `${free.length} points, ${Math.min(...free.map(p => p.x)).toFixed(1)} to ${Math.max(...free.map(p => p.x)).toFixed(1)} of 390`);
+    sw = { x: high.x - 60, w: 120, bottom: high.y + 20 };
+    renderWith({ trace: null, journeyStep: null, children });
+    resizeTo(390, 565); resizeTo(390, 564); home();
+    renderWith({ trace, journeyStep: null, children });
+    const clear = its();
+    const behind = (pts) => pts.filter(p => p.x > sw.x && p.x < sw.x + sw.w && p.y < sw.bottom).length;
+    check('land behind the switch comes down from under it', behind(free) > 0 && behind(clear) === 0, `${behind(free)} points behind it, then ${behind(clear)}`);
+    check('…at the same size', Math.abs(span(clear) / span(free) - 1) < 0.02, `${span(free).toFixed(1)} px tall, then ${span(clear).toFixed(1)}`);
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+}
+
+console.log('\n--- a faded country\'s name stays off the open course ---');
+// While a course is open the other countries stay, faded, and so do their names. One that runs out
+// past its own country must not be printed across the course's land, which is what is being read.
+// Judged by what was drawn: the letters' box against the outlines filled at full strength.
+{
+    const inside = (p, pts) => {
+        let odd = false;
+        const loops = [];
+        for (const q of pts) { if (q.move) loops.push([]); loops.at(-1)?.push(q); }
+        for (const l of loops) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
+            if ((l[i].y > p.y) !== (l[j].y > p.y) && p.x < (l[j].x - l[i].x) * (p.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) odd = !odd;
+        }
+        return odd;
+    };
+    // Course 1 on one land, and round it, close, the small lands of course 2 with long names.
+    const model = atlas.regions.reduce((a, b) => (b.size > a.size ? b : a));
+    const names = ['Food allergies and diets', 'Debt and banking basics', 'Origins of the Renaissance', 'Household budget planning', 'Kitchen hygiene and storage',
+        'Personal insurance choices', 'Painting in Northern Italy', 'Reading nutrition labels', 'Savings and investment', 'Workshops and their patrons'];
+    const land = (id, label, u, cap, course, n) => ({
+        ...model, id, signature: `s${id}`, label, medoidLabel: label, u, cap, topicRadius: cap / 6, size: n, projects: [{ ...model.projects[0], id: course, name: `Course ${course}`, count: n }],
+        topics: model.topics.slice(0, n).map((t, i) => ({ ...t, id: id * 100 + i, projectId: course, projectName: `Course ${course}` })),
+    });
+    const round = (away, turn) => { const u = [Math.cos(away), Math.sin(away) * Math.cos(turn), Math.sin(away) * Math.sin(turn)], n = Math.hypot(...u); return u.map(v => v / n); };
+    const regions = [land(1, 'The Roman Republic', [1, 0, 0], 0.364, 1, 12), ...names.map((name, i) => land(i + 2, name, round(0.549, i / names.length * 2 * Math.PI + 5.086), 0.079, 2, 4))];
+    const picked = globalThis.__coursePaths.traceCourse(regions, 1);
+    const faded = (snap) => snap.texts.filter(t => t.weight >= 700 && t.a > 0.1 && t.a < 0.35 && t.t.length > 3 && names.some(l => l.includes(t.t)));
+    for (const flat of [true, false]) {
+        const where = flat ? 'Map' : 'Terra';
+        const el7 = window.document.createElement('div');
+        window.document.body.appendChild(el7);
+        const props = { ...sheetProps, flat, regions };
+        const g = globalThis.__mountGlobe(el7, props);
+        for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
+        const s = { ref: () => g.ref.current, show: (p) => globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, ...p }))), on: el7.querySelector('canvas') };
+        const across = [];
+        let seen = 0, back = 0, overEdge = 0;
+        {
+            s.show({ trace: picked, journeyStep: null });
+            globalThis.__act(() => s.ref().frameOnCourse(picked, { instant: true }));
+            const zoomBy = (by) => {
+                const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+                Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+                globalThis.__act(() => s.on.dispatchEvent(e));
+            };
+            const drag = (dx) => {
+                for (const [type, x] of [['pointerdown', 450], ['pointermove', 450 + dx / 2], ['pointermove', 450 + dx], ['pointerup', 450 + dx]]) {
+                    const e = new window.Event(type, { bubbles: true, cancelable: true });
+                    Object.assign(e, { clientX: x, clientY: 300, pointerId: 41, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerType: 'mouse', isPrimary: true });
+                    globalThis.__act(() => s.on.dispatchEvent(e));
+                    flush(3);
+                }
+            };
+            // As the course opened, further out, and then sideways until its land has gone over the
+            // Map's edge and come back at the other.
+            for (const [zoom, dx] of [[1, 0], [0.75, 0], [0.75, 0], [0.75, 0], [0.75, 0], ...Array.from({ length: 24 }, () => [1, flat ? 40 : 14])]) {
+                if (zoom !== 1) zoomBy(zoom);
+                if (dx) drag(dx);
+                // Until it rests: between two moves of a hand a fade waits on the map's own timer, which
+                // runs on the real clock.
+                do { flush(60); await new Promise(r => setTimeout(r, 70)); } while (rafQueue.length);
+                // A map at rest draws nothing: the smallest step of the wheel asks it for one frame.
+                reset(); zoomBy(1.00001); flush(1);
+                const edge = landColours(snapshot());
+                if (flat && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x < 5)) && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x > 895))) overEdge++;
+                const snap = snapshot(), land = landColours(snap), most = Math.max(...land.map(f => f.a));
+                const bright = land.filter(f => f.a > most - 0.01);
+                for (const t of faded(snap)) {
+                    seen++;
+                    const half = t.t.length * 6.2 / 2, tall = t.size * 0.35;
+                    const spots = Array.from({ length: 21 }, (_, i) => t.x - half + half * i / 10).flatMap(x => [-tall, 0, tall].map(d => ({ x, y: t.y + d })));
+                    if (spots.some(p => bright.some(f => inside(p, f.pts)))) across.push(t.t);
+                }
+            }
+            s.show({ trace: null, journeyStep: null });
+            globalThis.__act(() => s.ref().reset());
+            flush(120); reset(); zoomBy(1.00001); flush(1);
+            back = names.filter(l => rec.texts.some(t => t.weight >= 700 && t.a > 0.9 && t.t.length > 3 && l.startsWith(t.t))).length;
+        }
+        check(`${where}: no faded country's name lies on the course's own land`, seen > 10 && !across.length, `${across.length} of ${seen}: ${[...new Set(across)].slice(0, 6).join(', ')}`);
+        if (flat) check('…and it was looked at with that land on both edges of the Map', overEdge > 0, `${overEdge} times`);
+        check(`${where}: …and the names are back once the course is closed`, back > 2, `${back} of ${names.length} seen`);
+        globalThis.__act(() => g.root.unmount());
+        el7.remove();
+    }
+    renderWith({ trace: null, journeyStep: null }); home();
+}
+
 console.log('\n--- two fingers ---');
 // The pinch. Every fault here is a FEEL rather than an error: the map lurches,
 // or slides out from under the fingers holding it, and nothing throws. Two that
@@ -1785,6 +2170,8 @@ console.log('\n--- the planet draws what shows ---');
         colorMode: 'mastery', fullscreen: false, onToggleFullscreen: () => { },
     };
     const g = globalThis.__mountGlobe(el4, props);
+    // Its cities are at hand only while no other library was mapped since.
+    for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
     flush(20);
     const canvas4 = el4.querySelector('canvas');
     const k = () => g.ref.current.camera().k;

@@ -1896,8 +1896,8 @@ export interface AtlasRegion {
     /** What the medoid rule would have said, so a written name is auditable. */
     medoidLabel: string;
     /**
-     * The region's stable identity: a hash of its member set. A region has no
-     * id of its own (indices renumber on every rebuild), so this is what a
+     * The region's stable identity: a hash of the topics it started with, kept
+     * while it grows. Indices renumber on every rebuild, so this is what a
      * rename addresses.
      */
     signature: string;

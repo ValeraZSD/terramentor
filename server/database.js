@@ -1117,6 +1117,45 @@ try {
   console.log('region_name_failures table already exists or error:', e.message);
 }
 
+// Where everything lies on the map (server/mapPlaces.js), so that adding a course moves
+// nothing. `map_regions`: a region's direction on the globe and `signature`, the hash of
+// the topics it STARTED with, under which `region_names` keeps its name while it grows.
+// `map_places`: a topic's region and its place inside it, in radii of that region.
+// `map_state` (one row): which vectors the places came from, how alike topics have to be
+// to share a region, and how many topics that was measured on. Derived from this device's own vectors, so never synced.
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS map_regions (
+      id INTEGER PRIMARY KEY,
+      signature TEXT NOT NULL UNIQUE,
+      ux REAL NOT NULL,
+      uy REAL NOT NULL,
+      uz REAL NOT NULL,
+      label_node_id INTEGER,
+      label_size INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS map_places (
+      node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+      region_id INTEGER NOT NULL REFERENCES map_regions(id) ON DELETE CASCADE,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      loose INTEGER NOT NULL DEFAULT 0,
+      text_hash TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_map_places_region ON map_places(region_id);
+    CREATE TABLE IF NOT EXISTS map_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      space TEXT,
+      dim INTEGER NOT NULL,
+      threshold REAL NOT NULL,
+      measured INTEGER NOT NULL,
+      seed_capped INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+} catch (e) {
+  console.log('map place tables already exist or error:', e.message);
+}
+
 // Learning-feed teaching cache. AI-generated lesson/question cards are
 // pre-generated here (server/feedGen.js) so the home feed scrolls instantly;
 // composition (server/feed.js) reads ready rows in seq order. One node's rows
