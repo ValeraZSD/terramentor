@@ -205,7 +205,7 @@ const NEGATED = /(?<!\p{L})(?:not|never|cannot|niet|nooit|geen|nicht|nie|kein\p{
 /** Where the reason starts: after a colon, a semicolon, a sentence, or "because". */
 const REASON = /[:;]\s|\.\s+(?=\D)|\n|,?\s+(?=(?:because|since|omdat|want|weil|denn|car|parce|porque|потому|так как|бо|оскільки)\s)|\s+(?=\((?:rounded|afgerond|gerundet|exactly|approx))/giu;
 /** The reason takes the answer back or adds a second one. */
-const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other)\s|^\p{L}\s*=|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other|then|plus)\s|^\p{L}(?:_?\{?\p{N}{1,2}\}?)?\s*[=≈]|^[+-]?\d[\d.,]*\s+(?:and|or|en|of|und|oder|et|ou|и|или)\s+[+-]?\d|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
 /** What follows is the answer, and what came before it the working. */
 const CONCLUSION = /(?:^|[\s,;(])(?:so|thus|hence|therefore|i\.e\.|(?:which )?rounds to|rounded to|dus|oftewel|afgerond op|daher|somit|gerundet auf|donc|soit|значит|то есть|итак|поэтому|следовательно|отже|тобто)[\s,:]+/giu;
 const LETTER_LABEL = /(?:^|\s)(\p{L}(?:_?\{?[\p{L}\d]{1,3}\}?|\([^()]*\)|['′])?)$/u;
@@ -302,14 +302,15 @@ function decimalComma(/** @type {string} */ language, /** @type {unknown} */ ste
 /**
  * `readQuantity` with "1,250" settled to one value: in a decimal-point language
  * a comma groups and a dot does not. With a decimal comma either may be meant (a
- * solver often keeps the dot), a factor of a thousand apart, so it is null.
- * @param {unknown} raw @param {boolean} comma @returns {Quantity | null}
+ * solver often keeps the dot), a factor of a thousand apart, so it is null,
+ * unless `twin`, the number on the other side, is written the very same way.
+ * @param {unknown} raw @param {boolean} comma @param {string} [twin] @returns {Quantity | null}
  */
-function oneReading(raw, comma) {
+function oneReading(raw, comma, twin = '') {
     const q = readQuantity(raw);
     if (!q || !q.values.some(v => v.grouped !== undefined)) return q;
-    if (comma) return null;
-    return { ...q, values: q.values.map(({ grouped, ...v }) => (grouped !== undefined && v.written.includes(',') ? { ...v, value: grouped, decimals: 0 } : v)) };
+    if (comma && q.values.some(v => v.grouped !== undefined && v.written !== twin)) return null;
+    return { ...q, values: q.values.map(({ grouped, ...v }) => (!comma && grouped !== undefined && v.written.includes(',') ? { ...v, value: grouped, decimals: 0 } : v)) };
 }
 
 // ---- what the question asks for ------------------------------------------------
@@ -401,7 +402,7 @@ function otherSymbol(label, stem) {
  * @param {{ language?: string }} [course]
  */
 export function numberKeyAgrees(answer, question, { language = '' } = {}) {
-    const said = oneReading(answer, decimalComma(language, question?.question));
+    const said = oneReading(answer, decimalComma(language, question?.question), String(question?.correct_answer ?? '').trim());
     const key = parseNumber(question?.correct_answer);
     if (!said || key === null || otherSymbol(said.label, question.question)) return null;
     const boxUnit = canonicalUnit(question.unit ?? '');
@@ -456,8 +457,8 @@ function stemValues(stem) {
  */
 export function sameQuantity(answer, key, { stem = '', options = null, language = '' } = {}) {
     const comma = decimalComma(language, stem);
-    const said = oneReading(answer, comma);
-    const kept = oneReading(key, comma);
+    const said = oneReading(answer, comma, readQuantity(key)?.values.at(-1)?.written);
+    const kept = oneReading(key, comma, readQuantity(answer)?.values.at(-1)?.written);
     if (!said || !kept) return null;
     if (said.label && (kept.label ? said.label !== kept.label : otherSymbol(said.label, stem))) return null;
     const k = lastOf(kept);
