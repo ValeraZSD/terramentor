@@ -206,14 +206,15 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             pairParts((u, l) => heading(u, l) && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held)
                 && (installedName(u, l) || onOnePlace(u.fields.covers, l.fields.covers)));
             pairParts((u, l) => heading(u, l) && installedName(u, l));
-            // Renamed and moved at once: it is that part where another of the same drawing still has its name. Only on
-            // a picture known to be this one, and never in a set of the file's own: one shared name proves no more there.
-            const together = new Set(left.filter(u => u.source?.covers && matched.has(u.ref)).flatMap((u) => {
+            // Renamed and moved at once: it is that part where most of the same drawing is here by name. One shared
+            // name is not enough: another drawing can have it, and its other numbers are other parts.
+            const parts = new Map(), named = new Map(), add = (counts, k) => counts.set(k, (counts.get(k) ?? 0) + 1);
+            for (const u of mine.filter(x => x.source?.covers)) {
                 const l = matched.get(u.ref);
-                return l.held?.set && (matchText(u.fields.back) === matchText(l.fields.back) || baseOfCard(l) && installedName(u, l)) && matchText(u.fields.back)
-                    ? [`${l.held.set} ${fileSet(u)}`] : [];
-            }));
-            if (together.size) pairParts((u, l) => heading(u, l) && !u.source.covers.set && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held) && together.has(`${l.held.set} ${fileSet(u)}`));
+                add(parts, fileSet(u));
+                if (l?.held?.set && matchText(u.fields.back) && (matchText(u.fields.back) === matchText(l.fields.back) || baseOfCard(l) && installedName(u, l))) add(named, `${l.held.set} ${fileSet(u)}`);
+            }
+            if (named.size) pairParts((u, l) => heading(u, l) && !onOtherPicture(u.source.covers, l.held) && named.get(`${l.held.set} ${fileSet(u)}`) * 2 > parts.get(fileSet(u)));
         }
     }
 
@@ -252,9 +253,15 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         const set = fileSet(upByRef.get(ref));
         if (set && l.held?.set && !setsHere.has(set)) setsHere.set(set, l.held.set);
     }
+    /**
+     * Drawings of the file whose new parts have numbers that other cards, which stay, have in the set here. One
+     * number is one part in a set, so the new cards get a set of their own.
+     */
+    const apart = new Set();
     /** The set here of a picture of the file: the one of its cards that are here. A file can name another. */
     const setHere = (u) => {
         const set = fileSet(u);
+        if (apart.has(set) && !matched.has(u.ref)) return null;
         return setsHere.get(set) ?? (cardOfSet.has(set) ? set : null);
     };
     const leaveOut = (u) => {
@@ -303,6 +310,16 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     /** A card of those that goes, if the topic it is in is not kept for something else. */
     const goes = (l) => !l.hasState && !learnerEdited(l);
 
+    const goneCards = new Set(gone.filter(l => l.kind === 'card' && goes(l)));
+    const topicsHere = new Set([...claimed].filter(l => l.kind === 'node').map(l => l.uuid));
+    /** Cards of covered pictures that are none of the file's, and stay. */
+    const staysAlone = local.entities.filter(l => l.held?.set && !claimed.has(l) && !(goneCards.has(l) && topicsHere.has(l.parentUuid)));
+    const numbersKept = new Set(staysAlone.map(l => `${l.held.set} ${partOf(l.fields.covers)}`));
+    for (const u of ups) {
+        const set = matched.has(u.ref) || ambiguous.has(u.ref) || withheld.has(u.ref) ? null : fileSet(u), here = setsHere.get(set);
+        if (here && here !== set && numbersKept.has(`${here} ${u.source.covers.ask}`)) apart.add(set);
+    }
+
     // One drawing is on every card of a picture, so all of them stay on one picture: half on the new one, each
     // would show the others' parts at places of the other picture. A picture the file replaces is therefore kept
     // while any card of it here stays on it: one the learner drew or changed, or one the file dropped that they studied.
@@ -320,11 +337,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         const verdict = decide(u.fields.covers, l.fields.covers ?? null, prev);
         if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) staying.add(set);
     }
-    const goneCards = new Set(gone.filter(l => l.kind === 'card' && goes(l)));
-    const topicsHere = new Set([...claimed].filter(l => l.kind === 'node').map(l => l.uuid));
-    for (const l of local.entities) {
-        if (l.held?.set && !claimed.has(l) && !(goneCards.has(l) && topicsHere.has(l.parentUuid))) staying.add(l.held.set);
-    }
+    for (const l of staysAlone) staying.add(l.held.set);
     const picturesKept = new Set([...replaced].filter(set => staying.has(set)));
     const pictureKept = (u) => u.kind === 'card' && !!u.source?.covers && picturesKept.has(matched.get(u.ref)?.held?.set ?? setHere(u));
     /** Cards that stay on the picture here without a question about it: the preview says so. */

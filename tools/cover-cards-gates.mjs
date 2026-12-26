@@ -785,14 +785,16 @@ section('a course file');
             change(theirs, e);
             applyCourseUpdate(c.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(c.id), base: readBase(c.id) }), { mediaByName: new Map([[pictureOf(c.cards()[0]), c.known]]) });
         };
-        const both = await course(), [part] = both.cards(), its = parseCovers(part.covers).ask;
-        db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(part.id);
-        update(both, (theirs) => { for (const c of theirs) {
-            delete c.covers.set;
-            if (c.covers.ask === its) c.back = 'Moved and renamed';
-            c.covers.shapes = c.covers.shapes.map(s => (s.n === its ? { ...s, name: 'Moved and renamed', at: [0.7, 0.8, 0.8, 0.9] } : s));
-        } });
-        same('…and one the file renames and moves at once', [both.cards().map(c => c.back), both.cards()[0].review_count], [['Moved and renamed', 'Q', 'R'], 3]);
+        for (const [what, other] of [['', (c) => { delete c.covers.set; }], [', in a file written by hand', (c) => { delete c.covers.set; delete c.covers.picture; }], [', in a set the file calls something else', (c) => { c.covers.set = '5b0c8d2e-6f1a-4c37-8a55-2d9e7f3b1a64'; }]]) {
+            const both = await course(), [part] = both.cards(), its = parseCovers(part.covers).ask;
+            db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(part.id);
+            update(both, (theirs) => { for (const c of theirs) {
+                other(c);
+                if (c.covers.ask === its) c.back = 'Moved and renamed';
+                c.covers.shapes = c.covers.shapes.map(s => (s.n === its ? { ...s, name: 'Moved and renamed', at: [0.7, 0.8, 0.8, 0.9] } : s));
+            } });
+            same(`…and one the file renames and moves at once${what}`, [both.cards().map(c => c.back), both.cards()[0].review_count], [['Moved and renamed', 'Q', 'R'], 3]);
+        }
         // Another drawing that shares one name with this one: the other numbers are other parts there.
         for (const [what, other] of [['on another picture', (c) => { delete c.covers.set; delete c.covers.picture; }], ['in a set of its own', (c) => { c.covers.set = '5b0c8d2e-6f1a-4c37-8a55-2d9e7f3b1a64'; }]]) {
             const apart = await course(), [shared, ...others] = apart.cards(), stays = parseCovers(shared.covers).ask;
@@ -802,7 +804,11 @@ section('a course file');
                 if (c.covers.ask !== stays) c.back = `Organ ${c.covers.ask}`;
                 c.covers.shapes = c.covers.shapes.map(s => (s.n === stays ? s : { ...s, name: `Organ ${s.n}`, at: [s.at[0], 0.85, s.at[2], 0.95] }));
             } });
-            same(`…while the other parts of a drawing ${what} that shares one name do not take these reviews`, [others.map(o => apart.cards().find(c => c.id === o.id)?.back), apart.cards().filter(c => /^Organ/.test(c.back) && c.review_count).length], [others.map(o => o.back), 0]);
+            const now = apart.cards(), organs = now.filter(c => /^Organ/.test(c.back));
+            same(`…while the other parts of a drawing ${what} that shares one name do not take these reviews`, [others.map(o => now.find(c => c.id === o.id)?.back), organs.map(c => c.review_count || 0)], [others.map(o => o.back), [0, 0]]);
+            // Where a card's own cover lies: one number for two parts in a set would give one of them the other's place.
+            const places = (list) => list.map(c => { const k = parseCovers(c.covers); return k.shapes.filter(s => s.n === k.ask).map(s => s.at[1]); });
+            same('…and every card asks its own place', [places(others.map(o => now.find(c => c.id === o.id))), places(organs), new Set(organs.map(c => c.cover_set)).size, organs[0].cover_set === shared.cover_set], [places(others), [[0.85], [0.85]], 1, false]);
         }
         const mineNamed = await course(), [own] = mineNamed.cards();
         await call('PUT', `/api/ai/flashcards/${own.id}`, { back: 'My own word' });
