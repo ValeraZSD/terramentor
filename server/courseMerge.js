@@ -202,6 +202,8 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     const ops = [];
     const conflicts = [];
     const newBase = [];
+    /** Pictures (by set) the file replaces while the learner keeps a drawing of their own on the one here. */
+    const picturesKept = new Set();
     /** A base row whose parent is a topic this update inserts names it as
      *  `newParent`: its uuid exists only once the insert ran, and the parent's
      *  hash is taken from that uuid then (applyCourseUpdate). */
@@ -220,6 +222,18 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (lh === b.hash || !b.edited) return 'take';
         return 'conflict';
     };
+
+    // One drawing is on every card of a picture, so all of them stay on that picture:
+    // half on the new one, each would show the others' parts at places of the other picture.
+    for (const u of ups) {
+        const l = matched.get(u.ref);
+        const covers = u.kind === 'card' && l?.held && l.fields.covers && u.fields.covers ? u.source?.covers : null;
+        if (!covers?.set || !onOtherPicture(covers, l.held)) continue;
+        const prev = baseEntities.get(key(u.kind, l.uuid))?.fields?.covers;
+        const verdict = decide(u.fields.covers, l.fields.covers, prev);
+        if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) picturesKept.add(covers.set);
+    }
+    const pictureKept = (u) => u.kind === 'card' && picturesKept.has(u.source?.covers?.set);
 
     for (const u of ups) {
         const l = matched.get(u.ref);
@@ -243,6 +257,8 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             if (f === 'parent' && !placed) { if (prev) baseFields[f] = prev; continue; }
             const verdict = decide(upFields[f], localFields[f] ?? null, prev);
             const ck = `${u.kind}:${l.uuid}:${f}`;
+            // Asked about again at the next update, as the picture is.
+            if (pictureKept(u) && (f === 'covers' || f === 'media') && (verdict !== 'conflict' || chosen(ck))) { if (prev) baseFields[f] = prev; continue; }
             let edited = prev?.edited ? 1 : 0;
             if (verdict === 'take' || (verdict === 'conflict' && chosen(ck))) { take[f] = upFields[f]; edited = 0; }
             else if (verdict === 'same') edited = 0;
@@ -304,7 +320,8 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         // Anything whose topic could not be matched has nowhere to go, and that
         // holds down the whole branch: inserting it at the top would be a guess.
         if (u.parentRef != null && parent === undefined) { ambiguous.add(u.ref); continue; }
-        if (noPicture(u)) continue;
+        // A part of the new picture has no place on the one that stays.
+        if (noPicture(u) || pictureKept(u)) continue;
         if (b) {
             // The learner deleted it. Unchanged in the file: it stays deleted.
             const changed = deletedChanged(u, b);

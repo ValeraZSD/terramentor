@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { screenOf } from '../../hooks/useShownLocation';
+import { moveAtOnce } from '../../utils/screenSwap';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
@@ -13,13 +17,15 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
+import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
 
 /**
  * The first screen of a new library, before the app itself.
  *
  * The language and theme, then About you, then a model where the library has
- * none, and on to the New course dialog, whose first page also shows that a
- * course can be imported. A server that sets the model itself (the status says
+ * none, and on to the Courses page, where the New course button waits for the
+ * first course: water carries the reader there from the last button pressed
+ * (`entryWater.ts`). A server that sets the model itself (the status says
  * `modelFixed`) has no model step. A summary of the answers just given was one
  * more press and said nothing new. About you is one optional field, asked here
  * so the first course can start at the learner's level; skipped, Today asks
@@ -37,6 +43,7 @@ import ConnectModel from './ConnectModel';
 const STEP_KEY = 'terramentor-welcome-step';
 const ABOUT_STEP = 1;
 const MODEL_STEP = 2;
+const ARRIVE_MS = 500;       // the most the way out waits for the router; a render takes a few ms
 const STATUS_WAIT_MS = 3000; // from opening; how long About you may wait to learn whether the server sets the model
 
 function readStep(): number {
@@ -87,20 +94,48 @@ export default function WelcomeFlow() {
         return () => { live = false; clearTimeout(timer); };
     }, []);
 
-    // The page first, then the welcome's end: the other way round Today was
-    // drawn for as long as the save took, then replaced.
+    // The page first, then the welcome's end: the other way round Today is
+    // drawn, and asks for its feed, until the new address arrives. The router
+    // brings that in a render of its own, so it is waited for.
+    const { pathname } = useLocation();
+    const arrived = useRef<() => void>(undefined);
+    useLayoutEffect(() => { arrived.current?.(); }, [pathname]);
     // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
-    const finish = async (to: string, state?: { create: boolean }) => {
-        if (finished.current) return;
+    // The lock screen can take the page while an answer is waited for: the
+    // welcome is then not over, and is there again, on its step, once unlocked.
+    const here = useRef(true);
+    useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+    const finish = async (to: string) => {
+        if (finished.current || !here.current) return;
         finished.current = true;
+        if (pathname === to) navigate(to);
+        else await new Promise<void>((done) => {
+            arrived.current = done;
+            setTimeout(done, ARRIVE_MS);
+            // `/projects/` is Courses already: no swap would use it up
+            if (screenOf(pathname) !== screenOf(to)) moveAtOnce();
+            navigate(to);
+        });
+        const { authEnabled, authenticated } = useStore.getState();
+        // locked now, or locked and opened again while the page was waited for
+        if ((authEnabled && !authenticated) || !here.current) return;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
-        navigate(to, state ? { state } : undefined);
         await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
     };
-    const createCourse = () => finish('/projects', { create: true });
+    // On to the Courses page, from the button that was pressed.
+    const entering = useRef(false);
+    const createCourse = (button: HTMLElement | null) => {
+        if (entering.current || finished.current) return;
+        entering.current = true;
+        enterThroughWater(button, () => void finish('/projects'));
+    };
+    // Made ready while About you is read, so the press never waits for it; and
+    // given back when the welcome is left another way.
+    useEffect(() => { if (step !== 0) void prepareEntryWater(); }, [step]);
+    useEffect(() => putEntryWaterAway, []);
 
     // About you: what is saved already comes back into the field, so a Back or
     // a reload shows it, and what is changed then replaces it.
@@ -144,24 +179,25 @@ export default function WelcomeFlow() {
         const kept = await keepAbout();
         setWaiting(false);
         if (kept) await finish('/');
-        else setStep(ABOUT_STEP);
+        else if (here.current) setStep(ABOUT_STEP);
     };
-    const leaveAbout = async () => {
+    const leaveAbout = async (button: HTMLElement) => {
         setWaiting(true);
         if (!await keepAbout()) {
             setWaiting(false);
             return;
         }
         const status = await statusAsk.current;
-        if (finished.current) return;
-        setWaiting(false);
-        if (status?.modelFixed) await createCourse();
+        if (finished.current || !here.current) return;
+        // At once: the water starts from the button as it reads, not as it waits.
+        flushSync(() => setWaiting(false));
+        if (status?.modelFixed) createCourse(button);
         else setStep(MODEL_STEP);
     };
     // A model step the server would refuse: a late answer, or a reload on it.
     const leaving = fixed && step === MODEL_STEP;
     useEffect(() => {
-        if (leaving) void createCourse();
+        if (leaving) createCourse(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leaving]);
 
@@ -280,7 +316,7 @@ export default function WelcomeFlow() {
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
                             <StepActions onBack={() => { setAboutError(''); setStep(0); }} waiting={waiting}>
-                                <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={() => void leaveAbout()} busy={waiting}>
+                                <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
                             </StepActions>
@@ -300,7 +336,7 @@ export default function WelcomeFlow() {
                                 offers the sample course: it needs no model. */}
                             <StepActions onBack={() => setStep(ABOUT_STEP)}>
                                 {ready
-                                    ? <Button variant="primary" onClick={() => void createCourse()}>{t("Create your first course")}</Button>
+                                    ? <Button variant="primary" onClick={(e) => createCourse(e.currentTarget)}>{t("Create your first course")}</Button>
                                     : <Button variant="neutral" onClick={() => void finish('/')}>{t("Skip for now")}</Button>}
                             </StepActions>
                         </div>

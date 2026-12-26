@@ -457,20 +457,23 @@ const MEASURE = `(() => {
             cut: on ? n.scrollWidth > n.clientWidth + 0.5 : null,
         };
     });
-    // The detail header's one row of controls: title, Study, icon buttons, Close.
+    // The detail header's one row of controls: on a phone the back arrow, then title, Study, icon buttons;
+    // elsewhere Close ends the row.
     const headerOf = () => {
         const title = [...document.querySelectorAll('button[data-row="title"]')].find((b) => shown(b) && b.parentElement?.classList.contains('flex-wrap'));
         const row = title?.parentElement;
-        const close = row && [...row.children].find((c) => c.getAttribute('aria-label') === 'Close detail panel');
+        const close = row && [...row.children].find((c) => c.matches('[data-close]') || c.getAttribute('aria-label') === 'Close detail panel');
         if (!close) return null;
         const kids = [...row.children].filter((c) => shown(c));
-        const tops = kids.map((c) => c.getBoundingClientRect().top);
+        // By their middles: a title of two lines is taller than the buttons beside it.
+        const mids = kids.map((c) => c.getBoundingClientRect()).map((r) => r.top + r.height / 2);
         const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
         const rest = kids.filter((c) => c !== title && c !== close).reduce((s, c) => s + c.getBoundingClientRect().width, 0);
         // The row with Close as the X: title at its least width, the other buttons, the X at the floor.
         const withX = 8 * rem + rest + gap * (kids.length - 1) + Math.max(2.75 * rem, 44);
         return {
-            oneLine: Math.max(...tops) - Math.min(...tops) < 4,
+            oneLine: Math.max(...mids) - Math.min(...mids) < 4,
+            back: close.dataset.close === 'back', first: kids[0] === close,
             word: close.textContent.trim(), tooltip: close.getAttribute('title') || '',
             close: [close.getBoundingClientRect().width, close.getBoundingClientRect().height].map(Math.round),
             row: Math.round(row.clientWidth), withX: Math.round(withX), xFits: withX <= row.clientWidth + 0.5,
@@ -874,8 +877,10 @@ for (const [state, m] of Object.entries(seen)) {
     if (state.startsWith('topic ') && state.includes(' phone')) {
         const h = m.header;
         check(`${state}: the detail header was measured`, !!h, JSON.stringify(h));
-        if (h && !on) check(`${state}: Close keeps its word`, h.word !== '', JSON.stringify(h));
-        if (h && on) {
+        // Held upright a phone has the back arrow, first in the row.
+        if (h?.back) check(`${state}: the back arrow comes first, on one line with the title wherever the row has the width`, h.first && (h.oneLine || (on && !h.xFits)), JSON.stringify(h));
+        if (h && !h.back && !on) check(`${state}: Close keeps its word`, h.word !== '', JSON.stringify(h));
+        if (h && !h.back && on) {
             check(`${state}: ${h.word ? `Close keeps its word only where even the X would not fit one line (${h.withX} of ${h.row}px)` : 'Close as the X fits the header on one line'}`,
                 h.word ? h.oneLine || !h.xFits : h.oneLine, JSON.stringify(h));
             if (!h.word) check(`${state}: the X Close is named Close and has its tooltip`, /Close/.test(h.tooltip), JSON.stringify(h));

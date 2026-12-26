@@ -1,7 +1,7 @@
 {
     "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
-        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 383000, "measured": { "value": 333258, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 392000, "measured": { "value": 383940, "on": "vite build in CI (windows-latest), 2026-12-25, with the spoken talk (15.7 kB of it)" } },
         "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1300000, "measured": { "value": 1130864, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29200, "measured": { "value": 25356, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 201500, "measured": { "value": 175198, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },

@@ -28,9 +28,9 @@ const SHARED_STRINGS = ['Close', 'Continue', 'Loading…', 'Next', 'Previous', '
 const CHECK_STRINGS = [
     'Mastery check', 'Question {{n}} of {{total}}', '{{answeredCount}}/{{length}} answered',
     'Submit mastery check', 'Checking the answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
-    'Mastery check passed', 'Not Yet Mastered', 'You need at least {{round}}% to pass this mastery check.',
-    'You proved it — this topic will be marked completed.', 'You proved it — this topic is marked completed.',
-    'You proved it again — the topic stays completed.',
+    'Mastery check passed', 'Not yet mastered', 'You need at least {{round}}% to pass this mastery check.',
+    'You proved it. This topic will be marked completed.', 'You proved it. This topic is marked completed.',
+    'You proved it again. The topic stays completed.',
     'Review Answers', 'Your answer', 'Your answer:', 'Correct answer:', 'Correct', 'Wrong', 'True', 'False',
     '(no answer)', 'Type your answer…', 'Your answer, in {{unit}}', 'Write your solution here…', 'Your code',
     'Move up', 'Move down', 'Your order', 'Pieces', 'Gap {{n}}, empty', 'Gap {{n}}: {{piece}}. Press to take it out',

@@ -1060,7 +1060,7 @@ if (client) {
 
 // ---- 10. SECURITY.md -----------------------------------------------------------------
 section('10. SECURITY.md');
-const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const security = readFileSync(new URL('../docs/SECURITY.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 {
     // The outbound list and the section both put the archive under the switch.
     const outbound = security.split('\n').find(l => l.includes('`find_photos`') && /only while/i.test(l)) || '';

@@ -22,9 +22,11 @@ import { BrandMark } from './BrandMark';
  * their bottom borders read as one line, which is why a long name goes under
  * that border rather than making this bar taller.
  */
-export default function AssistantHeader({ status, loading, children }: {
+export default function AssistantHeader({ status, loading, about, children }: {
     status: AIStatus | null;
     loading: boolean;
+    /** Who a running talk is with and what about. It has a voice of its own, so the model's name gives way to this. */
+    about?: string;
     /** The buttons at the end. */
     children: ReactNode;
 }) {
@@ -35,7 +37,7 @@ export default function AssistantHeader({ status, loading, children }: {
     const room = useElementWidth(slotRef);
     const needed = useElementWidth(lineRef);
     // 0 is "not measured yet". Half a pixel is rounding, not a cut letter.
-    const fits = !room || !needed || needed <= room + 0.5;
+    const fits = about !== undefined || !room || !needed || needed <= room + 0.5;
 
     return (
         <>
@@ -51,8 +53,9 @@ export default function AssistantHeader({ status, loading, children }: {
                     <div ref={slotRef} className="relative min-w-0 flex-1">
                         <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
                         {/* Its line is kept while the status is read: the title does not move when the name comes. */}
-                        {!status && loading && <div aria-hidden="true" className="text-caption">&nbsp;</div>}
-                        {fits && <AiModelBadge status={status} loading={loading} className="whitespace-nowrap" />}
+                        {about !== undefined && <p className="truncate text-caption font-medium text-secondary"><bdi>{about}</bdi></p>}
+                        {about === undefined && !status && loading && <div aria-hidden="true" className="text-caption">&nbsp;</div>}
+                        {about === undefined && fits && <AiModelBadge status={status} loading={loading} className="whitespace-nowrap" />}
                         {/* The line at its full length, to compare with the room. */}
                         <div aria-hidden="true" className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
                             <div ref={lineRef} className="w-max whitespace-nowrap">
