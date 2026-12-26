@@ -48,10 +48,11 @@ export const PROJECT_PALETTE = Object.freeze([
     { name: 'Blue', hex: '#3b82f6' },
     { name: 'Violet', hex: '#8b5cf6' },
     { name: 'Pink', hex: '#ec4899' },
-].map(Object.freeze));
+].map((colour) => Object.freeze(colour)));
 
 /** The three statuses a course has, and the words a model reaches for. */
 export const PROJECT_STATUSES = Object.freeze(['active', 'completed', 'archived']);
+/** @type {Record<string, string>} */
 const STATUS_WORDS = {
     active: 'active', restore: 'active', restored: 'active', unarchive: 'active', unarchived: 'active',
     completed: 'completed', complete: 'completed', finished: 'completed', finish: 'completed', done: 'completed',
@@ -61,23 +62,30 @@ const STATUS_WORDS = {
 const ICONS = new Set(PROJECT_ICON_NAMES);
 const BY_COLOUR_NAME = new Map(PROJECT_PALETTE.map(c => [c.name.toLowerCase(), c.hex]));
 
-/** One line of text no longer than `max`, whitespace collapsed; else null. */
+/**
+ * One line of text no longer than `max`, whitespace collapsed; else null.
+ * @param {unknown} raw @param {number} max
+ */
 export function oneLine(raw, max) {
     if (typeof raw !== 'string') return null;
     const v = raw.replace(/\s+/g, ' ').trim();
     return v && v.length <= max ? v : null;
 }
 
+/** @param {unknown} raw */
 export const projectName = (raw) => oneLine(raw, NAME_MAX);
+/** @param {unknown} raw */
 export const topicTitle = (raw) => oneLine(raw, TITLE_MAX);
 
 /** What a topic covers, as one line: a topic's scope is a sentence or two, and
  *  the lessons are written from it. Null when empty or past the cap. */
 export const TOPIC_DESCRIPTION_MAX = 600;
+/** @param {unknown} raw */
 export const topicDescription = (raw) => oneLine(raw, TOPIC_DESCRIPTION_MAX);
 
 /** Paragraphs kept, trailing space and runs of blank lines tidied; an empty
- *  description is a real choice. Null past the cap. */
+ *  description is a real choice. Null past the cap.
+ *  @param {unknown} raw */
 export function projectDescription(raw) {
     if (typeof raw !== 'string') return null;
     const v = raw.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
@@ -85,7 +93,8 @@ export function projectDescription(raw) {
 }
 
 /** A stored icon name, or null. Case and the separators a model types between
- *  words (`test tube`, `test-tube`) are not part of a name. */
+ *  words (`test tube`, `test-tube`) are not part of a name.
+ *  @param {unknown} raw */
 export function projectIconName(raw) {
     if (typeof raw !== 'string') return null;
     const v = raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -95,27 +104,36 @@ export function projectIconName(raw) {
 /** `#rrggbb` for a palette name or a hex colour (`#abc` and `abc123` too), else
  *  null. Any colour is allowed — Edit project takes any — but only as a value
  *  the app can paint; a CSS keyword like "teal" is not one, and the palette's
- *  own names are the words offered for a colour. */
+ *  own names are the words offered for a colour.
+ *  @param {unknown} raw */
 export function projectColour(raw) {
     if (typeof raw !== 'string') return null;
     const v = raw.trim().toLowerCase();
     if (!v) return null;
-    if (BY_COLOUR_NAME.has(v)) return BY_COLOUR_NAME.get(v);
-    return normalizeHex(v.startsWith('#') ? v : `#${v}`);
+    return BY_COLOUR_NAME.get(v) ?? normalizeHex(v.startsWith('#') ? v : `#${v}`);
 }
 
-/** The palette's name for a colour, when it is one of them. */
+/**
+ * The palette's name for a colour, when it is one of them.
+ * @param {unknown} hex
+ */
 export function projectColourName(hex) {
     const h = normalizeHex(typeof hex === 'string' ? hex : '');
     return PROJECT_PALETTE.find(c => c.hex === h)?.name ?? null;
 }
 
-/** `active | completed | archived`, from the word or a synonym; else null. */
+/**
+ * `active | completed | archived`, from the word or a synonym; else null.
+ * @param {unknown} raw
+ */
 export function projectStatus(raw) {
     return typeof raw === 'string' ? STATUS_WORDS[raw.trim().toLowerCase()] ?? null : null;
 }
 
-/** A whole number of new cards a day, 0 to the ceiling; else null. */
+/**
+ * A whole number of new cards a day, 0 to the ceiling; else null.
+ * @param {unknown} raw
+ */
 export function newPerDay(raw) {
     const s = String(raw ?? '').trim();
     if (!/^\d{1,4}$/.test(s)) return null;
@@ -131,6 +149,7 @@ export const SEARCH_WORDS_MAX = 80;
  * is allowed; a non-string, too long or markup is refused. Control and
  * direction-override characters are dropped: invisible in the field, they
  * reorder the query.
+ * @param {unknown} raw
  * @returns {{ok: true, words: string} | {ok: false, reason: string}}
  */
 export function userSearchWords(raw) {

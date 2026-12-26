@@ -137,7 +137,7 @@ line, a file or a folder; a `.env` or `.certs` there is never copied.
 
 ```bash
 npm test                            # every guard suite; prints the live per-suite counts
-npm run check                       # types: the frontend, then the listed server modules
+npm run check                       # types: the frontend, then the server
 node --check server/app.js          # and each server file you touched
 node -e "import('./server/app.js').then(() => process.exit(0))"   # the server links
 npm run build                       # the app builds
@@ -250,15 +250,30 @@ pull request that removes a check names the suite that still fails when that bug
 says the check is dropped for good. The **Test growth** job in CI says when a pull request grows
 the gate suites by more than 150 net lines (added minus removed) or adds a gate file.
 
-### Type-checked server modules
+### Type-checked server files
 
-The server is plain JavaScript, and `node --check` only parses it. Some of its modules are also
-type-checked: `tsconfig.server.json` lists them under `files`, and `npm run check` runs
-`tsc -p tsconfig.server.json` after the frontend's check. To add a module, add its path to that
-list and run `npm run check`. Where TypeScript cannot work out a type, write a JSDoc
-annotation (`/** @param {string} key */`, `/** @type {Map<string, number>} */`); the file stays
-`.js`. Every server module a listed file imports is checked too, so start with modules that
-import little beyond `node:` built-ins and modules already on the list.
+The server is plain JavaScript that TypeScript checks: `npm run check` runs
+`node tools/check-server-types.mjs` after the frontend's check. **A new file in `server/` is checked
+from its first line.** Where TypeScript cannot work out a type, write it in a JSDoc comment; the
+file stays `.js`:
+
+```js
+/** @param {string} key @param {number | null} [limit] */
+function read(key, limit) { /* … */ }
+
+/** @type {Map<string, number>} */
+const seen = new Map();
+
+const row = /** @type {{ id: number, title: string } | undefined} */ (stmt.get(id));
+```
+
+A database row has no type of its own, so say its shape where it is read, as in the last line.
+Express types a route's `req` and `res` by itself. A type two files share is a `@typedef` in one
+and `/** @import { Name } from './file.js' */` in the other.
+
+The older files still to be typed are in `tools/unchecked-server-files.txt`, which leaves out their
+errors. To finish one, take its line off, run the check and add the types it asks for.
+`node tools/check-server-types.mjs --tidy` takes off every file that has no error left.
 
 ### Pictures in the docs
 
