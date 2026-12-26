@@ -88,6 +88,9 @@ export function canonicalUnit(raw) {
     return [...powers].filter(([, p]) => p).map(([f, p]) => `${f}^${p}`).sort().join(' ');
 }
 
+/** "5 million" where the box shows no unit is not 5. */
+const SCALE = /(?<!\p{L})(?:hundred|thousand|[mb]illion|trillion|honderd|duizend|miljoen|miljard|hundert|tausend|million(?:en)?|milliarden?|mille|milliard|cent|mil|mill[oó]n(?:es)?|тысяч\p{L}*|миллион\p{L}*|миллиард\p{L}*|тисяч\p{L}*|мільйон\p{L}*|мільярд\p{L}*)(?!\p{L})/iu;
+
 /** @param {string} unit */
 const factorsOf = (unit) => unit.split(' ').map(f => f.slice(0, f.lastIndexOf('^')));
 /** @param {string} unit */
@@ -103,7 +106,7 @@ function cleaned(raw) {
     let s = String(raw ?? '').normalize('NFC')
         .replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/\u2064/g, '+').replace(/\p{Cf}/gu, '')
         .replace(/[−‒–]/g, '-')
-        .replace(/^\s*(`+|\*\*)(.+)\1\s*$/su, '$2')
+        .replace(/^\s*(`+(?!`)|\*\*)(.+)\1\s*$/su, '$2')
         .replace(/\\\$/g, '＄');
     // An odd number of "$" is money ("$5"), an even one is maths ("$5$").
     s = (s.match(/\$/g) || []).length % 2 ? s : s.replace(/\$/g, '');
@@ -205,7 +208,7 @@ const NEGATED = /(?<!\p{L})(?:not|never|cannot|niet|nooit|geen|nicht|nie|kein\p{
 /** Where the reason starts: after a colon, a semicolon, a sentence, or "because". */
 const REASON = /[:;]\s|\.\s+(?=\D)|\n|,?\s+(?=(?:because|since|omdat|want|weil|denn|car|parce|porque|потому|так как|бо|оскільки)\s)|\s+(?=\((?:rounded|afgerond|gerundet|exactly|approx))/giu;
 /** The reason takes the answer back or adds a second one. */
-const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other|then|plus)\s|^\p{L}(?:_?\{?\p{N}{1,2}\}?)?\s*[=≈]|^[+-]?\d[\d.,]*\s+(?:and|or|en|of|und|oder|et|ou|и|или)\s+[+-]?\d|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other|another|otherwise|then|plus)\s|^it can also\s|^\p{L}(?:_?\{?\p{N}{1,2}\}?)?\s*[=≈]|^[+-]?\d[\d.,]*\s+(?:and|or|en|of|und|oder|et|ou|и|или)\s+[+-]?\d|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
 /** What follows is the answer, and what came before it the working. */
 const CONCLUSION = /(?:^|[\s,;(])(?:so|thus|hence|therefore|i\.e\.|(?:which )?rounds to|rounded to|dus|oftewel|afgerond op|daher|somit|gerundet auf|donc|soit|значит|то есть|итак|поэтому|следовательно|отже|тобто)[\s,:]+/giu;
 const LETTER_LABEL = /(?:^|\s)(\p{L}(?:_?\{?[\p{L}\d]{1,3}\}?|\([^()]*\)|['′])?)$/u;
@@ -407,7 +410,7 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
     if (!said || key === null || otherSymbol(said.label, question.question)) return null;
     const boxUnit = canonicalUnit(question.unit ?? '');
     const v = lastOf(said);
-    if (v.unit && (boxUnit ? v.unit !== boxUnit : !stemNames(question.question, v.unit))) return false;
+    if (v.unit && (boxUnit ? v.unit !== boxUnit : SCALE.test(v.unit) || !stemNames(question.question, v.unit))) return false;
     const asked = askedRounding(question.question);
     const written = defaultTolerance(question.correct_answer);
     const stated = statedTolerance(question.tolerance);
@@ -420,7 +423,7 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
         if (!near(Math.round(key / unit) * unit, key)) return false;
         return Math.abs(v.value - key) <= numericWindow(widened ? tolerance : 0.5 * unit);
     }
-    const slack = !asked && !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
+    const slack = !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
     return Math.abs(v.value - key) <= numericWindow(slack);
 }
 

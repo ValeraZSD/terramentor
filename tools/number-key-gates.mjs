@@ -57,7 +57,7 @@ process.env.AI_MODEL = 'stub-model';
 process.env.AI_API_KEY = 'stub-key';
 
 const { default: db } = await import(B + 'database.js');
-const { verifyQuestion } = await import(B + 'feedQuality.js');
+const { verifyQuestion, sameAnswer } = await import(B + 'feedQuality.js');
 const { gradeLocally, normalizeQuestionFormat } = await import(B + 'answerFormats.js');
 const { sameUpToFiller } = await import(B + 'answerTokens.js');
 
@@ -219,6 +219,11 @@ const WRONG_KEYS = [
     ['a second root after the bare first', num('Solve x^2 - 5x + 6 = 0.', '2', '', '2; x2 = 3')],
     ['a second value after "then"', num('Which values does the counter show?', '2', '', '2; then 3')],
     ['more values after the first', num('Which values does the counter show?', '2', '', '2; 3 and 4')],
+    ['"about" that asks for no rounding', num('A 4.8 N force acts 0.5 m from a pivot. What is the moment about the pivot?', '2', 'N·m', '2.4')],
+    ['"round" that asks for no rounding', num('Twelve people share five pizzas at a round table. How many tables of 5 are needed?', '2', '', '2.4')],
+    ['a second value called another', num('Which values solve it?', '2', '', '2; another is 3')],
+    ['a second value in the next sentence', num('Solve x^2 = 4.', '2', '', 'x = 2. It can also be -2.')],
+    ['millions the box does not show', num('A city of 2 million people gains 3 million. How many people live there now?', '5', '', '5 million')],
     ['a value taken back', num('How many vowels are there?', '5', '', '5; but really 6')],
     ['the first of two sentences', num('What are the two values?', '3', '', 'The first is 3. The second is 4.')],
     ['the end of a ratio', num('What is the ratio of boys to girls?', '4', '', '3:4')],
@@ -276,6 +281,10 @@ await verifyQuestion('Speed', { question: SLOPE, type: 'multiple_choice', option
 check('a question without a number box is asked as before', !/ANSWER BOX/.test(seen.at(-1).system + seen.at(-1).user));
 
 // ---------------------------------------------------------------------------
+const longAt = performance.now();
+sameAnswer(`${'`'.repeat(20000)}x`, '5');
+check('a reply of twenty thousand ticks is read at once', performance.now() - longAt < 1000, `${Math.round(performance.now() - longAt)} ms`);
+
 section('a learner\'s own answer is marked as it was');
 // The quick accept (ai.js `checkAnswerWithAI`) reads `sameUpToFiller`: text, so
 // none of these is waved through without the grader.
