@@ -123,27 +123,30 @@ function linkNames() {
 }
 
 /** How an entry is changed, in the words its level allows. */
-function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
-    if (guide.readOnly) return [`You cannot change this one. ${guide.readOnly} Say why in a few words and give them its button.`];
+function howLines(/** @type {SettingsIndexEntry} */ entry, guide, spoken = false) {
+    if (guide.readOnly) return [`You cannot change this one. ${guide.readOnly} Say why in a few words${spoken ? ', and where they find it' : ' and give them its button'}.`];
     if (guide.act === 'marker') {
-        const markers = (entry.keys ?? []).filter(key => SETTABLE_KEYS.includes(key)).map(key => `[[set:${key}:VALUE]]`);
+        const keys = (entry.keys ?? []).filter(key => SETTABLE_KEYS.includes(key));
+        if (spoken) return [`How to change it: call set_look with ${keys.join(' or ')} and its new value.`];
+        const markers = keys.map(key => `[[set:${key}:VALUE]]`);
         return [`How to change it: write ${markers.join(' or ')} on a line of its own in your answer. The values it takes are in your instructions, under CHANGING A SETTING. The app applies it at once and shows Undo.`];
     }
     if (guide.act === 'break') {
+        if (spoken) return ['How to add days: call prepare_days_off. Taking days out is done by them, on this page.'];
         return ['How to add days: write one ```break block, as your instructions say under DAYS OFF. The app shows what the days do, and they press Add days off. Taking days out is done by them, on this page.'];
     }
     if (guide.act === 'links') {
         const links = listProviders({ kind: 'search_provider' });
         return [
             `The links, each with the site it opens:\n${links.map(p => `- ${flat(String(p.name || p.label))}: ${p.enabled ? 'on' : 'off'}, ${linkHost(p.urlTemplate)}${p.builtin ? '' : ', added by them'}`).join('\n')}`,
-            'How to change it: call add_search_link with a name and the site\'s own search address ({query} where the words go), switch_search_link to turn one on or off, or remove_search_link for one they added. Adding and switching are saved at once when their own words asked for it; removing always waits for their press.',
+            'How to change it: call add_search_link with a name and the site\'s own search address ({query} where the words go), switch_search_link to turn one on or off, or remove_search_link for one they added. ' + (spoken ? 'Each is only prepared and waits for their press.' : 'Adding and switching are saved at once when their own words asked for it; removing always waits for their press.'),
             CALL_NOW,
         ];
     }
     const rows = Object.keys(guide.rows ?? {}).map(key => `- ${key} ("${fillKey(guide.rows[key].label, {})}"): now ${inWords(key)}; takes ${takes(key)}`);
     const left = Object.entries(guide.leave ?? {}).map(([key, why]) => `- ${key}: not yours to change. ${why}`);
     return [
-        `How to change it: call change_setting with one of these and its new value. ${guide.act === 'apply'
+        `How to change it: call change_setting with one of these and its new value. ${guide.act === 'apply' && !spoken
             ? 'It is saved at once when their own words asked for it.'
             : 'It is only prepared: they see now and after, and press Apply.'} ${CALL_NOW}\n${[...rows, ...left].join('\n')}`,
     ];
@@ -174,12 +177,12 @@ function nameAndAddress(line) {
  * The settings tools a turn starts with, beyond the two readers: `open_setting`
  * alone. What it brings belongs to this turn: a change is taken only for what was
  * opened in it.
- * @param {{ typed: () => string[], acceptLanguage?: string, signal?: AbortSignal }} turn
+ * @param {{ typed: () => string[], acceptLanguage?: string, signal?: AbortSignal, spoken?: boolean, opened?: Map<string, import('./settingsGuide.js').GuideEntry> }} turn
  *   `typed`: what the learner typed in this turn and just before it (server/askedFor.js `typedMessages`)
+ *   `spoken`: a talk (server/talk/lookups.js), where nothing is typed and no marker is written: every change waits
+ *   for a press. `opened`: the entries read so far, for a caller whose turns belong together
  */
-export function settingActionTools({ typed, acceptLanguage = '', signal }) {
-    /** @type {Map<string, import('./settingsGuide.js').GuideEntry>} the entries read this turn */
-    const opened = new Map();
+export function settingActionTools({ typed, acceptLanguage = '', signal, spoken = false, opened = new Map() }) {
     /** @type {SettingChange[]} */
     const made = [];
     let count = 0;
@@ -221,7 +224,7 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
             return answer(`SAVED: ${line}. It is done, with Undo under your answer. Say so in one short sentence.`, label, 'saved', { change: done });
         }
         made.push(change);
-        const reason = why || (atOnce ? ' It was not saved at once because their own typed words do not plainly ask for exactly this.' : '');
+        const reason = why || (spoken ? ' In a talk every change waits for their press; a spoken yes does not do it.' : atOnce ? ' It was not saved at once because their own typed words do not plainly ask for exactly this.' : '');
         return answer(`NOT CHANGED YET: ${line}. It stands under your answer with "${PRESS[change.what]}" to press.${reason} Say in one short sentence what you prepared, beginning with "I prepared" in their language, so that it is still true after they press; the box says what to press. Never say it is done.`, label, 'waits for their press', { change });
     }
 
@@ -231,12 +234,12 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
         name: 'change_setting',
         minArg: 3,
         maxArg: 400,
-        get arg() { return `the setting's row and its new value, as "row = value". ${rowsOpen()}`; },
-        why: 'changing a setting you opened with open_setting in this turn, when they asked for that change. The result says whether it is saved or waits for their press',
+        get arg() { return spoken ? 'the setting\'s row as open_setting named it, and its new value, as "row = value"' : `the setting's row and its new value, as "row = value". ${rowsOpen()}`; },
+        why: spoken ? 'preparing a new value for a setting you opened with open_setting, when they asked for that change. Take the row and the value from what open_setting said' : 'changing a setting you opened with open_setting in this turn, when they asked for that change. The result says whether it is saved or waits for their press',
         get params() {
             return {
                 properties: {
-                    setting: { type: 'string', description: `the row to change. ${rowsOpen()}` },
+                    setting: { type: 'string', description: spoken ? 'the row to change, as open_setting named it' : `the row to change. ${rowsOpen()}` },
                     value: { type: 'string', description: 'its new value, one it takes' },
                 },
                 required: ['setting', 'value'],
@@ -344,7 +347,8 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
 
     const bringing = { apply: [changeSetting], ask: [changeSetting], links: [addLink, switchLink, removeLink], marker: [] };
 
-    return [{
+    // A talk declares its tools once, so there the ones it brings stand beside it from the start.
+    return [...(spoken ? [changeSetting, addLink, switchLink, removeLink] : []), {
         name: 'open_setting',
         param: 'setting',
         arg: 'one setting: its id from find_setting, or a few words for it, e.g. "search links", "new cards a day", "web search"',
@@ -367,10 +371,10 @@ export function settingActionTools({ typed, acceptLanguage = '', signal }) {
                 `What changing it changes: ${guide.changes}`,
                 // The rows it can change are listed with their values below.
                 ...(guide.rows || guide.act === 'links' ? [] : [`Now: ${entryNow(entry)}`]),
-                ...howLines(entry, guide),
+                ...howLines(entry, guide, spoken),
                 recentLine(entry.id, entry.keys ?? []),
                 others.length ? `Other settings these words match: ${others.map(e => `${e.id} (${settingNames(e, lang).title})`).join(', ')}.` : '',
-                `Its button, on a line of its own at the end of your answer: [[go:settings:${entry.id}]]`,
+                spoken ? '' : `Its button, on a line of its own at the end of your answer: [[go:settings:${entry.id}]]`,
             ].filter(Boolean).join('\n');
             return answer(context, settingNames(entry, lang).title, 'read', { reveal: bringing[guide.act ?? 'marker'] });
         },

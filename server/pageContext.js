@@ -301,18 +301,20 @@ function projectLook(projectId) {
  * cannot put a fabricated topic into context. `feedItemId` names a row, and the
  * row's own text is quoted.
  *
- * Returns { text, projectId, nodeId, quotes }; the ids scope the vault search to the
+ * Returns { text, where, projectId, nodeId, quotes }; `where` is the same place in a line, without
+ * what stands on it, for an assistant that is told of every move (server/talk/). The ids scope the vault search to the
  * topic's and its course's documents first. `quotes`: the text holds items from the
  * screen, a deck's or a course's words, on a page that may be no topic's.
  */
 export function buildPageContext(context) {
-    const empty = { text: '', projectId: null, nodeId: null, quotes: false };
+    const empty = { text: '', where: '', projectId: null, nodeId: null, quotes: false };
     if (!context || typeof context !== 'object') return empty;
     const view = typeof context.view === 'string' ? context.view : '';
     const nodeId = Number(context.nodeId);
     const projectId = Number(context.projectId);
     const feedItemId = Number(context.feedItemId);
     const lines = [];
+    const where = [];
     let scopeProjectId = Number.isInteger(projectId) ? projectId : null;
     let scopeNodeId = null;
 
@@ -333,7 +335,8 @@ export function buildPageContext(context) {
         if (node) {
             scopeProjectId = node.pid;
             scopeNodeId = node.id;
-            lines.push(`Open topic: "${node.title}" (projectId ${node.pid}, nodeId ${node.id}) in project "${node.pname}" — status ${node.status}.`);
+            where.push(`Open topic: "${node.title}" (projectId ${node.pid}, nodeId ${node.id}) in project "${node.pname}" — status ${node.status}.`);
+            lines.push(...where);
             const look = projectLook(node.pid);
             if (look) lines.push(look);
             // The whole of what the topic's teaching is written from; the
@@ -365,7 +368,8 @@ export function buildPageContext(context) {
     } else if (Number.isInteger(projectId)) {
         const project = db.prepare('SELECT id, name, summary FROM live_projects projects WHERE id = ?').get(projectId);
         if (project) {
-            lines.push(`Open project: "${project.name}" (projectId ${project.id}).`);
+            where.push(`Open project: "${project.name}" (projectId ${project.id}).`);
+            lines.push(...where);
             const look = projectLook(project.id);
             if (look) lines.push(look);
             if (project.summary) lines.push(`Its summary: ${String(project.summary).slice(0, 400)}`);
@@ -378,9 +382,11 @@ export function buildPageContext(context) {
         settings: 'the settings screen',
         workspace: 'a project workspace',
     };
-    if (SCREENS[view]) lines.push(`Screen: ${SCREENS[view]}.`);
+    if (Object.hasOwn(SCREENS, view)) { where.push(`Screen: ${SCREENS[view]}.`); lines.push(`Screen: ${SCREENS[view]}.`); }
 
     const items = screenItems(context.items);
     if (items) lines.push(`Items on their screen and ones they met earlier, newest first (the app's own copy of each; an item's key is given only once it is on their screen; refs in brackets):\n${items}`);
-    return { text: lines.join('\n'), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items };
+    const now = /^- (\[[^\]\n]+\] [^\n]*?) — on screen now/m.exec(items);
+    if (now) where.push(`On screen now: ${now[1]}.`);
+    return { text: lines.join('\n'), where: where.join(' '), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items };
 }

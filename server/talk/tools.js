@@ -1,8 +1,9 @@
 // The tools the tutor may call while it talks about one topic. Engine-neutral,
 // like server/live/tools.js: each call comes back through `readTalkCall`, the
-// one place the model's arguments are checked. Both only read or point: there
-// is no tool that marks an answer, records progress or finishes a topic, so
-// nothing said in a talk can count as proof.
+// one place the model's arguments are checked. Both only read or point; the
+// app's own look-ups and the changes it may prepare are in reach.js and
+// changes.js. There is no tool that marks an answer, records progress or
+// finishes a topic, so nothing said in a talk can count as proof.
 
 const QUERY_MAX = 200;
 const MAX_CITED = 6;

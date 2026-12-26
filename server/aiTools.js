@@ -112,7 +112,8 @@ export function projectsFor(query, res, options = {}) {
     return found;
 }
 
-const findInLibraryTool = {
+/** `spoken`: for an answer said aloud (server/talk/), which writes no markers. */
+const findInLibraryTool = (spoken = false) => ({
     name: 'find_in_library',
     arg: 'a word or two to look for in the learner\'s own projects, topics and documents',
     why: 'anything about what the learner already has that today\'s snapshot does not show — a project, a deck, a topic, one of their documents',
@@ -153,18 +154,18 @@ const findInLibraryTool = {
             // stops the model writing an id into the answer or inventing a node
             // id for a project line.
             context: `In the learner's own library, matching "${query}":\n${lines.join('\n')}\n`
-                + 'The ids above are real. Use one ONLY inside an [[open:projectId:nodeId]] marker, never in a sentence the learner reads, and never invent one for a row that does not carry it — a project line has no node id, so it cannot be opened this way.',
+                + (spoken ? 'The ids above are real. Use one only in a tool call, never aloud.' : 'The ids above are real. Use one ONLY inside an [[open:projectId:nodeId]] marker, never in a sentence the learner reads, and never invent one for a row that does not carry it — a project line has no node id, so it cannot be opened this way.'),
             count: lines.length,
             summary: `${lines.length} match${lines.length === 1 ? '' : 'es'}`,
         };
     },
-};
+});
 
 /**
  * One project in depth (server/projectState.js). The row shows the project's
  * name, not the id the model typed.
  */
-const projectStateTool = {
+const projectStateTool = (spoken = false) => ({
     name: 'project_state',
     // An id is a usable argument, and project 1 is one character long.
     minArg: 1,
@@ -183,9 +184,9 @@ const projectStateTool = {
                 summary: 'no such project',
             };
         }
-        return { context: projectStateText(project.id), count: 1, label: project.name, summary: 'read' };
+        return { context: projectStateText(project.id, { spoken }), count: 1, label: project.name, summary: 'read' };
     },
-};
+});
 
 /**
  * Every document in a project or the whole vault: a complete, unranked listing
@@ -298,14 +299,14 @@ const pastMistakesTool = {
  * for it, and the flag lets a test build a web-only or library-only set.
  *
  * Every read in a turn spends one reading allowance (`readBudget`) created
- * here, so the tools are built per turn.
+ * here, so the tools are built per turn. `spoken`: the answer is said aloud.
  */
-export function chatTools({ web = false, library = false } = {}) {
+export function chatTools({ web = false, library = false, spoken = false } = {}) {
     const tools = [];
     const budget = readBudget();
     if (web) tools.push(searchWebTool);
     if (library) {
-        tools.push(findInLibraryTool, projectStateTool, listDocumentsTool, readDocumentTool(budget), readTopicTool(budget),
+        tools.push(findInLibraryTool(spoken), projectStateTool(spoken), listDocumentsTool, readDocumentTool(budget), readTopicTool(budget),
             pastMistakesTool, calculateTool);
     }
     return tools;
@@ -522,6 +523,9 @@ const NAMEABLE = new Set(['search', 'text', 'example', 'test', 'todo', 'input'])
  */
 const isPlaceholderArg = (tool, arg) => isPlaceholderQuery(arg)
     && (tool?.name === searchWebTool.name || !NAMEABLE.has(placeholderForm(arg)));
+
+/** Whether a tool can run on this argument, as a native call gives it. */
+export const usableArg = (tool, arg) => arg.length >= argFloor(tool) && arg.length <= Math.max(400, argCeiling(tool)) && !isPlaceholderArg(tool, arg);
 
 export function parseToolCalls(text, tools) {
     const byName = new Map(tools.map(t => [t.name, t]));
@@ -962,7 +966,7 @@ export async function runNativeAgentTurn({
                 continue;
             }
             const arg = parseToolArgs(rc.arguments, tool);
-            if (arg.length < argFloor(tool) || arg.length > Math.max(400, argCeiling(tool)) || isPlaceholderArg(tool, arg)) {
+            if (!usableArg(tool, arg)) {
                 notes.set(rc.id, tool.name === searchWebTool.name
                     ? 'That call was malformed — its arguments did not contain a usable query. Call the tool again with one plain search query, or finish the answer from what you have.'
                     : `That call was malformed — its arguments did not say what to look at. Call ${tool.name} again with ${tool.arg}, or finish the answer from what you have.`);

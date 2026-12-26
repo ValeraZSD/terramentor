@@ -214,8 +214,8 @@ export function settingPath(entry, lang) {
 }
 
 /** One entry as the model reads it: where, what it holds, and the marker that opens it. */
-function entryLine(entry, now, lang) {
-    return `- ${entry.id}: ${settingPath(entry, lang)}\n  now: ${entryValue(entry, now)}\n  opens with: [[go:settings:${entry.id}]]`;
+function entryLine(entry, now, lang, spoken = false) {
+    return `- ${entry.id}: ${settingPath(entry, lang)}\n  now: ${entryValue(entry, now)}${spoken ? '' : `\n  opens with: [[go:settings:${entry.id}]]`}`;
 }
 
 /**
@@ -253,10 +253,12 @@ export function linksNamed(words) {
     }));
 }
 
+/** Said aloud, an answer writes no markers (server/talk/lookups.js). */
+const SPOKEN_NOTE = 'To change one, or to say what it does, call open_setting with its id first.';
 const OPEN_NOTE = 'To change one, or to say what it does, call open_setting with its id: it reads the setting in full and brings the way to change it. To give them a button to one, end your answer with its "opens with" marker on its own line (at most 2).';
 
 /** `find_setting`: the settings a few words find, best first, each with where it lives and what it holds. */
-export function findSetting(query, { acceptLanguage = '' } = {}) {
+export function findSetting(query, { acceptLanguage = '', spoken = false } = {}) {
     const lang = uiLanguage(acceptLanguage);
     const links = linksNamed(query);
     const hits = [...(links.length ? [{ id: 'search-links' }] : []),
@@ -271,7 +273,7 @@ export function findSetting(query, { acceptLanguage = '' } = {}) {
     const now = readNow();
     const entries = hits.map(h => settingEntry(h.id)).filter(e => e !== null);
     return {
-        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now, lang)).join('\n')}${links.length ? `\n${links.map(p => flat(String(p.name || p.label))).join(', ')}: a search link, under search-links.` : ''}\n${OPEN_NOTE}`,
+        context: `Settings matching "${quoted(query)}", best first (read from the app this turn):\n${entries.map(e => entryLine(e, now, lang, spoken)).join('\n')}${links.length ? `\n${links.map(p => flat(String(p.name || p.label))).join(', ')}: a search link, under search-links.` : ''}\n${spoken ? SPOKEN_NOTE : OPEN_NOTE}`,
         count: entries.length,
         summary: `${entries.length} setting${entries.length === 1 ? '' : 's'}`,
     };
@@ -290,7 +292,7 @@ function readLabel(parts, shown, lang) {
 }
 
 /** `read_settings`: named settings (ids from find_setting), a whole page, or all. */
-export function readSettings(arg, { acceptLanguage = '' } = {}) {
+export function readSettings(arg, { acceptLanguage = '', spoken = false } = {}) {
     const asked = String(arg || '').trim().toLowerCase();
     const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
     // Only the rows this copy of the app draws: a desktop row read on the web
@@ -323,7 +325,7 @@ export function readSettings(arg, { acceptLanguage = '' } = {}) {
     const shown = entries.slice(0, READ_MAX);
     const more = entries.length - shown.length;
     return {
-        context: `Settings as they are right now (read from the app this turn):\n${shown.map(e => entryLine(e, now, lang)).join('\n')}${more > 0 ? `\n${more} more: ask for one page at a time.` : ''}${notFound}\n${OPEN_NOTE}`,
+        context: `Settings as they are right now (read from the app this turn):\n${shown.map(e => entryLine(e, now, lang, spoken)).join('\n')}${more > 0 ? `\n${more} more: ask for one page at a time.` : ''}${notFound}\n${spoken ? SPOKEN_NOTE : OPEN_NOTE}`,
         count: shown.length,
         label: readLabel(parts, shown, lang),
         summary: `${shown.length} setting${shown.length === 1 ? '' : 's'} read`,
@@ -331,7 +333,7 @@ export function readSettings(arg, { acceptLanguage = '' } = {}) {
 }
 
 /** The assistant's settings lookups (server/chatTurn.js adds them to every turn). */
-export function settingsTools({ acceptLanguage = '' } = {}) {
+export function settingsTools({ acceptLanguage = '', spoken = false } = {}) {
     return [
         {
             name: 'find_setting',
@@ -340,7 +342,7 @@ export function settingsTools({ acceptLanguage = '' } = {}) {
             arg: 'a few words for the setting, in any language, e.g. "dark mode", "font size", "read aloud", "OpenRouter"',
             why: 'where a setting of this app lives and what it is set to right now, whenever they ask how to change something about the app, where a setting is, or what something is set to. Never guess a menu path: look it up',
             note: (q) => `Looking for the setting “${q}”`,
-            async run(query) { return { own: true, ...findSetting(query, { acceptLanguage }) }; },
+            async run(query) { return { own: true, ...findSetting(query, { acceptLanguage, spoken }) }; },
         },
         {
             name: 'read_settings',
@@ -351,7 +353,7 @@ export function settingsTools({ acceptLanguage = '' } = {}) {
             arg: 'setting ids from find_setting separated by commas, a page (general, sync, accessibility, learning, ai, web, devices, library), or all',
             why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',
             note: (q) => `Reading settings “${q}”`,
-            async run(query) { return { own: true, ...readSettings(query, { acceptLanguage }) }; },
+            async run(query) { return { own: true, ...readSettings(query, { acceptLanguage, spoken }) }; },
         },
     ];
 }

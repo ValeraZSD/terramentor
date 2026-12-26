@@ -2,10 +2,11 @@
 // through this server, which holds the engine socket, the key and the clock.
 //
 //   GET  /api/talk                     the switch, whether a key is saved, the limit, whether a talk runs
-//   POST /api/talk                     start one ({ nodeId | feedItemId, conversationId? })
+//   POST /api/talk                     start one ({ nodeId | feedItemId, conversationId?, page? })
 //   GET  /api/talk/:id/events          the page's event stream (SSE); the tutor speaks once it is open
 //   POST /api/talk/:id/audio?e=        16 kHz 16-bit mono PCM, raw bytes
 //   POST /api/talk/:id/say             a turn typed instead of said ({ text })
+//   POST /api/talk/:id/page            the learner moved ({ page }: ids, as the typed assistant sends them)
 //   POST /api/talk/:id/stop            the tutor falls silent, the talk goes on
 //   POST /api/talk/:id/pause | resume | end
 //   POST /api/talk/end                 ends the running talk, from any page ({ talk }: only the one a `busy` answer named)
@@ -43,6 +44,8 @@ import * as tasks from '../tasks.js';
 import { sayWhenRunning, sayWhichConversation, voiceInUseBeside } from '../live/inUse.js';
 import { createTalkSession } from '../talk/session.js';
 import { createTalkStore, earlierTurns } from '../talk/store.js';
+import { createReach } from '../talk/reach.js';
+import { learnerTimeZone } from '../studyDay.js';
 
 const app = routeTable('talk');
 
@@ -171,8 +174,13 @@ app.post('/api/talk', async (req, res) => {
         // Reading the files can take a while: switched off meanwhile, nothing is sent.
         if (!talkOn()) return refuseOff(res);
         const store = createTalkStore({ nodeId: node.id, conversationId: wanted, title: node.title });
+        const reach = createReach({
+            nodeId: node.id, projectId: node.project_id, page: req.body?.page, conversationId: store.conversationId,
+            acceptLanguage: String(req.headers['accept-language'] ?? ''), zone: learnerTimeZone(),
+        });
         const made = createTalkSession({
             startEngine: engineFor(key),
+            reach,
             topic: {
                 title: node.title,
                 context: nodeContext(node.id, { call: 'talk.start', lessons: true }).text,
@@ -200,7 +208,7 @@ app.post('/api/talk', async (req, res) => {
                 } catch (err) { console.error('[talk] the talk was not recorded:', /** @type {Error} */ (err)?.message); }
                 logActivity({
                     area: 'talk', event: 'session.end', ms: endedAt - startedAt,
-                    detail: `talked ${(Number(summary.liveMs) / 60000).toFixed(1)} min, learner spoke ${c.spoke}, ${c.replies} replies, ${c.interrupted} interrupted, ${c.searches} searches, ${c.reconnects} reconnects, USD ${Number(summary.usd).toFixed(3)}, ended: ${summary.why}`,
+                    detail: `talked ${(Number(summary.liveMs) / 60000).toFixed(1)} min, learner spoke ${c.spoke}, ${c.replies} replies, ${c.interrupted} interrupted, ${c.searches} searches, ${c.prepared} changes prepared, ${c.reconnects} reconnects, USD ${Number(summary.usd).toFixed(3)}, ended: ${summary.why}`,
                 });
             },
         });
@@ -283,6 +291,12 @@ app.post('/api/talk/:id/say', theTalk, (req, res) => {
     heardIn(req, req.body.heard);
     if (!(/** @type {any} */ (req).talk.say(text))) return refuse(res, 409, 'not-live', k('The talk is paused. Resume it first.'));
     // A body, not a 204: the page reads this answer as JSON.
+    res.json({ ok: true });
+});
+
+// A page that says nothing usable is only a page the tutor cannot name.
+app.post('/api/talk/:id/page', theTalk, (req, res) => {
+    /** @type {any} */ (req).talk.page(req.body?.page);
     res.json({ ok: true });
 });
 
