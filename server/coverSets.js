@@ -9,7 +9,7 @@
 import db from './database.js';
 import { statementCache } from './statements.js';
 import { derivedUuid } from './syncTables.js';
-import { MAX_COVERS, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
+import { MAX_COVERS, cleanCovers, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -32,6 +32,34 @@ export const cardsOfSet = (set, projectId) => stmt(`SELECT f.* FROM live_flashca
 export const numbersOf = (set, projectId) => stmt(`SELECT f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
     WHERE f.cover_set = ? AND n.project_id = ?`).all(set, projectId)
     .map(r => parseCovers(r.covers)?.ask ?? 0);
+
+/** The parts of pictures these cards ask for, by set: read before the cards go for good. */
+export function partsAsked(rows) {
+    const parts = new Map();
+    for (const r of rows) {
+        const ask = r.cover_set ? parseCovers(r.covers)?.ask : null;
+        if (ask != null) parts.set(r.cover_set, new Set(parts.get(r.cover_set)).add(ask));
+    }
+    return parts;
+}
+
+/**
+ * Those cards are gone for good: the deleted cards of the picture lose their parts too. Nothing would
+ * tell a part of a card that is no more from a cover that never had one when they are restored.
+ */
+export function forgetParts(parts, projectId) {
+    for (const [set, asked] of parts) {
+        const left = new Set(numbersOf(set, projectId));
+        const gone = [...asked].filter(n => !left.has(n));
+        if (!gone.length) continue;
+        for (const c of stmt(`SELECT f.id, f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+            WHERE f.cover_set = ? AND n.project_id = ? AND f.deleted_at IS NOT NULL`).all(set, projectId)) {
+            const covers = parseCovers(c.covers);
+            const shapes = covers?.shapes.filter(s => !gone.includes(s.n));
+            if (shapes?.length && shapes.length < covers.shapes.length) stmt('UPDATE flashcards SET covers = ? WHERE id = ?').run(coversColumn({ ...covers, shapes }), c.id);
+        }
+    }
+}
 
 /**
  * The shapes a card asks for, called what its answer says: an imported deck, a
@@ -71,9 +99,11 @@ export function settleCoverSet(set, projectId, { last = [], gone = [] } = {}) {
         else if (!known.has(s.n)) shapes.push(s);
     }
     for (const n of own.keys()) place(n);
-    const kept = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
+    const all = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
     // Past the limit the last ones would be cut off, and with them what a card asks.
-    if (kept.length > MAX_COVERS) return null;
+    if (all.length > MAX_COVERS) return null;
+    // Two drawings that fit can be more outline points together than a synced text holds.
+    const kept = cleanCovers(all);
     let changed = 0;
     db.transaction(() => {
         const { covers: { hide, w, h }, card: { media } } = cards[0];

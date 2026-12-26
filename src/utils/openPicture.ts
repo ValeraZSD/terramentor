@@ -1,8 +1,9 @@
 import { api, type FoundPicture } from '../api';
 import { prepareImage } from './attachImage';
 import type { NewPicture } from './covers';
+import { COVER_PICTURE_SIDE } from '../../server/pictureCovers.js';
 
-/** A picture's bytes with its size as the browser draws it; throws when it cannot draw them. */
+/** A picture's bytes with its size as the browser draws it; throws when it cannot draw them, or the server would refuse the size. */
 async function opened(blob: Blob, name: string): Promise<NewPicture> {
     const src = URL.createObjectURL(blob);
     const img = new Image();
@@ -10,6 +11,7 @@ async function opened(blob: Blob, name: string): Promise<NewPicture> {
     try {
         await img.decode();
         if (!img.naturalWidth || !img.naturalHeight) throw new Error('no size');
+        if (Math.max(img.naturalWidth, img.naturalHeight) > COVER_PICTURE_SIDE) throw new Error('too large');
         return { src, blob, name, w: img.naturalWidth, h: img.naturalHeight };
     } catch (e) {
         URL.revokeObjectURL(src);

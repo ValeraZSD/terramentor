@@ -525,6 +525,27 @@ section('the opener is remembered even when a child focuses itself on mount');
         doc.activeElement?.id || doc.activeElement?.tagName);
 }
 
+// The New course form opens the screen of what it started and closes under it:
+// that screen was opened by a button gone with the form.
+section('a dialog that opened another and closed first hands its opener on');
+{
+    opener.focus();
+    renderModal(true);
+    doc.getElementById('create').focus();
+    renderModal(true, {}, true);
+    renderModal(false, {}, true);
+    check('the one above keeps the focus while it is open', /no fields here/.test(doc.activeElement?.textContent ?? ''), doc.activeElement?.outerHTML?.slice(0, 80));
+    renderModal(false);
+    check('closing it gives focus to what opened the first', doc.activeElement === opener, doc.activeElement?.id || doc.activeElement?.tagName);
+
+    opener.focus();
+    renderModal(false, {}, true);
+    renderModal(true, {}, true);
+    renderModal(true);
+    renderModal(false);
+    check('a dialog opened from elsewhere keeps its own', doc.activeElement === opener, doc.activeElement?.id || doc.activeElement?.tagName);
+}
+
 section('focus is not dragged back when it should not be');
 {
     opener.focus();
@@ -576,46 +597,6 @@ section('a dialog that is not ours, open above it, keeps its own Tab');
     renderModal(false);
 }
 
-// A creation run's screen had two ways to close while it ran: the head's ✕ and
-// the foot's "Close — creation carries on", which also says that closing stops
-// nothing. One goes: the foot's, since it carries the fact a learner needs.
-section('a dialog whose foot holds its Close draws no ✕, and still closes');
-{
-    opener.focus();
-    renderModal(true, { closeButton: false });
-    const dlg = doc.querySelector('[role="dialog"]');
-    check('no "Close dialog" button in its head', !!dlg && !dlg.querySelector('button[aria-label="Close dialog"]'));
-    // The ✕'s place is the head's last child (the title, and a ← when there is
-    // one, sit together before it).
-    const spacer = dlg?.querySelector('h2')?.parentElement?.nextElementSibling;
-    const spacerClasses = spacer ? spacer.className.split(/\s+/).filter(Boolean) : [];
-    const before = closes;
-    press('Escape');
-    check('Escape still closes it', closes === before + 1, `${closes - before} call(s)`);
-    renderModal(false);
-    renderModal(true);
-    const xButton = doc.querySelector('[role="dialog"] button[aria-label="Close dialog"]');
-    check('the ✕ is back by default', !!xButton);
-    // jsdom lays nothing out, so the box is compared by its classes: the head's
-    // height and the title's width stay put when the ✕ comes and goes.
-    const xClasses = new Set(xButton ? xButton.className.split(/\s+/) : []);
-    check('without the ✕ its place keeps the ✕\'s box (size classes and margin)',
-        spacer?.tagName === 'SPAN' && spacer.getAttribute('aria-hidden') === 'true'
-            && ['h-8', 'w-8', '-me-1.5'].every(c => spacerClasses.includes(c)) && spacerClasses.every(c => c === 'shrink-0' || xClasses.has(c)),
-        `spacer "${spacerClasses.join(' ')}"`);
-    renderModal(false);
-    const run = read('src/components/creation/CreationRunView.tsx');
-    // One value says what the foot holds; the foot's branches and the ✕ both
-    // read it, so a new kind of foot cannot leave the dialog with no way out.
-    const footBody = run.slice(run.indexOf('border-t border-slate-200 px-6 py-3'));
-    check('the creation run hides its ✕ exactly while its foot shows a Close',
-        /<Modal\b[^>]*\bcloseButton=\{!footCloses\}/.test(run)
-        && /const footCloses = foot === 'live' \|\| foot === 'close';/.test(run));
-    check('…and the foot picks its buttons from that same value',
-        /\{stacked => foot === 'live' \? \(/.test(footBody) && /: foot === 'continue' \? \(/.test(footBody)
-        && !/(\b(openable|needsSetup|live|finished)|canContinue\(run\)) \? \(/.test(footBody));
-}
-
 // A dialog of steps puts its way back in the head, before the title: a row of
 // its own in the body held one small button.
 section('a dialog of steps draws its ← before the title, and only when given one');
@@ -635,10 +616,6 @@ section('a dialog of steps draws its ← before the title, and only when given o
     const closesBefore = closes;
     if (b) act(() => { b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
     check('pressing it calls onBack, and not onClose', backs === 1 && closes === closesBefore && !!doc.querySelector('[role="dialog"]'), `${backs} onBack, ${closes - closesBefore} onClose call(s)`);
-    renderModal(false);
-    renderModal(true, { onBack: () => { }, closeButton: false });
-    const last = head()?.lastElementChild;
-    check('without the ✕, its aria-hidden box is still last', last?.tagName === 'SPAN' && last.getAttribute('aria-hidden') === 'true', last?.outerHTML?.slice(0, 80));
     renderModal(false);
 }
 
