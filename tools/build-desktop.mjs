@@ -186,7 +186,7 @@ for (const f of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(j
 
 // --- 3. production node_modules, server-side closure only ------------------------
 // The staging folder has no .npmrc, so scripts are turned off here by name: npm would
-// otherwise compile better-sqlite3, whose binary is already in the package.
+// otherwise run node-gyp for better-sqlite3, whose binary is already in the package.
 log('▸ npm ci --omit=dev (production dependencies)');
 run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
 
@@ -217,14 +217,23 @@ const keep = declared.filter((d) => serverDeps.has(d) || DATA_DEPS[d]);
 const undeclared = [...serverDeps].filter((d) => !declared.includes(d));
 if (undeclared.length) throw new Error(`the server or mcp/ imports packages package.json does not declare: ${undeclared.join(', ')}`);
 log(`▸ the server and mcp/ need ${keep.length} of ${declared.length} declared packages; pruning the rest`);
-// An override written `$name` takes the version declared for `name`: npm 10 stops at one
-// whose package is no longer declared.
+// An override written `$name` takes the version declared for `name`, so it is written out
+// here: with its package no longer declared npm 10 stops, and npm 11 drops the override
+// and fetches the version a dependency asks for.
 const overrides = Object.fromEntries(Object.entries(pkg.overrides || {})
-    .filter(([, v]) => typeof v !== 'string' || !v.startsWith('$') || keep.includes(v.slice(1))));
+    .map(([k, v]) => [k, typeof v === 'string' && v.startsWith('$') ? pkg.dependencies[v.slice(1)] : v]));
 const stagedPkg = { ...pkg, dependencies: Object.fromEntries(keep.map((d) => [d, pkg.dependencies[d]])), devDependencies: {}, overrides };
 delete stagedPkg.scripts;
 writeFileSync(join(appDir, 'package.json'), JSON.stringify(stagedPkg, null, 2));
 run('npm', ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
+// Pruning only removes: a package that is not in the lockfile at that place and version
+// was fetched just now.
+{
+    const packages = (file) => Object.entries(JSON.parse(readFileSync(file, 'utf8')).packages || {});
+    const locked = new Map(packages(join(repoRoot, 'package-lock.json')).map(([k, p]) => [k, p.version]));
+    const fetched = packages(join(appDir, 'node_modules', '.package-lock.json')).filter(([k, p]) => k && locked.get(k) !== p.version);
+    if (fetched.length) throw new Error(`npm prune installed packages the lockfile does not have: ${fetched.map(([k, p]) => `${k}@${p.version}`).join(', ')}`);
+}
 // The lockfile did its job; a copy would only invite `npm install` in the folder.
 rmSync(join(appDir, 'package-lock.json'), { force: true });
 // Restore the real package.json (the app reads its version and engines from it).
