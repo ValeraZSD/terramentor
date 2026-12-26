@@ -28,6 +28,7 @@ import {
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
     buildLiveTreeFromDB, resumeTreeFromDB,
 } from './liveTree';
+import { failureReason } from '../../utils/failureCause';
 import { type LogEntry, eventToLogEntry } from './creationLog';
 
 /** The New course dialog and the run screen it hands over to are ONE box: the
@@ -330,9 +331,12 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // the same thing in its own headline, and on a phone the toast sat on the
     // dialog's title (and stayed there through a Continue).
     if (!run || useCreationRuns.getState().viewing === key) return;
+    // A failure the task bar holds is said there, with its reason, until it is
+    // dismissed: a toast beside it said the same two lines twice.
+    if (status === 'error' && run.taskId) return;
     if (status === 'complete') addToast('success', i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
-    else if (status === 'cancelled') addToast('info', i18n.t("AI creation cancelled"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
-    else addToast('error', i18n.t("AI creation failed"), storedError(said ?? run));
+    else if (status === 'cancelled') addToast('info', i18n.t("Creation stopped"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
+    else addToast('error', i18n.t("“{{name}}” stopped before it was finished", { name: run.name }), run.failure ? failureReason(run.failure, i18n.t) : storedError(said ?? run));
 }
 
 // ---- starting and stopping -------------------------------------------------
@@ -572,14 +576,33 @@ export const takeDraft = (): CreationInput | null => {
 
 /** The dock chip of a creation: open ITS run, found by project, else by name. */
 export function openCreationRunForTask(task: AITaskSummary): boolean {
-    const { runs, order } = useCreationRuns.getState();
-    const list = order.map(k => runs[k]).filter(Boolean);
-    const hit = (task.projectId != null && list.find(r => r.projectId === task.projectId))
-        || list.find(r => r.name === task.label && isRunLive(r))
-        || list.find(r => r.name === task.label);
+    const hit = runForTask(task);
     if (!hit) return false;
     openCreationRun(hit.key);
     return true;
+}
+
+function runForTask(task: AITaskSummary): CreationRun | undefined {
+    const { runs, order } = useCreationRuns.getState();
+    const list = order.map(k => runs[k]).filter(Boolean);
+    return (task.projectId != null && list.find(r => r.projectId === task.projectId))
+        || list.find(r => r.name === task.label && isRunLive(r))
+        || list.find(r => r.name === task.label);
+}
+
+/** What sends a failed creation again from its failure dialog, on its own
+ *  screen: from the start, or on from what it wrote. A page that no longer
+ *  holds the run (a reload) can still carry its course on. Undefined for a
+ *  task that is no creation, or one that made no course and whose input is gone. */
+export function retryForTask(task: AITaskSummary): (() => void) | undefined {
+    if (task.kind !== 'create_project') return undefined;
+    const run = runForTask(task);
+    const { projectId } = task;
+    if (!run && projectId != null) return () => continueCreationForProject(projectId, task.label, '');
+    if (!run || run.status !== 'error') return undefined;
+    const { key } = run;
+    if (canContinue(run)) return () => { openCreationRun(key); void continueCreationRun(key); };
+    return canRetry(run) ? () => { openCreationRun(key); retryCreationRun(key); } : undefined;
 }
 
 /** Is a live run writing into this project? (The project row's flag says so too.) */
@@ -690,7 +713,7 @@ async function pollOnce() {
         const g = generations.find(x => x.runId === run.runId);
         if (!g) {
             // Neither running nor recently settled: the server restarted under it.
-            settle(run.key, 'error', errorOf(i18n.t("The generation stopped when the server restarted.")));
+            settle(run.key, 'error', errorOf(i18n.t('The app was closed or restarted while this was running. Anything it saved before then is kept. To finish, start it again.')));
             continue;
         }
         applySnapshot(run.key, g);

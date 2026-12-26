@@ -322,7 +322,7 @@ export default function ProjectsGrid() {
             // This drop's flash only: the card may have been dropped again since.
             endDropFlashIf(`project:${draggedId}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 
@@ -344,7 +344,7 @@ export default function ProjectsGrid() {
         } catch (e: any) {
             endDropFlashIf(`project:${id}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 

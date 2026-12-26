@@ -27,6 +27,8 @@ import { CompactCard } from './projects/CompactCard';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
 import { countsInCards } from '../utils/projectShape';
+import { isWrittenInPhases } from '../utils/tree';
+import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -49,11 +51,13 @@ export default function ProjectCard({ project }: { project: Project }) {
     // (`creation_state`, server/projectSummary.js): while it is, the card
     // says "Writing the topics…" in place of its progress and Study; if it
     // ended with no topics, it says so and offers Try again. A run in phases
-    // keeps its own button to the run's screen.
+    // keeps its own button to the run's screen, and one that stopped before
+    // its first topic is a course that failed too: Study would open nothing.
     const building = project.creation_state === 'building';
-    const failed = project.creation_state === 'failed';
-    const unwritten = building || failed;
     const isGenerating = !building && isProjectGenerating(project.id);
+    const stoppedEmpty = isWrittenInPhases(project) && !project.topic_count && !project.ai_generating && !isGenerating;
+    const failed = project.creation_state === 'failed' || stoppedEmpty;
+    const unwritten = building || failed;
     const source = sourceOf(project);
     const [retrying, setRetrying] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);
@@ -160,6 +164,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // input it was started with (the server kept it).
     const retry = async (e: React.MouseEvent) => {
         e.stopPropagation();
+        if (stoppedEmpty) { continueCreationForProject(project.id, project.name, project.color); return; }
         setRetrying(true);
         try {
             await api.retryShortCourse(project.id);

@@ -19,13 +19,15 @@
  * number, and never a prediction before the run starts.
  */
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Circle, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Circle, CirclePause, Loader2 } from 'lucide-react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { durationParts } from '../../utils/taskPlace';
 import type { CreationTrack } from '../../api';
-import { plainCause } from '../../utils/failureCause';
+import { failureIsCalm, failureReason, notDoneKey } from '../../utils/failureCause';
 import { storedError } from '../../utils/serverText';
+import { plainReason } from '../../utils/failureText';
 import ProgressBar from '../ui/ProgressBar';
 import { type CreationRun, isRunLive } from './creationRuns';
 import { shapeLine as sizeLine } from './creationLog';
@@ -131,6 +133,32 @@ function useRunProgress(run: CreationRun) {
     return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, eta, serverNow, short, shapeLine };
 }
 
+/** What a run that failed says: what did not happen, and why in one sentence. With no model
+ *  the title says it whole, and "Set up AI" is the way on. */
+function stoppedWords(run: CreationRun, t: TFunction): { title: string; why: string | null } {
+    if (run.failure?.noModel) return { title: t("No AI model connected"), why: null };
+    return {
+        title: t(notDoneKey({ kind: 'create_project', projectId: run.projectId })),
+        why: run.failure ? failureReason(run.failure, t)
+            : plainReason(storedError(run)) ?? t("Something unexpected stopped it. Trying again usually helps."),
+    };
+}
+
+/** A run that failed before it made anything: the two lines and nothing else, in the middle of
+ *  the window. There is no outline to show, and its log is five steps that did not happen. */
+export function NothingMade({ run }: { run: CreationRun }) {
+    const { t } = useTranslation();
+    const { title, why } = stoppedWords(run, t);
+    const Icon = run.failure && failureIsCalm(run.failure) ? CirclePause : AlertCircle;
+    return (
+        <div role="alert" className="m-auto max-w-md py-6 text-center">
+            <Icon className={`mx-auto mb-4 h-10 w-10 ${Icon === CirclePause ? 'text-secondary' : 'text-warning'}`} aria-hidden="true" />
+            <p className="text-lg font-semibold text-strong">{title}</p>
+            {why && <p className="mt-2 text-pretty break-words text-body text-normal">{why}</p>}
+        </div>
+    );
+}
+
 /**
  * The screen's fixed head: what, how far, how long, one bar — nothing more.
  * The topic in hand is the highlighted row of the Outline and the running line
@@ -146,11 +174,7 @@ export function RunStatus({ run }: { run: CreationRun }) {
     let right: string | null = null;
     let detail: string | null = null;
     let bar: number | null = null;
-    // A failure in words, from the server's record of it only: an error made
-    // here ("Failed to fetch" when the app's own server went away) would read
-    // as the model's endpoint being down. The raw message stays beside it,
-    // small, for anyone who has to report it.
-    const cause = run.status === 'error' && run.failure ? plainCause(run.failure) : null;
+    const stopped = run.status === 'error' ? stoppedWords(run, t) : null;
     if (run.status === 'complete' && short) {
         headline = t("Short course ready");
         right = activeMs > 0 ? t("Took {{time}}", { time: span(activeMs) }) : null;
@@ -176,7 +200,7 @@ export function RunStatus({ run }: { run: CreationRun }) {
             ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: track.topicsDone, n: fmt(track.topicsDone) })
             : t("What was written before it stopped is saved.");
     } else if (run.status === 'error') {
-        headline = run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
+        headline = stopped!.title;
     } else if (current === 'queued') {
         headline = t("Waiting for another course to be written");
         detail = run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null;
@@ -193,12 +217,12 @@ export function RunStatus({ run }: { run: CreationRun }) {
     }
 
     const headTone = run.status === 'complete' ? 'text-emerald-700 dark:text-emerald-300'
-        : run.status === 'error' ? 'text-red-700 dark:text-red-300'
+        : run.status === 'error' ? 'text-strong'
             : run.status === 'cancelled' ? 'text-amber-800 dark:text-amber-200'
                 : 'text-slate-900 dark:text-white';
     const Icon = run.status === 'complete' ? CheckCircle2 : run.status === 'error' || run.status === 'cancelled' ? AlertCircle : Loader2;
     const iconTone = run.status === 'complete' ? 'text-emerald-500'
-        : run.status === 'error' ? 'text-red-500'
+        : run.status === 'error' ? (run.failure && failureIsCalm(run.failure) ? 'text-secondary' : 'text-warning')
             : run.status === 'cancelled' ? 'text-amber-500'
                 : 'text-accent-fg animate-spin';
 
@@ -220,17 +244,7 @@ export function RunStatus({ run }: { run: CreationRun }) {
                             {building && right && <p className="font-medium text-accent-fg">{right}</p>}
                         </div>
                     )}
-                    {/* No model: the headline says it and "Set up AI" is the way
-                        on, so the sentence under it would only say it again. */}
-                    {run.status === 'error' && run.error && !run.failure?.noModel && (cause ? (
-                        <>
-                            <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{t(cause.messageKey, cause.params)}</p>
-                            {/* A final refusal's sentence IS the message: its English copy under it would say it twice. */}
-                            {!run.failure?.final && <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">{storedError(run)}</p>}
-                        </>
-                    ) : (
-                        <p className="mt-1 break-words text-sm text-red-700 dark:text-red-300">{storedError(run)}</p>
-                    ))}
+                    {stopped?.why && <p className="mt-1 break-words text-sm text-normal">{stopped.why}</p>}
                     {run.status === 'error' && run.projectId != null && (
                         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{track && track.topicsDone > 0
                             // One sentence that says how much and that it is kept;
@@ -266,7 +280,7 @@ export function RunSteps({ run }: { run: CreationRun }) {
                     <li key={s} className="flex items-start gap-3" aria-current={isCurrent ? 'step' : undefined}>
                         <span className="mt-0.5 shrink-0" aria-hidden="true">
                             {stopped ? (
-                                <AlertCircle className={`w-4 h-4 ${run.status === 'error' ? 'text-red-500' : 'text-amber-500'}`} />
+                                <AlertCircle className="w-4 h-4 text-warning" />
                             ) : isDone ? (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                             ) : isCurrent ? (

@@ -248,8 +248,8 @@ export function eventToLogEntry(event: any): LogEntry | null {
                 // This warning row is the only one that says the short try
                 // failed: the size row then reads "A course in phases",
                 // the same as a run that was phased from the start.
-                message = i18n.t("Could not create the short course");
-                status = 'warning';
+                message = i18n.t("Writing it in phases instead");
+                status = 'success';
             } else if (phase === 'topics_written') {
                 message = i18n.t("{{n}} topics written", { count: event.topics?.length || 0, n: event.topics?.length || 0 });
                 status = 'success';

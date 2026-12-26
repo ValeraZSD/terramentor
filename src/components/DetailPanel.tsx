@@ -23,7 +23,7 @@ import { Button, IconButton } from './ui/Button';
 import { Select } from './ui/Select';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
-import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
+import { ContinueCreationNote, isCreationNotice } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
 import { useTyping } from './PhoneNavBar';
@@ -425,7 +425,7 @@ export default function DetailPanel() {
 
                         {/* The note a stopped creation leaves says what went
                             wrong; this is how to carry on from it. */}
-                        {isNote && node.parent_id == null && node.title === CREATION_NOTICE_TITLE && currentProjectId != null && (
+                        {isNote && node.parent_id == null && isCreationNotice(node.title) && currentProjectId != null && (
                             <ContinueCreationNote projectId={currentProjectId} />
                         )}
 

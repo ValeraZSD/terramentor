@@ -24,20 +24,20 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Modal from '../Modal';
-import { Button } from '../ui/Button';
+import { Button, ButtonLink } from '../ui/Button';
 import ScrollShade from '../ui/ScrollShade';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useStore } from '../../store';
 import { Explain } from '../ui/Disclosure';
-import { RunStatus, RunSteps } from './CreationProgress';
+import { NothingMade, RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
 import { openingLeaf } from './liveTree';
 import { useFirstLessonWritten } from './useFirstLesson';
-import { retryMayHelp } from '../../utils/failureCause';
+import { addCreditUrl, failureFix } from '../../utils/failureCause';
 import {
     COURSE_DIALOG_SIZE, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
     footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, useCreationRuns,
@@ -163,13 +163,16 @@ export default function CreationRunView() {
         studyProject(id);
     };
     const retry = canRetry(run);
-    const retryFirst = retryMayHelp(run.failure);
+    const fix = run.failure ? failureFix(run.failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
     const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
     // What the foot holds; the head's ✕ reads the same value. A foot of Close
     // (live: "Close — creation carries on") is the one way out, so the head
     // draws no ✕ beside it.
     const foot = runFoot(run, firstLesson);
-    const footCloses = foot === 'live' || foot === 'close';
+    // Failed with not one part to show: the words and one button, no half course to open.
+    const nothingMade = run.status === 'error' && !hasOutline && (foot === 'setup' || foot === 'continue');
+    const footCloses = foot === 'live' || foot === 'close' || (foot === 'continue' && nothingMade);
     const summary = stripMarkdown(run.summary);
 
     // Both, always, in one order: the Outline with nothing in it yet is
@@ -180,6 +183,18 @@ export default function CreationRunView() {
         { value: 'log' as const, label: t("Activity log") },
     ];
     const showJump = view === 'outline' && live && !follow && !!activeNodeKey && away != null;
+
+    // A failed run's one button that helps (`failureFix`). None while AI is
+    // paused: sending it again changes nothing.
+    const helps = (stacked: boolean) => creditUrl ? (
+        <ButtonLink variant="primary" block={stacked} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
+    ) : fix === 'settings' ? (
+        <Button variant="primary" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
+    ) : fix === 'wait' ? null : foot === 'continue' ? (
+        <Button variant="primary" block={stacked} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+    ) : retry ? (
+        <Button variant="primary" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+    ) : null;
 
     const stop = async () => {
         const ok = await showConfirm({
@@ -196,10 +211,12 @@ export default function CreationRunView() {
 
     return (
         <Modal isOpen={!!viewing} onClose={closeCreationView} closeButton={!footCloses} title={run.name} {...COURSE_DIALOG_SIZE} fill>
-            <div className="shrink-0 space-y-3 border-b border-slate-200 px-6 pb-3 pt-4 dark:border-slate-700">
-                <RunStatus run={run} />
-                <SegmentedControl<View> label={t("Show")} size="sm" block="narrow" value={view} options={views} onChange={setPicked} />
-            </div>
+            {!nothingMade && (
+                <div className="shrink-0 space-y-3 border-b border-slate-200 px-6 pb-3 pt-4 dark:border-slate-700">
+                    <RunStatus run={run} />
+                    <SegmentedControl<View> label={t("Show")} size="sm" block="narrow" value={view} options={views} onChange={setPicked} />
+                </div>
+            )}
 
             <ScrollShade
                 frameClassName="flex min-h-0 flex-1 flex-col"
@@ -226,7 +243,18 @@ export default function CreationRunView() {
                         <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} live={live} />
                     </div>
                 )}
-                {view === 'log' && (
+                {nothingMade && (
+                    <div className="flex min-h-full flex-col">
+                        <NothingMade run={run} />
+                        <Explain summary={t("Activity log")}>
+                            <div className="space-y-5">
+                                <RunSteps run={run} />
+                                <ActivityLog entries={run.log} />
+                            </div>
+                        </Explain>
+                    </div>
+                )}
+                {view === 'log' && !nothingMade && (
                     <div className="space-y-5">
                         <RunSteps run={run} />
                         {/* Open while the model is still planning — they are
@@ -290,8 +318,10 @@ export default function CreationRunView() {
                         // Stopped with a course half written: finishing it is
                         // the way on, and what is there can be opened as it is.
                         <>
-                            <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>
-                            <Button variant="primary" block={stacked} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
+                            {nothingMade
+                                ? <Button variant="neutral" block={stacked} onClick={closeCreationView}>{t("Close")}</Button>
+                                : <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
+                            {helps(stacked)}
                         </>
                     ) : foot === 'finished' ? (
                         <Button variant="primary" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
@@ -302,25 +332,13 @@ export default function CreationRunView() {
                             <Button variant="primary" block={stacked} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>
                         </>
                     ) : foot === 'setup' ? (
-                        // A run that stopped before it made a project: send it
-                        // again, fix what stopped it, or go back to the form,
-                        // still holding what was typed. Whichever the failure
-                        // points at goes first (`retryMayHelp`).
+                        // A run that stopped before it made a project: back to
+                        // the form, still holding what was typed.
                         <>
                             <Button variant="neutral" block={stacked} onClick={() => { reopenFormFrom(run.key); navigate('/projects', { state: { create: true } }); }}>
                                 {t("Back")}
                             </Button>
-                            {retry && retryFirst ? (
-                                <>
-                                    <Button variant="neutral" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                    <Button variant="primary" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
-                                </>
-                            ) : (
-                                <>
-                                    {retry && <Button variant="neutral" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>}
-                                    <Button variant="primary" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                </>
-                            )}
+                            {helps(stacked)}
                         </>
                     ) : (
                         <Button variant="neutral" block={stacked} onClick={closeCreationView}>{t("Close")}</Button>
