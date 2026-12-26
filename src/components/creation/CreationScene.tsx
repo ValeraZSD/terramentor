@@ -115,7 +115,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     onFrame: (frame: SceneFrame) => void;
     onLeft: () => void;
     onNone: () => void;
-    /** `look` found no room for a picture on the page as it is now. */
+    /** The page as it is now has no room for a picture, or not for this many islands. */
     onNoRoom: () => void;
 }) {
     const host = useRef<HTMLDivElement>(null);
@@ -232,8 +232,9 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             scene = null;
             canvas = null;
         };
-        /** The plain list takes its place. */
+        /** The plain list takes its place: for good, or where the islands only have no room, until the page has another size. */
         const giveUp = (e: unknown) => {
+            if ((e as { noRoom?: boolean } | null)?.noRoom) { stop(); live.current.onNoRoom(); return; }
             console.warn('[creation] the scene could not be drawn', e);
             stop();
             live.current.onNone();

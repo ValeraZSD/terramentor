@@ -147,7 +147,7 @@ const RUNS = {
     'two phases': { course: course([[3, 4, 3], [4, 3]], [4, 1.5, 0.8, 0.45]) },
     'twelve phases': { course: course([...EIGHT.slice(0, 7), ...FIVE], [5, 0.8, 0.4, 0.15]) },
     'opened when all is written': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), openAt: 90 },
-    'stopped as the plan arrives, then tried again': { course: course([6], [9, 0, 0, 2.5]), stopAt: 9.2, again: 13 },
+    'stopped, then continued': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), stopAt: 15.2, again: 19 },
     'the picture made anew on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), anew: [2.6, 9.4, 15.4, 23.7, 41.2] },
     'a phase taken out on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), without: [16, 'c3'] },
     'motion reduced': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), env: { still: true } },
@@ -182,7 +182,8 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
     let memory = null, live = [], k = 0, seconds = 0;
     const run = (status) => ({ name: 'A course', status, shape: c.shape, attempt: seconds >= again ? 1 : 0, startedAt: 0, tree: without && memory && seconds >= without[0] ? live.filter(p => p.key !== without[1]) : live, track: null });
     const frames = [];
-    const pause = again < Infinity ? again - stopAt : 0; // tried again, it is written on from where it stopped
+    const pause = again < Infinity ? again - stopAt : 0; // continued, it is written on from where it stopped
+    let coasts = 0;
     const last = Math.min(upTo, Math.max(8, Math.min(c.end + pause, again < Infinity ? Infinity : stopAt) + 22 - openAt)); // on a narrow page it may have to sail on to open water before it can come round
     let status = 'live', dirty = true, slow = 0, slowAt = 0, waves = null, glint = 0, glintAt = 0;
     for (let i = 0; i / 60 <= last; i++) {
@@ -212,6 +213,7 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
         // Its bow, its stern and what lies between them, against the coast of every island that stands: before, its dotted
         // line runs through open water.
         const size = told.Bw?.[0] ?? 0, lands = told.Bo && scene.draw.places ? scene.draw.places().map(l => ({ ...l, edge: ashore(l.edge) })) : [];
+        coasts += lands.length;
         let dry = 0;
         for (const k of [-0.42, -0.2, 0, 0.22, 0.46]) {
             const [px, py] = screen(x + Math.cos(a) * size * k, 0, z - Math.sin(a) * size * k);
@@ -219,7 +221,15 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
         }
         frames.push({ t, dry, x: sx, y: sy, a, seen, u: scale, wx: x, wz: z, ship: size });
     }
-    return { frames, page, slow, slowAt, glint, glintAt };
+    return { frames, page, slow, slowAt, glint, glintAt, coasts };
+}
+
+/** The first picture of `n` phases on a page: 'drawn', 'no room', or what broke. */
+function first(env, n) {
+    const phase = (i) => ({ key: 'c' + i, title: NAMES[i % NAMES.length], description: '', depth: 0, status: 'pending', resourceCount: 0, children: [] });
+    const scene = createIslands({ width: env.w * env.dpr, height: env.h * env.dpr }, { ...env, gl: card({}), boat: null });
+    const memory = foldScene(null, { name: 'A course', status: 'live', shape: 'phased', attempt: 0, startedAt: 0, tree: Array.from({ length: n }, (_, i) => phase(i)), track: null }, 0, 'return');
+    try { scene.draw({ ...sceneAt(memory, 1), open: memory.open, t: 1, leave: -1 }); return 'drawn'; } catch (e) { return e.noRoom ? 'no room' : String(e); }
 }
 
 const turn = (a, b) => Math.abs(((b - a) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * 180 / Math.PI;
@@ -262,7 +272,7 @@ if (!isMainThread) {
     parentPort.on('message', ({ page, name }) => {
         const s = sail(page, RUNS[name]), n = numbers(s);
         if (SAVE) writeFileSync(join(SAVE, `${page}-${name.replace(/ /g, '-')}.json`), JSON.stringify(s.frames.map(f => [f.t, f.x, f.y, f.a, f.seen].map(v => +v.toFixed(4)))));
-        parentPort.postMessage({ page, name, ...n, frames: s.frames.length, slow: s.slow, slowAt: s.slowAt, glint: s.glint, glintAt: s.glintAt });
+        parentPort.postMessage({ page, name, ...n, frames: s.frames.length, slow: s.slow, slowAt: s.slowAt, coasts: s.coasts, glint: s.glint, glintAt: s.glintAt });
     });
 }
 
@@ -290,6 +300,13 @@ if (REPORT) {
     for (const o of out) console.log(`${o.page.padEnd(9)} ${o.name.padEnd(28)} ${String(o.frames).padStart(6)} ${String(o.gone).padStart(9)} ${o.step.toFixed(1).padStart(8)} ${o.stepAt.toFixed(1).padStart(8)} ${o.turn.toFixed(1).padStart(9)} ${o.turnAt.toFixed(1).padStart(7)} ${String(o.spot).padStart(12)} ${String(o.side).padStart(9)} ${String(o.off).padStart(11)} ${(o.jerk * 100).toFixed(2).padStart(8)} ${o.far.toFixed(0).padStart(7)} ${String(o.dry).padStart(8)} ${o.dryAt.toFixed(1).padStart(7)} ${o.slow.toFixed(1).padStart(10)} ${o.slowAt.toFixed(1).padStart(8)}`);
 }
 
+if (!ONLY) {
+    section('as many islands as there is room for');
+    const small = { ...envOf('phone'), w: 360, h: 640, field: { x: 0, y: 64, w: 360, h: 330 }, quiet: { x: 0, y: 406, w: 360, h: 234 }, origin: { x: 180, y: 580, w: 320, h: 48, r: 10, fill: null } };
+    const planned = [1, 2, 5, 8, 10].map(n => first(small, n));
+    check('a small phone: every size a course is planned at is drawn', planned.every(v => v === 'drawn'), planned.join());
+    check('a small phone: a course of 24 phases is refused, not broken', first(small, 24) === 'no room', first(small, 24));
+}
 for (const page of Object.keys(PAGES)) {
     section(`on a ${page}`);
     for (const o of out.filter(v => v.page === page)) {
@@ -297,7 +314,7 @@ for (const page of Object.keys(PAGES)) {
         check(`${o.name}: once there it is drawn whole in every frame`, o.gone === 0, `${o.gone} of ${o.frames} frames without it or with a part of it`);
         check(`${o.name}: it never leaps`, o.leap <= 0.09, `${o.step.toFixed(1)} px in one frame at ${o.stepAt.toFixed(1)} s, ${(o.leap * 100).toFixed(0)}% of the boat's length`);
         // With a phase taken out the other islands are laid out anew, one of them perhaps where the boat is.
-        if (!RUNS[o.name].without) check(`${o.name}: it keeps to the water`, o.dry === 0, `${o.dry} frames over an island's coast, the first at ${o.dryAt.toFixed(1)} s`);
+        if (!RUNS[o.name].without) check(`${o.name}: it keeps to the water`, o.coasts > 0 && o.dry === 0, o.coasts ? `${o.dry} frames over an island's coast, the first at ${o.dryAt.toFixed(1)} s` : 'no coast was measured');
         if (calm) {
             check(`${o.name}: the boat lies still from first to last`, o.far === 0 && o.turn === 0, `${o.far.toFixed(1)} px, ${o.turn.toFixed(1)}°`);
             continue;
