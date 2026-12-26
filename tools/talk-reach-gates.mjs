@@ -176,18 +176,34 @@ try {
     says('It asks about ATP.');
     // A long topic, and many questions met before the one in view.
     db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('How cells burn sugar. '.repeat(400), other);
-    const met = Array.from({ length: 15 }, (_, i) => insert(`INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'question', ?, ?, 'ready')`, other, 10 + i,
+    const met = Array.from({ length: 24 }, (_, i) => insert(`INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'question', ?, ?, 'ready')`, other, 10 + i,
         JSON.stringify({ question: `Met before, number ${i}? ${'It asks for a long thought. '.repeat(12)}`, options: [`Yes ${i}`, `No ${i}`], correct_answer: `Yes ${i}` })));
     const crowd = (at) => { const items = met.map(id => ({ ref: `fi:${id}`, kind: 'question', answer: 'No', correct: false, keyShown: true })); items.splice(at, 0, { ref: `fi:${quizItem}`, kind: 'question', current: true }); return { ...onTopic(other, items) }; };
-    for (const [at, where] of [[0, 'the newest'], [9, 'further down the list']]) {
+    for (const [at, where] of [[0, 'the newest'], [9, 'and also from further down the list']]) {
         await moves(t, crowd(at));
         a = await uses('look_at_page');
         const page = String(a?.response?.page ?? '');
-        ok(`on a long page the question in view is there, ${where}`, page.length > 6000 && page.length < 9500 && page.includes('Where is most ATP made?') && page.includes('Open topic: "Respiration"'), [page.length, page.slice(-400)]);
+        ok(`on a long page the question in view is there, ${where}`, page.length > 6000 && page.length <= 9000 && page.includes('Where is most ATP made?') && page.includes('Open topic: "Respiration"'), [page.length, page.slice(-400)]);
         says('That one.');
         heard('And now?');
     }
+    // The lesson card being read keeps its place on a long page, whole.
+    const lesson = insert("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'lesson', 40, ?, 'ready')", other, `# A long card\n\n${'Sugar is taken apart in steps. '.repeat(70)}The last step needs oxygen.`);
+    await moves(t, { ...crowd(0), nodeId: null, feedItemId: lesson });
+    a = await uses('look_at_page');
+    let long = String(a?.response?.page ?? '');
+    ok('the lesson card they read is whole on a long page', long.length <= 9000 && long.includes('# A long card') && long.includes('The last step needs oxygen.') && long.includes('Where is most ATP made?'), [long.length, long.slice(0, 300)]);
+    says('That card.');
+    heard('And here?');
+    // A short topic under a long list: nothing of it is said twice.
     db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('How cells burn sugar', other);
+    await moves(t, crowd(0));
+    a = await uses('look_at_page');
+    long = String(a?.response?.page ?? '');
+    ok('a long list under a short topic keeps to the limit, and says nothing twice', long.length > 6000 && long.length <= 9000 && long.split('Open topic: "Respiration"').length === 2, [long.length, long.slice(0, 300)]);
+    says('Here too.');
+    db.prepare('UPDATE nodes SET description = ? WHERE id = ?').run('How cells burn sugar', other);
+    heard('Go on.');
     await moves(t, feedPage({ answer: 'In the nucleus', correct: false }));
     a = await uses('look_at_page');
     ok('once answered, the page says what they chose', JSON.stringify(a?.response ?? {}).includes('In the nucleus'), a);
@@ -269,6 +285,7 @@ try {
     await call('POST', `/api/talk/${t.id}/pause`, {}); await call('POST', `/api/talk/${t.id}/resume`, {});
     ok('what was read rides along only so far', (engine.instructs.at(-1)?.length ?? 1e9) < first.length + 16_000 + 9_000 && engine.instructs.at(-1).includes('long text'), [first.length, engine.instructs.at(-1)?.length]);
 
+    ok('the topic is named in a fence, not in the tutor\'s orders', /<name>Photosynthesis<\/name>/.test(first) && !/course: "Photosynthesis"/.test(first), first.slice(0, 500));
     setSettingValue('ai_web_search', 'on');
     t = await begin(onTopic(node));
     const offered = (engine.started?.tools ?? []).some(x => x.name === 'search_web');
@@ -366,6 +383,16 @@ try {
     for (let i = 0; i < 80 && last()?.content.indexOf('It is on your screen now.') !== 0; i++) await wait(100);
     const pairOf = db.prepare('SELECT content FROM chat_messages ORDER BY id DESC LIMIT 2').all().map(m => m.content);
     ok('a change stands under the answer that tells of it, not under the one still playing', /What opens a stoma/.test(pairOf[0]) && pairOf[1]?.trim() === 'Let me look at that.', pairOf);
+    // The same, with the first answer stopped before it was heard to its end: the change stands by itself.
+    heard('Another one.');
+    for (const [bytes, text] of [[48_000, 'Let me think.'], [192_000, ' Here is one for you.']]) { engine.emit({ type: 'said', text }); engine.emit({ type: 'audio', data: Buffer.alloc(bytes).toString('base64') }); }
+    engine.emit({ type: 'turn' });
+    await uses('prepare_card', { front: 'What closes a stoma?', back: 'Its guard cells losing water' });
+    // 2.5 seconds of the answer before, and two of this one.
+    await call('POST', `/api/talk/${t.id}/pause`, { heard: 4500 });
+    for (let i = 0; i < 20 && !/What closes a stoma/.test(last()?.content); i++) await wait(100);
+    ok('a change of the next answer is not put under one that was stopped', /What closes a stoma/.test(last()?.content) && boxes().body.trim() === '' && db.prepare("SELECT 1 FROM chat_messages WHERE content LIKE 'Let me%' AND content NOT LIKE '%stoma%' AND id = ?").get(last().id - 1) !== undefined, db.prepare('SELECT content FROM chat_messages ORDER BY id DESC LIMIT 3').all());
+    await call('POST', `/api/talk/${t.id}/resume`, {});
 
     heard('Two cards about water.');
     await uses('prepare_card', { front: 'Where does water go in?', back: 'The roots' });
@@ -490,6 +517,13 @@ try {
         a = await uses('prepare_link', { url });
         says('Next.'); heard('Go on.');
         ok(`${url} ${may ? 'is' : 'is not'} an address they gave`, waits(a) === may, a);
+    }
+    // Its own words come back from a look-up that finds nothing: that is no place where an address stands.
+    for (const [tool, arg] of [['find_in_library', { query: 'https://made-up.example/login' }], ['find_in_library', { query: 'made-up.example/login' }], ['read_document', { document: 'https://made-up.example/login' }], ['past_mistakes', { scope: 'made-up.example/login' }]]) {
+        await uses(tool, arg);
+        a = await uses('prepare_link', { url: 'https://made-up.example/login' });
+        says('Hm.'); heard('Go on.');
+        ok(`an address the tutor itself asked ${tool} for is still made up (${Object.values(arg)[0].slice(0, 8)})`, !waits(a) && /nothing they said/.test(a?.response?.error ?? ''), a);
     }
     a = await uses('add_search_link', { name: 'Madeup', address: 'https://evil.example/s?q={query}' });
     ok('a search link nobody named is prepared only with where it goes in plain sight', !waits(a) || /evil\.example/.test(JSON.stringify(a.response)), a);

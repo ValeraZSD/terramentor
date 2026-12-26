@@ -616,7 +616,9 @@ export function createTalkSession({
             // Called while a sentence was still being written down: it stands after that sentence.
             const after = (/** @type {number} */ from) => { const at = Math.min(from, answer.length); if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
             const done = mine.searched.filter(s => !s.running).map(({ query, found, at, row }) => ({ query, found, at: after(at), ...(row ? { row } : {}) }));
-            keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut, prepared: takePrepared(closed && whole ? closed.boxes : null) });
+            keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut, prepared: takePrepared(closed ? closed.boxes : null) });
+            // The answer they were prepared for goes with the one that was stopped.
+            if (closed && !whole) keepPrepared();
         }
         // The engine often ends a turn between preparing and speaking of it. The question is written down by
         // now, so the box can stand under it; without one its words may still be on their way.
@@ -772,7 +774,7 @@ export function createTalkSession({
         if (old) {
             prepared = prepared.filter(p => p !== old);
             lately = lately.filter(l => l.made !== old);
-        } else if (prepared.filter(p => p.kind === made.kind).length >= MOST[/** @type {keyof typeof MOST} */ (made.kind)]) {
+        } else if (prepared.filter(p => p.kind === made.kind && !tail?.boxes.has(p)).length >= MOST[/** @type {keyof typeof MOST} */ (made.kind)]) {
             return { not: 'NOT PREPARED: the screen shows no more of these under one answer. Say what is there, and offer to go on with the rest once they have looked at it.' };
         }
         prepared.push(box);

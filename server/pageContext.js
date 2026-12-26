@@ -301,13 +301,14 @@ function projectLook(projectId) {
  * cannot put a fabricated topic into context. `feedItemId` names a row, and the
  * row's own text is quoted.
  *
- * Returns { text, where, projectId, nodeId, quotes, items }; `where` is the same place in a line, without
+ * Returns { text, where, projectId, nodeId, quotes, items, card }; `where` is the same place in a line, without
  * what stands on it, for an assistant that is told of every move (server/talk/). The ids scope the vault search to the
  * topic's and its course's documents first. `quotes`: the text holds items from the
- * screen, a deck's or a course's words, on a page that may be no topic's; `items`: those items, as the text ends with them.
+ * screen, a deck's or a course's words, on a page that may be no topic's; `items`: those items, as the text ends with them;
+ * `card`: the lesson card being read, as it stands in the text.
  */
 export function buildPageContext(context) {
-    const empty = { text: '', where: '', projectId: null, nodeId: null, quotes: false, items: '' };
+    const empty = { text: '', where: '', projectId: null, nodeId: null, quotes: false, items: '', card: '' };
     if (!context || typeof context !== 'object') return empty;
     const view = typeof context.view === 'string' ? context.view : '';
     const nodeId = Number(context.nodeId);
@@ -322,6 +323,7 @@ export function buildPageContext(context) {
     // is the context, and the client reports it by row id.
     let focusNodeId = Number.isInteger(nodeId) ? nodeId : null;
     let feedItem = null;
+    let card = '';
     if (!focusNodeId && Number.isInteger(feedItemId)) {
         feedItem = db.prepare('SELECT id, node_id, kind, seq, content, meta FROM feed_items WHERE id = ?').get(feedItemId);
         if (feedItem) focusNodeId = feedItem.node_id;
@@ -349,7 +351,8 @@ export function buildPageContext(context) {
             if (material) lines.push(`Material attached to this topic:\n${material}`);
 
             if (feedItem?.kind === 'lesson') {
-                lines.push(`The card they are reading right now (quote and build on THIS, do not re-teach it from scratch):\n${String(feedItem.content).slice(0, PAGE_LESSON_CHARS)}`);
+                card = `The card they are reading right now (quote and build on THIS, do not re-teach it from scratch):\n${String(feedItem.content).slice(0, PAGE_LESSON_CHARS)}`;
+                lines.push(card);
             } else if (feedItem?.kind === 'question' || feedItem?.kind === 'reask') {
                 let q = null;
                 try { q = JSON.parse(feedItem.content); } catch { /* keep going without it */ }
@@ -388,5 +391,5 @@ export function buildPageContext(context) {
     if (items) lines.push(`Items on their screen and ones they met earlier, newest first (the app's own copy of each; an item's key is given only once it is on their screen; refs in brackets):\n${items}`);
     const now = /^- (\[[^\]\n]+\] [^\n]*?) — on screen now/m.exec(items);
     if (now) where.push(`On screen now: ${now[1]}.`);
-    return { text: lines.join('\n'), where: where.join(' '), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items, items };
+    return { text: lines.join('\n'), where: where.join(' '), projectId: scopeProjectId, nodeId: scopeNodeId, quotes: !!items, items, card };
 }

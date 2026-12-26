@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
@@ -55,9 +55,11 @@ export default function TalkLine() {
 
 /**
  * Said aloud with the assistant closed or covered: what the learner has to
- * know, never whose turn it is. With it open, only a change that is not in view yet: its log is silent. Beside the page, not in it: a card review
- * makes the page inert, and nothing in an inert page is read out.
+ * know, never whose turn it is. With it open, only a change, whose box its silent
+ * log shows to the eye alone: until it is in view, and long enough to be read out. Beside the page, not in it: a
+ * card review makes the page inert, and nothing in an inert page is read out.
  */
+const TOLD_MS = 5000;
 function Said() {
     const { t } = useTranslation();
     const covered = useAssistantCovered();
@@ -66,7 +68,13 @@ function Said() {
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const news = useTalkNews();
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? (prepared ? waits : '') : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
+    const [told, setTold] = useState('');
+    useEffect(() => {
+        if (prepared) { setTold(waits); return; }
+        const id = setTimeout(() => setTold(''), TOLD_MS);
+        return () => clearTimeout(id);
+    }, [prepared, waits]);
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? (prepared ? waits : told) : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
 }
 
 /** How many it prepared; the assistant shows what each is. */

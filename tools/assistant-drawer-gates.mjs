@@ -1834,6 +1834,14 @@ section('a change the tutor prepared, with the assistant closed');
     await p.act(async () => { root = mountTalk(header); await settle(); });
     await open(false);
     check('with no talk a screen reader hears nothing', said() === '', said());
+    // Open, the box in view at once: seen by the eye, so a screen reader is told once.
+    await open(true);
+    await set({ phase: 'live', conversationId: 7, begun: 1, prepared: B7, kept: 1 });
+    await read();
+    await frame(); await frame();
+    check('a change seen at once is still told to a screen reader', useTalk.getState().prepared.length === 0 && /Nothing changes until you confirm it/.test(said()), `${useTalk.getState().prepared.length}: ${said()}`);
+    await open(false);
+    check('...and not again once the assistant closes', !/Nothing changes until/.test(said()), said());
     await set({ phase: 'live', conversationId: 7, begun: 1, prepared: B7, kept: 1 });
     check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
     check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());
