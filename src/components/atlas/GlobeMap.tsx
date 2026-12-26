@@ -313,6 +313,8 @@ const NAME_CORNER = 4;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
+/** How closely the ground under a faded country's name is looked at for the open course's land, px. */
+const NAME_LAND_STEP = 6;
 /** Names this faint make way: the other kind starts to come in, so the map is
  *  never long without a name one can read. */
 const NAME_GONE = 0.25;
@@ -2278,6 +2280,22 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
+        // An open course's own land, and where on the screen to look for it.
+        const courseLand = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops.map(l => {
+            const c = capOnScreen(turn(l.centre), Math.min(l.reach, Math.PI / 2), cx, cy, R, flat), reach = Math.max(c.rx, c.ry) * 1.2;
+            return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach, y1: c.y + reach };
+        }));
+        /** Whether a name's lines, `air` px wider all round, reach onto the open course's land. */
+        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => {
+            const x0 = r.x0 - air, x1 = r.x1 + air, y0 = r.y0 - air, y1 = r.y1 + air;
+            if (!courseLand.some(c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1)) return false;
+            const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
+            for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
+                const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
+                if (at && tracedIn!.has(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
+            }
+            return false;
+        });
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
@@ -2327,7 +2345,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)));
+                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
+                // A faded country's name stays off the land of the course that faded it.
+                && (!tracedIn || tracedIn.has(id) || !onCourseLand(rows, name.on ? 0 : NAME_LAND_STEP / 2));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;

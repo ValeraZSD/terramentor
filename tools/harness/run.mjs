@@ -1841,6 +1841,76 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
 }
 
+console.log('\n--- a faded country\'s name stays off the open course ---');
+// While a course is open the other countries stay, faded, and so do their names. One that runs out
+// past its own country must not be printed across the course's land, which is what is being read.
+// Judged by what was drawn: the letters' box against the outlines filled at full strength.
+{
+    const inside = (p, pts) => {
+        let odd = false;
+        const loops = [];
+        for (const q of pts) { if (q.move) loops.push([]); loops.at(-1)?.push(q); }
+        for (const l of loops) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
+            if ((l[i].y > p.y) !== (l[j].y > p.y) && p.x < (l[j].x - l[i].x) * (p.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) odd = !odd;
+        }
+        return odd;
+    };
+    // Course 1 on one land, and round it, close, the small lands of course 2 with long names.
+    const model = atlas.regions.reduce((a, b) => (b.size > a.size ? b : a));
+    const names = ['Food allergies and diets', 'Debt and banking basics', 'Origins of the Renaissance', 'Household budget planning', 'Kitchen hygiene and storage',
+        'Personal insurance choices', 'Painting in Northern Italy', 'Reading nutrition labels', 'Savings and investment', 'Workshops and their patrons'];
+    const land = (id, label, u, cap, course, n) => ({
+        ...model, id, signature: `s${id}`, label, medoidLabel: label, u, cap, topicRadius: cap / 6, size: n, projects: [{ ...model.projects[0], id: course, name: `Course ${course}`, count: n }],
+        topics: model.topics.slice(0, n).map((t, i) => ({ ...t, id: id * 100 + i, projectId: course, projectName: `Course ${course}` })),
+    });
+    const round = (away, turn) => { const u = [Math.cos(away), Math.sin(away) * Math.cos(turn), Math.sin(away) * Math.sin(turn)], n = Math.hypot(...u); return u.map(v => v / n); };
+    const regions = [land(1, 'The Roman Republic', [1, 0, 0], 0.2, 1, 12), ...names.map((name, i) => land(i + 2, name, round(0.33, i / names.length * 2 * Math.PI), 0.09, 2, 4))];
+    const picked = globalThis.__coursePaths.traceCourse(regions, 1);
+    const faded = (snap) => snap.texts.filter(t => t.weight >= 700 && t.a > 0.1 && t.a < 0.35 && t.t.length > 3 && names.some(l => l.includes(t.t)));
+    for (const flat of [true, false]) {
+        const where = flat ? 'Map' : 'Terra';
+        const el7 = window.document.createElement('div');
+        window.document.body.appendChild(el7);
+        const props = { ...sheetProps, flat, regions };
+        const g = globalThis.__mountGlobe(el7, props);
+        for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
+        const s = { ref: () => g.ref.current, show: (p) => globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, ...p }))), on: el7.querySelector('canvas') };
+        const across = [];
+        let seen = 0, back = 0;
+        {
+            s.show({ trace: picked, journeyStep: null });
+            globalThis.__act(() => s.ref().frameOnCourse(picked, { instant: true }));
+            const zoomBy = (by) => {
+                const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+                Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+                globalThis.__act(() => s.on.dispatchEvent(e));
+            };
+            for (const zoom of [1, 0.75, 0.75, 0.75, 0.75]) {
+                if (zoom !== 1) zoomBy(zoom);
+                // A map at rest draws nothing: the smallest step of the wheel asks it for one frame.
+                flush(120); reset(); zoomBy(1.00001); flush(1);
+                const snap = snapshot(), land = landColours(snap), most = Math.max(...land.map(f => f.a));
+                const bright = land.filter(f => f.a > most - 0.01);
+                for (const t of faded(snap)) {
+                    seen++;
+                    const half = t.t.length * 6.2 / 2, tall = t.size * 0.35;
+                    const spots = Array.from({ length: 21 }, (_, i) => t.x - half + half * i / 10).flatMap(x => [-tall, 0, tall].map(d => ({ x, y: t.y + d })));
+                    if (spots.some(p => bright.some(f => inside(p, f.pts)))) across.push(t.t);
+                }
+            }
+            s.show({ trace: null, journeyStep: null });
+            globalThis.__act(() => s.ref().reset());
+            flush(120); reset(); zoomBy(1.00001); flush(1);
+            back += rec.texts.filter(t => t.weight >= 700 && t.a > 0.9).length;
+        }
+        check(`${where}: no faded country's name lies on the course's own land`, seen > 10 && !across.length, `${across.length} of ${seen}: ${[...new Set(across)].slice(0, 6).join(', ')}`);
+        check(`${where}: …and the names are back once the course is closed`, back > 5, `${back} seen`);
+        globalThis.__act(() => g.root.unmount());
+        el7.remove();
+    }
+    renderWith({ trace: null, journeyStep: null }); home();
+}
+
 console.log('\n--- two fingers ---');
 // The pinch. Every fault here is a FEEL rather than an error: the map lurches,
 // or slides out from under the fingers holding it, and nothing throws. Two that
