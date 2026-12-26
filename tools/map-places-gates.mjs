@@ -469,6 +469,85 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     check('caps shrink together until none overlap, and no further', worstOverlap([[1, 0, 0], [Math.cos(0.1), Math.sin(0.1), 0]], caps.slice(0, 2)) <= 1 && caps[0] > 0.045, caps.map(c => c.toFixed(3)).join(' '));
 }
 
+// ---- a course that comes section by section ---------------------------------
+console.log('\n--- a course keeps together ---');
+{
+    const drawn = seed; // The checks after this one keep the topics they had.
+    const flat = (r) => new Map(r.members.map((m, k) => [m.id, [k / 10 - 0.5, 0]]));
+    const land = (id, s, n, course, u) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) })); return { id, key: `key ${id}`, u, labelId: null, labelSize: 0, size: n, members, away: [], off: flat({ members }), loose: new Set() }; };
+    const mix = (...parts) => unit(parts[0][0].map((_, d) => parts.reduce((a, [s, w]) => a + s[d] * w, 0)));
+    const section = (from, s, course, n = 4) => Array.from({ length: n }, (_, k) => ({ id: from + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) }));
+    const grow = async (map, fresh) => (await growMap(map, fresh, { threshold: 0.8, limit: 240, arrange: flat })).map((r, i) => ({ ...r, id: r.id ?? 100 + fresh[0].id + i, key: r.key ?? `key ${fresh[0].id} ${i}` }));
+    const gap = (a, b) => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG;
+    const homeIn = (map, id) => map.find(r => r.members.some(m => m.id === id));
+    const ofCourse = (map, course) => map.filter(r => r.members.filter(m => m.project_id === course).length * 2 > r.members.length);
+    /** How many separate places a course has: its lands, those side by side counted as one. */
+    const placesOfCourse = (map, course) => {
+        const left = new Set(ofCourse(map, course));
+        let n = 0;
+        while (left.size) {
+            const next = [left.values().next().value];
+            left.delete(next[0]); n++;
+            while (next.length) { const r = next.pop(); for (const o of [...left]) if (gap(r, o) < 8) { left.delete(o); next.push(o); } }
+        }
+        return n;
+    };
+    // Three subjects the library knows, each on its own side of the globe. Every section of the new course is
+    // about its own subject, and a little more like one of those three than like the section before it.
+    const [core, ...known] = [S[0], S[1], S[2], S[3]], at = [[1, 0, 0], [-0.5, 0.87, 0], [-0.5, -0.87, 0]].map(unit);
+    const library = () => known.map((s, i) => land(i + 1, s, 12, 1, at[i]));
+    const sectionOf = (i) => mix([core, 1], [known[i], 0.85]);
+
+    let map = library(), most = 0;
+    const steps = [];
+    for (let i = 0; i < 3; i++) {
+        map = await grow(map, section(1000 + i * 10, sectionOf(i), 2));
+        steps.push(placesOfCourse(map, 2));
+        most = Math.max(most, ...at.map((u, k) => angleBetween(u, map.find(r => r.id === k + 1).u) * DEG));
+    }
+    check('a course written section by section stays in one place', steps.join() === '1,1,1' && ofCourse(map, 2).length === 3, `${steps.join()} places, ${ofCourse(map, 2).length} lands`);
+    check('...beside a subject it is like', Math.min(...ofCourse(map, 2).flatMap(r => [1, 2, 3].map(id => gap(r, map.find(o => o.id === id))))) < 8);
+    check('...and no land that was there moves', most < 2, `${most.toFixed(2)}°`);
+
+    const twoAtOnce = await grow(await grow(library(), [...section(1100, sectionOf(0), 2), ...section(1110, mix([S[5], 1], [known[1], 0.85]), 3)]),
+        [...section(1120, sectionOf(1), 2), ...section(1130, mix([S[5], 1], [known[2], 0.85]), 3)]);
+    check('two courses written at once each have a place', placesOfCourse(twoAtOnce, 2) === 1 && placesOfCourse(twoAtOnce, 3) === 1, `${placesOfCourse(twoAtOnce, 2)} ${placesOfCourse(twoAtOnce, 3)}`);
+
+    let only = [];
+    for (let i = 0; i < 3; i++) only = await grow(only, section(1200 + i * 10, sectionOf(i), 2));
+    check('the first course of a library has one place', placesOfCourse(only, 2) === 1 && only.length === 3, `${placesOfCourse(only, 2)} places, ${only.length} lands`);
+    let beside = [land(1, known[0], 12, 1, at[0])];
+    for (let i = 0; i < 3; i++) beside = await grow(beside, section(1300 + i * 10, sectionOf(i), 2));
+    check('...and so has the second', placesOfCourse(beside, 2) === 1 && placesOfCourse(beside, 1) === 1, `${placesOfCourse(beside, 2)} ${placesOfCourse(beside, 1)}`);
+
+    // A section about another subject altogether, which the library knows.
+    const other = mix([core, 0.35], [known[1], 1], [S[6], 0.85]);
+    let apart = await grow(library(), section(1400, sectionOf(0), 2));
+    apart = await grow(apart, section(1410, other, 2));
+    const strange = homeIn(apart, 1410), subjectLand = apart.find(r => r.id === 2);
+    check('a section about another subject lies beside that subject', gap(strange, subjectLand) < 8 && strange !== subjectLand, `${gap(strange, subjectLand).toFixed(1)}°`);
+    const joins = await grow(apart, section(1420, known[2], 2));
+    check('...or on its land, when that is what it is about', homeIn(joins, 1420).id === 3);
+
+    // One topic is too few for land of its own.
+    const guest = mix([core, 0.85], [known[2], 0.75], [S[7], 0.9]);
+    const visited = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1510, guest, 2, 1));
+    check('a topic no land is about waits with its own course', ofCourse(visited, 2).includes(homeIn(visited, 1510)) && homeIn(visited, 1510).loose.has(1510));
+    // As many of its topics wait on a land as it has of its own; then comes a part with land of its own.
+    let crowded = await grow(library(), section(1500, sectionOf(0), 2));
+    const first = homeIn(crowded, 1500);
+    for (const [i, s] of S.slice(8, 12).entries()) {
+        const topic = section(1530 + i, mix([core, 0.75], [s, 1]), 2, 1)[0];
+        first.members.push(topic); first.loose.add(topic.id); first.off.set(topic.id, [0, i / 10]); first.size++;
+    }
+    crowded = await grow(crowded, section(1550, sectionOf(1), 2));
+    check('a land stays its course\'s while many of its topics wait there', homeIn(crowded, 1500).loose.size === 4 && placesOfCourse(crowded, 2) === 1 && gap(homeIn(crowded, 1500), homeIn(crowded, 1550)) < 8,
+        `${homeIn(crowded, 1500).loose.size} wait, the next land ${gap(homeIn(crowded, 1500), homeIn(crowded, 1550)).toFixed(1)}° away`);
+    const stranger = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1520, mix([known[2], 1], [S[7], 1.1]), 2, 1));
+    check('...but goes where it is much more like the topics', homeIn(stranger, 1520).id === 3);
+    seed = drawn;
+}
+
 // ---- a whole new layout -----------------------------------------------------
 console.log('\n--- drawn again, only when asked ---');
 for (const s of S.slice(12, 20)) for (let i = 0; i < 6; i++) addTopic(two2, topicOf(s));

@@ -468,7 +468,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
                     loader: 'tsx', resolveDir: join(ROOT, 'src/components/atlas'),
                     contents: `import { forwardRef, useImperativeHandle } from 'react';
                         export default forwardRef(function GlobeMap(props, ref) {
-                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse() { } }));
+                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse: (course) => { (window.__framed ??= []).push([course.projectId, props.trace?.projectId ?? null].join('/')); } }));
                             return <div data-map={String(props.selectedId)}>{props.player}</div>;
                         });`,
                 }));
@@ -653,6 +653,13 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const before = a.player() && a.search();
         await a.x();
         check('computer: the list beside the map keeps its search throughout', before && !a.player() && a.search());
+        // The map can only go to a course it has been drawn with: asked any sooner it stays where it was.
+        const asked = a.p.w.__framed = [];
+        await a.press(a.tabs().find(b => b.textContent === 'Courses'));
+        const pick = async (name) => { await a.press([...a.p.w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => o.textContent.includes(name))); for (let i = 0; i < 40 && !asked.length; i++) await a.p.flush(); return asked.splice(0).join(); };
+        const first = await pick('Birds'), second = await pick('Course');
+        check('computer: a course picked in the list takes the map to it', first === '2/2', first);
+        check('...and one picked after it does too', second === '1/1', second);
         a.p.close();
     }
 }

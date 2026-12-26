@@ -1804,6 +1804,130 @@ console.log('\n--- a course let go leaves the land where it is ---');
     else delete proto.offsetParent;
 }
 
+console.log('\n--- a framed course stands clear of the surface switch ---');
+// Far out the sheet does not tip, so a northern course stands high on a phone's map, where the
+// Map | Terra switch is. The switch is put over the top of the course's own land, wherever this
+// library has it: the course has to come down from under it, and nothing may change its size.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    let sw = { x: 0, w: 0, bottom: 0 };
+    window.Element.prototype.getBoundingClientRect = function () {
+        return this.id === 'a-switch' ? { x: sw.x, y: 0, left: sw.x, right: sw.x + sw.w, top: 0, bottom: sw.bottom, width: sw.w, height: sw.bottom, toJSON() { } } : boxOf.call(this);
+    };
+    const children = globalThis.__h('div', { id: 'a-switch' }, 'switch');
+    /** The course's lands: the ones at full strength. */
+    const its = () => { const all = landColours(frameCourse()); const most = Math.max(...all.map(f => f.a)); return all.filter(f => f.a > most - 0.01).flatMap(f => f.pts); };
+    resizeTo(390, 564);
+    home();
+    renderWith({ trace, journeyStep: null, children });
+    const free = its(), high = free.reduce((a, b) => (b.y < a.y ? b : a));
+    const span = (pts) => Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y));
+    check('its land is seen, in the middle of the width', free.length > 8 && Math.abs(Math.min(...free.map(p => p.x)) + Math.max(...free.map(p => p.x)) - 390) < 4,
+        `${free.length} points, ${Math.min(...free.map(p => p.x)).toFixed(1)} to ${Math.max(...free.map(p => p.x)).toFixed(1)} of 390`);
+    sw = { x: high.x - 60, w: 120, bottom: high.y + 20 };
+    renderWith({ trace: null, journeyStep: null, children });
+    resizeTo(390, 565); resizeTo(390, 564); home();
+    renderWith({ trace, journeyStep: null, children });
+    const clear = its();
+    const behind = (pts) => pts.filter(p => p.x > sw.x && p.x < sw.x + sw.w && p.y < sw.bottom).length;
+    check('land behind the switch comes down from under it', behind(free) > 0 && behind(clear) === 0, `${behind(free)} points behind it, then ${behind(clear)}`);
+    check('…at the same size', Math.abs(span(clear) / span(free) - 1) < 0.02, `${span(free).toFixed(1)} px tall, then ${span(clear).toFixed(1)}`);
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+}
+
+console.log('\n--- a faded country\'s name stays off the open course ---');
+// While a course is open the other countries stay, faded, and so do their names. One that runs out
+// past its own country must not be printed across the course's land, which is what is being read.
+// Judged by what was drawn: the letters' box against the outlines filled at full strength.
+{
+    const inside = (p, pts) => {
+        let odd = false;
+        const loops = [];
+        for (const q of pts) { if (q.move) loops.push([]); loops.at(-1)?.push(q); }
+        for (const l of loops) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
+            if ((l[i].y > p.y) !== (l[j].y > p.y) && p.x < (l[j].x - l[i].x) * (p.y - l[i].y) / (l[j].y - l[i].y) + l[i].x) odd = !odd;
+        }
+        return odd;
+    };
+    // Course 1 on one land, and round it, close, the small lands of course 2 with long names.
+    const model = atlas.regions.reduce((a, b) => (b.size > a.size ? b : a));
+    const names = ['Food allergies and diets', 'Debt and banking basics', 'Origins of the Renaissance', 'Household budget planning', 'Kitchen hygiene and storage',
+        'Personal insurance choices', 'Painting in Northern Italy', 'Reading nutrition labels', 'Savings and investment', 'Workshops and their patrons'];
+    const land = (id, label, u, cap, course, n) => ({
+        ...model, id, signature: `s${id}`, label, medoidLabel: label, u, cap, topicRadius: cap / 6, size: n, projects: [{ ...model.projects[0], id: course, name: `Course ${course}`, count: n }],
+        topics: model.topics.slice(0, n).map((t, i) => ({ ...t, id: id * 100 + i, projectId: course, projectName: `Course ${course}` })),
+    });
+    const round = (away, turn) => { const u = [Math.cos(away), Math.sin(away) * Math.cos(turn), Math.sin(away) * Math.sin(turn)], n = Math.hypot(...u); return u.map(v => v / n); };
+    const regions = [land(1, 'The Roman Republic', [1, 0, 0], 0.364, 1, 12), ...names.map((name, i) => land(i + 2, name, round(0.549, i / names.length * 2 * Math.PI + 5.086), 0.079, 2, 4))];
+    const picked = globalThis.__coursePaths.traceCourse(regions, 1);
+    const faded = (snap) => snap.texts.filter(t => t.weight >= 700 && t.a > 0.1 && t.a < 0.35 && t.t.length > 3 && names.some(l => l.includes(t.t)));
+    for (const flat of [true, false]) {
+        const where = flat ? 'Map' : 'Terra';
+        const el7 = window.document.createElement('div');
+        window.document.body.appendChild(el7);
+        const props = { ...sheetProps, flat, regions };
+        const g = globalThis.__mountGlobe(el7, props);
+        for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
+        const s = { ref: () => g.ref.current, show: (p) => globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, ...p }))), on: el7.querySelector('canvas') };
+        const across = [];
+        let seen = 0, back = 0, overEdge = 0;
+        {
+            s.show({ trace: picked, journeyStep: null });
+            globalThis.__act(() => s.ref().frameOnCourse(picked, { instant: true }));
+            const zoomBy = (by) => {
+                const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+                Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+                globalThis.__act(() => s.on.dispatchEvent(e));
+            };
+            const drag = (dx) => {
+                for (const [type, x] of [['pointerdown', 450], ['pointermove', 450 + dx / 2], ['pointermove', 450 + dx], ['pointerup', 450 + dx]]) {
+                    const e = new window.Event(type, { bubbles: true, cancelable: true });
+                    Object.assign(e, { clientX: x, clientY: 300, pointerId: 41, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerType: 'mouse', isPrimary: true });
+                    globalThis.__act(() => s.on.dispatchEvent(e));
+                    flush(3);
+                }
+            };
+            // As the course opened, further out, and then sideways until its land has gone over the
+            // Map's edge and come back at the other.
+            for (const [zoom, dx] of [[1, 0], [0.75, 0], [0.75, 0], [0.75, 0], [0.75, 0], ...Array.from({ length: 24 }, () => [1, flat ? 40 : 14])]) {
+                if (zoom !== 1) zoomBy(zoom);
+                if (dx) drag(dx);
+                // Until it rests: between two moves of a hand a fade waits on the map's own timer, which
+                // runs on the real clock.
+                do { flush(60); await new Promise(r => setTimeout(r, 70)); } while (rafQueue.length);
+                // A map at rest draws nothing: the smallest step of the wheel asks it for one frame.
+                reset(); zoomBy(1.00001); flush(1);
+                const edge = landColours(snapshot());
+                if (flat && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x < 5)) && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x > 895))) overEdge++;
+                const snap = snapshot(), land = landColours(snap), most = Math.max(...land.map(f => f.a));
+                const bright = land.filter(f => f.a > most - 0.01);
+                for (const t of faded(snap)) {
+                    seen++;
+                    const half = t.t.length * 6.2 / 2, tall = t.size * 0.35;
+                    const spots = Array.from({ length: 21 }, (_, i) => t.x - half + half * i / 10).flatMap(x => [-tall, 0, tall].map(d => ({ x, y: t.y + d })));
+                    if (spots.some(p => bright.some(f => inside(p, f.pts)))) across.push(t.t);
+                }
+            }
+            s.show({ trace: null, journeyStep: null });
+            globalThis.__act(() => s.ref().reset());
+            flush(120); reset(); zoomBy(1.00001); flush(1);
+            back = names.filter(l => rec.texts.some(t => t.weight >= 700 && t.a > 0.9 && t.t.length > 3 && l.startsWith(t.t))).length;
+        }
+        check(`${where}: no faded country's name lies on the course's own land`, seen > 10 && !across.length, `${across.length} of ${seen}: ${[...new Set(across)].slice(0, 6).join(', ')}`);
+        if (flat) check('…and it was looked at with that land on both edges of the Map', overEdge > 0, `${overEdge} times`);
+        check(`${where}: …and the names are back once the course is closed`, back > 2, `${back} of ${names.length} seen`);
+        globalThis.__act(() => g.root.unmount());
+        el7.remove();
+    }
+    renderWith({ trace: null, journeyStep: null }); home();
+}
+
 console.log('\n--- two fingers ---');
 // The pinch. Every fault here is a FEEL rather than an error: the map lurches,
 // or slides out from under the fingers holding it, and nothing throws. Two that
@@ -1933,6 +2057,8 @@ console.log('\n--- the planet draws what shows ---');
         colorMode: 'mastery', fullscreen: false, onToggleFullscreen: () => { },
     };
     const g = globalThis.__mountGlobe(el4, props);
+    // Its cities are at hand only while no other library was mapped since.
+    for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
     flush(20);
     const canvas4 = el4.querySelector('canvas');
     const k = () => g.ref.current.camera().k;
