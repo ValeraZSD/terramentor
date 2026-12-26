@@ -129,13 +129,6 @@ export function identityOf(rows) {
     return { kind, base, configured: true };
 }
 
-/** The origin the active rows send a key to, or '' when they describe no
- *  hosted model. A key bound anywhere else is not this connection's yet. */
-function activeKeyOrigin() {
-    const rows = activeRows();
-    return rows.ai_provider === 'openai' ? apiKeyOriginOf(identityOf(rows).base) : '';
-}
-
 /**
  * Has this library connected a model at all? Read from `getAISettings()` (env
  * overrides included). A new install's rows say `ollama` with no model only as
@@ -253,11 +246,11 @@ function forgetSecrets(row) {
     logKeyChange({ before, after: '', detail: keyDetail(row) });
 }
 
-/** A connection made for an address the active rows (or a key) name. */
-function insertRow({ kind, base }) {
-    const at = now();
+/** A connection made for an address the active rows name, or for a key typed
+ *  ahead of its address (not in use yet: `used` null). */
+function insertRow({ kind, base }, used = now()) {
     return getRow(Number(db.prepare('INSERT INTO ai_connections (kind, base_url, created_at, used_at) VALUES (?, ?, ?, ?)')
-        .run(kind, base, at, at).lastInsertRowid));
+        .run(kind, base, now(), used).lastInsertRowid));
 }
 
 /**
@@ -318,8 +311,9 @@ export function reconcile() {
 
 /**
  * The key typed for the address on screen ('' removes it). The page passes
- * that address, because its save may still be in flight; with none, the
- * connection in use is meant. Returns the origin the key is bound to.
+ * that address, because its save may still be in flight; with none, the hosted
+ * address the rows name is meant, also while Ollama answers. Returns the origin
+ * the key is bound to.
  *
  * The rows are filed first, so an address already written has its connection
  * before the key is placed. A key for ANOTHER address never touches the
@@ -328,25 +322,29 @@ export function reconcile() {
  * the environment is no connection's, so its key stays in the active rows.
  */
 export function saveKeyFor(key, baseUrl) {
-    const fromEnv = process.env.AI_BASE_URL;
-    const base = key || baseUrl ? fromEnv || baseUrl : '';
-    const origin = apiKeyOriginOf(base || getAISettings().baseUrl);
+    const fromEnv = key || baseUrl ? process.env.AI_BASE_URL : '';
+    const base = fromEnv || baseUrl || identityOf({ ...activeRows(), ai_provider: 'openai' }).base;
+    const origin = apiKeyOriginOf(base);
     if (key && !origin) return '';
     const inUse = getRow(reconcile());
     const rows = activeRows();
-    const here = !base || (rows.ai_provider === 'openai' && sameAddress(identityOf(rows).base, base));
+    // A ChatGPT plan answers at OpenAI's address, but has no key: a key named
+    // for that address is the OpenAI connection's.
+    const here = rows.ai_provider === 'openai' && (!baseUrl || rows.ai_api_format !== 'chatgpt')
+        && sameAddress(identityOf(rows).base, base);
     if (here || (fromEnv && key)) {
         saveActiveKey(key, key ? origin : '');
         if (here) reconcile();
         return origin;
     }
     if (!fromEnv) {
-        const format = rows.ai_api_format === 'chatgpt' ? '' : rows.ai_api_format;
-        const ident = identityOf({ ...rows, ai_provider: 'openai', ai_openai_base_url: base, ai_api_format: format });
-        let row = allRows().find(r => matches(r, ident));
-        // On the origin in use an unfiled key would be taken for the key of
-        // the connection in use, so its own connection is made now.
-        if (!row && key && origin === activeKeyOrigin()) row = insertRow(ident);
+        // Without the wire format in use: writing an address clears it (settingsWriter.js).
+        const ident = identityOf({ ai_provider: 'openai', ai_openai_base_url: base });
+        const saved = allRows();
+        let row = saved.find(r => matches(r, ident));
+        // On the origin of a saved connection an unfiled key would be taken for
+        // that one's, so its own connection is made now.
+        if (!row && key && saved.some(r => apiKeyOriginOf(r.base_url) === origin)) row = insertRow(ident, null);
         if (row) {
             storeKey(row, key, key ? origin : '');
             return origin;
@@ -354,7 +352,7 @@ export function saveKeyFor(key, baseUrl) {
     }
     if (key) saveActiveKey(key, origin);
     // Removed before its address landed: the connection in use has its own back.
-    else if (activeKey().origin === origin) saveActiveKey(keyOf(inUse).key, inUse?.key_origin || '');
+    else if (!baseUrl || activeKey().origin === origin) saveActiveKey(keyOf(inUse).key, inUse?.key_origin || '');
     return origin;
 }
 

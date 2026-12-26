@@ -180,7 +180,7 @@ const del = (...ks) => db.prepare(`DELETE FROM settings WHERE key IN (${ks.map((
 const row = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
 // Keys and sign-ins are kept in the credentials file beside the library
 // (server/secrets.js), so the gate reads and writes them there.
-const { getSecret, connectionSecret, deleteSecrets } = await import('../server/secrets.js');
+const { ACTIVE_KEY, getSecret, connectionSecret, deleteSecrets } = await import('../server/secrets.js');
 const { chainFor } = await import('../server/aiJobs.js');
 const connKey = (row) => (row?.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '');
 const creds = (id) => conns.credentialsOf(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id));
@@ -1143,7 +1143,54 @@ ai.clearActiveKey();
         const { id } = inUse();
         check('a key typed for a third address waits for it', saved(id) === 'x-key' && saved(ds) === 'ds-key' && saved(or) === 'or-key', JSON.stringify([saved(id), saved(ds), saved(or)]));
     }
+    {
+        // the wire format in use belongs to the connection in use, not to the other address
+        const { ds } = start();
+        const lab = conns.addConnection({ kind: 'anthropic', apiKey: 'an-key', model: 'm' });
+        conns.useConnection(lab);
+        conns.saveKeyFor('ds-new', DS);
+        check('a key typed for another service while Anthropic answers is that service\'s', saved(ds) === 'ds-new' && inUse().key === 'an-key', JSON.stringify([saved(ds), saved(lab)]));
+        conns.saveKeyFor('', DS);
+        check('...and removed there, it is gone', saved(ds) === '' && saved(lab) === 'an-key' && inUse().key === 'an-key', JSON.stringify([saved(ds), saved(lab)]));
+    }
+    {
+        // a ChatGPT plan is at OpenAI's address, beside a key of its own
+        start();
+        const oa = conns.addConnection({ kind: 'openai', apiKey: 'oa-key', model: 'm' });
+        const plan = Number(db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('chatgpt', 'https://api.openai.com/v1', 'm', ?)").run(new Date().toISOString()).lastInsertRowid);
+        conns.useConnection(plan);
+        conns.saveKeyFor('', 'https://api.openai.com/v1');
+        check('an OpenAI key removed while the ChatGPT plan answers is gone from the OpenAI connection', saved(oa) === '' && conns.listConnections().activeId === plan, saved(oa));
+        conns.saveKeyFor('oa-new', 'https://api.openai.com/v1');
+        check('...and one typed there is that connection\'s', saved(oa) === 'oa-new' && conns.listConnections().activeId === plan, saved(oa));
+    }
+    {
+        // the credentials file was lost: the connection in use goes on asking for its key
+        const { or } = start();
+        const { secret_ref } = db.prepare('SELECT secret_ref FROM ai_connections WHERE id = ?').get(or);
+        deleteSecrets(connectionSecret(secret_ref, 'api_key'), ACTIVE_KEY);
+        conns.listConnections();
+        check('the connection in use whose key was lost still asks for it', conns.listConnections().connections.find((c) => c.id === or).keyMissing === true);
+    }
     // Ollama answers, and the hosted connection used before it changes meanwhile.
+    {
+        const { a, b } = pair();
+        local();
+        conns.saveKeyFor('');
+        put('ai_provider', 'openai');
+        const at = inUse();
+        check('the hosted key removed while Ollama answers does not come back with its address', at.id === a && saved(a) === '' && !ai.activeKey().stored && saved(b) === 'b-key', JSON.stringify([saved(a), saved(b)]));
+    }
+    {
+        const { a } = pair();
+        local();
+        conns.saveKeyFor('c-key', 'https://two.example/c');
+        put('ai_provider', 'openai');
+        const at = inUse();
+        check('a key typed for a new path while Ollama answers takes nothing from the one saved there', at.id === a && saved(a) === 'a-key' && ai.activeKey().key === 'a-key', saved(a));
+        put('ai_openai_base_url', 'https://two.example/c');
+        check('...and is there at its own address', saved(inUse().id) === 'c-key');
+    }
     {
         const { a } = pair();
         local();
