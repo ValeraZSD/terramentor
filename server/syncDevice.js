@@ -500,8 +500,9 @@ function applyInbox(ctx, now, fault, held) {
 
         // Rows with a line here that a delete's cascade may take. One changed
         // since this round's push (a topic dragged in, an answer given while the
-        // round ran) puts the removal off: the line goes up first, and the
-        // master may hold the row elsewhere. One the master put off is kept as a
+        // round ran) puts the removal off: the line goes up first. So does one
+        // the master holds and could not judge yet (a full library): it may hold
+        // the row elsewhere. A new one it has no room for goes, kept as a
         // version, never lost unseen. False: put off.
         const removeWithCare = (e) => {
             const guarded = [];
@@ -516,7 +517,7 @@ function applyInbox(ctx, now, fault, held) {
             try {
                 db.transaction(() => {
                     removeHere(db, e.tbl, e.row_key);
-                    if (guarded.some(g => !held.has(keyOf(g.t, g.k)) && !present(db, g.t, g.k))) throw PUT_OFF;
+                    if (guarded.some(g => (!held.has(keyOf(g.t, g.k)) || revOf(db, g.t, g.k) != null) && !present(db, g.t, g.k))) throw PUT_OFF;
                 })();
             } catch (err) {
                 if (err === PUT_OFF) return false;

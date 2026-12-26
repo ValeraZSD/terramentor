@@ -751,6 +751,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     };
     // Copy `c` is studied on, syncs, goes back to its backup and is studied on again in the same hour.
     const hourTwice = async (c) => {
+        // A master takes no row dated more than a day ahead of it.
+        if (c.offset > 24 * HOUR) return;
         await settle(4);
         sim.now = (Math.floor(sim.now / HOUR) + 1) * HOUR + 20 * 60_000;
         const x = c.pick(LIVE_TOPIC);
@@ -760,7 +762,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         const first = c.stamp(() => studyHere(c, idOn(c, 'nodes', x.uuid)));
         sim.now += 60_000;
         await round(c === master ? other : c);
-        if (!holds(other, 'study_time', first)) { sim.exempt.add(first); return; }
+        if (!holds(other, 'study_time', first)) { problems.push(`${other.name} did not get ${c.name}'s study time ${first}\n    ${sim.log.slice(-12).join('\n    ')}`); return; }
         c.db.close();
         c.db = new Database(backup);
         c.db.pragma('foreign_keys = ON');

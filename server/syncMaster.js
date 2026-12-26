@@ -702,7 +702,8 @@ function judgeEstimate(ctx, device, line, at, final) {
  * The device name study-time row `k` can have here: its own, unless that place
  * is taken, or it is another device's and that hour is full (filled again since
  * a restore). The sender's own time past an hour in one hour keeps its name, and
- * is refused by it.
+ * is refused by it: that catches a clock gone wrong, it is no limit on a
+ * computer that sends rows under other names.
  */
 function studyDeviceFor(ctx, sender, k, v) {
     if (![v.node_id, v.hour, v.activity, v.device].every(x => typeof x === 'string')) return v.device;

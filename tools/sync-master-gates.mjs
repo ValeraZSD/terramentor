@@ -570,6 +570,23 @@ console.log('--- a topic moved out of a section that is then removed for good --
             [idOf(d2, 'nodes', Y), idOf(d2, 'nodes', T), kept(d2).filter(k => k.data?.title === 'New section').map(k => k.reason)], [undefined, undefined, ['gone']]);
         w.close();
     }
+
+    // A full server judges nothing: a topic it holds, moved here into the section, stays until it can.
+    {
+        const { w, d1, d2, X, Y } = await filled();
+        w.later(); move(d1, X, null);
+        await w.settle();
+        const local = idOf(d2, 'nodes', X);
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later(); move(d2, X, Y);
+        const full = { ...w.net, push: (req) => ({ ...w.net.push({ ...req, lines: [] }), answers: req.lines.map(() => ({ s: 'refused', reason: 'library_full' })) }) };
+        for (let i = 0; i < 2; i++) { w.later(); await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 }); }
+        check('a topic moved into a section removed elsewhere, while the server is full: it stays with all that hangs off it', [idOf(d2, 'nodes', X), under(d2, X)], [local, [1, 1, 1, 1, 1]]);
+        check('...and once there is room the section goes, the topic stays, on every copy',
+            [await w.settle(), idOf(d2, 'nodes', X), under(d2, X), idOf(d2, 'nodes', Y), w.same()], [true, local, [1, 1, 1, 1, 1], undefined, [0, 0]]);
+        w.close();
+    }
 }
 
 // ============================================================================
