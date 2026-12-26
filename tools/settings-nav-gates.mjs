@@ -458,8 +458,8 @@ section('every link into Settings names a section that exists');
 {
     // The two old names are rewritten; the pages inside a section have addresses too.
     const { SETTINGS_SUBPAGES = {} } = await import('../server/settingsIndex.js');
-    const ids = new Set([...SEVEN, ...Object.keys(SETTINGS_SUBPAGES), 'data', 'search']);
-    const clash = Object.keys(SETTINGS_SUBPAGES).filter(id => SEVEN.includes(id) || id === 'data' || id === 'search');
+    const ids = new Set([...SEVEN, 'sync', ...Object.keys(SETTINGS_SUBPAGES), 'data', 'search']);
+    const clash = Object.keys(SETTINGS_SUBPAGES).filter(id => SEVEN.includes(id) || id === 'sync' || id === 'data' || id === 'search');
     check('no page inside a section takes a section\'s address', clash.length === 0, clash.join(', '));
     const files = [];
     const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) { if (f !== 'locales') walk(p); } else if (/\.(tsx?|mjs)$/.test(f)) files.push(p); } };

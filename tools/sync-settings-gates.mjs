@@ -23,6 +23,11 @@
 //   - the computers that sync are listed, removed only in the account, and a
 //     server without the list shows none;
 //   - the section is listed only where it can be used or has something to show;
+//   - the welcome offers the sign-in only where this computer can do it, opens
+//     nothing before its own button, and says an account has no courses only
+//     from a course list read after the copy; an account that could not be
+//     asked yet is never shown as an empty library; Today's card about an account
+//     comes after a first lesson and, put away, stays away;
 //   - the server's own /connect page refuses an incomplete or non-local link,
 //     sends Connect to the offer and the browser on to the computer, and
 //     Cancel back to the computer with access_denied.
@@ -53,6 +58,14 @@ try {
                 import SyncSettings from './src/components/settings/SyncSettings';
                 import SyncConnectPage from './src/components/SyncConnectPage';
                 import DetailPanel from './src/components/DetailPanel';
+                import WelcomeFlow from './src/components/welcome/WelcomeFlow';
+                import AccountCard from './src/components/feed/AccountCard';
+                import AiSetupCard from './src/components/feed/AiSetupCard';
+                import ArrivingCourses from './src/components/feed/ArrivingCourses';
+                import FeedView from './src/components/feed/FeedView';
+                import ProjectsGrid from './src/components/ProjectsGrid';
+                import AtlasView from './src/components/AtlasView';
+                import { refreshSyncState } from './src/hooks/useSyncState';
                 import { sectionShown } from './src/components/settings/sections';
                 import { useStore } from './src/store';
                 import { setReauthHandler } from './src/api';
@@ -63,10 +76,10 @@ try {
                 go.reload = () => { window.__reloaded = (window.__reloaded ?? 0) + 1; };
                 const mount = (el, what) => {
                     const r = createRoot(el);
-                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : h(SyncSettings, { active: true }))));
+                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : what === 'welcome' ? h(WelcomeFlow) : what === 'account-card' ? h(AccountCard) : what === 'ai-card' ? h(AiSetupCard) : what === 'today' ? h(ArrivingCourses, null, 'Create your first course') : what === 'courses' ? h(ProjectsGrid) : what === 'feed' ? h(FeedView, { breaks: { data: null, asked: true } }) : what === 'atlas' ? h(AtlasView) : h(SyncSettings, { active: true }))));
                     return r;
                 };
-                window.__gate = { setReauthHandler, mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
+                window.__gate = { refreshSyncState, setReauthHandler, mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
             resolveDir: root, loader: 'tsx',
         },
         bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -118,6 +131,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
     w.MessageChannel = MessageChannel;
     if (!w.Headers) w.Headers = Headers;
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    w.IntersectionObserver = w.ResizeObserver;
     const calls = [];
     w.fetch = async (u, init = {}) => {
         const path = new URL(String(u), 'http://localhost').pathname;
@@ -1430,6 +1444,241 @@ if (bundle) {
         check('…the browser stays here', late.w.__went === undefined, String(late.w.__went));
         check('…and Connect is greyed out', late.button('Connect this computer')?.disabled === true);
         late.close();
+    }
+}
+
+if (bundle) {
+    const LIST = 'GET /api/projects', CONNECT = 'POST /api/sync-client/connect', CANCEL = 'POST /api/sync-client/cancel';
+    const course = { id: 1, name: 'Spanish A2', status: 'active', card_count: 12 };
+    const down = { way: 'down', up: { left: 0, total: 0 }, down: { done: 10, total: 100 } };
+    /** The page with its settings and this state read, as the app has them. */
+    const open = async (what, state, routes = {}) => {
+        const s = await show(what, { [STATE]: state, 'GET /api/settings': {}, 'PUT /api/settings/welcome_done': {}, [LIST]: [], ...routes });
+        const read = () => s.w.__gate.act(() => s.w.__gate.refreshSyncState(true));
+        await read(); await s.flush();
+        return { ...s, h1: () => s.w.document.querySelector('h1')?.textContent,
+            now: async (next) => { s.answer(STATE, next); await read(); await s.flush(); } };
+    };
+
+    section('the welcome: someone with an account signs in from the first page');
+    {
+        const s = await open('welcome', { ...base }, { [CONNECT]: { ok: true }, [CANCEL]: { ...base } });
+        check('the first page offers it, and says a new learner needs none',
+            !!s.button('I already have an account') && s.text().includes('You need no account: your courses are kept on this computer.'), s.text());
+        await s.press(s.button('I already have an account'));
+        check('the press leads to the sign-in and opens nothing yet', s.h1() === 'Sign in to your account' && s.sent('POST', '/api/sync-client/connect').length === 0, s.h1());
+        s.answer(STATE, { ...base, phase: 'waiting', handover: { host: HOST, page: `${MASTER}/connect?x=1` } });
+        await s.press(s.button('Open the sign-in page'));
+        check('its own button asks the computer to open the browser', s.sent('POST', '/api/sync-client/connect').length === 1);
+        check('…and the page waits, with a way to find the browser page', s.text().includes('Finish in your browser') && s.button('Open the page')?.getAttribute('href') === `${MASTER}/connect?x=1`, s.text());
+        await s.press(s.button('Back'));
+        check('Back cancels the connecting and returns to the first page', s.sent('POST', '/api/sync-client/cancel').length === 1 && s.h1() === 'Welcome to Terramentor', s.h1());
+        s.close();
+        for (const [name, state] of [['in a browser on another device', { ...base, onComputer: false }], ['on a copy that cannot connect', { available: false, onComputer: true, mayPress: true }]]) {
+            const no = await open('welcome', state);
+            check(`not offered ${name}`, !no.button('I already have an account') && !/account/.test(no.text()) && !!no.button('Continue'), no.text());
+            no.close();
+        }
+    }
+
+    section('…"no courses yet" only from a course list read after the copy');
+    for (const [name, list, last] of [['courses came', [course], 'Your courses are here'], ['an empty account', [], 'This account has no courses yet']]) {
+        const s = await open('welcome', { ...base });
+        await s.press(s.button('I already have an account'));
+        await s.now({ ...base, phase: 'copying', connection, firstCopy: down });
+        check(`${name}: while they are copied, they are on their way`, s.h1() === 'Your courses are on their way', s.h1());
+        let answer;
+        s.answer(LIST, () => new Promise(res => { answer = res; }));
+        await s.now(on({}));
+        check('…copied, the list still being read: nothing is said of what is there', typeof answer === 'function' && !/no courses yet|courses are here/.test(s.text()), s.text());
+        answer(list); await s.flush();
+        check(`…then: ${last}`, s.h1() === last && (!list.length || s.text().includes(course.name)), s.text());
+        await s.now({ ...on({}), phase: 'syncing' });
+        check('…and a later round does not take it back', s.h1() === last, s.h1());
+        s.close();
+    }
+    {
+        const s = await open('welcome', { ...base }, { [LIST]: { status: 500, body: { error: 'boom' } } });
+        await s.press(s.button('I already have an account'));
+        await s.now(on({}));
+        check('a list that did not load is not an empty account', !/no courses yet/.test(s.text()) && s.text().includes('Checking your account'), s.text());
+        s.close();
+    }
+
+    section('…an account that could not be asked yet');
+    const early = (phase, more = {}) => ({ ...base, phase, connection, awaiting: true, ...more });
+    {
+        for (const [phase, more, title] of [['offline', { offline: 'offline' }, 'on their way'], ['error', { error: { kind: 'failed', status: 500 } }, 'on their way'], ['removed', {}, 'not here yet'],
+            ['paused', { paused: { refused: 'update_needed', side: 'sender' } }, 'not here yet'], ['checking', {}, 'on their way'], ['idle', {}, 'on their way'], ['syncing', {}, 'on their way']]) {
+            const s = await open('today', early(phase, more));
+            check(`Today, ${phase}: its courses are ${title}, no first course is asked for`, s.text().includes(`Your courses are ${title}`) && !s.text().includes('Create your first course'), s.text());
+            s.close();
+        }
+        for (const [name, state] of [['no account', { ...base }], ['an account that was asked', on({ awaiting: false })], ['a copy up', on({ awaiting: false, phase: 'copying', firstCopy: { ...down, way: 'up' } })]]) {
+            const s = await open('today', state);
+            check(`Today, ${name}: the first course is asked for`, s.text() === 'Create your first course', s.text());
+            s.close();
+        }
+        for (const what of ['courses', 'atlas']) {
+            const s = await open(what, early('offline', { offline: 'offline' }), { 'GET /api/atlas': { available: false, empty: true, reason: 'no_topics' } });
+            await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ projects: [], projectsLoaded: true }); });
+            check(`${what}, account not asked yet: no New course button`, !s.button('New course') && s.text().includes('Your courses are on their way') && !/No courses yet|Nothing to map yet/.test(s.text()), s.text());
+            const asked = s.sent('GET', '/api/atlas').length;
+            await s.now(on({ awaiting: false }));
+            check(`${what}, account asked and empty: New course is there`, !!s.button('New course'), s.text());
+            if (what === 'atlas') check('…and the atlas is read again: the courses may be here', s.sent('GET', '/api/atlas').length === asked + 1, `${asked}`);
+            s.close();
+        }
+        {
+            // The page itself, not only the card in it.
+            const s = await open('feed', early('offline', { offline: 'offline' }));
+            await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ loadFeed: async () => { }, projects: [], projectsLoaded: true, feedCards: [], feedHeader: {}, feedLoading: false }); });
+            check('the Today page asks for no first course while they are to come', s.text().includes('Your courses are on their way') && !s.text().includes('Create your first course'), s.text());
+            await s.now(on({ awaiting: false }));
+            check('…and does once the account was asked', s.text().includes('Create your first course'), s.text());
+            s.close();
+        }
+        for (const [phase, more, title, way] of [['paused', { paused: { refused: 'other', side: 'sender' } }, 'Your courses are not here yet', 'Try again'], ['offline', { offline: 'offline' }, 'Your courses are on their way', 'Continue']]) {
+            const s = await open('welcome', { ...base });
+            await s.press(s.button('I already have an account'));
+            await s.now(early(phase, more));
+            for (const again of ['checking', 'syncing', 'idle']) {
+                await s.now(early(again));
+                check(`the welcome, ${phase}, asked again (${again}): it stays as it was`, s.h1() === title && !!s.button(way), `${s.h1()} ${s.text()}`);
+            }
+            if (way === 'Try again') {
+                const idle = s.button(way).getAttribute('aria-busy');
+                await s.press(s.button(way));
+                await s.now(early('checking'));
+                check('…Try again, pressed: busy until the account answers', idle !== 'true' && s.button(way)?.getAttribute('aria-busy') === 'true', s.text());
+                await s.now(early(phase, more));
+                check('…and free again after the same answer', s.button(way)?.getAttribute('aria-busy') !== 'true', s.text());
+            }
+            await s.now({ ...base });
+            await s.now(early('checking'));
+            check('…not over a new sign-in', s.text().includes('Checking your account') && s.h1() !== title, `${s.h1()} ${s.text()}`);
+            await s.now(on({ awaiting: false }));
+            check('…until the answer', s.h1() === 'This account has no courses yet', s.h1());
+            s.close();
+        }
+        const s = await open('welcome', { ...base });
+        await s.press(s.button('I already have an account'));
+        await s.now(early('idle'));
+        check('the welcome, restarted before the answer: checking, not empty', s.text().includes('Checking your account') && !/no courses yet/.test(s.text()) && s.sent('GET', '/api/projects').length === 0, s.text());
+        await s.now(early('offline', { offline: 'offline' }));
+        check('…offline: on their way, with the reason', s.h1() === 'Your courses are on their way' && s.text().includes('No internet.'), s.text());
+        s.close();
+    }
+
+    section('…the first page of a computer that is signed in');
+    {
+        const s = await open('welcome', on({}));
+        check('leads to the account, never to "you need no account"', s.h1() === 'This account has no courses yet' && !/You need no account/.test(s.text()), s.text());
+        await s.press(s.button('Continue'));
+        check('an empty account goes on to About you', s.h1() === 'About you', s.h1());
+        await s.press(s.button('Back'));
+        check('…and its Back returns to the account', s.h1() === 'This account has no courses yet', s.h1());
+        s.close();
+        const own = await open('welcome', { ...base });
+        await own.w.__gate.act(async () => { own.w.__gate.useStore.setState({ projects: [course] }); });
+        check('not offered over courses made here already', !own.button('I already have an account'), own.text());
+        own.close();
+    }
+
+    section('…leaving with the account\'s courses');
+    {
+        const s = await open('welcome', { ...base }, { [LIST]: [course] });
+        const store = () => s.w.__gate.useStore.getState();
+        await s.press(s.button('I already have an account'));
+        await s.now(on({ changes: 0 }));
+        s.answer('GET /api/settings', { welcome_done: 'true', about_you_ask: 'false' });
+        await s.now(on({ changes: 1 }));
+        check('the account\'s own "welcome done" arrives and does not end this one', s.sent('GET', '/api/settings').length > 0 && store().welcome !== 'done' && s.h1() === 'Your courses are here', `${store().welcome} ${s.h1()}`);
+        await s.press(s.button('Continue'));
+        // The way out waits for the page to change, at most half a second.
+        await s.w.__gate.act(async () => { await new Promise(r => setTimeout(r, 700)); });
+        check('Continue ends it, saved', store().welcome === 'done' && s.sent('PUT', '/api/settings/welcome_done').length === 1, store().welcome);
+        check('…and leaves the account\'s About you answer alone', s.sent('PUT', '/api/settings/about_you_ask').length === 0);
+        s.close();
+    }
+
+    {
+        // A small library is here within one read: its settings come with the first answer that says connected.
+        const s = await open('welcome', { ...base, changes: 0 }, { [LIST]: [course] });
+        await s.press(s.button('I already have an account'));
+        s.answer('GET /api/settings', { welcome_done: 'true' });
+        await s.w.__gate.act(async () => { await s.w.__gate.useStore.getState().loadSettings(); });
+        check('settings read before the page knows it is connected do not end the welcome', s.w.__gate.useStore.getState().welcome !== 'done', s.w.__gate.useStore.getState().welcome);
+        s.close();
+        const c = await open('welcome', early('removed'));
+        await c.press(c.button('Open Settings'));
+        await c.w.__gate.act(async () => { await new Promise(r => setTimeout(r, 700)); });
+        check('Open Settings leaves the account\'s About you answer alone', c.sent('PUT', '/api/settings/welcome_done').length === 1 && c.sent('PUT', '/api/settings/about_you_ask').length === 0, JSON.stringify(c.sent('PUT', '/api/settings/about_you_ask')));
+        c.close();
+    }
+
+    section('…where the focus goes, and which server a refusal names');
+    {
+        const s = await open('welcome', { ...base }, { [CONNECT]: { refused: 'no_answer' } });
+        await s.press(s.button('I already have an account'));
+        await s.type(s.q('input[type="url"]')[0], 'https://one.example.org');
+        await s.press(s.button('Open the sign-in page'));
+        await s.type(s.q('input[type="url"]')[0], 'https://two.example.org');
+        const told = s.q('[role="status"]').map(e => e.textContent).join(' ');
+        check('the refusal names the server that was tried', (told.match(/\w+(?=\.example\.org)/g) ?? []).join() === 'one', told);
+        s.button('Open the sign-in page').focus();
+        await s.now({ ...base, phase: 'waiting', handover: { host: HOST, page: `${MASTER}/connect?x=1` } });
+        check('its button gone, the focus is on the heading', s.w.document.activeElement?.tagName === 'H1', s.w.document.activeElement?.tagName);
+        s.close();
+    }
+
+    section('Today: courses that came down show without a restart');
+    {
+        const s = await open('today', on({ changes: 0 }));
+        let asked = 0;
+        const today = (more) => s.w.__gate.useStore.setState({ loadFeed: async () => { asked++; }, feedLoading: false, ...more });
+        today({ feedCards: [], feedHeader: { } });
+        await s.now(on({ changes: 1 }));
+        check('an empty Today asks for its cards again', asked === 1, String(asked));
+        today({ feedCards: [{ id: 1 }], feedHeader: { } });
+        await s.now(on({ changes: 2 }));
+        check('…one being read is left alone', asked === 1, String(asked));
+        s.close();
+    }
+
+    section('Today: a model, once the account\'s courses are here');
+    {
+        const AI = 'GET /api/ai/status', none = { enabled: true, connected: false, available: false, provider: 'ollama', model: '', baseUrl: '' };
+        const s = await open('ai-card', on({ awaiting: false }), { [AI]: none });
+        await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ projects: [course] }); });
+        check('one line that says the courses are ready', s.text().includes('Your courses are ready to study'), s.text());
+        await s.now(early('offline', { offline: 'offline' }));
+        check('…and nothing while they are still to come', s.text() === '', s.text());
+        s.close();
+    }
+
+    section('Today: an account, offered once after a first lesson');
+    {
+        const PUT = 'PUT /api/settings/account_offer_dismissed', TITLE = 'Study on your phone too';
+        const card = (rows, state = { ...base }) => open('account-card', state, { 'GET /api/settings': rows, [PUT]: {} });
+        const read = { first_lesson_read_at: '2026-12-20T10:00:00.000Z' };
+        const s = await card(read);
+        check('it is there after a first lesson', s.text().includes(TITLE), s.text());
+        await s.press(s.button('Not now'));
+        check('its cross puts it away and saves that', !s.text().includes(TITLE) && s.sent('PUT', '/api/settings/account_offer_dismissed')[0]?.body?.value === 'true', JSON.stringify(s.calls.at(-1)));
+        await s.w.__gate.act(async () => { await s.w.__gate.useStore.getState().toasts.at(-1).action.run(); });
+        check('Undo brings it back, with the focus on it', s.text().includes(TITLE) && s.w.document.activeElement?.tagName === 'SECTION', s.w.document.activeElement?.tagName);
+        s.close();
+        for (const [name, rows, state] of [['put away before', { ...read, account_offer_dismissed: 'true' }], ['no lesson read yet', {}], ['already connected', read, on({})],
+            ['a server that is not ours', read, { ...base, defaultMaster: 'https://sync.example.org' }]]) {
+            const no = await card(rows, state);
+            check(`not shown: ${name}`, !no.text().includes(TITLE), no.text());
+            no.close();
+        }
+        const failing = await open('account-card', { ...base }, { 'GET /api/settings': read, [PUT]: { status: 500, body: { error: 'boom' } } });
+        await failing.press(failing.button('Not now'));
+        check('a cross that could not be saved brings it back', failing.text().includes(TITLE), failing.text());
+        failing.close();
     }
 }
 
