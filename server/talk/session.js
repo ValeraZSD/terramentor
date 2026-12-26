@@ -30,7 +30,7 @@
 import { randomBytes } from 'node:crypto';
 import { TALK_TOOLS, readTalkCall } from './tools.js';
 import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, nowOn, talkInstructions, unheard } from './instructions.js';
-import { MOST, preparedAlready, preparedNote, waitingWords } from './changes.js';
+import { MOST, preparedAlready, preparedNote, sameThing, together, waitingWords } from './changes.js';
 import { isListening } from './listening.js';
 import { restsOn } from './rests.js';
 import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
@@ -273,8 +273,10 @@ export function createTalkSession({
     /** Changes not stored with an answer yet. @type {Prepared[]} */
     let prepared = [];
     let preparedAt = 0;
-    /** What was prepared lately, stored or not. @type {{ change: string, at: number }[]} */
+    /** The changes prepared lately, stored or not. @type {{ made: Prepared, at: number }[]} */
     let lately = [];
+    /** How many stand in stored answers: a page that missed one learns of it by the next number it hears. */
+    let preparedKept = 0;
     /** Where the learner is, and what the engine was last told of it. */
     let where = reach?.where() ?? '';
     let whereTold = '';
@@ -318,7 +320,7 @@ export function createTalkSession({
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     const snapshot = () => ({
-        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length, turns: keptTurns,
+        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length, turns: keptTurns, prepared: preparedKept,
     });
     const sayState = () => send({ type: 'state', ...snapshot() });
     /** A conversation the learner deleted is not told to the engine again. */
@@ -352,7 +354,8 @@ export function createTalkSession({
      *  answer is due could end that answer, so it waits for a quiet moment unless it goes `along` with words. */
     function sayWhere(along = false) {
         if (where === whereTold || state !== 'live' || linkUpAt === null || !engine.note) return;
-        if (!along && (speaking || held || wait || tail || goingOn || again || voiceOn || owed || dropping || resay || running.size || asked || over)) return;
+        // The answer to a tool may begin a moment after the sentence before it ended.
+        if (!along && (now() < dueUntil || speaking || held || wait || tail || goingOn || again || voiceOn || owed || dropping || resay || running.size || asked || over)) return;
         whereTold = where;
         engine.note(nowOn(where));
     }
@@ -538,7 +541,7 @@ export function createTalkSession({
     function letAgainGo() { if (again) { clearTimeout(again); again = null; } }
 
     const shownTurn = (/** @type {{ n: number, turn: Turn }} */ { n, turn }) =>
-        ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}), ...(turn.prepared?.length ? { prepared: turn.prepared.length } : {}) });
+        ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}) });
     const sayKept = (/** @type {{ n: number, turn: Turn }} */ mine, /** @type {Record<string, unknown>} */ more) =>
         send({ type: 'kept', ...shownTurn(mine), ...more });
     /** The turns the library has not taken, as the page draws them. */
@@ -549,7 +552,10 @@ export function createTalkSession({
         while (unkept.length) {
             let stored;
             try { stored = onTurn?.(unkept[0].turn, passages); } catch (err) { return /** @type {Error} */ (err); }
-            sayKept(/** @type {{ n: number, turn: Turn }} */ (unkept.shift()), stored || {});
+            const mine = /** @type {{ n: number, turn: Turn }} */ (unkept.shift());
+            const changes = mine.turn.prepared?.length ?? 0;
+            preparedKept += changes;
+            sayKept(mine, { ...(stored || {}), ...(changes ? { prepared: preparedKept } : {}) });
         }
         return null;
     }
@@ -668,8 +674,8 @@ export function createTalkSession({
             if (++changesInARow > CHANGES_IN_A_ROW) return refuse('that is enough for one go: say what waits on the screen, and go on once they have spoken', changesInARow > CHANGES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
-            const full = addPrepared(made);
-            return full ? refuse(full) : reply({ result: made.again ? preparedAlready(made) : preparedNote(made) });
+            const added = addPrepared(made);
+            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box) });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -718,8 +724,8 @@ export function createTalkSession({
             // It is drawn from its own row, with the answer that speaks of it.
             searched = searched.filter(s => s !== looked);
             if (tail) tail.searched = tail.searched.filter(s => s !== looked);
-            const full = addPrepared({ kind: 'setting', target: JSON.stringify([/** @type {any} */ (change).key, /** @type {any} */ (change).link?.url]), say: String(more.row.label ?? 'a setting'), row: more.row });
-            if (full) return refuse(full);
+            const added = addPrepared({ kind: 'setting', target: JSON.stringify([/** @type {any} */ (change).key, /** @type {any} */ (change).link?.url]), say: String(more.row.label ?? 'a setting'), row: more.row });
+            if ('not' in added) return refuse(added.not);
         }
         if (!found) return refuse('The search failed, so nothing was checked. Say that you could not look it up.');
         if (!found.length && !more) return reply({ result: 'Nothing in their files matches. Say so; what you add from your own knowledge is not from their files.' });
@@ -740,25 +746,29 @@ export function createTalkSession({
         });
     }
 
-    /** Puts a change with the answer being given. Returns why not, when the page would not show it.
-     *  @param {Prepared & { again?: boolean }} made */
+    /** Puts a change with the answer being given: the box it stands in, whether it stood there already, or why the page would not show it.
+     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean } | { not: string }} */
     function addPrepared(made) {
-        const change = JSON.stringify([made.kind, made.text ?? made.row?.change]);
+        const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && JSON.stringify(a.text ?? a.row?.change) === JSON.stringify(b.text ?? b.row?.change);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
-        if (lately.some(l => l.change === change)) { made.again = true; return ''; }
-        const old = prepared.find(p => p.kind === made.kind && p.target === made.target);
+        const old = prepared.find(p => sameThing(p, made));
+        const box = old ? together(old, made) : made;
+        // The newest box about it, stored or not, holds all of this already.
+        const newest = lately.findLast(l => sameThing(l.made, made))?.made;
+        const both = newest && together(newest, made);
+        if ('error' in box) return { not: `NOT PREPARED, and what you prepared just before still stands alone: ${box.error}` };
+        if (both && !('error' in both) && same(both, newest)) return { box, again: true };
         if (old) {
-            // A second thought about the same thing.
             prepared = prepared.filter(p => p !== old);
-            lately = lately.filter(l => l.change !== JSON.stringify([old.kind, old.text ?? old.row?.change]));
+            lately = lately.filter(l => l.made !== old);
         } else if (prepared.filter(p => p.kind === made.kind).length >= MOST[/** @type {keyof typeof MOST} */ (made.kind)]) {
-            return 'NOT PREPARED: the screen shows no more of these under one answer. Say what is there, and offer to go on with the rest once they have looked at it.';
+            return { not: 'NOT PREPARED: the screen shows no more of these under one answer. Say what is there, and offer to go on with the rest once they have looked at it.' };
         }
-        prepared.push(made);
+        prepared.push(box);
         preparedAt = now();
-        lately.push({ change, at: now() });
+        lately.push({ made: box, at: now() });
         counts.prepared++;
-        return '';
+        return { box };
     }
 
     /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */

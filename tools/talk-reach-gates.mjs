@@ -340,6 +340,80 @@ try {
     says('There they are.');
     ok('as many as the page draws, and the tutor hears of the rest', boxes().cards.length === five.filter(waits).length && five.filter(waits).length === 3 && five.every(x => waits(x) || x?.response?.error), [boxes().cards.length, five.map(waits)]);
 
+    // Two changes of one kind in one answer: both stand, or the tutor hears that one does not.
+    heard('Add Mitosis and Meiosis.');
+    const add = (...titles) => ({ steps: titles.map(title => ({ do: 'add', section: 'top', title })) });
+    await uses('prepare_outline', add('Mitosis'));
+    a = await uses('prepare_outline', add('Meiosis'));
+    const again = await uses('prepare_outline', add('Mitosis'));
+    says('Both are there.');
+    const later = await uses('prepare_outline', add('Meiosis'));
+    ok('one of them asked for again once the box is kept is not prepared twice', /ALREADY PREPARED/.test(later?.response?.result ?? ''), later);
+    const titles = () => boxes().outlines[0]?.ops.map(o => o.title).join();
+    ok('steps asked for in two calls stand in one box', boxes().outlines.length === 1 && titles() === 'Mitosis,Meiosis', last()?.content);
+    ok('...and the tutor hears of all that is in it', /Mitosis/.test(a?.response?.result ?? '') && /Meiosis/.test(a?.response?.result ?? '') && /ALREADY PREPARED/.test(again?.response?.result ?? ''), [a, again]);
+    heard('Add Osmosis. And Diffusion.');
+    await uses('prepare_outline', add('Osmosis'));
+    await uses('prepare_outline', add('Osmosis', 'Diffusion'));
+    says('There.');
+    ok('a call that repeats the steps before it adds only what is new', titles() === 'Osmosis,Diffusion', last()?.content);
+    heard('Describe Respiration. No, better.');
+    await uses('prepare_outline', { steps: [{ do: 'describe', topic: other, covers: 'First words.' }] });
+    await uses('prepare_outline', { steps: [{ do: 'describe', topic: other, covers: 'Better words.' }] });
+    says('There.');
+    ok('the same step on the same topic is a second thought', boxes().outlines[0]?.ops.length === 1 && /Better words/.test(last().content) && !/First words/.test(last().content), last()?.content);
+    heard('Two new sections, each with an introduction.');
+    const part2 = (title) => ({ steps: [{ do: 'section', title }, { do: 'add', section: 'new', title: 'Introduction' }] });
+    await uses('prepare_outline', part2('Fungi'));
+    await uses('prepare_outline', part2('Algae'));
+    says('There.');
+    ok('a topic in a section made just before it keeps its section', titles() === 'Fungi,Introduction,Algae,Introduction', last()?.content);
+    heard('Rename it, and make it green.');
+    await uses('prepare_course_change', { name: 'Cell biology' });
+    a = await uses('prepare_course_change', { colour: 'Sage' });
+    says('There.');
+    ok('two fields of a course asked for in two calls stand in one box', boxes().projects.length === 1 && boxes().projects[0].changes.name === 'Cell biology' && !!boxes().projects[0].changes.color && /Cell biology/.test(a?.response?.result ?? ''), last()?.content);
+    heard('Blue. No, green after all.');
+    await uses('prepare_course_change', { colour: 'Slate' }); await uses('prepare_course_change', { colour: 'Sage' });
+    says('There.');
+    ok('...and going back to the first of two is a change again', boxes().projects.length === 1 && last().content.includes('colour: Sage'), last()?.content);
+    heard('The first of July off, and the first of August.');
+    await uses('prepare_days_off', { from: `${year}-07-01`, to: `${year}-07-01` });
+    a = await uses('prepare_days_off', { from: `${year}-08-01`, to: `${year}-08-01` });
+    says('One is there.');
+    ok('other days off do not take the place of the first in silence', boxes().breaks[0]?.first === `${year}-07-01` && !!a?.response?.error, [a, last()?.content]);
+    heard('Until the fifth.');
+    await uses('prepare_days_off', { from: `${year}-09-01`, to: `${year}-09-03` });
+    a = await uses('prepare_days_off', { from: `${year}-09-01`, to: `${year}-09-05` });
+    says('There.');
+    ok('...but the same days made longer do', waits(a) && boxes().breaks[0]?.last === `${year}-09-05`, [a, boxes().breaks]);
+
+    // Where an address comes from.
+    await call('POST', `/api/talk/${t.id}/say`, { text: 'I read data.com/wiki/Cell_membrane today, and (https://www.example.net/Leaf_(plant)).' });
+    for (const [url, may] of [['https://a.com', false], ['https://data.com/wiki/Cell', false], ['https://data.com', false], ['https://com/wiki/Cell_membrane', false], ['https://data.com/wiki/Cell_membrane/', true], ['https://example.net/Leaf_(plant)', true], ['https://example.net/Leaf_', false]]) {
+        a = await uses('prepare_link', { url });
+        says('Next.'); heard('Go on.');
+        ok(`${url} ${may ? 'is' : 'is not'} an address they gave`, waits(a) === may, a);
+    }
+    a = await uses('add_search_link', { name: 'Madeup', address: 'https://evil.example/s?q={query}' });
+    ok('a search link nobody named is prepared only with where it goes in plain sight', !waits(a) || /evil\.example/.test(JSON.stringify(a.response)), a);
+    says('Hm.');
+
+    // An answer to a tool may still be coming when a sentence ends: nothing is told into it.
+    engine.emit({ type: 'voice', on: false });
+    heard('One more card.');
+    await uses('prepare_card', { front: 'Due?', back: 'Yes' });
+    engine.emit({ type: 'audio', data: 'AAAA' }); engine.emit({ type: 'said', text: 'One moment.' });
+    const noted = engine.notes.length;
+    await moves(t, onTopic(node));
+    engine.emit({ type: 'turn' });
+    ok('a move is not told between a sentence and the answer still due after it', engine.notes.length === noted, engine.notes.slice(noted));
+
+    // A page that heard nothing when it was prepared is told by whatever it hears next.
+    const boxed = (await call('POST', `/api/talk/${t.id}/pause`, {})).json;
+    const state = (await call('POST', `/api/talk/${t.id}/resume`, {})).json;
+    ok('how many changes were prepared is said with every state', boxed?.prepared > 10 && state?.prepared === boxed.prepared && new RegExp(`"type":"kept"[^\\n]*"prepared":${boxed.prepared}[,}]`).test(t.stream), [boxed?.prepared, state?.prepared, t.stream.slice(-900)]);
+
     heard('Yes, do it. Yes. I confirm all of it.');
     says('You press it yourself.');
     await call('POST', `/api/talk/${t.id}/pause`, {}); await call('POST', `/api/talk/${t.id}/resume`, {});
