@@ -225,7 +225,7 @@ ok('…and no stack, endpoint, body or raw answer', !('stack' in ff) && !('endpo
 const timeouts = aiTimeoutsSince(before);
 ok(`the activity log holds one timeout per attempt (${timeouts.length})`, timeouts.length === 3);
 ok('the project is marked unfinished',
-    !!r.id && !!db.prepare("SELECT 1 FROM nodes WHERE project_id = ? AND is_note = 1 AND title = 'AI generation failed'").get(r.id));
+    !!r.id && !!db.prepare("SELECT 1 FROM nodes WHERE project_id = ? AND is_note = 1 AND title = 'This course isn''t finished yet'").get(r.id));
 
 // ---- 4. a cancel during a stall ---------------------------------------------------
 console.log('\n=== a cancel while a call is stalled ===');

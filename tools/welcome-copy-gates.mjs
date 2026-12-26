@@ -343,7 +343,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('words typed turn Skip into Continue', !!p.button('Continue') && !p.button('Skip for now'));
     p.failWrites(true);
     await p.press('Continue');
-    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? '') && p.field().readOnly === false);
+    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && /That wasn't saved/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? '') && p.field().readOnly === false);
     p.failWrites(false);
     await p.press('Continue');
     check('saved, it goes on to Courses, and Today has nothing left to ask', same(p.at(), COURSES) && p.store.user_profile === 'A nurse.' && p.store.about_you_ask === 'false', JSON.stringify([p.at(), p.store]));
@@ -431,7 +431,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     p.failWrites(true);
     await p.press('Set up later');
     check('Set up later with words that could not be saved goes back to them and says so', p.at().path === '/' && p.store.welcome_done !== 'true' && p.field()?.value === 'A nurse.'
-        && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''), p.text().slice(0, 200));
+        && /That wasn't saved/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''), p.text().slice(0, 200));
     p.failWrites(false);
     await p.press('Back');
     await p.press('Set up later');

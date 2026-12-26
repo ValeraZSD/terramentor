@@ -610,7 +610,8 @@ section('a dialog whose foot holds its Close draws no ✕, and still closes');
     const footBody = run.slice(run.indexOf('border-t border-slate-200 px-6 py-3'));
     check('the creation run hides its ✕ exactly while its foot shows a Close',
         /<Modal\b[^>]*\bcloseButton=\{!footCloses\}/.test(run)
-        && /const footCloses = foot === 'live' \|\| foot === 'close';/.test(run));
+        && /const footCloses = foot === 'live' \|\| foot === 'close' \|\| \(foot === 'continue' && nothingMade\);/.test(run)
+        && /\{nothingMade\s*\? <Button[^>]*onClick=\{closeCreationView\}>\{t\("Close"\)\}/.test(run));
     check('…and the foot picks its buttons from that same value',
         /\{stacked => foot === 'live' \? \(/.test(footBody) && /: foot === 'continue' \? \(/.test(footBody)
         && !/(\b(openable|needsSetup|live|finished)|canContinue\(run\)) \? \(/.test(footBody));
@@ -757,7 +758,8 @@ section('toasts are announced, and no control sits inside another');
 {
     const toasts = [
         { id: 't1', type: 'success', message: 'Saved', count: 1 },
-        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'ECONNREFUSED', count: 2 },
+        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'connect ECONNREFUSED 127.0.0.1:11434', count: 2 },
+        { id: 't4', type: 'error', message: 'Not added', details: 'That file is larger than 25 MB.', count: 1 },
         { id: 't3', type: 'info', message: 'Indexing', count: 1 },
     ];
     act(() => globalThis.__setState({ toasts }));
@@ -770,7 +772,12 @@ section('toasts are announced, and no control sits inside another');
         !!err && !err.querySelector('[role="button"]') && ![...err.querySelectorAll('button')].some(b => b.closest('[role="button"]')));
     const buttons = [...(err?.querySelectorAll('button') ?? [])];
     check('the details are one real button, named by what it says',
-        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Click for details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+    check('a reason only a program could read stays behind that button; the way on is said instead',
+        !/ECONNREFUSED/.test(err?.textContent ?? 'ECONNREFUSED') && /Try again in a moment/.test(err?.textContent ?? ''), err?.textContent);
+    const plain = region('Not added');
+    check('a reason in plain words is said on the toast, with nothing to open',
+        /larger than 25 MB/.test(plain?.textContent ?? '') && !/Details/.test(plain?.textContent ?? ''), plain?.textContent);
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
     act(() => globalThis.__setState({ toasts: [] }));
 }
@@ -1292,14 +1299,16 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
     for (const [label, name, make] of [
         ['Bulk generate', BULK, (onClose) => h(surfaces.BulkGenerateModal, { projectId: 1, onClose })],
         ['Task details', 'Task details', (onClose) => h(surfaces.TaskDetailModal, { task, onClose, onDismiss() { } })],
-        ['Task failure', 'Generation failure details', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
+        ['Task failure', '', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
     ]) {
         globalThis.__api = { getBulkCandidates: async () => ({ candidates: [], max: 60 }), getBulkStatus: async () => null };
         const s = mountedSurface(make);
         s.show();
         await settle();
-        const panel = dialogOf(name);
-        const backdrop = panel?.parentElement;
+        // The failure dialog is named by its own title, not by a label.
+        const panel = name ? dialogOf(name) : doc.querySelector('[role="dialog"]');
+        // Modal draws its backdrop beside the panel, the hand-made ones around it.
+        const backdrop = panel?.parentElement?.querySelector(':scope > [aria-hidden="true"]') ?? panel?.parentElement;
         act(() => { panel?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true })); });
         act(() => { backdrop?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
         check(`${label}: a press inside that is released over the backdrop does not close it`, s.closes() === 0, `${s.closes()} close(s)`);

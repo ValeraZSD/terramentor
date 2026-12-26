@@ -308,6 +308,19 @@ section('the card says what the course holds, how far along, and its one action'
     pg.close();
 }
 
+section('a course that stopped before its first topic says so, and offers to go on');
+{
+    const stopped = P(30, 'Suspension bridges', { phase_count: 0, node_count: 0, topic_count: 0, completed_topic_count: 0, progress: 0, creation_finished: 0, ai_generating: 0 });
+    const buttonsOf = (pg, name) => [...(pg.card(name)?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()).filter(Boolean);
+    let pg = await page('/projects', [stopped]);
+    check('it says its topics are missing, not "0 / 0 topics"', /could not be written/.test(pg.card(stopped.name)?.textContent ?? '') && !/0 \/ 0/.test(pg.card(stopped.name)?.textContent ?? ''), pg.card(stopped.name)?.textContent);
+    check('…and offers Try again, never Study', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('Study'), buttonsOf(pg, stopped.name).join(', '));
+    pg.close();
+    pg = await page('/projects', [{ ...stopped, ai_generating: 1 }]);
+    check('one still being written is no failure', !/could not be written/.test(pg.card(stopped.name)?.textContent ?? 'could not be written'), pg.card(stopped.name)?.textContent);
+    pg.close();
+}
+
 // ---- 1b'. behind schedule, said once; the order, changed in its own mode ---------
 section('the courses behind schedule are named once, above the cards');
 {

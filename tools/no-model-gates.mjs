@@ -290,8 +290,7 @@ try {
     check('no project was made', db.prepare('SELECT COUNT(*) n FROM projects').get().n === 0);
     const progress = readFileSync(new URL('../src/components/creation/CreationProgress.tsx', import.meta.url), 'utf8');
     check('the run\'s title says it, once: no sentence repeats it under the title',
-        /run\.failure\?\.noModel \? t\("No AI model connected"\)/.test(progress)
-        && /run\.status === 'error' && run\.error && !run\.failure\?\.noModel && \(cause \?/.test(progress));
+        /if \(run\.failure\?\.noModel\) return \{ title: t\("No AI model connected"\), why: null \};/.test(progress));
 
     console.log('\n--- the assistant ---');
     const turn = await frames(await api('/api/ai/assistant/stream', { method: 'POST', body: JSON.stringify({ message: 'What should I study first?' }) }));
@@ -396,7 +395,7 @@ try {
         const branchEnd = drawer.indexOf('</div>)}', closedAt);
         check('…and the composer\'s no-model notice steps aside while that card shows, and only then: not while the list hides it',
             listAt > 0 && closedAt > listAt && cardAt > closedAt && cardAt < branchEnd
-            && /!isAIUsable\(status\) && !\(noModelCard && !showList\) && !\(isAINotConnected\(status\) && status\.chatReady === true\) && \(\s*<AIUnavailableNotice/.test(drawer),
+            && /!isAIUsable\(status\) && !\(status\.paused && turnError\?\.failure\?\.final && !showList\) && !\(noModelCard && !showList\) && !\(isAINotConnected\(status\) && status\.chatReady === true\) && \(\s*<AIUnavailableNotice/.test(drawer),
             JSON.stringify({ listAt, closedAt, cardAt, branchEnd }));
         check('the panel holds every way to send on the server\'s answer, not on the main model',
             // `|| down`: the computer known gone holds Send too (offline-answers-gates).
@@ -665,11 +664,11 @@ try {
     const r2 = await put('ai_provider', 'ollama');
     check('the welcome\'s own two writes are taken', r1.ok && r2.ok, `${r1.status} ${r2.status}`);
     const chosen = await (await api('/api/ai/status?fresh=1')).json();
-    check('the status names Ollama, at the address chosen', /Ollama is not running at/.test(chosen.error || '') && (chosen.error || '').includes(String(downPort)), words(chosen));
+    check('the status names Ollama and what to do, without its address', chosen.error === "Ollama isn't running. Open it, then try again.", words(chosen));
     check('…and not the no-model sentence', !saysNoModel(chosen), words(chosen));
     const run2 = await frames(await api('/api/ai/create-project', { method: 'POST', body: JSON.stringify({ name: 'Basic Dutch greetings' }) }));
     const err2 = run2.find(f => f.phase === 'error');
-    check('creating a course says Ollama is not running', /Ollama is not running/.test(err2?.error || ''), err2?.error);
+    check('creating a course says Ollama is not running', /Ollama isn't running/.test(err2?.error || ''), err2?.error);
 } finally {
     net.Socket.prototype.connect = connect;
     appServer.close();

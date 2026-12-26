@@ -218,7 +218,7 @@ const outline = (id) => db.prepare(`
 const links = (id) => db.prepare(`
     SELECT r.id, r.node_id, r.url FROM live_resources r JOIN live_nodes n ON n.id = r.node_id WHERE n.project_id = ? ORDER BY r.id
 `).all(id);
-const notice = (id) => db.prepare(`SELECT id, notes FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title = 'AI generation failed'`).get(id);
+const notice = (id) => db.prepare(`SELECT id, notes FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title IN ('This course isn''t finished yet', 'AI generation failed')`).get(id);
 const projectRow = (id) => db.prepare('SELECT name, description, summary, ai_generating, updated_at FROM live_projects projects WHERE id = ?').get(id);
 const pendingOf = (id) => db.prepare('SELECT creation_pending_links AS p FROM live_projects projects WHERE id = ?').get(id).p;
 const structureCalls = (c) => ['categories', 'elements', 'sub_batch', 'sub_one'].reduce((n, k) => n + (c[k] || 0), 0);
@@ -628,13 +628,13 @@ const causeSrc = (await esbuild.build({
         b.onLoad({ filter: /.*/, namespace: 'k' }, () => ({ contents: 'export const k = (s) => s;', loader: 'js' }));
     } }],
 })).outputFiles[0].text;
-const { plainCause, retryMayHelp } = await import(`data:text/javascript;base64,${Buffer.from(causeSrc).toString('base64')}`);
+const { plainCause, failureFix } = await import(`data:text/javascript;base64,${Buffer.from(causeSrc).toString('base64')}`);
 // The message the reviewers saw: the stub's own 400, as the chat client words it.
 const tooLong = { message: 'Chat request to http://127.0.0.1:50205/v1 failed (400): {"error":{"message":"This model\'s maximum context length was exceeded."}}', httpStatus: 400 };
 ok('a context-length 400 is named in words, not left raw', /longer than the model can read/.test(plainCause(tooLong)?.messageKey || ''), JSON.stringify(plainCause(tooLong)));
 ok('…and a 500 in other words is the same cause', /longer than the model can read/.test(plainCause({ message: 'the request exceeds the available context size', httpStatus: 500 })?.messageKey || ''));
-ok('…and leads with Set up AI: the same request again fails the same way', !retryMayHelp(tooLong) && !retryMayHelp({ message: 'prompt is too long', httpStatus: 500 }));
-ok('a 503 while the model loads still leads with Try again', retryMayHelp({ message: 'model server is loading', httpStatus: 503 }));
+ok('…and leads with Set up AI: the same request again fails the same way', failureFix(tooLong) === 'settings' && failureFix({ message: 'prompt is too long', httpStatus: 500 }) === 'settings');
+ok('a 503 while the model loads still leads with Try again', failureFix({ message: 'model server is loading', httpStatus: 503 }) === 'again');
 ok('an unrelated 400 is left to its raw text', plainCause({ message: 'failed (400): invalid temperature', httpStatus: 400 }) === null);
 
 // ---- 12. a course reopened long after its run stopped ---------------------------
@@ -740,9 +740,11 @@ stubHold = null;
 releaseStub();
 ok('while a continuation of it runs, it is not offered', mid12?.running === true && mid12.canContinue === false, JSON.stringify(mid12));
 // The note's panel finds the note by the title the server writes on it.
-const serverTitle = readFileSync('server/routes/createProject.js', 'utf8').match(/const NOTICE_TITLE = '([^']+)'/)?.[1];
-const clientTitle = readFileSync('src/components/creation/ContinueCreationOffer.tsx', 'utf8').match(/CREATION_NOTICE_TITLE = '([^']+)'/)?.[1];
-ok('the note\'s panel looks for the title the server gives the note', !!serverTitle && serverTitle === clientTitle, JSON.stringify([serverTitle, clientTitle]));
+const routeSrc = readFileSync('server/routes/createProject.js', 'utf8');
+const serverTitles = [...routeSrc.matchAll(/const (?:OLD_)?NOTICE_TITLE = (["'])(.+?)\1;/g)].map(m => m[2]);
+const offerSrc = readFileSync('src/components/creation/ContinueCreationOffer.tsx', 'utf8');
+const clientTitles = [...(offerSrc.match(/isCreationNotice = [^;]+;/)?.[0] ?? '').matchAll(/title === (["'])(.+?)\1/g)].map(m => m[2]);
+ok('the note\'s panel knows the title the server gives the note, and the one it gave before', serverTitles.length === 2 && serverTitles.join('|') === clientTitles.join('|'), JSON.stringify([serverTitles, clientTitles]));
 await cont12;
 ok('a continuation that failed leaves it offered (and writes the notice)', (await canOffer(crashed.id)) === true && !!notice(crashed.id));
 r = await resume(crashed.id);
@@ -757,14 +759,14 @@ const child = execFileSync(process.execPath, ['--input-type=module', '-e', `
     const { pathToFileURL } = await import('node:url');
     await import(pathToFileURL(${JSON.stringify(join(process.cwd(), 'server/app.js'))}).href);
     const { default: db } = await import(pathToFileURL(${JSON.stringify(join(process.cwd(), 'server/database.js'))}).href);
-    const row = db.prepare("SELECT notes FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title = 'AI generation failed'").get(${Number(startup.id)});
+    const row = db.prepare("SELECT notes FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title = 'This course isn''t finished yet'").get(${Number(startup.id)});
     const flag = db.prepare('SELECT ai_generating FROM live_projects projects WHERE id = ?').get(${Number(startup.id)}).ai_generating;
     console.log('RESULT ' + JSON.stringify({ notes: row?.notes ?? null, flag }));
     process.exit(0);
 `], { env: { ...process.env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const restarted = JSON.parse((child.match(/^RESULT (.*)$/m) || [])[1] || '{}');
 ok('a run the app was closed in the middle of gets its notice at the next start, saying so',
-    restarted.flag === 0 && /closed while this course was being created/.test(restarted.notes || ''), JSON.stringify(restarted));
+    restarted.flag === 0 && /closed while this course was being written/.test(restarted.notes || ''), JSON.stringify(restarted));
 
 // ---- 11. the screen while a continuation writes only topics ---------------------
 // Phase 2's sections were written and its topic batch refused, so the
@@ -813,7 +815,7 @@ await esbuild.build({
     entryPoints: [join(process.cwd(), 'src/components/creation/creationRuns.ts')],
     bundle: true, format: 'esm', platform: 'node', outfile: runsBundle, logLevel: 'silent',
     plugins: [{ name: 'client-stubs', setup(b) {
-        b.onResolve({ filter: /^\.\.\/\.\.\/(api|store|i18n)$/ }, (x) => ({ path: join(stubDir, `${x.path.split('/').pop()}.js`) }));
+        b.onResolve({ filter: /^\.\.\/(\.\.\/)?(api|store|i18n)$/ }, (x) => ({ path: join(stubDir, `${x.path.split('/').pop()}.js`) }));
     } }],
 });
 const client = await import(pathToFileURL(runsBundle).href);

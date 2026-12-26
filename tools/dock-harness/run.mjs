@@ -352,9 +352,9 @@ const leftBehind = task({ id: 'i1', label: 'Left behind', status: 'error', error
 globalThis.__pushTasks([...queue, leftBehind]);
 check('one left over from the last run does not take that place', summary()?.textContent.includes('Running now'), true);
 globalThis.__pushTasks([leftBehind]);
-check('alone, it says why it stopped, once, and never "Failed"',
-    [chips()[0].split('The app stopped before this finished.').length - 1, chips()[0].includes('Failed')], [1, false]);
-check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app stopped before this finished.')])(
+check('alone, it says why it stopped, once, and no second state beside it',
+    [chips()[0].split('The app was closed or restarted').length - 1, chips()[0].includes('Not finished')], [1, false]);
+check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app was closed or restarted')])(
     $$('[data-task-open]')[0].getAttribute('aria-label')), [false, true]);
 // A failure is not hidden by a result that lands after it, nor what is still
 // running by either: the row says how far that has got.
@@ -363,7 +363,7 @@ check('...and its button does not call it a failure either', (n => [n.includes('
     const failed = task({ id: 'f9', label: 'Broken one', status: 'error', error: 'x', finishedAt: ago(5000) });
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([...queue, failed, done('d9', 'Fresh result', 500)]);
-    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Failed · Broken one'), true);
+    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Not finished · Broken one'), true);
     check('...with how far the running one has got beside it', [also(), $$('[data-task-progress]').length], ['Running40%', 1]);
     globalThis.__pushTasks(queue);
     check('...and not twice when the running one is what the row says', also(), null);
@@ -389,7 +389,7 @@ check('a running task: its title, how far, and whose it is',
     rowText({ label: 'Cards for Mars', status: 'running', finishedAt: null, ...ASTRO, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }), 'Cards for Mars40% · Astronomy for Beginners');
 check('a finished one: finished, in one word', rowText({ finishedAt: ago(0) }), 'Naming 60 regionsFinished · Atlas');
 check('a queued one says it waits', rowText({ status: 'queued', queuePosition: 1, finishedAt: null }), 'Naming 60 regionsWaiting its turn · Atlas');
-check('a failed one says why', rowText({ status: 'error', error: 'The model did not answer.', finishedAt: ago(0) }), 'Naming 60 regionsFailed · The model did not answer.');
+check('a failed one says why', rowText({ status: 'error', error: 'The model did not answer.', finishedAt: ago(0) }), 'Naming 60 regionsNot finished · The model did not answer.');
 check('a course already in the title is not said again',
     rowText({ kind: 'bulk', label: 'Study material · Astronomy for Beginners', finishedAt: ago(0), ...ASTRO }), 'Study material · Astronomy for BeginnersFinished');
 const line = () => $$('[data-task-progress]').length;
@@ -598,7 +598,7 @@ globalThis.__pushTasks([task({ id: 'a1', label: 'Outline for Optics', status: 'd
 check('...once, not on the next snapshot', await said(), '');
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'queued', finishedAt: null })]);
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'error', finishedAt: ago(0) })]);
-check('a task that fails is announced', await said(), 'Lessons for Waves: Failed');
+check('a task that fails is announced', await said(), 'Lessons for Waves: Not finished');
 hush();
 globalThis.__pushTasks([task({ id: 'a3', label: 'Already landed', status: 'done', finishedAt: ago(0) })]);
 check('a task first seen already finished is not announced', await said(), '');
@@ -725,11 +725,56 @@ check('the dialog opens', !!dialog, true);
 check('it is NOT inside the transformed dock', dock.contains(dialog), false);
 check('its backdrop is a direct child of body',
     dialog.parentElement.parentElement === window.document.body, true);
-check('the message is rendered', !!$$('p').find(e => e.textContent.includes('The model did not answer.')), true);
+const reasonOf = (d) => d?.querySelector('[data-failure-reason]')?.textContent ?? '';
+const shutDetails = (d) => { const s = [...(d?.querySelectorAll('button, summary') ?? [])].find(e => e.textContent.includes('Technical details')); return s ? (s.closest('details') ? !s.closest('details').open : s.getAttribute('aria-expanded') === 'false') : null; };
+check('the dialog says in one plain sentence why it failed', reasonOf(dialog), 'The AI model had a problem on its side. Try again in a moment.');
+check('what the endpoint wrote waits under closed details', shutDetails(dialog), true);
 // A real key press starts at the focused element and bubbles through the
 // document, where the shared dialog stack listens; one sent to `window` skips it.
 act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 check('Escape closes it', $$('[role=dialog]').length, 0);
+
+console.log('\n--- a failure says one plain thing and gives the one button that helps ---');
+{
+    const PAUSED = 'AI is paused for now. What you have keeps working.';
+    const RAW = 'Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}';
+    const failedCourse = (over, projectId) => task({ id: 'p1', kind: 'create_project', label: 'Bridges', status: 'error', error: over.message, projectId, finishedAt: ago(1000),
+        failure: { kind: 'create_project', label: 'Bridges', at: new Date().toISOString(), phase: null, lastMessage: null, produced: null, causes: [], stack: null, ...over } });
+    const CASES = [
+        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /out of credit/, ['Close', 'Add credits']],
+        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Close', 'Set up AI']],
+        ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
+        ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],
+    ];
+    const PROGRAM = /https?:|\d{3}|[{}]/;
+    for (const [what, over, words, buttons] of CASES) {
+        globalThis.__pushTasks([]);
+        // The course has its row, and this page never held its run: what a reload leaves.
+        globalThis.__pushTasks([failedCourse(over, 7)]);
+        const row = chips()[0] ?? '';
+        const calm = !!over.final;
+        check(`${what}: the row says it in words, with no address, number or JSON`, [words.test(row), PROGRAM.test(row)], [true, false]);
+        check(`...with ${calm ? 'a pause mark, not a warning' : 'an amber warning, not a red one'}`,
+            ['.lucide-circle-pause', 'svg.text-warning', 'svg.text-danger'].map(s => !!$$(`[data-task-open] ${s}`).length), [calm, !calm, false]);
+        await click($$('button').find(b => (b.getAttribute('aria-label') || '').startsWith('Why')));
+        const d = $$('[role=dialog]')[0];
+        check('...the dialog says the same, in one sentence of its own', [words.test(reasonOf(d)), PROGRAM.test(reasonOf(d)), shutDetails(d)], [true, false, true]);
+        const foot = [...(d?.querySelectorAll('button, a[href]') ?? [])].filter(b => !b.closest('details') && b.textContent.trim()).map(b => b.textContent.trim());
+        check('...and its foot holds Close and at most the one button that helps', foot, buttons);
+        act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    }
+    // AI is paused, and the app was working for itself or the chat already says it.
+    const feedTask = (surface, failure) => task({ id: `p-${surface}`, kind: 'feed', label: 'Lessons', status: 'error', error: failure.message, finishedAt: ago(1000), origin: { surface }, failure: { kind: 'feed', causes: [], ...failure } });
+    for (const [surface, what] of [['app', 'job the app started for itself'], ['assistant', 'chat turn']]) {
+        globalThis.__pushTasks([]);
+        globalThis.__pushTasks([feedTask(surface, { message: PAUSED, messageKey: PAUSED, final: true })]);
+        check(`a paused ${what} puts no row in the bar`, chips().length, 0);
+    }
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([feedTask('app', { message: 'x', httpStatus: 500 })]);
+    check('...while one that broke still does', chips().length, 1);
+    globalThis.__pushTasks([]);
+}
 
 console.log('\n--- every kind the server can start has a name ----------------------');
 // The kinds, read out of the calls that create them rather than from a list

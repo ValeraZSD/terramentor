@@ -15,7 +15,7 @@
 //
 //   1. a phase plan that cannot be parsed, three times, ends the run in the
 //      error path: an error frame that says so, no "complete", nothing asked
-//      or written below it, the project's "AI generation failed" note, and
+//      or written below it, the project's note that it is not finished, and
 //      the model's own answer in the task's failure record;
 //   2. a phase plan that parses on its third try still builds the course;
 //   3. a phase whose sections cannot be parsed, and a section whose topics
@@ -149,7 +149,7 @@ const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const NOTE = 'AI generation failed';
+const NOTE = "This course isn't finished yet";
 async function create(name, rule = () => false) {
     unreadable = rule; calls = {};
     const res = await fetch(`${base}/api/ai/create-project`, {
@@ -174,7 +174,7 @@ console.log('\n=== every answer parses: the tree a creation builds ===');
 let r = await create('Waves course');
 ok('the run completes', !!r.done && !r.error, JSON.stringify(r.error));
 ok(`its tree: 2 phases × 2 sections × 2 topics = 14 nodes (got ${r.titles.length})`, r.titles.length === 14);
-ok('no "AI generation failed" note', !r.note);
+ok('no note that the course is not finished', !r.note);
 const fullTree = r.titles;
 
 // ---- 1. a phase plan that never parses ------------------------------------------
@@ -185,7 +185,7 @@ ok('after three phase-plan answers', r.calls.categories === 3, JSON.stringify(r.
 ok('the error says the phase plan could not be parsed', /phase plan/i.test(r.error?.error || '') && /parse/i.test(r.error?.error || ''), r.error?.error);
 ok('nothing is asked below an empty plan', !r.calls.elements && !r.calls.sub_batch && !r.calls.sub_one, JSON.stringify(r.calls));
 ok('nothing is written but the project', r.titles.length === 0, JSON.stringify(r.titles));
-ok('the project carries the "AI generation failed" note, with the reason', !!r.note && /phase plan/i.test(r.note.description || ''), JSON.stringify(r.note));
+ok('the project carries the note that it is not finished, with the reason', !!r.note && /phase plan/i.test(r.note.description || ''), JSON.stringify(r.note));
 ok('the project is no longer marked as generating', r.generating === 0, String(r.generating));
 const f = r.task?.failure || {};
 ok('the task failed', r.task?.status === 'error', r.task?.status);
@@ -253,7 +253,7 @@ await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/components/creation/creationRuns.ts', import.meta.url))],
     bundle: true, format: 'esm', platform: 'node', outfile: runsBundle, logLevel: 'silent',
     plugins: [{ name: 'client-stubs', setup(build) {
-        build.onResolve({ filter: /^\.\.\/\.\.\/(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
+        build.onResolve({ filter: /^\.\.\/(\.\.\/)?(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
     } }],
 });
 const client = await import(pathToFileURL(runsBundle).href);
