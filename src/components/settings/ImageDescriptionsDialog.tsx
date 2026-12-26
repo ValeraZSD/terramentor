@@ -8,6 +8,7 @@ import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { forgetMediaInfo } from '../CardMedia';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import type { MediaDescriptionRow } from '../../types';
+import { failureText } from '../../utils/failureText';
 
 /** Rows per request: the server's default page. */
 const PAGE = 50;
@@ -143,7 +144,7 @@ function DescriptionRow({ row, draft, onDraft, onSaved }: {
             onSaved(next);
             setJustSaved(true);
         } catch (e: any) {
-            setError(e?.message || t("Could not save"));
+            setError(failureText(e, t("That wasn't saved")));
         } finally {
             setSaving(false);
         }

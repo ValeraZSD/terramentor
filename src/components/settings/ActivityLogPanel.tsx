@@ -132,7 +132,7 @@ export default function ActivityLogPanel() {
         try {
             await enabledSaver(on, v => setStats(s => (s ? { ...s, enabled: v } : s)), () => api.setSetting('activity_log_enabled', on ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Could not save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
             return;
         }
         // Saved; a list that will not reload is not a failed save.

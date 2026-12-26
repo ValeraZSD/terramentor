@@ -93,7 +93,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 addToast('success', tr("Course \"{{name}}\" imported successfully", { name: result.name }));
             }
         } catch (e: any) {
-            addToast('error', ...fileNotice(tr("Import failed"), e));
+            addToast('error', ...fileNotice(tr("The import didn't finish"), e));
         } finally {
             setImporting(false);
         }

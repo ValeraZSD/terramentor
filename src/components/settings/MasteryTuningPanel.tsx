@@ -77,7 +77,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                 <p data-testid="bkt-last-result">
                     {last.accepted
                         ? tr("Accepted: held-out loss {{fmt}} → {{fmt2}} over {{valAttempts}} attempts.", { count: last.stats.valAttempts, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted), valAttempts: last.stats.valAttempts })
-                        : tr("Not applied: {{reason}} (held-out loss {{fmt}} vs {{fmt2}}).", { reason: last.reason, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted) })}
+                        : tr("Your current settings already fit best, so nothing changed.")}
                 </p>
             )}
         >

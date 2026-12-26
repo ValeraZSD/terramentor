@@ -459,7 +459,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         const next = !aiEnabledRef.current;
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
             .then(() => { announceAI(); void refreshTalk(); })
-            .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));
+            .catch((e: any) => addToast('error', tr("That wasn't saved"), e?.message));
     };
 
     // The models list doubles as the picker for both providers; each provider
@@ -515,7 +515,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             }
         } catch (e: any) {
             setInstallError(e.message);
-            addToast('error', tr("Failed to install model"), e.message);
+            addToast('error', tr("The model wasn't installed"), e.message);
         } finally {
             setInstalling(false);
             setInstallingModelId(null);
@@ -546,7 +546,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             }
             await loadModels();
         } catch (e: any) {
-            addToast('error', tr("Failed to delete model"), e.message);
+            addToast('error', tr("The model wasn't removed"), e.message);
         }
     };
 

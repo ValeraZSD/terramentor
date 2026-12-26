@@ -827,7 +827,7 @@ export default function VisualKindsPanel({ active, model }: {
                     retiredTier.current = false;
                 }
             } catch (e: any) {
-                addToast('error', tr("Failed to save"), e.message);
+                addToast('error', tr("That wasn't saved"), e.message);
             } finally {
                 // Once the last answer is in, the cards show what is stored: a
                 // refused save never leaves a card switched the way nothing
@@ -856,7 +856,7 @@ export default function VisualKindsPanel({ active, model }: {
                 return run;
             });
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 

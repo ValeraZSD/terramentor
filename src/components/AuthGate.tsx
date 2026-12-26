@@ -322,7 +322,7 @@ function SetupCodeForm({ recheckRef }: { recheckRef: RecheckRef }) {
         try {
             await setupFromRemote(password, code);
         } catch (err: any) {
-            setError(failureText(err, t("Failed to set password.")));
+            setError(failureText(err, t("Your password wasn't saved. Try again.")));
             // A password may have been set from elsewhere meanwhile.
             void recheckRef.current();
         } finally {

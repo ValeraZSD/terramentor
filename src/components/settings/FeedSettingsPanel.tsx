@@ -91,7 +91,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         try {
             await api.setSetting(key, String(clamped));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
     /** What the field currently holds, as a number the buttons and the bounds can use. */
@@ -107,7 +107,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         try {
             await save(value, on => setBools(prev => ({ ...prev, [key]: on })), () => api.setSetting(key, value ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
     /** Puts back everything this page shows. */
@@ -123,7 +123,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             ]);
             addToast('success', tr("Saved"), tr("Feed settings reset to their defaults."));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 

@@ -13,7 +13,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
 import Radio from '../ui/Radio';
-import { ExpandableSection } from '../ui/Disclosure';
+import { Explain, ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import ImageDescriptionsDialog from './ImageDescriptionsDialog';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -105,7 +105,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     const { embStatus, embModelInput, setEmbModelInput, loadEmbStatus } = emb;
     // A refused embedding setting is said. The switch and the provider are
     // drawn from the status, so they never moved; the model field is put back.
-    const embSaveFailed = (e: any) => { addToast('error', tr("Failed to save"), e?.message); };
+    const embSaveFailed = (e: any) => { addToast('error', tr("That wasn't saved"), e?.message); };
     const [embReindexing, setEmbReindexing] = useState(false);
     // What the endpoint serving embeddings lists as embedding models — asked
     // again whenever which endpoint that is could have changed.
@@ -154,7 +154,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 ? tr("New courses will collect links for every topic.")
                 : tr("New courses will skip link collection — fetch links per topic instead."));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -164,7 +164,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             await readLinksSaver(enabled, setReadLinks, () => api.setSetting('lesson_reads_links', enabled ? 'true' : 'false'));
             addToast('success', tr("Saved"));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -174,7 +174,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             await findPhotosSaver(enabled, setFindPhotos, () => api.setSetting('creation_find_photos', enabled ? 'true' : 'false'));
             addToast('success', tr("Saved"));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -198,7 +198,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             setRecoveryMode(recoveryModeOf(recoveryStored.current.recovery, recoveryStored.current.vision));
         }
         const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-        if (refused) addToast('error', tr("Failed to save"), refused.reason?.message);
+        if (refused) addToast('error', tr("That wasn't saved"), refused.reason?.message);
         else addToast('success', tr("Saved"), tr("PDF math recovery updated."));
     };
 
@@ -209,7 +209,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 () => api.setSetting('pdf_recovery_vision_model', model));
             addToast('success', tr("Saved"), model ? tr("Recovery will use {{model}} for vision.", { model }) : tr("Recovery vision uses the chat model."));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -223,7 +223,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 ? tr("Regions will be named by {{model}}.", { model })
                 : tr("Regions will be named by the chat model."));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -501,7 +501,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     >
                         {embStatus && !embStatus.config.vecAvailable ? (
                             <p className="text-sm text-warning">
-                                {tr("The vector extension (sqlite-vec) isn’t available on this build, so semantic search is disabled. Keyword search still works.")}
+                                {tr("Searching by meaning isn’t available in this copy. Searching by words still works.")}
                             </p>
                         ) : (
                             <>
@@ -614,10 +614,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 {/* Connection / index status */}
                                 <div className="pt-4 border-t border-line space-y-2">
                                     {embStatus?.probe && !embStatus.probe.ok && (
-                                        <p className="text-sm text-warning">
-                                            {tr("No embedding model reachable — using keyword search only.")}
-                                            {embStatus.probe.reason ? <span className="block text-sm text-muted mt-0.5 break-words">{serverText(embStatus.probe) || embStatus.probe.reason}</span> : null}
-                                        </p>
+                                        <div className="text-sm">
+                                            <p className="text-warning">{tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above.")}</p>
+                                            {embStatus.probe.reason ? <Explain summary={tr("Technical details")}><p className="break-words text-muted">{serverText(embStatus.probe) || embStatus.probe.reason}</p></Explain> : null}
+                                        </div>
                                     )}
                                     {/* `flex-wrap` below: the count is a sentence whose
                                         length is the language's business, and the button
@@ -641,7 +641,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                         const r = await api.reindexEmbeddings();
                                                         addToast('success', tr("Re-indexing started"), tr("{{queued}} file(s) queued for embedding.", { queued: r.queued }));
                                                     } catch (e: any) {
-                                                        addToast('error', tr("Re-index failed"), e?.message);
+                                                        addToast('error', tr("Search wasn't updated"), e?.message);
                                                     } finally {
                                                         setEmbReindexing(false);
                                                         setTimeout(() => loadEmbStatus(), 1500);
