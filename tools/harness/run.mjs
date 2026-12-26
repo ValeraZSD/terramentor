@@ -688,6 +688,58 @@ const renderWith = (props) => globalThis.__act(() => handle.root.render(globalTh
     ...sheetProps, ref: handle.ref, ...props,
 })));
 
+console.log('\n--- a press of + or - ---');
+// One zoom, not a cut: soft at its first frame, there in a fifth of a second, and presses that
+// come faster than that add up to one longer zoom, never a queue of them.
+{
+    home();
+    const press = (re) => globalThis.__act(() => named(re).dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const run = (n) => Array.from({ length: n }, () => { flush(1); return cam().k; });
+    idle(5000);
+    const k0 = cam().k;
+    press(/^Zoom in$/);
+    const ks = [k0, ...run(30)];
+    const most = Math.max(...ks.slice(1).map((k, i) => k / ks[i]));
+    check('a press of + is a zoom, not a cut', most < 1.08 && ks.every((k, i) => !i || k >= ks[i - 1] - 1e-9), `x${most.toFixed(3)} in a frame at most`);
+    check('…there in about a fifth of a second', Math.log(ks[14] / k0) > 0.9 * Math.log(1.4) && Math.abs(ks.at(-1) / k0 - 1.4) < 1e-6, `x${(ks[14] / k0).toFixed(3)} after 13 frames, x${(ks.at(-1) / k0).toFixed(3)} in the end`);
+    home(); idle(5000);
+    for (let i = 0; i < 3; i++) { press(/^Zoom in$/); run(3); }
+    const after = run(24);
+    check('three quick presses add up, and end as soon as one does', Math.abs(after.at(-1) / k0 - 1.4 ** 3) < 1e-6 && after[15] / k0 > 1.4 ** 3 * 0.96, `x${(after[15] / k0).toFixed(3)} 16 frames after the last, x${(after.at(-1) / k0).toFixed(3)} in the end`);
+    press(/^Zoom in$/); run(2); press(/^Zoom out$/); run(40);
+    check('…and one the other way takes it back', Math.abs(cam().k / k0 - 1.4 ** 3) < 1e-6, `x${(cam().k / k0).toFixed(3)}`);
+    const stood = cam().k;
+    press(/^Zoom in$/); press(/^Zoom out$/);
+    check('…also before the first has moved', run(30).every(k => Math.abs(k / stood - 1) < 1e-3), `x${(cam().k / stood).toFixed(3)}`);
+    press(/^Zoom out$/); flush(1);
+    for (let i = 0; i < 6; i++) { idle(300); flush(1); }
+    check('a screen that draws three times a second gets there too', Math.abs(cam().k / stood - 1 / 1.4) < 1e-3, `x${(cam().k / stood).toFixed(3)}`);
+    for (let i = 0; i < 30; i++) press(/^Zoom in$/);
+    run(60);
+    const top = cam().k;
+    home(); idle(5000);
+    // While they are still under way: at rest nothing saved up would be left to see.
+    for (let i = 0; i < 30; i++) press(/^Zoom in$/);
+    run(4); press(/^Zoom out$/); run(60);
+    check('presses past the end are not saved up', Math.abs(cam().k / top - 1 / 1.4) < 1e-6, `from ${top.toFixed(2)} to ${cam().k.toFixed(2)}`);
+    home(); idle(5000);
+    for (let i = 0; i < 3; i++) press(/^Zoom in$/);
+    run(4);
+    const left = cam().k;
+    const key = (k) => globalThis.__act(() => canvas.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true })));
+    key('0');
+    const back = run(120);
+    check('the whole map asked for mid-press never zooms in first', left > k0 * 1.1 && Math.max(...back) <= left * 1.001 && Math.abs(back.at(-1) / k0 - 1) < 1e-3, `x${(left / k0).toFixed(3)}, then x${(Math.max(...back) / k0).toFixed(3)} at most`);
+    home(); idle(5000);
+    const yaw0 = cam().yaw;
+    press(/^Zoom in$/); run(3); key('ArrowRight'); run(30);
+    check('an arrow lets the zoom under way finish', Math.abs(cam().k / k0 - 1.4) < 1e-6 && Math.abs(cam().yaw - yaw0) > 1e-3, `x${(cam().k / k0).toFixed(3)}`);
+    press(/^Zoom in$/); run(3); pointer('pointerdown', 300, 300); const caught = cam().k; run(20);
+    check('a hand on the map stops it there', Math.abs(cam().k - caught) < 1e-9);
+    pointer('pointermove', 320, 300); pointer('pointerup', 320, 300);
+    home();
+}
+
 console.log('\n--- search lights up the map ---');
 // A search must HIGHLIGHT rather than filter: a map that deletes everything you
 // did not search for stops being a map, and "where is this in my library" is
