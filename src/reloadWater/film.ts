@@ -311,6 +311,8 @@ function film(): ReloadFilm {
         others(false);
         if (box) { box.style.pointerEvents = 'none'; box.removeAttribute('aria-modal'); box.removeAttribute('role'); box.setAttribute('aria-hidden', 'true'); }
         if (held?.isConnected && held !== document.body) held.focus({ preventScroll: true });
+        // The page after: what its screen gave the focus to was out of reach then.
+        else document.querySelector<HTMLElement>('[data-first-focus]')?.focus({ preventScroll: true });
         held = null;
     }
     function clear() {
@@ -375,7 +377,7 @@ function film(): ReloadFilm {
             const from: Box = { x: left, y: top, w: width, h: height, r: parseFloat(css.borderTopLeftRadius) || 0 };
             kept = {
                 v: 1, time: Date.now(), zero: 0, pace: START, said: { on: false, t: 0, was: 0 }, from, page: seen.page, scale,
-                dark: seen.dark, accent: seen.accent, detailedMark: mine.detailedMark, lines, line: 0, shown: 0, since: 0,
+                dark: seen.dark, accent: seen.accent, detailedMark: mine.detailedMark, lines, line: 0, shown: 0, since: Date.now(),
                 font: getComputedStyle(document.body).fontFamily, dir: getComputedStyle(root).direction, loads: 0,
             };
             again = () => { anew(); pressedAgain(); };
@@ -427,7 +429,8 @@ function film(): ReloadFilm {
 
         leave() {
             if (!api.active) return Promise.resolve();
-            coming?.abort();
+            // asked for and still on its way: it must not come later, over a page in use
+            if (coming && !coming.signal.aborted) { coming.abort(); window.stop(); }
             return leaving ??= (async () => {
                 const free = new Promise<void>((r) => { gone = r; });
                 forget();
@@ -478,9 +481,10 @@ function film(): ReloadFilm {
         kept.zero ||= clock() - COVERED * 1000;
         api.active = true;
         // Only from a server that is there, or the page would end on the browser's error page.
-        let press = 0;
+        let press = 0, asked = Date.now();
         again = () => {
             const mine = ++press;
+            asked = Date.now();
             anew();
             void fetch('/api/build', { cache: 'no-store', credentials: 'include' }).then(async (res) => {
                 if (res.status >= 500 || mine !== press) return;
@@ -536,11 +540,13 @@ function film(): ReloadFilm {
         box!.focus({ preventScroll: true });
         // Whatever happens to the app behind it, the water does not stay.
         // Counted while someone is looking: in another tab it covers nothing.
-        const cap = () => setTimeout(() => {
+        // Try again gives it the whole time anew.
+        const cap = (ms: number) => setTimeout(() => {
             if (kept !== from) return;
-            if (document.visibilityState === 'hidden') cap(); else void api.leave();
-        }, NEW_PAGE_CAP_MS);
-        cap();
+            const rest = asked + NEW_PAGE_CAP_MS - Date.now();
+            if (document.visibilityState === 'hidden') cap(NEW_PAGE_CAP_MS); else if (rest > 0) cap(rest); else void api.leave();
+        }, ms);
+        cap(NEW_PAGE_CAP_MS);
     }
 
     const from = read();
