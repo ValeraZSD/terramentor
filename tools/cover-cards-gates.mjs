@@ -746,6 +746,17 @@ section('a course file');
         db.prepare("UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(unnamed.cards()[0].cover_set, unnamed.id);
         unnamed.renewed({ change: (theirs) => { for (const c of theirs) delete c.uuid; } });
         same('studied cards of a file without card ids are matched by their part, and take the new picture', [unnamed.state(), unnamed.cards().every(c => c.review_count === 3)], [[3, 1, true], true]);
+        // Two pictures without a heading have the same numbers: only the names tell them apart.
+        const otherPicture = await course();
+        db.prepare("UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(otherPicture.cards()[0].cover_set, otherPicture.id);
+        const wasNamed = otherPicture.cards().map(c => c.back);
+        otherPicture.renewed({ change: (theirs) => { for (const c of theirs) { delete c.uuid; c.back = `Bone ${c.covers.ask}`; c.covers.shapes = c.covers.shapes.map(s => ({ ...s, name: `Bone ${s.n}` })); } } });
+        same('…while another picture with the same numbers does not take their reviews', [wasNamed.every(name => otherPicture.cards().some(c => c.back === name && c.review_count === 3)), otherPicture.cards().some(c => /^Bone/.test(c.back) && c.review_count)], [true, false]);
+        const ownDrawing = await course();
+        for (const c of ownDrawing.cards()) db.prepare("DELETE FROM course_base WHERE project_id = ? AND kind = 'card' AND uuid = ?").run(ownDrawing.id, c.uuid);
+        const drawnHere = ownDrawing.cards().map(c => [c.id, JSON.parse(c.media).front[0].hash]);
+        ownDrawing.renewed({ change: (theirs) => { for (const c of theirs) delete c.uuid; } });
+        same('…and a picture the learner covered here is never taken for the file\'s', drawnHere.filter(([id, hash]) => ownDrawing.cards().some(c => c.id === id && JSON.parse(c.media).front[0].hash === hash)).length, drawnHere.length);
         // A file without pictures moves a part; another part was deleted here for good.
         const bare = await course(), purged = bare.cards()[0].id;
         await call('DELETE', `/api/ai/flashcards/${purged}`);
@@ -782,7 +793,7 @@ section('a course file');
         applyCourseUpdate(grow.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(grow.id), base: readBase(grow.id) }), { mediaByName: new Map([[names.name, file]]) });
         const page = await grow.open(), again = await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, heading: 'Whole' });
         same('a part added by a file without sets joins the picture here', [projectId !== grow.id, new Set(grow.cards().map(c => c.cover_set)).size, page.cards.map(c => c.name), again.body?.added], [true, 1, ['P', 'Q', 'R', 'S'], 0]);
-        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, unmade, lonely, joining, unnamed, bare, wide, grow]) await call('DELETE', `/api/projects/${c.id}`);
+        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, unmade, lonely, joining, unnamed, otherPicture, ownDrawing, bare, wide, grow]) await call('DELETE', `/api/projects/${c.id}`);
     }
 
     // An update made before cards could hold covers, undone by this version. The stored

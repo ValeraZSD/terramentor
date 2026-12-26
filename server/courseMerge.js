@@ -66,8 +66,9 @@ const fallbackKey = (e) => {
     switch (e.kind) {
         case 'node': return matchText(e.fields.title);
         case 'question': return matchText(e.fields.content?.question);
-        // The cards of one covered picture share a heading: the part each asks tells them apart.
-        case 'card': return matchText(e.fields.front) + (e.fields.covers ? `|${partOf(e.fields.covers)}` : '');
+        // The cards of one covered picture share a heading, and other pictures may have none either:
+        // the part each asks, by number and name, tells them apart.
+        case 'card': return matchText(e.fields.front) + (e.fields.covers ? `|${partOf(e.fields.covers)}|${matchText(e.fields.back)}` : '');
         case 'resource': return matchText(e.fields.url || e.fields.title);
         default: return '';
     }
@@ -157,7 +158,9 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             if (matched.has(u.ref)) continue;
             const k = fallbackKey(u);
             if (!k) continue;
-            const pool = candidates.filter(l => !claimed.has(l) && sameOwner(u, l) && fallbackKey(l) === k);
+            // A picture the learner covered here came from no file, so it is none of the file's.
+            const pool = candidates.filter(l => !claimed.has(l) && sameOwner(u, l) && fallbackKey(l) === k
+                && (!l.fields.covers || baseEntities.has(key(kind, l.uuid))));
             if (!pool.length) continue;
             const peers = left.filter(o => !matched.has(o.ref) && fallbackKey(o) === k
                 && (localParentOf(o.parentRef) ?? null) === (localParentOf(u.parentRef) ?? null));
