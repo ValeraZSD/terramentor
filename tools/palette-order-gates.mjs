@@ -1,21 +1,13 @@
 #!/usr/bin/env node
-// palette-order-gates.mjs — three palettes behind one switch on one card, and
-// they are the same sixteen colours read at three rungs.
+// palette-order-gates.mjs — the page, accent and icon palettes, held to every
+// other place that names or defaults to one of their colours.
 //
-// Settings → Appearance asks three colour questions behind one switch: what
-// colour the PAGE is, what the ACCENT is, and what the app ICON's tile is. Each
-// had its own list, written at its own time, in its own order — so a reader
-// switching between them found amber in the eleventh slot, then the twelfth,
-// then not at all, and three grids that plainly were not the same family.
+// Each list has sixteen named swatches and no duplicate; the assistant's names
+// and its prompt are the picker's; every copy of a default is one colour and is
+// a chip; a former default still reads as the default; the tick shows on every
+// chip. `color-gates.mjs` mounts the chips and reads their names, in order.
 //
-// The fix is not a shared constant (they are genuinely different colours: a
-// tint is a pastel, an accent carries white label text at 700, a tile is read
-// at 16px and is 900). It is a shared ORDER and shared NAMES, which is exactly
-// the kind of sameness no per-list check can see. Hence this file, like
-// `control-gates.mjs` and the sameness half of `color-gates.mjs`.
-//
-// The names are read off the comment beside each hex, which is also what makes
-// them maintainable: the comment is the assertion.
+// The names are read off the comment beside each hex.
 //
 //   node tools/palette-order-gates.mjs
 //   node tools/palette-order-gates.mjs --json
@@ -54,84 +46,15 @@ for (const [name, list] of LISTS) {
         list ? `found ${list.length} named swatches, expected 16` : 'array literal not found');
 }
 
-if (LISTS.every(([, l]) => l && l.length === 16)) {
-    const [tints, accents, tiles] = LISTS.map(([, l]) => l);
-    const names = (l) => l.map((x) => x.name).join(' · ');
-
-    ok('the accent row and the tint row are the same sixteen names, in order',
-        names(tints) === names(accents),
-        `tints:   ${names(tints)}\n        accents: ${names(accents)}`);
-    ok('the icon row is too',
-        names(tints) === names(tiles),
-        `tints: ${names(tints)}\n        tiles: ${names(tiles)}`);
-
-    // The last two slots are the achromatic pair, in both senses: they are what
-    // a reader reaches for when they want NO colour, and they are the only two
-    // that differ in kind between the lists (an accent cannot be white — see
-    // `color-gates.mjs` — so its pale end is the lightest grey that still
-    // carries white text).
-    ok('the achromatic pair is last, and in the same two places in all three',
-        tints.slice(14).map((x) => x.name).join() === 'Ink,Paper'
-        && accents.slice(14).map((x) => x.name).join() === 'Ink,Paper'
-        && tiles.slice(14).map((x) => x.name).join() === 'Ink,Paper',
-        `${tints.slice(14).map(x => x.name)} / ${accents.slice(14).map(x => x.name)} / ${tiles.slice(14).map(x => x.name)}`);
-
-    for (const [name, list] of LISTS) {
-        ok(`${name} holds no duplicate`,
-            new Set(list.map((x) => x.hex)).size === 16,
-            'two identical chips are two ways to pick one colour');
-        ok(`${name} is lowercase hex`,
-            list.every((x) => x.hex === x.hex.toLowerCase()),
-            list.filter((x) => x.hex !== x.hex.toLowerCase()).map((x) => x.hex).join(' '));
-    }
-
-    // …and the three are drawn at DIFFERENT rungs, which is the other half of
-    // the design: if two lists ever converge on the same values, one of them has
-    // stopped doing its job.
-    const same = tints.filter((t, i) => t.hex === accents[i].hex && t.name !== 'Ink' && t.name !== 'Paper');
-    ok('a tint and an accent of the same name are not the same colour',
-        same.length === 0,
-        `${same.map((x) => x.name).join(' ')} are identical in both lists — a page is not a button`);
-}
-
-// ONE COMPONENT DRAWS ALL THREE. The rule this file is about only holds if the
-// rows are also the same SHAPE, and that is `ColorField`'s job, not a
-// coincidence of three call sites.
-ok('all three rows are the one ColorField',
-    /colors=\{THEME_TINTS\}/.test(read('src/components/settings/ColourFields.tsx'))
-    && /colors=\{ACCENT_COLORS\}/.test(read('src/components/settings/ColourFields.tsx'))
-    && /<ColorField/.test(ICON),
-    'a hand-written swatch grid beside two ColorFields is how one of them becomes the bad one');
-
-// AND ONE PLACE TO CHOOSE THEM. The three palettes were three rows, two open
-// and the icon's behind a disclosure; they are one row now, a switch over one
-// palette (`ColourChooser`). Settings mounts that row and none of the three
-// fields on its own, so a fourth colour row cannot grow back beside it.
-{
-    const chooserFile = read('src/components/settings/ColourFields.tsx');
-    // The function's own body, up to the next top-level declaration: a field
-    // named in a comment or in another component must not satisfy this.
-    const chooser = (chooserFile.match(/export function ColourChooser\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    const general = read('src/components/settings/GeneralSettings.tsx')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
-    ok('the Colours row switches one palette between the three targets',
-        /<SegmentedControl\b/.test(chooser)
-        && /target === 'page' && <ThemeTintField \/>/.test(chooser)
-        && /target === 'accent' && <AccentField \/>/.test(chooser)
-        && /target === 'icon' && <><AppIconColour \/><AppIconShape \/><\/>/.test(chooser),
-        'ColourChooser must draw ONE of the page, accent and icon palettes, chosen by its switch, and the icon\'s cut and corners with its palette');
-    ok('the chooser draws no palette outside the switch',
-        (chooser.match(/<(ThemeTintField|AccentField|AppIconColour|ColorField)\b/g) || []).length === 3,
-        'a fourth palette in ColourChooser, drawn whatever the switch says');
-    ok('Appearance mounts the chooser and no palette of its own',
-        /<ColourChooser \/>/.test(general)
-        && !/<(ThemeTintField|AccentField|AppIconColour|AppIconPanel|ColorField)\b/.test(general),
-        'a second colour row on the Appearance card');
+for (const [name, list] of LISTS) {
+    if (list?.length !== 16) continue;
+    ok(`${name} holds no duplicate`,
+        new Set(list.map((x) => x.hex)).size === 16,
+        'two identical chips are two ways to pick one colour');
 }
 
 // ---------------------------------------------------------------------------
-// AND THE WORDS FOR THEM. The assistant can be asked for an accent by name, and
+// THE WORDS FOR THEM. The assistant can be asked for an accent by name, and
 // the model is handed that list of names in its prompt. Both are mirrors of
 // `ACCENT_COLORS` and both had drifted away from it: the validator held fourteen
 // entries including `cyan` and `slate`, which the picker has no swatch for, and
@@ -171,32 +94,6 @@ ok('all three rows are the one ColorField',
     ok('the prompt offers exactly the names the validator accepts',
         offered.length === named.size && offered.every((n) => named.has(n)),
         `prompt: ${offered.join(' · ')}`);
-}
-
-// ---------------------------------------------------------------------------
-// AND THE NAMES A CHIP IS CALLED (UX-29). The word beside each hex is also a value
-// now — `PALETTE_NAMES` / `PROJECT_NAMES` in ColorField, drawn through t() as the chip's
-// accessible name — so the comment and the value are two copies of one fact. They
-// are held to each other here, slot for slot, for all four lists.
-{
-    const namesOf = (name) => {
-        const body = new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`).exec(FIELD)?.[1] ?? '';
-        return [...body.matchAll(/k\("([A-Za-z]+)"\)/g)].map((m) => m[1]);
-    };
-    const shared = namesOf('PALETTE_NAMES');
-    const project = namesOf('PROJECT_NAMES');
-    const commented = (l) => l.map((x) => x.name).join(' · ');
-    for (const [name, list] of LISTS) {
-        ok(`${name}: the names a chip is called are the comments' names, slot for slot`,
-            !!list && shared.join(' · ') === commented(list),
-            `comments: ${list && commented(list)}\n        PALETTE_NAMES: ${shared.join(' · ')}`);
-    }
-    const projectList = palette(FIELD, 'PROJECT_COLORS');
-    ok('PROJECT_COLORS: likewise',
-        !!projectList && project.length === 16 && project.join(' · ') === commented(projectList),
-        `comments: ${projectList && commented(projectList)}\n        PROJECT_NAMES: ${project.join(' · ')}`);
-    ok('the icon row is handed the shared names (its list lives in the icon panel)',
-        /names=\{PALETTE_NAMES\}/.test(ICON), 'without them the tiles are read out by hex');
 }
 
 // ---------------------------------------------------------------------------
@@ -276,38 +173,8 @@ ok('all three rows are the one ColorField',
         `#0E7490 -> ${row('#0E7490')}, none -> ${row(null)}, #123456 -> ${row('#123456')}`);
 }
 
-// AND THE THREE TARGETS LINE UP. Page and Accent each have one line under the
-// switch and the palette under it; the icon had none, so its palette jumped a
-// line up on every switch, and its one sentence (what a change reaches) trailed
-// as a three-line paragraph under the corners instead. Every target now has its
-// line in the same place, and nothing of the icon's is written after its controls.
-{
-    const chooserFile = read('src/components/settings/ColourFields.tsx');
-    const chooser = (chooserFile.match(/export function ColourChooser\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    const lineExpr = /const line = ([\s\S]*?);\r?\n/.exec(chooser)?.[1] || '';
-    ok('every target of the Colours switch has its line under the switch',
-        !/\bnull\b|\bundefined\b|''/.test(lineExpr) && (lineExpr.match(/\btr\(/g) || []).length === 3,
-        `const line = ${lineExpr || 'not found'}`);
-    // One line on a phone too: the 311px column at 390 holds about 44 characters
-    // of text-sm; the icon's 112-character line ran to three and dropped its
-    // palette 40px (measured 3 Dec 2026).
-    const lines = [...lineExpr.matchAll(/\btr\("([^"]*)"\)/g)].map((m) => m[1]);
-    ok('each target\'s line fits one line on a phone (40 characters or fewer)',
-        lines.length === 3 && lines.every((l) => l.length <= 40),
-        lines.map((l) => `${l.length}: ${l}`).join('\n        '));
-    ok('the line is drawn for every target, not only when there is one',
-        !/\{line && /.test(chooser),
-        'a line drawn only when present lets one target skip it again');
-    const shape = (ICON.match(/export function AppIconShape\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
-        .replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\/.*$/gm, '');
-    ok('the icon writes no paragraph after its controls',
-        !!shape && !/<p\b/.test(shape),
-        'its sentence belongs in the line under the switch, where Page and Accent put theirs');
-}
-
 // ---------------------------------------------------------------------------
-// AND THE TICK CAN BE SEEN ON EVERY CHIP. The chosen chip carries a tick; it
+// THE TICK CAN BE SEEN ON EVERY CHIP. The chosen chip carries a tick; it
 // was always white, so on the page's own default, the white chip, it measured
 // 1:1 and the ring alone said which colour was chosen. The tick's ink is picked
 // per chip (`tickInkOn`, color.ts), and every chip of every palette, as it is

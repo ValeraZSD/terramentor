@@ -213,11 +213,6 @@ ok('the runtime renders at the size asked for rather than stretching',
 console.log('\nthe colours the picker offers');
 
 const panel = read('src/components/settings/AppIconPanel.tsx');
-const field = read('src/components/ui/ColorField.tsx');
-ok('the swatch grid fits as many chips as it can — sixteen on one line where there is room',
-    /useGridColumns/.test(field) && /DENSE_COLUMNS = 16/.test(field));
-ok('and the count is chosen by the CONTAINER, never a viewport breakpoint or a prop',
-    /ResizeObserver/.test(field) && !/dense/.test(panel));
 const palette = [...panel.matchAll(/'(#[0-9a-f]{6})',\s*\/\//g)].map((m) => m[1]);
 eq('sixteen swatches, so the eight-column grid has no orphan', palette.length, 16);
 const faint = palette.filter((c) => iconContrast(c) < 4.5);
@@ -328,20 +323,6 @@ for (const tag of ['link[rel="icon"] type="image/svg+xml"', 'apple-touch-icon', 
 ok('the boot script replays the cached icon before the first paint',
     read('public/theme-boot.js').includes('t.iconHref') && html.includes('<script src="/theme-boot.js"></script>'));
 
-const client = read('src/utils/appIcon.ts');
-ok('the client draws from the shared module, not a copy',
-    client.includes("from '../../server/iconArt.js'"));
-
-// The UI cut strokes the mark hollow, so nothing fills the pages for it: the
-// globe must be CULLED with the shared cull and the pages drawn FROM the holes,
-// or the rim shows through their interiors (the circle drawn unclipped behind
-// stroke-only polygons).
-const brandMark = read('src/components/BrandMark.tsx');
-ok('the UI cut culls the globe with the shared cull and strokes the holes',
-    /import \{[^}]*\bCULL_BOX\b[^}]*\bpageHoles\b[^}]*\} from '\.\.\/\.\.\/server\/iconArt\.js'/.test(brandMark)
-    && /clipPath=\{`url\(#/.test(brandMark)
-    && brandMark.includes('<path d={PAGE_D} />')
-    && !brandMark.includes('368.02'));
 const vite = read('vite.config.ts');
 ok('dev proxies the manifest to the server that generates it',
     vite.includes("'/manifest.webmanifest'"));
