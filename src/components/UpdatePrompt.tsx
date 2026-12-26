@@ -3,7 +3,9 @@ import { RefreshCw, X } from 'lucide-react';
 import { onUpdateReady } from '../sw-register';
 import { watchFreshness } from '../utils/freshness';
 import { installNewBuild, shouldInstallNow } from '../utils/installUpdate';
+import { loadReloadWater, putReloadWaterAway, reloadThroughWater } from '../utils/reloadWater';
 import { afterUpdateMoment } from '../utils/updateMoment';
+import { useStore } from '../store';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 
@@ -42,7 +44,16 @@ export default function UpdatePrompt() {
         return () => { unsubscribe(); unwatch(); };
     }, []);
 
-    if (!ready || dismissed) return null;
+    // The water Reload is pressed into, made while the card is up.
+    const shown = ready && !dismissed;
+    const detailedMark = useStore((s) => s.appIcon.style === 'full');
+    useEffect(() => {
+        if (!shown) return;
+        void loadReloadWater(detailedMark);
+        return putReloadWaterAway;
+    }, [shown, detailedMark]);
+
+    if (!shown) return null;
 
     return (
         <div
@@ -62,7 +73,7 @@ export default function UpdatePrompt() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">{t("Update available")}</p>
                     <p className="text-sm text-slate-500 dark:text-slate-400">{t("Reload to get the latest version.")}</p>
                 </div>
-                <Button variant="primary" onClick={() => void installNewBuild()} className="shrink-0">
+                <Button variant="primary" onClick={(e) => reloadThroughWater(e.currentTarget)} className="shrink-0">
                     {t("Reload")}
                 </Button>
                 <IconButton onClick={() => setDismissed(true)} label={t("Dismiss")} tooltip={false} icon={<X className="w-4 h-4" />} />

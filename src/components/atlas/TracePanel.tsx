@@ -21,6 +21,8 @@ interface Props {
     swatch?: string | null;
     /** Stop tracing: the clean map again. */
     onClose: () => void;
+    /** The map opened on this course because it has not shown it before. */
+    arrived?: boolean;
     trace: CourseTrace | null;
     /** How far the replay has got, or null when the whole path is drawn. */
     step: number | null;
@@ -98,7 +100,7 @@ const shortDate = (iso: string | null) =>
  * control and not as a title with buttons and a chart near it.
  */
 export default function TracePanel({
-    course, swatch, onClose, trace, step, playing, onPlay, onPause, onRestart, progressAt,
+    course, swatch, onClose, arrived = false, trace, step, playing, onPlay, onPause, onRestart, progressAt,
     onOpenSettings, closeRef,
 }: Props) {
     const { t: tr } = useTranslation();
@@ -158,9 +160,9 @@ export default function TracePanel({
     // stands on the map.
     // Topics proven with no date are no walk, but they are proven: the line below
     // counts them, and this one does not say there are none.
-    const status = !trace || (steps === 0 && trace.undated > 0) ? null : (
+    const status = !trace || (steps === 0 && trace.undated > 0 && !arrived) ? null : (
         <p className="min-w-0 text-2xs leading-tight text-slate-600 dark:text-slate-300">
-            {steps === 0 ? (
+            {arrived && step == null ? tr("New on the map") : steps === 0 ? (
                 // Not a failure: the course's countries are open on the map,
                 // there is simply nothing walked between its topics yet. Said
                 // plainly, because the alternative reading ("the replay is
@@ -210,10 +212,11 @@ export default function TracePanel({
         // viewport breakpoint: `MapOverlay` centres it, or gives it the whole
         // width on a narrow map. What comes and goes in it — Restart, the
         // timeline — GROWS in (`Reveal`) rather than jumping the box in a frame.
+        // A course that is new, with nothing to replay, is a name: as wide as the task card under it.
         <div
             role="group"
             aria-label={tr("Course player")}
-            className={`pointer-events-auto w-full max-w-[34rem] min-w-0 p-1.5 ${CHROME_SURFACE}`}
+            className={`pointer-events-auto w-full ${arrived && steps === 0 ? 'max-w-[22rem] group-data-[stacked=true]/strip:max-w-none' : 'max-w-[34rem]'} min-w-0 p-1.5 ${CHROME_SURFACE}`}
         >
             <div className="flex items-center">
                 {/* Transport first, where Play is found at every state: ↺

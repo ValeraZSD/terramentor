@@ -1,3 +1,4 @@
+import type { TimeLeft } from '../server/timeLeft.js';
 import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
@@ -617,13 +618,20 @@ export interface CreationTrack {
     topicsTotal: number | null;
     topicsExact: boolean;
     linksOn: boolean;
-    /** Milliseconds left, or null while the run cannot yet say (never a guess). */
+    /** The number of topics to say: rounded and calm until it is exact. */
+    topicsAbout: { n: number; exact: boolean } | null;
+    /** The raw estimate, or null while the run cannot yet say (never a guess). It jumps; show `left`. */
     etaMs: number | null;
     /** What is left after the call in flight — a countdown never dips under it. */
     etaFloorMs: number | null;
+    /** What a person is shown: read with `leftAt`, `noteAt`, `lateAt` (server/timeLeft.js). Null while estimating. */
+    left: TimeLeft | null;
     etaMeasured: boolean;
-    fraction: number | null;
+    /** The part of the topics written, for the bar; never goes back. */
+    share: number | null;
     activeMs: number;
+    /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
+    carriedOn?: boolean;
     at: number;
 }
 
@@ -2313,7 +2321,7 @@ export const api = {
 
     // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
     /** `attempt` names the picture on the page, so a save sent again makes no second set. */
-    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number }> => {
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number; removedIds?: number[] }> => {
         const form = new FormData();
         form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
         form.append('picture', picture.blob, picture.name);
@@ -2335,7 +2343,7 @@ export const api = {
     },
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
-        request<CoverSet & { rows: Flashcard[]; added: number; removed: number }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
     deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents
@@ -2631,14 +2639,18 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
     // Name a region by hand, or hand it back to the map. Addressed by the
-    // region's member-set signature, because a region has no id that survives a
-    // rebuild. Both invalidate the atlas server-side, so the next load draws it.
+    // region's signature, which it keeps while it grows. Both invalidate the
+    // atlas server-side, so the next load draws it.
     renameAtlasRegion: (signature: string, label: string, size?: number) =>
         request<{ label: string; labelSource: 'user' }>(`/atlas/regions/${signature}/name`, {
             method: 'PUT',
