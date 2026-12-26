@@ -316,7 +316,7 @@ if (argv[0] === '--client') {
         check('...and the grading wait is not counted as time on the topic', globalThis.__clock === null, JSON.stringify(globalThis.__clock));
         await act(async () => { release({ passed: false, pass_threshold: 0.8 }); });
         await settle();
-        check('...and the result then takes the screen', /Not Yet Mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
+        check('...and the result then takes the screen', /Not yet mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
         check('...with nothing inert, and the clock back on the topic', !m.host.querySelector('[inert]') && globalThis.__clock?.nodeId === 3, JSON.stringify(globalThis.__clock));
         m.done();
     }
@@ -632,6 +632,11 @@ check('a bank of three unstamped questions is too small too (3/3 is not a pass)'
 const four = mkNode('Four plain questions', 6);
 const fourBank = mkBank(four, [mc('U1'), mc('U2'), mc('U3'), mc('U4')]);
 r = await submit(four, 4, 4, uuidsOf(fourBank).map((uuid, i) => ({ quizId: fourBank, index: i, uuid, correct: true })));
+check('...and the reply names the answers it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
+const fifth = mkNode('A stamped question, then four plain ones', 8);
+const fifthBank = mkBank(fifth, [stamp(mc('W0')), mc('W1'), mc('W2'), mc('W3'), mc('W4')]);
+const fifthReply = await submit(fifth, 5, 5, uuidsOf(fifthBank).map((uuid, i) => ({ quizId: fifthBank, index: i, uuid, correct: true })));
+check('...by their places in what was sent, not among the counted ones', JSON.stringify(fifthReply.body?.counted) === '[1,2,3,4]' && fifthReply.body?.proven_total === 4, JSON.stringify(fifthReply.body));
 check('control: four proven answers, all right, pass', r.body?.passed === true && JSON.stringify(evidenceOf(four)) === '[{"score":4,"total":4}]', JSON.stringify(r.body));
 
 // ---- 1c. a veto between the draw and the submission -------------------------

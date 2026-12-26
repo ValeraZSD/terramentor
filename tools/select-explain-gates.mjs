@@ -476,6 +476,9 @@ const stub = createServer((req, res) => {
         if (/checking a practice drill/.test(sys)) {
             const prompts = user.split('PROMPTS:')[1]?.split('\n').map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean) || [];
             content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: cold })) });
+        } else if (/checking flashcards before a learner keeps them/.test(sys)) {
+            // What the cold pass calls ambiguous has other right answers here.
+            content = JSON.stringify({ verdicts: user.split('\n').filter(l => l.startsWith('{')).map(l => ({ n: JSON.parse(l).n, verdict: 'many' })) });
         }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 3 } }));
@@ -1260,7 +1263,7 @@ if (C) {
 
 section('5. where it is mounted, and what SECURITY.md says it sends');
 {
-    const sec = read('SECURITY.md').replace(/\s+/g, ' ');
+    const sec = read('docs/SECURITY.md').replace(/\s+/g, ' ');
     const says = /Text you select in a lesson, in a question you have answered, on a flashcard whose answer is shown, or in a topic's overview, material or your notes on it goes there when you press Explain on it.*?the answer is not stored\./.exec(sec)?.[0] ?? '';
     const routeSrc = read('server/routes/quizzes.js');
     const capOf = name => Number(new RegExp(`${name} = (\\d+)`).exec(routeSrc)?.[1]).toLocaleString('en-US');

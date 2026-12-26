@@ -40,10 +40,10 @@ import { findQuote } from './citedPassages.js';
  * quotation mark is a marker too, where there are sources and it is not in code
  * (`isCodeNotMarker`: `m = [[1 "a"]]` is data); a bare `[[1]]` is left alone.
  */
-export const CITATION_MARKER = /(?<!\s)\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /(?<!\s)\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*(?:\]\s*)?["“„«「]))([^[\]\n"“„«「]*(?:(?:\]|\n)\s*)?["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*(?:\]\s*)?["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*(?:(?:\]|\n)\s*)?["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*(?:\]\s*)?["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
 const QUOTE_OPENS = /["“„«「]/;
 /** Is there anything marker-shaped in the text at all? */
-const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))/i;
+const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*(?:\]\s*)?["“„«「]))/i;
 
 /**
  * Fenced blocks (in a quotation too), inline code and indented blocks of a text,
@@ -340,7 +340,7 @@ export function resolveCitations(text, sources = [], contents = null) {
         last = at + m.length;
         const cites = meantBy(markerBody, sources, contents);
         // Words the sentence was built on stay in it (`keptWords`).
-        const kept = keptWords(before, m, marked.slice(last, last + 8), quoteIn(markerBody), cites, contents);
+        const kept = keptWords(before, m, marked.slice(last, last + AFTER), quoteIn(markerBody), cites, contents);
         before += kept;
         length += kept.length;
         for (const source of cites) {
@@ -370,6 +370,25 @@ export function resolveCitations(text, sources = [], contents = null) {
 /** Words a sentence cannot end on: what follows them is what "that" introduces. */
 const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017Ce|\u0447\u0442\u043E|\u0449\u043E))$/iu;
 
+/** A list, a table or a block that starts under this line: what a lead-in ending in a colon leads into. */
+const BLOCK_BELOW = /^[ \t]*\r?\n\s*(?:[-*+\u2022](?=\s|$)|\d{1,3}[.)]\s|\||`{3}|~{3})/;
+/** A list item's mark, at the start of its line. */
+const LIST_ITEM = /^\s*(?:[-*+\u2022]|\d{1,3}[.)])\s+/;
+/**
+ * Nothing behind the marker on its line but other markers, a remark in brackets, the end of bold
+ * or a colon, and no full stop: a label ends so, a sentence seldom does.
+ */
+const LINE_ENDS = /^(?:[ \t*_]|\[\[(?:(?!\]\])[^\n])*\]\]|\([^()\n]*\))*(?::[ \t*_]*)?(?:\r?\n|$)/;
+/** What a sentence of two words opens with, or cannot end on: "It contains" has a hole after it, "Boiling point" is a label. */
+const OPEN_SUBJECT = /^(?:it|they|this|these|he|she|we|you|het(?= (?:\p{Ll}+t|kan|zal|mag|wil|had|werd|kon|zou|ging|kwam)$)|dit|dat|deze|ze|zij|hij|er|sie|es|das(?= \p{Ll})|dies|il(?! \p{Ll}+o$)|elle|ils|elles|cela|esto|ella|ellos|esso|essa|ele|ela|isso|to(?! do$)|ono|ona|oni|\u043E\u043D|\u043E\u043D\u0430|\u043E\u043D\u043E|\u043E\u043D\u0438|\u044D\u0442\u043E|\u0432\u0456\u043D|\u0432\u043E\u043D\u0430|\u0432\u043E\u043D\u043E|\u0432\u043E\u043D\u0438|\u0446\u0435)(?!\p{L})/u;
+const OPEN_VERB = /(?<!\p{L})(?:is|are|was|were|means|zijn|waren|betekent|ist|sind|war|bedeutet|est|sont|signifie|es|son|significa|\u00E8|sono|\u00E9|s\u00E3o|jest|s\u0105|\u0454|\u044D\u0442\u043E|\u0446\u0435)$/iu;
+/** Words with a small first letter: "Het doel" and "Das Ziel" open with an article, "IT security" with a name. */
+const opening = (words) => words.replace(/^(?:\[[ xX]\] +)?[*_]*/, '').replace(/^\p{Lu}/u, c => c.toLowerCase());
+/** Does an item, or its last sentence, open with a pronoun? Both are read: a sentence can seem to start behind "e.g.". */
+const opensWithPronoun = (item) => [item, sentenceBefore(item)].some(words => OPEN_SUBJECT.test(opening(words)));
+/** How much of the text behind a marker is read: enough for the next marker and its words. */
+const AFTER = 1000;
+
 /**
  * Did the writer use a marker's words as part of its own sentence ("It is
  * [[src:1 "smooth and ropey"]].")? With the marker gone that sentence would
@@ -390,7 +409,9 @@ function speaksThrough(before, gap, after, quote) {
     const said = words(sentenceBefore(before)), quoted = words(quote);
     // The words are already said, and the marker only points at them.
     if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
-    return LEADS_ON.test(line) || (said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote));
+    if (LEADS_ON.test(line)) return !(line.endsWith(':') && BLOCK_BELOW.test(after));
+    if (LIST_ITEM.test(line) && LINE_ENDS.test(after.length < AFTER ? after : `${after}.`) && !opensWithPronoun(line.replace(LIST_ITEM, '')) && !OPEN_VERB.test(line)) return false;
+    return said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote);
 }
 
 /**
@@ -437,7 +458,7 @@ export function liftQuotes(text, sources = [], contents = null) {
         const file = () => { for (const s of cited) { const key = quoteKey(s.n, nearOf(before)); quotes.set(key, [...(quotes.get(key) ?? []), quote]); } };
         if (!quote) { file(); return m; }
         const gap = /^\s*/.exec(m)[0];
-        const kept = keptWords(before, m, body.slice(last, last + 8), quote, cited, contents);
+        const kept = keptWords(before, m, body.slice(last, last + AFTER), quote, cited, contents);
         before += kept;
         file();
         return `${kept || gap}[[src:${cited.map(s => s.n).join(',')}]]`;
@@ -490,7 +511,7 @@ export function resolvedOffset(raw, offset, storedLength = Infinity, sources = [
         if (isCode(m[0], m.index)) continue;
         before = (before + text.slice(last, m.index)).slice(-2000);
         last = m.index + m[0].length;
-        const kept = keptWords(before, m[0], text.slice(last, last + 8), quoteIn(m[1]), meantBy(m[1], sources, contents), contents);
+        const kept = keptWords(before, m[0], text.slice(last, last + AFTER), quoteIn(m[1]), meantBy(m[1], sources, contents), contents);
         before += kept;
         moved += kept.length - (Math.min(last, at) - m.index);
     }

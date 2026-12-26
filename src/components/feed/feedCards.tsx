@@ -50,3 +50,4 @@ export const FlashcardFeedCard = card(c => c.FlashcardFeedCard);
 export const CheckpointCard = card(c => c.CheckpointCard);
 export const PracticeCard = card(c => c.PracticeCard);
 export const MockSittingScreen = card(c => c.MockSittingScreen);
+export const ReviewSession = card(c => c.ReviewSession);

@@ -133,6 +133,7 @@ export const CONTRACT = Object.freeze({
     'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
+    'verify.card_open': row('VERIFY', 'assistantChecks.js', 16384),
 
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     // Cards from the outline: written only while no part of the lesson is
@@ -190,6 +191,9 @@ export const CONTRACT = Object.freeze({
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
+    // What the tutor knows of the topic before a spoken talk (server/talk/): read again at every
+    // turn of it, so held smaller than a written answer's.
+    'talk.start': row('TEACH', 'routes/talk.js', 32768, { context: 6000 }),
     // An answer that claimed a change nobody made, written once more with the facts.
     'assistant.native_again': row('TEACH', 'chatTurn.js', 32768),
     'assistant.again': row('TEACH', 'chatTurn.js', 32768),

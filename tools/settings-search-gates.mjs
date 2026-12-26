@@ -151,7 +151,7 @@ console.log('\n2b. the guide: what each setting does, and who may change it');
     const each = Object.entries(SETTINGS_GUIDE).map(([id, g]) => ({ id, g, keys: settingEntry(id)?.keys ?? [], entry: settingEntry(id) }));
     const mute = each.filter(({ g }) => !(g.does?.length > 10) || !(g.changes?.length > 6));
     check('each says what it does and what changing it changes', mute.length === 0, mute.map(x => x.id).join(', '));
-    const levels = ['marker', 'apply', 'ask', 'links'];
+    const levels = ['marker', 'apply', 'ask', 'links', 'break'];
     const undecided = each.filter(({ g }) => (g.act === undefined) === (g.readOnly === undefined)
         || (g.act !== undefined && !levels.includes(g.act)) || (g.readOnly !== undefined && g.readOnly.length < 20));
     check('each is either changeable at a named level, or says why the assistant never changes it', undecided.length === 0, undecided.map(x => x.id).join(', '));
@@ -166,7 +166,8 @@ console.log('\n2b. the guide: what each setting does, and who may change it');
         || ['network', 'desktop', 'internal'].includes(SETTINGS[key]?.sensitivity);
     const taken = each.flatMap(({ g }) => Object.keys(g.rows ?? {}));
     check('no credential, address, desktop or app-written row can be changed', taken.length > 20 && !taken.some(barred), taken.filter(barred).join(', '));
-    const open = each.filter(({ g, entry, keys }) => g.act && (entry?.secret || keys.some(barred)));
+    // 'break' writes no row: its block is only shown, and the learner's press goes to /api/breaks.
+    const open = each.filter(({ g, entry, keys }) => g.act && (entry?.secret || (g.act === 'break' ? g.rows : keys.some(barred))));
     check('a private setting, or one holding such a row, is never at a changeable level', open.length === 0, open.map(x => x.id).join(', '));
     const billed = taken.filter(key => /model/.test(key) || SETTINGS[key]?.validate?.allows.kind === 'data');
     check('no row that names a model can be changed', billed.length === 0, billed.join(', '));

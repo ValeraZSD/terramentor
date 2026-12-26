@@ -1155,10 +1155,15 @@ section('every model call names its job');
     // The creation helpers that take their model call as an argument.
     const INJECTED = { 'server/projectIdentity.js': 'generate', 'server/courseShape.js': 'generate' };
     const PASS_ON = new Set(['server/creationCalls.js generateResponse', 'server/creationStages.js structureCall', 'server/feedGen.js generateResponse']);
+    // A spoken talk goes to its own engine, not through these calls: its row is named where its context is read.
+    const ENGINE = { 'server/routes/talk.js': /\bcall:\s*'(talk\.[a-z_]+)'/g };
     const unnamed = [], passed = [], unknownIds = [], wrongFile = [];
     const sites = new Map();
     for (const f of files) {
         const src = code(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+        for (const m of ENGINE[f] ? src.matchAll(ENGINE[f]) : []) {
+            if (Object.hasOwn(CONTRACT, m[1])) sites.set(m[1], [...(sites.get(m[1]) || []), f]); else unknownIds.push(`${f} ${m[1]}`);
+        }
         const callees = [...ENTRIES, ...(INJECTED[f] ? [INJECTED[f]] : [])];
         for (const name of callees) {
             for (const c of callsOf(src, name)) {

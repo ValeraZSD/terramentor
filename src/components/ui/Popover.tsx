@@ -236,9 +236,12 @@ export function scrolledAway(box: HTMLElement, r: DOMRect): boolean {
     if (r.bottom < 0 || r.top > window.innerHeight) return true;
     for (let p = box.parentElement; p && p !== document.body; p = p.parentElement) {
         const s = getComputedStyle(p);
-        if (!/auto|scroll|hidden|clip/.test(`${s.overflowX} ${s.overflowY}`)) continue;
-        const b = p.getBoundingClientRect();
-        if (r.bottom <= b.top || r.top >= b.bottom) return true;
+        if (/auto|scroll|hidden|clip/.test(`${s.overflowX} ${s.overflowY}`)) {
+            const b = p.getBoundingClientRect();
+            if (r.bottom <= b.top || r.top >= b.bottom) return true;
+        }
+        // A layer over the screen is not cut by the boxes it is written in: a drill opened from a topic's text.
+        if (s.position === 'fixed') return false;
     }
     return false;
 }
@@ -564,6 +567,8 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
                 <div
                     ref={panelRef}
                     role="dialog"
+                    // The keys are the panel's while it is open (`useFlashcardKeys` stands down).
+                    data-panel-popover=""
                     aria-label={label}
                     aria-describedby={describedBy}
                     // Where focus lands when nothing inside asks for it.
