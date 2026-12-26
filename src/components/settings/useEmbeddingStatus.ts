@@ -8,36 +8,39 @@ export function useEmbeddingStatus() {
     const [embStatus, setEmbStatus] = useState<import('../../types').EmbeddingStatus | null>(null);
     const [embModelInput, setEmbModelInput] = useState('');
 
-    // Which read asked the model last: one asked before the model was changed
-    // can answer after the newer one, and says nothing about it.
-    const asked = useRef(0);
-    const shown = useRef(false);
+    // Reads overlap: the count is polled, and a model that is gone takes seconds
+    // to say so. Every read has a number, and an answer older than what is on
+    // screen changes nothing. The model's own answer is counted apart, so that
+    // polling the count does not discard it.
+    const reads = useRef(0);
+    const probes = useRef(0);
+    /** The read whose counts and settings are on screen; 0 while there are none. */
+    const drawn = useRef(0);
+    /** The newest whole read. One follows every change of the settings, so an
+     *  answer asked for before it may name the model from before the change. */
+    const whole = useRef(0);
 
     const loadEmbStatus = async ({ only, ...opts }: { force?: boolean; probe?: boolean; only?: 'probe' } = {}) => {
-        const turn = opts.probe === false ? 0 : ++asked.current;
+        const read = ++reads.current;
+        const probe = opts.probe === false ? 0 : ++probes.current;
+        if (probe && only !== 'probe') whole.current = read;
         try {
             const s = await api.getEmbeddingStatus(opts);
-            // Something newer was asked and something is on screen: leave it,
-            // the model named here may be the one before the change.
-            if (turn !== 0 && turn !== asked.current && shown.current) return null;
-            shown.current = true;
-            // The model's answer can come long after the counts that were read
-            // meanwhile: it says whether the model is there and nothing else.
-            if (only === 'probe') {
-                setEmbStatus(prev => (prev ? { ...prev, probe: s.probe } : s));
-                return s.probe;
-            }
+            const first = drawn.current === 0;
+            const newer = first || (read > drawn.current && read >= whole.current);
+            const answered = probe !== 0 && probe === probes.current;
+            if (newer) drawn.current = read;
             // A read that skips the probe answers `probe: null`, which means
-            // "not asked", not "no longer connected": the last answer stands,
-            // and so does a model name being typed while the count is watched.
-            const quiet = opts.probe === false && embStatus !== null;
-            setEmbStatus(prev => (quiet && prev ? { ...s, probe: prev.probe } : s));
-            if (!quiet) setEmbModelInput(s.config.model);
-            return s.probe;
+            // "not asked", not "no longer connected": the last answer stands.
+            setEmbStatus(prev => (prev ? { ...(newer ? s : prev), probe: answered ? s.probe : prev.probe } : s));
+            // Only a whole read names the model in the field, so a name being
+            // typed while the count is watched stays.
+            if (first || read === whole.current) setEmbModelInput(s.config.model);
+            return answered ? s.probe : null;
         } catch (e) {
             // Backend older or offline: the section shows no answer about the
             // model, rather than one from before this question.
-            if (turn !== 0 && turn === asked.current) setEmbStatus(prev => (prev ? { ...prev, probe: null } : prev));
+            if (probe !== 0 && probe === probes.current) setEmbStatus(prev => (prev ? { ...prev, probe: null } : prev));
             return null;
         }
     };
