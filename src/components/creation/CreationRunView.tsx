@@ -254,6 +254,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     // Leaving never stops a live run: the course is studied while it is written.
     const startStudying = (id: number) => goInto(id, () => studyProject(id), s => s.feedLoading || s.feedScope?.id !== id);
     const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
+    /** A button that went when it was pressed leaves the keyboard on this screen. */
+    const keepFocus = () => { if ((document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true }); };
     const stop = async () => {
         const ok = await showConfirm({
             title: t("Stop creating this course?"),
@@ -265,6 +267,8 @@ function RunScreen({ run }: { run: CreationRun }) {
             variant: 'warning',
         });
         if (ok) cancelCreationRun(run.key);
+        // Ended meanwhile: the button it was asked from is gone.
+        window.setTimeout(keepFocus);
     };
 
     // ---- what the scene has to know of the page
@@ -347,6 +351,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     let busy = false;
     /** Ended before the course was whole: what happened, in sentences. */
     let ended: string[] | null = null;
+    /** The same for a screen reader: whole at once, not again for each topic that lands. */
+    let told: ReactNode = null;
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
@@ -368,12 +374,13 @@ function RunScreen({ run }: { run: CreationRun }) {
         const cause = run.status === 'error' && run.failure ? plainCause(run.failure) : null;
         now = run.status === 'cancelled' ? t("Creation stopped")
             : run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
-        ended = [
-            run.status === 'error' && run.error && !run.failure?.noModel ? (cause ? t(cause.messageKey, cause.params) : storedError(run)) : null,
-            run.projectId == null || !m.tree.length ? null : landed > 0
-                ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: landed, n: fmt(landed) })
-                : t("What was written before it stopped is saved."),
-        ].filter((s): s is string => !!s);
+        const wrong = run.status === 'error' && run.error && !run.failure?.noModel ? (cause ? t(cause.messageKey, cause.params) : storedError(run)) : null;
+        const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
+            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
+            : t("What was written before it stopped is saved.");
+        const sentences = (n: number) => [wrong, saved(n)].filter((s): s is string => !!s);
+        ended = sentences(landed);
+        told = [now, ...sentences(m.done)].join(' ');
     }
     // Until the last topics have landed the block keeps the words it had, and the
     // count and the bar go up with them.
@@ -387,10 +394,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
     const retryFirst = retryMayHelp(run.failure);
-    // Stop, Continue and Try again go when they are pressed: the keyboard stays on this screen.
-    useEffect(() => {
-        if (open && (document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true });
-    }, [open, run.status, foot]);
+    // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
     // Its key keeps it the same button when Go to Course comes up beside it.
     const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
@@ -447,7 +452,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                 style={pictured ? { color: sea.ink } : undefined}
             >
                 {/* There before its words are: a status that arrives with them is often not read out. */}
-                <p role="status" className="sr-only">{ended ? [now, ...ended].join(' ') : run.status === 'complete' && !landing ? now : null}</p>
+                <p role="status" className="sr-only">{ended ? told : run.status === 'complete' && !landing ? now : null}</p>
                 <div className="flex shrink-0 items-start justify-between gap-2">
                     <div ref={starts} className={cx('flex', press)}>
                         {narrow

@@ -104,7 +104,7 @@ export function useRunProgress(run: CreationRun) {
         if (!track) return null;
         const about = track.topicsAbout;
         if (about) {
-            const count = { n: fmt(written), total: fmt(about.n) };
+            const count = { n: fmt(written), total: fmt(Math.max(about.n, written)) };
             return about.exact ? t("Topics: {{n}} of {{total}}", count) : t("Topics: {{n}} of about {{total}}", count);
         }
         return track.phases && track.phaseIndex != null
