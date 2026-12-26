@@ -494,6 +494,37 @@ try {
     a = await uses('prepare_course_change', { name: 'Ferns' });
     says('It stands there.');
     ok('a guess that goes is told, also beside a change prepared already', /ALREADY PREPARED/.test(a?.response?.result ?? '') && /TAKEN OFF/.test(a?.response?.result ?? ''), a);
+    // Their words are written down after the call that came of them: it asks for the change again all the same.
+    since = last().id;
+    heard('Rename the course to Lichens and');
+    await uses('prepare_course_change', { name: 'Lichens' });
+    engine.emit({ type: 'turn' });
+    await uses('prepare_course_change', { name: 'Lichens' });
+    heard('make it sage.');
+    a = await uses('prepare_course_change', { colour: 'Sage' });
+    says('Both are there.');
+    told = JSON.stringify(cards(since));
+    ok('a change asked for again before their words were written down is no guess', /Lichens/.test(told) && /colour: sage/i.test(told) && !/TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+    // Broken into before the tutor said a word: still one sentence, and its first half a guess.
+    since = last().id;
+    heard('Rename the course to Reeds and');
+    await uses('prepare_course_change', { name: 'Reeds' });
+    engine.emit({ type: 'interrupted' });
+    heard('no, call it Rushes.');
+    a = await uses('prepare_course_change', { name: 'Rushes' });
+    says('Rushes it is.');
+    told = JSON.stringify(cards(since));
+    ok('a guess goes too when they went on before a word of the answer', /name: Rushes/.test(told) && !/name: Reeds/.test(told) && (told.match(/"role":"user"/g) ?? []).length === 1, [told, a]);
+    // A setting has one value: the last one said is the only one drawn.
+    heard('Set that to thirty-one, or');
+    await uses('open_setting', { setting: 'new cards a day' });
+    await uses('change_setting', { setting: row, value: '31' });
+    engine.emit({ type: 'turn' });
+    heard('no, twenty-six.');
+    a = await uses('change_setting', { setting: row, value: '26' });
+    says('It is there.');
+    const drawn = JSON.parse(last()?.actions || '[]').filter(x => x.change).map(x => x.change.after);
+    ok('of two values for one setting only the last is drawn', drawn.join() === '26' && /to 26/.test(JSON.stringify(a?.response)), [drawn, last()?.actions, a]);
     // Two of one whole sentence both stay, also when its end is written down late.
     since = last().id;
     heard('Make two cards about');

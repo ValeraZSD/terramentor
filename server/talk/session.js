@@ -275,6 +275,8 @@ export function createTalkSession({
     let preparedAt = 0;
     /** Of those, the ones made while the learner's sentence stood unfinished, and the ones the engine made for an answer it then gave up for the whole sentence. @type {Set<Prepared>} */
     let early = new Set();
+    /** Of those, the ones there when the engine closed the sentence without a word: guesses as soon as more of it comes. @type {Set<Prepared>} */
+    let doubted = new Set();
     /** @type {Set<Prepared>} */
     let guesses = new Set();
     /** The changes prepared lately, stored or not, and how often the learner had spoken by then. @type {{ made: Prepared, at: number, spoke: number }[]} */
@@ -407,9 +409,11 @@ export function createTalkSession({
     }
 
     /** The engine answered half a sentence: what it says next is for the whole of it. */
-    function givenUp() { broken = true; nowGuesses(); }
+    function givenUp() { openAgain(); nowGuesses(); }
+    /** Closed in the middle of a sentence: a whole one may be written down without its full stop, so nothing is a guess until they go on. */
+    function openAgain() { broken = true; doubted = new Set([...doubted, ...early]); early = new Set(); }
     /** They went on: what was made from the words before that was made too early. */
-    function nowGuesses() { guesses = new Set([...guesses, ...early]); early = new Set(); }
+    function nowGuesses() { guesses = new Set([...guesses, ...doubted]); doubted = new Set(); }
 
     /** @param {() => void} f @param {number} ms */
     const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
@@ -649,6 +653,7 @@ export function createTalkSession({
         heldOut = false;
         broken = false;
         early = new Set();
+        doubted = new Set();
         guesses = new Set();
         if (due) { due--; dueUntil = now() + DUE_MS; }
         // A search that is not done, or whose answer has not begun, belongs to the turn that comes of it.
@@ -784,6 +789,12 @@ export function createTalkSession({
         const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && what(a) === what(b);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
         // Made from half a sentence, and now there is one for the whole of it. One of something else stays.
+        for (const p of doubted) {
+            if (!same(p, made)) continue;
+            // Asked for again: the words that did may be written down only after this.
+            doubted.delete(p);
+            if (isHalf()) early.add(p);
+        }
         const guess = prepared.find(p => guesses.has(p) && sameThing(p, made));
         let gone = '';
         if (guess && same(guess, made)) {
@@ -960,8 +971,7 @@ export function createTalkSession({
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
-                // It is a guess only once they do go on: a whole sentence may be written down without its full stop.
-                if (!speaking && !written && isHalf()) { broken = true; return; }
+                if (!speaking && !written && isHalf()) { openAgain(); return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
                     const left = sentMs - heardMs();
                     tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), boxes: new Set(prepared), before: null, lost: false, voiceAt: Infinity };
@@ -991,6 +1001,8 @@ export function createTalkSession({
                 if (tail) { dropNext(); return breakIn(); }
                 if (speaking && sentMs - answerFrom >= TIMED_MS) return breakIn();
                 counts.interrupted++;
+                // They went on before a word of the answer: still the same sentence.
+                if (!speaking && !written && isHalf()) { openAgain(); return; }
                 // Heard within `LATE_WORDS_MS`, but over a tutor that began by itself: they broke in, so
                 // their words come after its own.
                 if (speaking && unprompted && asked) { over = asked + over; asked = ''; }
