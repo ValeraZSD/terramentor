@@ -37,7 +37,12 @@ export interface Aim {
 /** The room the lights have, in the planet's radius at zoom 1, from its middle. */
 export interface Room { left: number; right: number; up: number; down: number }
 
-export interface Look { middle: Vec3; k: number }
+export interface Look {
+    middle: Vec3;
+    k: number;
+    /** Taken for a topic in work. One over the whole course, before the first or at the end, is not kept for one. */
+    near: boolean;
+}
 
 export function aimAt(m: SceneMemory, places: Map<string, Place>): Aim | null {
     const of = (id: string) => places.get(id)?.u;
@@ -95,9 +100,9 @@ export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Lo
     const fits = (most: number) => most * furthest <= HELD;
     let view = around(places, room);
     const whole = !main || fits(view.most);
-    if (main && now && taken(whole ? places : [main], now.middle, room).most * now.k <= (whole ? HELD : HELD_MAIN)) return null;
+    if (main && now?.near && taken(whole ? places : [main], now.middle, room).most * now.k <= (whole ? HELD : HELD_MAIN)) return null;
     // Framed with room to spare, so the next topics find their place in the same look.
-    if (whole) return { middle: view.middle, k: Math.min(closest, Math.max(furthest, view.most > 0 ? FRAMED / view.most : closest)) };
+    if (whole) return { middle: view.middle, near: !!main, k: Math.min(closest, Math.max(furthest, view.most > 0 ? FRAMED / view.most : closest)) };
     // They no longer fit: as many of the nearest as do.
     let n = 1, over = places.length;
     view = { middle: main, most: 0 };
@@ -110,5 +115,5 @@ export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Lo
     for (let i = 0; i < 24 && taken([main], middle, room).most * furthest > INNER; i++) {
         middle = unit3([middle[0] + (main[0] - middle[0]) * 0.1, middle[1] + (main[1] - middle[1]) * 0.1, middle[2] + (main[2] - middle[2]) * 0.1]);
     }
-    return { middle, k: furthest };
+    return { middle, k: furthest, near: true };
 }

@@ -239,7 +239,9 @@ console.log('\n--- the lights ---');
         check('...and when it no longer fits, the planet goes back no further, and most of it is still seen', nearest === 1.14 && look.k === 1.14 && kept > 75 && kept < 150, `${nearest} ${kept}`);
         const over = L.lookFor(aim(path, null), room, look);
         check('at the end it is looked at from as far as the whole planet', over.k >= 1 && over.k <= 1.35 && path.filter(u => inside(u, over)).length > kept, path.filter(u => inside(u, over)).length);
-        check('a run continued after its end is come near to again, however well it stood', L.lookFor(aim([on(20, 30)]), room, null) !== null);
+        // Every place planned so far, seen from afar, has the first topic in it too.
+        const planned = L.lookFor(aim([on(0), on(20, 30), on(60, 20)], null), room, null), near = L.lookFor(aim([on(20, 30)]), room, planned);
+        check('from the look over the whole course, before the first topic or after the end, a topic in work is come near to', planned.k <= 1.35 && near?.k === 1.9, JSON.stringify(near));
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
     check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',

@@ -237,7 +237,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     // ---- where the planet looks
     const faced = useRef('');
-    /** Where the planet was last turned to; none once the run is over, so a continued one brings it near again. */
+    /** Where the planet was last turned to. */
     const looked = useRef<Look | null>(null);
     const face = useCallback((m: SceneMemory) => {
         if (taken.current || !globe.current || !env) return;
@@ -256,7 +256,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             up: (view.cy - env.buttons) / one, down: (foot - view.cy) / one,
         }, looked.current);
         if (!next) return;
-        looked.current = m.end !== null ? null : next;
+        looked.current = next;
         globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still });
     }, [env]);
 
