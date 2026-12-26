@@ -698,22 +698,26 @@ function judgeEstimate(ctx, device, line, at, final) {
 // A row only ever grows on the copy that measures it, so of two lengths of one
 // row the longer is the later one, whatever the clocks say.
 
-/** The device name study-time row `k` can have here: its own, unless that place is taken. */
+/**
+ * The device name study-time row `k` can have here: its own, unless that place
+ * is taken, or it is another device's and that hour is full (filled again since
+ * a restore). The sender's own time past an hour in one hour keeps its name, and
+ * is refused by it.
+ */
 function studyDeviceFor(ctx, sender, k, v) {
     if (![v.node_id, v.hour, v.activity, v.device].every(x => typeof x === 'string')) return v.device;
     const taken = ctx.prep(`SELECT 1 FROM study_time WHERE node_id = (SELECT id FROM nodes /* with deleted */ WHERE uuid = ?)
         AND hour = ? AND activity = ? AND device = ? AND uuid IS NOT ?`).get(v.node_id, v.hour, v.activity, v.device, k);
-    // Another device's hour, filled again since a restore. A sender's own is refused past the hour (syncWire.js).
-    const full = () => v.device !== sender && Number.isSafeInteger(v.active_ms) && v.active_ms <= HOUR_MS
+    const full = Number.isSafeInteger(v.active_ms) && v.active_ms <= HOUR_MS
         && ctx.prep('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ? AND uuid IS NOT ?')
             .pluck().get(v.device, v.hour, k) + v.active_ms > HOUR_MS;
-    return taken || full() ? derivedUuid(['study_time', 'device', k]) : v.device;
+    return (v.device === sender ? taken && !full : taken || full) ? derivedUuid(['study_time', 'device', k]) : v.device;
 }
 
 /** The columns to write for study-time line `line`; `here`: the row as it stands here, or null. */
 function studyTimeToWrite(ctx, device, line, here, rival, at) {
     const v = { ...here, ...(here && rival && !(at > rival.at) ? {} : line.v) };
-    if (here && Number.isSafeInteger(line.v.active_ms)) v.active_ms = Math.max(here.active_ms, line.v.active_ms);
+    if (here && Number.isSafeInteger(line.v.active_ms) && line.v.active_ms >= 0) v.active_ms = Math.max(here.active_ms, line.v.active_ms);
     v.device = studyDeviceFor(ctx, device, line.k, v);
     return v;
 }

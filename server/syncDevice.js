@@ -302,11 +302,11 @@ const forgetStays = (db, t, k) => cached(db, 'DELETE FROM sync_kept WHERE tbl = 
  * whole row next; a new row it cannot take is listed as kept here, and its
  * next edit tries again.
  */
-function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
+function refusedAbsent(ctx, { wire, local, sent }, a, tally, now, held) {
     const db = ctx.db;
     // The late part of a new row waits with the early one.
     const latePart = local.grp === NEW_LINE && wire.g !== NEW_LINE;
-    if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; return; }
+    if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; held.add(keyOf(wire.t, wire.k)); return; }
     if (!stillSent(ctx, local, wire, sent)) return;
     clearLine(db, local);
     if (local.grp !== NEW_LINE) {
@@ -331,8 +331,8 @@ function forgetSameText(db, table, key, data) {
     }
 }
 
-/** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
-function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
+/** Take one push's answers: clear what went, keep what lost, queue the master's rows; `held` takes the rows whose lines wait. */
+function takeAnswers(ctx, batch, res, tally, now, settingsKept, held) {
     const db = ctx.db;
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
@@ -356,7 +356,7 @@ function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
                 if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
-            if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
+            if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; held.add(keyOf(wire.t, wire.k)); return; }
             // A setting the master keeps to itself (its hello names it): this computer
             // goes on with its own value or none. Nothing is sent again or listed as
             // kept, and the master's "not here" is no removal: in the inbox it would
@@ -369,7 +369,7 @@ function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
                 return;
             }
             if (a.s === 'refused' && a.gone && a.reason !== 'gone' && local && local.grp !== GONE_LINE && present(db, wire.t, wire.k)) {
-                refusedAbsent(ctx, { wire, local, sent }, a, tally, now);
+                refusedAbsent(ctx, { wire, local, sent }, a, tally, now, held);
                 return;
             }
             if (a.s === 'merged') tally.merged++; else tally.refused++;
@@ -445,36 +445,12 @@ function removeHere(db, t, k) {
 }
 
 /**
- * Rows a removal took along that the master still holds: the next pull starts
- * from before the oldest of them, and brings each back. (A topic dragged into
- * a section here while the round brought the section's removal; the drag never
- * went up.) A row the master removed has lost its number here or has its removal
- * in the inbox, one removed here has its gravestone waiting; a number with none
- * of these is such a row. Its number goes, so it is asked for once.
- */
-function askAgainForTaken(db) {
-    let from = Infinity;
-    for (const t of WIRE_TABLES) {
-        const name = t === 'settings' ? 'key' : 'uuid';
-        const taken = cached(db, `SELECT row_key, rev FROM sync_rows r WHERE tbl = '${t}'
-            AND NOT EXISTS (SELECT 1 FROM "${t}" x WHERE x.${name} = r.row_key)
-            AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = r.row_key)
-            AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = r.row_key AND i.body IS NULL)`).all();
-        for (const { row_key: k, rev } of taken) {
-            from = Math.min(from, rev);
-            cached(db, 'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(t, k);
-        }
-    }
-    const pulled = Number(metaOf(db, 'pulled') ?? 0);
-    if (from - 1 < pulled) setMeta(db, 'pulled', String(Math.max(0, from - 1)));
-}
-
-/**
  * Write the inbox, in one transaction that records nothing. Returns the rows
  * written, how many of them were removals, and the rows still waiting.
+ * `held`: rows (`keyOf`) whose lines this round sent and the master put off.
  * `fault` is for the simulator: called before the transaction commits.
  */
-function applyInbox(ctx, now, fault) {
+function applyInbox(ctx, now, fault, held) {
     const db = ctx.db;
     const own = deviceId(db);
     let applied = 0, removed = 0;
@@ -522,8 +498,11 @@ function applyInbox(ctx, now, fault) {
             return true;
         };
 
-        // Rows with a line here that a delete's cascade may take: their
-        // version is kept first, never lost unseen.
+        // Rows with a line here that a delete's cascade may take. One changed
+        // since this round's push (a topic dragged in, an answer given while the
+        // round ran) puts the removal off: the line goes up first, and the
+        // master may hold the row elsewhere. One the master put off is kept as a
+        // version, never lost unseen. False: put off.
         const removeWithCare = (e) => {
             const guarded = [];
             for (const [key, groups] of waiting) {
@@ -533,7 +512,16 @@ function applyInbox(ctx, now, fault) {
                 const w = encodeByKey(ctx, t, k);
                 if (w) guarded.push({ t, k, groups, v: w.v });
             }
-            removeHere(db, e.tbl, e.row_key);
+            const PUT_OFF = {};
+            try {
+                db.transaction(() => {
+                    removeHere(db, e.tbl, e.row_key);
+                    if (guarded.some(g => !held.has(keyOf(g.t, g.k)) && !present(db, g.t, g.k))) throw PUT_OFF;
+                })();
+            } catch (err) {
+                if (err === PUT_OFF) return false;
+                throw err;
+            }
             cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
             if (e.tbl === 'flashcards') dropCounts(db, e.row_key);
             for (const g of guarded) {
@@ -541,10 +529,12 @@ function applyInbox(ctx, now, fault) {
                 keepVersion(db, { table: g.t, key: g.k, group: [...g.groups].join(','), device: own, reason: 'gone',
                     detail: `${e.tbl} ${e.row_key} was removed for good`, at: isoOf(now), data: g.v });
                 cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
+                cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
             }
             if (guarded.length) waiting = waitingLines(db);
             applied++;
             removed++;
+            return true;
         };
 
         const gone = (e) => {
@@ -554,7 +544,7 @@ function applyInbox(ctx, now, fault) {
             if (groups && [...groups].some(g => g !== GONE_LINE)) { e.putOff = true; return; }
             // A setting that stays on this computer is never the master's to remove.
             if (e.tbl === 'settings' && !settingTravels(e.row_key)) return;
-            if (present(db, e.tbl, e.row_key)) removeWithCare(e);
+            if (present(db, e.tbl, e.row_key)) { if (!removeWithCare(e)) e.putOff = true; }
             else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
         };
 
@@ -575,7 +565,6 @@ function applyInbox(ctx, now, fault) {
         for (const e of gones) { gone(e); e.done = true; }
         // A row whose place a removed one held.
         writeUps();
-        if (removed) askAgainForTaken(db);
         fault?.('applying');
         const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
         for (const e of entries) if (e.done && !e.putOff) drop.run(e.tbl, e.row_key, e.seq);
@@ -759,19 +748,20 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
     const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });
     const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
 
+    const held = new Set();
     for (const batch of batches(collectLines(ctx))) {
         const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
         if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
         tally.sent += batch.length;
         fault?.('pushed');
-        takeAnswers(ctx, batch, res, tally, now, keptThere(hello));
+        takeAnswers(ctx, batch, res, tally, now, keptThere(hello), held);
     }
 
     const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
     if (stopped) return { paused: stopped, ...tally };
     // A fresh context: a uuid read before the push may name another row now
     // (an import while the requests waited).
-    const { applied, removed, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+    const { applied, removed, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault, held);
     tally.removed += removed;
     setMeta(db, 'last_round_at', isoOf(now));
     return {

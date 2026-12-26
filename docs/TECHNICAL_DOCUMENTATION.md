@@ -209,9 +209,9 @@ place another uuid holds on the master (measured there again after a backup came
 back), or that would put a device other than the sender past an hour in one
 hour, is stored under a device name derived from its uuid, so both stretches
 count and the row sent again lands on itself; of two lengths of one row the
-longer stands. (Left open: a row measured on the master, already partly in the
-backup, that grew before the restore and again after it in the same hour keeps
-its longer length, not the sum, since nothing records its length at the backup.)
+longer stands. (Left open: when a copy goes back to a shorter version of a row
+it already held and measures on in the same hour, the row keeps its longer
+length, not the sum, since nothing records where the two parted.)
 `updated_at` of courses and topics is its own
 group (`edited`), so a write that changes only it travels too; chats record theirs
 the same way for the protocol that will carry them. One case is left to the
@@ -280,9 +280,9 @@ a line still waiting keeps this copy's columns until the master has judged it,
 and a gravestone for a row with such a line stays in the inbox until it has.
 Gravestones are taken after every row that can be written, so a topic moved out
 of a section leaves it before the section goes and keeps its cards, answers and
-time. A row the master still holds that a removal took here all the same (a
-topic dragged into the section in the middle of a round) is asked for again on
-the next pull, by its number.
+time. One that would take along a row changed here since the round's push (a
+topic dragged into the section, an answer given there) stays in the inbox for
+the next round, when the master has judged that change.
 A round cut short anywhere is safe to run again. After a restored master the
 desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
 also the first connection of a library only one computer holds). Statements are

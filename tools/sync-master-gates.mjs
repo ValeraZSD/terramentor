@@ -454,6 +454,10 @@ console.log('--- study time in one clock hour, after a copy came back from a bac
             v: { node_id: X, hour: S.isoOf(w.sim.now).slice(0, 13), activity: 'cards', active_ms: 31 * MINUTE, device } });
         const push = (lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d1.device, lines }, { now: w.sim.now }).answers.map(a => a.reason ?? a.s);
         check('a desktop\'s own time past an hour in one hour is refused as before', [push([line(d1.device)]), push([{ ...line(d1.device), v: { ...line(d1.device).v, activity: 'checks' } }])], [['accepted'], ['bad_value']]);
+        const same = line(d1.device), first = w.master.one("SELECT uuid FROM study_time WHERE activity = 'cards'").uuid;
+        const before = minutes(w.master);
+        check('...also under the same activity, whose place its first row holds, and so is that row sent with a length below zero',
+            [push([{ ...same, k: w.sim.rng.uuid() }]), push([{ ...same, k: first, v: { ...same.v, active_ms: -1 } }]), minutes(w.master) - before], [['bad_value'], ['bad_value'], 0]);
         w.close();
     }
 
@@ -534,12 +538,36 @@ console.log('--- a topic moved out of a section that is then removed for good --
         w.later(); removeForGood(d1, Y);
         await w.sync(d1);
         w.later();
-        // Between this copy's push and its pull: the topic is dragged under the section that is gone.
+        // Between this copy's push and its pull: the topic is dragged under the section that is gone, studied and answered there.
+        const local = idOf(d2, 'nodes', X);
+        const more = () => d2.stamp(() => {
+            S.answerHere(d2, local, 1, 1);
+            d2.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', 60000, ?)", w.sim.rng.uuid(), local, d2.iso().slice(0, 13), d2.device);
+        });
         let moved = false;
-        const net = { ...w.net, pull: (req) => { if (!moved) { moved = true; move(d2, X, null); move(d2, X, Y); } return w.net.pull(req); } };
+        const net = { ...w.net, pull: (req) => { if (!moved) { moved = true; move(d2, X, null); move(d2, X, Y); if (!bare) more(); } return w.net.pull(req); } };
         await syncRound(d2.db, net, { now: d2.time(), pageRows: 5 });
-        check(`a topic ${bare ? 'with nothing under it' : 'with cards and answers'}, dragged into a section while a round brings the section's removal, comes back whole`,
-            [await w.settle(), !!idOf(d2, 'nodes', X), under(d2, X), w.same()], [true, true, bare ? [0, 0, 0, 0, 0] : [1, 1, 1, 1, 1], [0, 0]]);
+        check(`a topic ${bare ? 'with nothing under it' : 'with cards and answers'}, dragged into a section while a round brings the section's removal, stays with what was added meanwhile`,
+            [await w.settle(), idOf(d2, 'nodes', X), under(d2, X), idOf(d2, 'nodes', Y), w.same()], [true, local, bare ? [0, 0, 0, 0, 0] : [1, 2, 1, 1, 2], undefined, [0, 0]]);
+        check('...and nothing of it is listed as removed', kept(d2).filter(k => k.reason === 'gone' && k.tbl !== 'nodes').length, 0);
+        w.close();
+    }
+
+    // A change the master puts off (a full plan) does not hold the removal: it is kept and the section goes.
+    {
+        const { w, d1, d2, Y } = await filled();
+        w.later(); const T = newSection(d2, uuidOf(d2, 'projects', '1 = 1')); move(d2, T, Y);
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later();
+        const full = { ...w.net, push: (req) => {
+            const out = w.net.push({ ...req, lines: req.lines.filter(l => l.k !== T) });
+            const answers = req.lines.map(l => (l.k === T ? { s: 'refused', reason: 'over_plan', gone: true } : out.answers.shift()));
+            return { ...out, answers };
+        } };
+        await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 });
+        check('a topic the plan has no room for, in a section removed elsewhere: the section goes at once, the topic is listed as kept',
+            [idOf(d2, 'nodes', Y), idOf(d2, 'nodes', T), kept(d2).filter(k => k.data?.title === 'New section').map(k => k.reason)], [undefined, undefined, ['gone']]);
         w.close();
     }
 }
@@ -1731,6 +1759,9 @@ console.log('--- the simulator, a short seeded run ---');
     const r = await S.runSeeds(template, { first: 1, seeds, steps, log: (m) => console.log(m.slice(0, 3000)) });
     const ms = Date.now() - t0;
     check('every seed ends with every copy the same as the master, whole, nothing lost unseen', [r.seeds, r.failed.map(f => f.seed)], [seeds, []]);
+    // One seed alone may have no topic for them.
+    if (seeds >= 6) check('...and the seeds meet both races: topics dragged into a section as its removal comes, hours studied twice around a restore',
+        [r.drags > 0, r.hoursTwice > 0, r.secondNames > 0], [true, true, true]);
     console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
         + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${r.files} files moved, ${(ms / 1000).toFixed(1)} s`);
 }
