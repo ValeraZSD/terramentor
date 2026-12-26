@@ -2526,6 +2526,8 @@ function sourceCut(text, tokens) {
     return line && start + line[0].length > kept ? Math.max(0, start - 1) : kept;
 }
 
+const noSourceTag = (text) => text.replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
+
 /**
  * The text an item was written from, as a checker's prompt carries it: fenced
  * after the item (a backend that cuts a long prompt short cuts the text, not
@@ -2535,7 +2537,6 @@ function sourceCut(text, tokens) {
  * text longer than any writer is handed to that size, cut with the same line
  * a piece's cut carries. `{ text, cut, block(label) }`.
  */
-const noSourceTag = (text) => text.replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
 function checkerSource(source, { tokens = Infinity } = {}) {
     const whole = noSourceTag(String(source || '').trim());
     const kept = Number.isFinite(tokens) ? sourceCut(whole, tokens) : whole.length;

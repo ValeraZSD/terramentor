@@ -221,11 +221,26 @@ const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/
 const calledOpen = (answer) => AS_TOLD.test(answer) || NO_SINGLE_ANSWER.test(answer);
 
 /** Lines as they stand, less what nobody sees: how a line starts can be the answer (code, or what it prints). */
-const asLines = (s) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/[^\S\n]+$/gm, '').replace(/^\n+|\n+$/g, '');
-/** The two say the same. Where either has several lines, only the same lines do: the comparisons drop every space. */
+function asLines(s) {
+    const lines = String(s ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trimEnd());
+    const from = lines.findIndex(Boolean);
+    return from < 0 ? '' : lines.slice(from, lines.findLastIndex(Boolean) + 1).join('\n');
+}
+/** One line of code: a call, or anything in code marks. A formula is none: its spaces mean nothing. */
+const isCode = (line) => !line.includes('$') && (/^`[^`]+`$/.test(line.trim()) || /[A-Za-z_]\w*\(/.test(line));
+/** Code less the spaces that change nothing: those beside a mark, outside what stands in quotes. */
+const asCode = (line) => line.trim().replace(/^`([^`]+)`$/, '$1').split(/("[^"]*"|'[^']*')/)
+    .map((part, i) => (i % 2 ? part : part.split(/([^\w\s])/).map((p, k) => (k % 2 ? p : p.trim().replace(/\s+/g, ' '))).join(''))).join('');
+/**
+ * The two say the same. Where either has several lines, only the same lines do,
+ * and code only in the same letters: the comparisons drop every space and the
+ * case. What differs is not refused, it goes to the closer look.
+ */
 const matches = (answer, back) => {
     const [a, b] = [asLines(answer), asLines(back)];
-    return a.includes('\n') || b.includes('\n') ? a === b : sameOption(answer, back) || sameAnswer(answer, back);
+    if (a.includes('\n') || b.includes('\n')) return a === b;
+    if (isCode(a) || isCode(b)) return asCode(a) === asCode(b);
+    return sameOption(answer, back) || sameAnswer(answer, back);
 };
 
 /**
@@ -278,7 +293,9 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     if (!cold || cold.size === 0) return group.map(() => ({ verdict: 'unchecked', reason: 'the checking model gave no usable answer' }));
 
     const verdicts = group.map((c, i) => {
-        const theirs = cold.get(i + 1);
+        let theirs = cold.get(i + 1);
+        // The reader of a reply keeps a tab as its two letters, for TeX (\text).
+        if (theirs && c.back.includes('\t')) theirs = theirs.replace(/^(?:\\t)+/gm, tabs => '\t'.repeat(tabs.length / 2));
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         if (calledOpen(theirs)) return { verdict: 'open', theirs };
         if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };

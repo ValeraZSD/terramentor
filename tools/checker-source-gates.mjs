@@ -393,12 +393,30 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         ['lines that begin with i, u and e', 'x = 1\ni = 0\nu = 2\neq = 3', 'x = 1\ni = 0\nu = 2\neq = 3', true],
         ['three printed lines against one number', '013', '0\n1\n3', false],
         ['a formula written with other spaces', '$E = h\\nu$', '$E=h\\nu$', true],
+        ['the case of what a line of code prints', 'print("hello")', 'print("Hello")', false],
+        ['a space inside what it prints', "print('ab')", "print('a b')", false],
+        ['a name in other letters in a call', 'getName()', 'getname()', false],
+        ['a call with other spaces around its marks', 'range( 1,5 )', 'range(1, 5)', true],
+        ['a call in code marks', '`len(xs)`', 'len(xs)', true],
+        ['words with a bracket behind them', 'mitosis (cell division)', 'Mitosis (cell division)', true],
+        ['a formula with a function in it', '$F(x)=2x$', '$F(x) = 2x$', true],
+        ['lines that start with a tab', 'for x in xs:\n\tprint(x)', 'for x in xs:\n\tprint(x)', true],
         ['the same lines with other line ends', 'a = 1\nb = 2', 'a = 1  \r\nb = 2\r\n', true],
     ]) {
         const front = `Lines: ${name}?`;
         COLD.set(front, cold); PAIR.set(front, 'B');
         [v] = await ask([front, back]);
         check(`${name}: ${same ? 'the same answer' : 'the closer look decides'}`, same ? v?.verdict === 'ok' && !lastOf('second look') : v?.verdict === 'disputed' && JSON.parse(lastOf('second look').user.split('\n').find(l => l.startsWith('{'))).B === cold, JSON.stringify(v));
+    }
+
+    {
+        // Long, and nearly all spaces: compared in one go, the server waits for nothing.
+        const front = 'A very long back?';
+        COLD.set(front, 'z'); PAIR.set(front, 'B');
+        const from = performance.now();
+        [v] = await ask([front, `a${' '.repeat(60_000)}z`]);
+        const took = Math.round(performance.now() - from);
+        check('a long run of spaces does not hold the server up', took < 2000, `${took} ms`);
     }
 
     // Numbered from 0, twice the same or past the last: whose verdict is whose cannot be told.
