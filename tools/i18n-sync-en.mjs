@@ -2,10 +2,10 @@
 /**
  * Bring `en.json` back in step with the source WITHOUT rewriting any source.
  *
- * `tools/i18n-extract.mjs` does this as a side effect of its real job — walking
- * every file and wrapping untranslated copy in `t(…)`. That is the wrong tool
- * to reach for in the middle of a refactor: it rewrites sources, and it drops
- * keys a branch is still using. This one only reads the source and edits
+ * `tools/i18n-extract.mjs --all` does this as a side effect of its real job:
+ * walking every file and wrapping untranslated copy in `t(…)`. That is the wrong
+ * tool to reach for in the middle of a refactor: it rewrites sources, and it
+ * drops keys a branch is still using. This one only reads the source and edits
  * en.json: it adds the entries new keys need (a plural key gets `_one`/`_other`
  * seeded from the key itself) and, with `--prune`, removes entries no call site
  * asks for any more.

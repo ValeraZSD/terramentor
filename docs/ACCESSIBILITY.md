@@ -205,7 +205,7 @@ what got in the way.
 A report is treated as a bug, whichever way it arrives. A report filed on GitHub is labelled
 `accessibility`. The tracker is public, so do not put private details in it.
 
-[SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
+[The security policy](../.github/SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
 not one; use the form or the email address above.
 
 ## How it is checked
