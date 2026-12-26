@@ -263,7 +263,7 @@ const advance = (ms, chunk = 50) => {
 };
 
 for (const k of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MouseEvent',
-    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver',
+    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver', 'MutationObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'devicePixelRatio', 'matchMedia', 'getComputedStyle']) {
     Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
 }
@@ -1654,6 +1654,184 @@ console.log('\n--- a course framed above the player ---');
     if (was) Object.defineProperty(proto, 'offsetParent', was);
     else delete proto.offsetParent;
     renderWith({ trace: null, journeyStep: null });
+}
+
+console.log('\n--- a course let go leaves the land where it is ---');
+// The player goes, and on a phone the list grows back under the map: the frame changes, the land
+// does not. The sheet is bent away from its middle, so a camera that turns to a new middle can
+// hold the ground there and still move every country at the edges: they are what is measured.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const player = globalThis.__h('div', null, 'player');
+    // The strip along the bottom, 120px of the map as it is on a phone.
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    window.Element.prototype.getBoundingClientRect = function () {
+        const box = boxOf.call(this);
+        return this.closest('[data-map-chrome]') ? { ...box, y: frameBox.h - 120, top: frameBox.h - 120, bottom: frameBox.h - 120 } : box;
+    };
+    /** One frame: the lines of its grid, eleven of 73 points each wherever the camera is, so one
+     *  place is the same point in every frame, and the outline of every territory. */
+    const lands = (hand = [3, 3]) => {
+        reset(); pointer('pointermove', ...hand); flush(1);
+        const snap = snapshot();
+        return { grid: snap.strokes.filter(s => s.pts.length === 73).slice(-11).map(s => s.pts), land: landColours(snap).map(f => f.pts) };
+    };
+    /** How far the land moved between two frames, by the edge of the frame it stood near. */
+    const moved = (a, b, w, h) => {
+        const by = { left: [], right: [], top: [], bottom: [], middle: [] };
+        if (a.grid.length !== 11 || b.grid.length !== 11) return { worst: Infinity, seen: 0, by: {} };
+        // What goes out over one side of the sheet comes back in at the other.
+        const xs = a.grid.flat().map(p => p.x), world = Math.max(...xs) - Math.min(...xs);
+        const measure = (was, now) => was.forEach((p, j) => {
+            const q = now[j];
+            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h || Math.abs(q.x - p.x) > world / 2) return;
+            const near = [['left', p.x / w], ['right', 1 - p.x / w], ['top', p.y / h], ['bottom', 1 - p.y / h]].filter(e => e[1] < 0.25);
+            for (const [edge] of near.length ? near : [['middle']]) by[edge].push(Math.hypot(q.x - p.x, q.y - p.y));
+        });
+        a.grid.forEach((line, i) => measure(line, b.grid[i]));
+        // A camera that moved draws its coasts through other points: those say nothing.
+        if (a.land.length === b.land.length && a.land.every((l, i) => l.length === b.land[i].length)) a.land.forEach((l, i) => measure(l, b.land[i]));
+        const most = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, Math.max(0, ...v)]));
+        return { worst: Math.max(...Object.values(most)), seen: Object.values(by).filter(v => v.length).length, by: most };
+    };
+    const say = (m) => Object.entries(m.by).map(([k, v]) => `${k} ${Number(v).toFixed(1)}`).join(', ');
+    const pick = () => { renderWith({ trace, journeyStep: null, player }); frameCourse(); };
+    const letGo = () => renderWith({ trace: null, journeyStep: null });
+    const cases = [
+        { name: 'a computer\'s map', w: 900, h: 600, to: 600 },
+        { name: 'a phone\'s map', w: 390, h: 564, to: 564 },
+        { name: 'a phone\'s map as its list grows back', w: 390, h: 564, to: 431 },
+    ];
+    for (const c of cases) {
+        resizeTo(c.w, c.h);
+        pick();
+        const stood = lands();
+        letGo();
+        if (c.to !== c.h) resizeTo(c.w, c.to);
+        let worst = moved(stood, lands(), c.w, c.to);
+        for (let i = 0; i < 40; i++) { const m = moved(stood, lands(), c.w, c.to); if (m.worst > worst.worst) worst = m; }
+        check(`${c.name}: no land moves, at no edge`, worst.seen === 5 && worst.worst <= 2, `px at most: ${say(worst)}`);
+
+        // The reader's own move starts from there too: a hand, the wheel, the way home.
+        const at = [c.w / 2, c.to / 2];
+        const held = lands();
+        pointer('pointerdown', ...at);
+        const drag = moved(held, lands([at[0] + 2, at[1]]), c.w, c.to);
+        // Not a tap, which would open a card.
+        pointer('pointermove', at[0] + 12, at[1]); pointer('pointerup', at[0] + 12, at[1]);
+        check(`${c.name}: …and a hand laid on it takes it from there`, drag.worst > 0 && drag.worst < 12, `px for a drag of 2: ${say(drag)}`);
+        const before = lands();
+        wheelTo(cam().k * 1.01, ...at);
+        const zoomed = moved(before, lands(), c.w, c.to);
+        check(`${c.name}: …as does the wheel`, zoomed.worst > 0 && zoomed.worst < 12, `px for a hundredth of zoom: ${say(zoomed)}`);
+        // From before the press: a jump in the very frame of it counts too.
+        let last = lands(), first = 0;
+        globalThis.__act(() => handle.ref.current.reset());
+        for (let i = 0; i < 3; i++) { const now = lands(); first = Math.max(first, moved(last, now, c.w, c.to).worst); last = now; }
+        check(`${c.name}: …and the way home begins softly`, first < 30, `${first.toFixed(1)} px in a frame`);
+
+        // Zoomed all the way out, the sheet fills the frame as it always does.
+        home();
+        const opened = lands();
+        pick(); letGo(); if (c.to !== c.h) resizeTo(c.w, c.to);
+        lands();
+        for (const k of [0.1, 1]) { wheelTo(k, ...at); flush(60); }
+        const out = lands(), top = (l) => Math.min(...l.grid.flat().map(p => p.y));
+        check(`${c.name}: …and zoomed out the sheet stands in the middle again`, Math.abs(cam().k - 1) < 1e-6 && Math.abs(cam().pitch) < 1e-9
+            && Math.abs(top(out) - top(opened)) < 0.5, `k ${cam().k}, pitch ${cam().pitch}, its top at ${top(out).toFixed(1)}, opened at ${top(opened).toFixed(1)}`);
+        renderWith({ trace: null, journeyStep: null });
+        home();
+    }
+    resizeTo(900, 600);
+    // Let go on the way there, it stops there.
+    const wide = (l) => { const xs = l.grid.flat().map(p => p.x); return Math.max(...xs) - Math.min(...xs); };
+    const middle = (l) => { const ys = l.grid.flat().map(p => p.y); return (Math.min(...ys) + Math.max(...ys)) / 2; };
+    /** The most any land moves in one frame of the next `n`. */
+    const quickest = (n, w, h) => { let last = lands(), most = 0; for (let i = 0; i < n; i++) { const now = lands(); most = Math.max(most, moved(last, now, w, h).worst); last = now; } return most; };
+    home();
+    renderWith({ trace, journeyStep: null, player });
+    globalThis.__act(() => handle.ref.current.frameOnCourse(trace));
+    flush(12);
+    const under = lands(), going = moved(under, lands(), 900, 600).worst;
+    const last = lands();
+    letGo();
+    let stopped = 0;
+    for (let i = 0; i < 40; i++) stopped = Math.max(stopped, moved(last, lands(), 900, 600).worst);
+    check('a course let go on the way there stops the map there', going > 2 && stopped <= 2, `${going.toFixed(1)} px a frame before, ${stopped.toFixed(1)} px after`);
+
+    // Already as far out as it goes, one more step out still brings the middle back.
+    for (const [w, h] of [[900, 600], [390, 564]]) {
+        resizeTo(w, h);
+        home(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        const least = lands();
+        pick(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        letGo(); lands();
+        const off = Math.abs(middle(lands()) - middle(least));
+        wheel(200, w / 2, h / 2);
+        const soft = quickest(4, w, h);
+        flush(120);
+        const left = Math.abs(middle(lands()) - middle(least));
+        check(`zoomed out as far as it goes at ${w}x${h}, a step out still brings the middle back`, off > 20 && left < 0.5 && soft < 30, `${off.toFixed(1)} px off, ${left.toFixed(1)} after, ${soft.toFixed(1)} px in a frame`);
+        home();
+    }
+
+    // The list was open over the map when the course went, and folds: a taller map than it left.
+    resizeTo(390, 385);
+    pick(); letGo(); flush(40);
+    const mids = [lands()];
+    resizeTo(390, 564);
+    for (let i = 0; i < 120; i++) mids.push(lands());
+    const hops = mids.slice(1).map((l, i) => Math.abs(middle(l) - middle(mids[i])));
+    check('a map made taller than the course left it eases to its middle, never at once', Math.max(...hops) < 40 && Math.abs(middle(mids.at(-1)) - 282) < 0.5,
+        `${Math.max(...hops).toFixed(1)} px in a frame at most, its middle at ${middle(mids.at(-1)).toFixed(1)} of 564`);
+
+    // A country picked next is never further off than the reader stands.
+    home(); resizeTo(390, 564); pick(); letGo(); resizeTo(390, 300); lands(); wheelTo(cam().k * 1.4, 195, 150); flush(2);
+    const stands = wide(lands());
+    const broad = atlas.regions.reduce((a, b) => (b.topics.length > a.topics.length ? b : a));
+    globalThis.__act(() => handle.ref.current.flyTo(broad.id)); flush(200);
+    const flew = wide(lands());
+    check('a country picked after it never backs the map out', flew >= stands * 0.999, `the world ${stands.toFixed(0)} px wide, then ${flew.toFixed(0)}`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
+    // Closer than the zoom goes, a step in on a course just closed never draws the land smaller.
+    home(); resizeTo(390, 900); pick(); wheelTo(15.9, 195, 100); flush(60);
+    letGo(); resizeTo(390, 144); lands();
+    const sizes = [wide(lands())];
+    for (let i = 0; i < 12; i++) { wheelTo(cam().k * 1.01, 195, 72); sizes.push(wide(lands())); }
+    check('zooming in as far as it goes on a course just closed never shrinks the land', sizes[0] > 0 && sizes.every((s, i) => !i || s >= sizes[i - 1] * 0.9999) && sizes.at(-1) > sizes[0],
+        sizes.map(s => s.toFixed(1)).join(' '));
+    // …and what is left of the lift is given back on the way out, as after any other zoom.
+    for (const k of [0.1, 1]) { wheelTo(k, 195, 72); flush(60); }
+    const backOut = middle(lands());
+    check('...and zoomed out from there the sheet stands in the middle again', Math.abs(backOut - 72) < 0.5, `${backOut.toFixed(1)} of 144`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
+    // Home asked for in the very frame a course goes is not lost with it.
+    pick(); letGo();
+    const back = home() && cam();
+    check('a move asked for as the course goes still happens', back.k === 1 && back.pitch === 0, JSON.stringify(back));
+    window.Element.prototype.getBoundingClientRect = boxOf;
+
+    // The task dock stands in the middle of the map. A language that reads the other way puts the
+    // list on the other side of it: the map moves and keeps its size.
+    const page = document.documentElement, dockX = () => page.style.getPropertyValue('--task-dock-x');
+    window.Element.prototype.getBoundingClientRect = function () { return { ...boxOf.call(this), left: page.dir === 'rtl' ? 0 : 350 }; };
+    renderWith({ trace: null, journeyStep: null, clearDock: true });
+    const reading = dockX();
+    page.dir = 'rtl'; await Promise.resolve();
+    const other = dockX();
+    page.dir = ''; await Promise.resolve();
+    check('the task dock goes with the map to the other side of the page', reading === '800px' && other === '450px' && dockX() === reading, `${reading}, ${other}, ${dockX()}`);
+    renderWith({ trace: null, journeyStep: null, clearDock: false });
+    page.dir = 'rtl'; await Promise.resolve();
+    check('...and is let go with the map', dockX() === '', dockX());
+    page.removeAttribute('dir');
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
 }
 
 console.log('\n--- two fingers ---');

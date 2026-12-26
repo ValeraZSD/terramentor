@@ -127,6 +127,10 @@ const TABLE_LIST = [
     ['chat_search_stale', { class: 'index' }],
     ['vec_chunks', { class: 'index' }],
     ['vec_nodes', { class: 'index' }],
+    // Where the map drew them: worked out from this device's own vectors.
+    ['map_regions', { class: 'index' }],
+    ['map_places', { class: 'index' }],
+    ['map_state', { class: 'index' }],
 
     ['activity_log', { class: 'device' }],
     // The screen teacher's past sessions on this computer, with what each cost on its key.
