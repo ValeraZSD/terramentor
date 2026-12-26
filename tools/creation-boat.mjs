@@ -252,7 +252,12 @@ function numbers({ frames, page }) {
     return o;
 }
 
-const jobs = Object.keys(PAGES).flatMap(page => Object.keys(RUNS).map(name => ({ page, name }))).filter(j => !ONLY || `${j.page} ${j.name}`.includes(ONLY));
+const every = Object.keys(PAGES).flatMap(page => Object.keys(RUNS).map(name => ({ page, name })));
+const jobs = every.filter(j => !ONLY || `${j.page} ${j.name}`.includes(ONLY));
+if (!jobs.length) {
+    console.error(`--only ${ONLY} names none of the runs:\n${every.map(j => `  ${j.page} ${j.name}`).join('\n')}`);
+    process.exit(1);
+}
 if (!isMainThread) {
     parentPort.on('message', ({ page, name }) => {
         const s = sail(page, RUNS[name]), n = numbers(s);
