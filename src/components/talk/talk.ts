@@ -166,7 +166,7 @@ interface Run {
 let run: Run | null = null;
 /** The talk `turns` came from: it stays the last one after its end. */
 let lastTalk: string | null = null;
-/** How to read the page the learner is on: the app says so once (TalkLine), as this store knows of no other. */
+/** How to read the page the learner is on, set by TalkLine: this store does not import the app's. */
 let readPage: () => LearnerPage | null = () => null;
 export const tellTalkPage = (read: () => LearnerPage | null) => { readPage = read; };
 let level = 0;
