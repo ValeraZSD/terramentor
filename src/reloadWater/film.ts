@@ -302,6 +302,8 @@ function film(): ReloadFilm {
 
     /** The page has the keys and the pointer again. */
     function release() {
+        // Once: while the water runs off, the focus is already the reader's.
+        if (box?.getAttribute('aria-hidden') === 'true') return;
         watch?.disconnect();
         watch = null;
         window.removeEventListener('keydown', key, true);

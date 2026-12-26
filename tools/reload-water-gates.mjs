@@ -301,6 +301,19 @@ const loadedAfter = async (seconds, load = .15) => {
     await q.to(4, () => !q.film.active);
     check('a page that came is left alone, with the focus where its screen wants it', [stops, q.doc.activeElement.id], [1, 'field']);
     q.close();
+
+    // the water still runs off while the learner goes on to another field
+    const { after: r } = await loadedAfter(1.1), next = r.doc.createElement('input');
+    r.doc.getElementById('field').setAttribute('data-first-focus', '');
+    r.doc.getElementById('field').after(next);
+    void r.film.leave();
+    let moved = false;
+    await r.to(4, () => {
+        if (!moved && r.doc.activeElement.id === 'field') { moved = r.film.active; next.focus(); }
+        return !r.film.active;
+    });
+    check('...and a field gone to meanwhile keeps the focus', [moved, r.film.active, r.doc.activeElement === next], [true, false, true]);
+    r.close();
 }
 {
     // reloaded by hand while the water is still on its way over the page
