@@ -62,6 +62,7 @@ console.log(`sync simulator: seeds ${first}..${first + r.seeds - 1} (${r.seeds} 
 console.log(`  moves: ${Object.entries(r.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}`);
 console.log(`  kept versions by reason: ${Object.entries(r.reasons).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
 console.log(`  topic estimates compared with the master's after a round: ${r.estimateChecks}`);
+console.log(`  study-time rows compared with what was measured: ${r.studyChecks}`);
 if (!r.seeds) {
     console.log('no seed ran');
     process.exit(1);

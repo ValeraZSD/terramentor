@@ -445,6 +445,31 @@ function removeHere(db, t, k) {
 }
 
 /**
+ * Rows a removal took along that the master still holds: the next pull starts
+ * from before the oldest of them, and brings each back. (A topic dragged into
+ * a section here while the round brought the section's removal; the drag never
+ * went up.) A row the master removed has lost its number here or has its removal
+ * in the inbox, one removed here has its gravestone waiting; a number with none
+ * of these is such a row. Its number goes, so it is asked for once.
+ */
+function askAgainForTaken(db) {
+    let from = Infinity;
+    for (const t of WIRE_TABLES) {
+        const name = t === 'settings' ? 'key' : 'uuid';
+        const taken = cached(db, `SELECT row_key, rev FROM sync_rows r WHERE tbl = '${t}'
+            AND NOT EXISTS (SELECT 1 FROM "${t}" x WHERE x.${name} = r.row_key)
+            AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = r.row_key)
+            AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = r.row_key AND i.body IS NULL)`).all();
+        for (const { row_key: k, rev } of taken) {
+            from = Math.min(from, rev);
+            cached(db, 'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(t, k);
+        }
+    }
+    const pulled = Number(metaOf(db, 'pulled') ?? 0);
+    if (from - 1 < pulled) setMeta(db, 'pulled', String(Math.max(0, from - 1)));
+}
+
+/**
  * Write the inbox, in one transaction that records nothing. Returns the rows
  * written, how many of them were removals, and the rows still waiting.
  * `fault` is for the simulator: called before the transaction commits.
@@ -516,7 +541,6 @@ function applyInbox(ctx, now, fault) {
                 keepVersion(db, { table: g.t, key: g.k, group: [...g.groups].join(','), device: own, reason: 'gone',
                     detail: `${e.tbl} ${e.row_key} was removed for good`, at: isoOf(now), data: g.v });
                 cached(db,'DELETE FROM sync_changes WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
-                cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(g.t, g.k);
             }
             if (guarded.length) waiting = waitingLines(db);
             applied++;
@@ -534,20 +558,24 @@ function applyInbox(ctx, now, fault) {
             else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
         };
 
-        for (let progress = true; progress;) {
-            progress = false;
-            for (const e of ups) {
-                if (e.done) continue;
-                const r = upsert(e);
-                if (r === true) { e.done = true; progress = true; } else if (r === 'partial') progress = true;
+        const writeUps = () => {
+            for (let progress = true; progress;) {
+                progress = false;
+                for (const e of ups) {
+                    if (e.done) continue;
+                    const r = upsert(e);
+                    if (r === true) { e.done = true; progress = true; } else if (r === 'partial') progress = true;
+                }
             }
-            for (const e of gones) {
-                if (e.done) continue;
-                gone(e);
-                e.done = true;
-                progress = true;
-            }
-        }
+        };
+        // Every row that can be written is, before anything is removed: a topic
+        // moved out of a section waits here for its new one, and the old one
+        // removed first would take the topic along with all that hangs off it.
+        writeUps();
+        for (const e of gones) { gone(e); e.done = true; }
+        // A row whose place a removed one held.
+        writeUps();
+        if (removed) askAgainForTaken(db);
         fault?.('applying');
         const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
         for (const e of entries) if (e.done && !e.putOff) drop.run(e.tbl, e.row_key, e.seq);

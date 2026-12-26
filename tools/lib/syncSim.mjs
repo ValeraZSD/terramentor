@@ -24,6 +24,8 @@
 //     no topic under itself;
 //   - no row any copy made is gone unseen: it is on the master, or a copy kept
 //     it (`sync_kept`), or a delete for good removed it;
+//   - study time is what was measured: a row holds every stretch its copy added
+//     to it, once, and none is on a "kept" list;
 //   - every file a row names is on the master and on every copy, byte for byte
 //     under its name (a file round follows each round, server/syncFiles.js).
 //
@@ -528,12 +530,15 @@ export const MOVES = {
         const used = c.one('SELECT COALESCE(SUM(active_ms), 0) AS ms FROM study_time WHERE device = ? AND hour = ?', c.device, hour).ms;
         const add = Math.min(HOUR - used, 1 + c.sim.rng.int(600_000));
         if (add <= 0) return false;
-        const had = c.one("SELECT rowid AS id FROM study_time WHERE node_id = ? AND hour = ? AND activity = 'reading' AND device = ?", n.id, hour, c.device);
-        if (had) c.run('UPDATE study_time SET active_ms = active_ms + ? WHERE rowid = ?', add, had.id);
+        const had = c.one("SELECT uuid FROM study_time WHERE node_id = ? AND hour = ? AND activity = 'reading' AND device = ?", n.id, hour, c.device);
+        let uuid = had?.uuid;
+        if (had) c.run('UPDATE study_time SET active_ms = active_ms + ? WHERE uuid = ?', add, uuid);
         else {
+            uuid = c.made('study_time', c.sim.rng.uuid());
             c.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', ?, ?)",
-                c.made('study_time', c.sim.rng.uuid()), n.id, hour, add, c.device);
+                uuid, n.id, hour, add, c.device);
         }
+        c.sim.studied.set(uuid, (c.sim.studied.get(uuid) ?? 0) + add);
         return true;
     },
 };
@@ -554,7 +559,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), studied: new Map(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -752,6 +757,16 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         problems.push(`${miscounted.length} topics count other than their answers on the master: ${miscounted.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.answers}`).join(', ')}`
             + `\n    ${sim.log.filter(l => l.includes(miscounted[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
     }
+    // A restored master may have forgotten part of a row it measured itself, so
+    // those are checked only without a restore.
+    const time = master.all('SELECT uuid, active_ms FROM study_time').filter(r => !counts.restores || sim.created.get(r.uuid)?.copy !== 'master');
+    counts.studyChecks = time.length;
+    const offTime = time.filter(r => r.active_ms !== sim.studied.get(r.uuid));
+    if (offTime.length) problems.push(`${offTime.length} study-time rows hold other than was measured: ${offTime.slice(0, 3).map(r => `${r.uuid} ${r.active_ms} for ${sim.studied.get(r.uuid)}`).join(', ')}`);
+    for (const c of copies) {
+        const listed = c.one("SELECT COUNT(*) AS n FROM sync_kept WHERE tbl = 'study_time' AND reason <> 'gone'").n;
+        if (listed) problems.push(`${c.name}: ${listed} study-time rows listed as kept`);
+    }
     const kept = new Set();
     counts.reasons = {};
     for (const c of copies) {
@@ -835,7 +850,7 @@ export function whole(c) {
 
 /** Run seeds from `first` until `seeds` are done or `untilMs` passes; returns the tally. */
 export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, untilMs = Infinity, log = () => {} } = {}) {
-    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, files: 0, freed: 0, copies: 0, failed: [] };
+    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, studyChecks: 0, files: 0, freed: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
         let r;
@@ -849,7 +864,7 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
             continue;
         }
         total.seeds++;
-        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'files', 'freed']) total[k] += r.counts[k] ?? 0;
+        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'studyChecks', 'files', 'freed']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
         for (const [k, v] of Object.entries(r.counts)) if (MOVES[k] || k === 'race') kinds[k] = (kinds[k] || 0) + v;
         for (const [k, v] of Object.entries(r.counts.reasons || {})) reasons[k] = (reasons[k] || 0) + v;
