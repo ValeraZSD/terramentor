@@ -310,7 +310,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             const stays = pictureKept(u) && (f === 'covers' || f === 'media');
             if (stays && verdict !== 'same' && (verdict !== 'conflict' || chosen(ck))) {
                 if (prev) baseFields[f] = prev;
-                if (verdict !== 'keep') keptOnPicture.set(l.held.set, l);
+                if (verdict !== 'keep') keptOnPicture.set(l.held?.set ?? setHere(u), l);
                 if (verdict !== 'conflict') continue;
             }
             let edited = prev?.edited ? 1 : 0;

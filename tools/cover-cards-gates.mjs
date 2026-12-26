@@ -736,6 +736,12 @@ section('a course file');
         for (const c of lonely.cards().filter(c => c.back !== 'Mine')) await call('DELETE', `/api/ai/flashcards/${c.id}`);
         const lonelyPlan = lonely.renewed({ change: (theirs, e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { ...structuredClone(theirs[0]), uuid: '7c1f4d1e-20a1-4a38-9d43-1f0c5d9be005', back: 'S', covers: { ...structuredClone(theirs[0].covers), ask: 1_234_570, shapes: [box(1_234_570, 0.7, 'S')] } }]; } });
         same('…and so does the learner\'s own part, the only one left', [lonely.cards().map(c => c.back), lonely.state()[2], lonelyPlan.summary.keptRemoved], [['Mine'], false, 1]);
+        const joining = await course();
+        await joining.save(page => [...page.shapes, box(page.highest + 1, 0.8, 'Mine')]);
+        const plainCard = cardsOf(joining.id).find(c => !c.covers && !c.media) ?? one("SELECT f.* FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.covers IS NULL AND f.media IS NULL", joining.id);
+        const joinPlan = joining.renewed({ change: (theirs, e) => Object.assign(cardsIn(e.nodes).find(c => c.uuid === plainCard.uuid), { media: theirs[0].media, covers: { ...structuredClone(theirs[0].covers), ask: 1_234_571, shapes: [...theirs[0].covers.shapes, box(1_234_571, 0.7, 'T')] } }) });
+        const plainNow = one('SELECT covers, media FROM flashcards WHERE id = ?', plainCard.id);
+        same('…and a card with no picture that the file makes a part of the new one stays as it is', [joining.state(), plainNow, joinPlan.summary.keptRemoved], [[4, 1, false], { covers: null, media: null }, 1]);
         const unnamed = await course();
         db.prepare("UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(unnamed.cards()[0].cover_set, unnamed.id);
         unnamed.renewed({ change: (theirs) => { for (const c of theirs) delete c.uuid; } });
@@ -754,7 +760,7 @@ section('a course file');
         applyCourseUpdate(grow.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(grow.id), base: readBase(grow.id) }), { mediaByName: new Map([[names.name, file]]) });
         const page = await grow.open(), again = await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, heading: 'Whole' });
         same('a part added by a file without sets joins the picture here', [projectId !== grow.id, new Set(grow.cards().map(c => c.cover_set)).size, page.cards.map(c => c.name), again.body?.added], [true, 1, ['P', 'Q', 'R', 'S'], 0]);
-        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, unmade, lonely, unnamed, grow]) await call('DELETE', `/api/projects/${c.id}`);
+        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, unmade, lonely, joining, unnamed, grow]) await call('DELETE', `/api/projects/${c.id}`);
     }
 
     // An update made before cards could hold covers, undone by this version. The stored
