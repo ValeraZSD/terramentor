@@ -28,7 +28,7 @@
 // `tick()` runs the checks; the route calls it every few seconds.
 
 import { randomBytes } from 'node:crypto';
-import { TALK_TOOLS, THINKING, readTalkCall, withoutThinking } from './tools.js';
+import { TALK_TOOLS, THINKING, onlyThinking, readTalkCall, withoutThinking } from './tools.js';
 import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, nowOn, talkInstructions, unheard } from './instructions.js';
 import { MOST, preparedAlready, preparedNote, sameThing, together, waitingWords } from './changes.js';
 import { isListening } from './listening.js';
@@ -78,7 +78,7 @@ const QUIET_MORE_MS = 15_000;
 const OWN = '(?:(?:prompt|tool)_\\w+|thoughts?)';
 /** What may stand in a tag after its name; a comparison ("count <max and count >min") is no tag. */
 const ATTRS = '(?=[^<>]{0,90}>)(?:\\s+\\w+\\s*=\\s*(?:"[^"<>]*"|\'[^\'<>]*\'|[\\w.,-]+))*\\s*';
-const WORKINGS = new RegExp(`${THINKING}|<(${OWN})${ATTRS}>[\\s\\S]*?(?:</\\1>|$)|</${OWN}>`, 'gi');
+const WORKINGS = new RegExp(`${THINKING}|<ctrl\\d+>[\\s\\S]*$|<(${OWN})${ATTRS}>[\\s\\S]*?(?:</\\1>|$)|</${OWN}>`, 'gi');
 /** The names change (`<generator>…</generator>`), so a short block under any other name goes too, once it
  *  closes. Not HTML, which a lesson may be about, nor a type (`vector<size_t>`). */
 const HTML = 'abbr|address|area|article|aside|audio|base|bdi|bdo|blockquote|body|button|canvas|caption|cite|code|col|colgroup|data|datalist|del|details|dfn|dialog|div|embed|fieldset|figcaption|figure|font|footer|form|frame|head|header|hgroup|html|iframe|img|input|ins|kbd|label|legend|link|main|map|mark|math|menu|meta|meter|nav|noscript|object|optgroup|option|output|param|picture|pre|progress|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|svg|table|tbody|template|textarea|tfoot|thead|time|title|track|var|video|wbr';
@@ -674,6 +674,7 @@ export function createTalkSession({
         const refuse = (/** @type {string} */ why, /** @type {'WHEN_IDLE' | 'SILENT'} */ when = 'WHEN_IDLE') => (when === 'SILENT' ? engine.answer(callId, name, { error: why }, when) : reply({ error: why }));
         if (reach?.changes(name)) {
             if (++changesInARow > CHANGES_IN_A_ROW) return refuse('that is enough for one go: say what waits on the screen, and go on once they have spoken', changesInARow > CHANGES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
+            if (onlyThinking(raw)) return refuse('NOT PREPARED, and nothing is on the screen: one of the values held only your own notes. Call it again with the value itself');
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);

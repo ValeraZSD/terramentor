@@ -251,6 +251,15 @@ try {
                 { kept: w.kept.at(-1), shown: w.events.filter(e => e.type === 'said') });
         }
 
+        // Its marks by number: the thinking between 94 and 95 goes and the words after it stay; after any other it was calling a tool.
+        for (const [wrote, words] of [['It makes sugar.<ctrl94>thought\nLet me ask.<ctrl95> Why?', 'It makes sugar. Why?'], ['It makes sugar.<ctrl95> Why?', 'It makes sugar. Why?'], ['Sure.<ctrl42>call\nprint(default_api.prepare_card(front="x"))<ctrl43>', 'Sure.']]) {
+            const w = await makeTalk();
+            speaks(w.f, wrote.slice(0, 20));
+            w.f.emit({ type: 'said', text: wrote.slice(20) });
+            w.f.emit({ type: 'turn' });
+            ok(`a numbered mark in the spoken words: ${JSON.stringify(wrote.slice(0, 40))}`, w.kept.at(-1)?.text === words, w.kept.at(-1));
+        }
+
         // Block names nobody listed, one inside another, cut anywhere; what a lesson says about code stays.
         {
             const long = 'word '.repeat(110);

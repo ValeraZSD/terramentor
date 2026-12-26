@@ -351,6 +351,17 @@ try {
     await uses('prepare_outline', { steps: [{ do: 'add', section: 'top', title: 'Lichens<ctrl94>thought\nok<ctrl95>' }] });
     says('There.');
     ok('...nor a step of an outline', boxes().outlines[0]?.ops[0]?.title === 'Lichens', last()?.content);
+    // A box that names nothing falls back on the open page, so a topic lost in the thinking is asked for again.
+    heard('A card on the other one.');
+    const lost = [];
+    for (const topic of ['<ctrl94>thought\nThe other one.<ctrl95>', '<ctrl94>thought\n42']) lost.push(await uses('prepare_card', { front: 'What is a lichen?', back: 'A fungus with an alga', topic }));
+    lost.push(await uses('prepare_outline', { steps: [{ do: 'add', section: '<ctrl94>thought\nWhich?<ctrl95>', title: 'Mosses' }] }));
+    says('Which one do you mean?');
+    ok('a value that held nothing but thinking is refused, not read as left out', lost.every(x => /NOT PREPARED/.test(x?.response?.error ?? '')) && !boxes().cards.length && !boxes().outlines.length, [lost, last()?.content]);
+    heard('A card on this one.');
+    a = await uses('prepare_card', { front: '<ctrl46>What is a moss?<ctrl46>', back: 'A small plant', topic: '' });
+    says('There.');
+    ok('...while a value in the engine\'s quote marks and one left empty are read as given', boxes().cards[0]?.front === 'What is a moss?', a);
 
     // Two changes of one kind in one answer: both stand, or the tutor hears that one does not.
     heard('Add Mitosis and Meiosis.');

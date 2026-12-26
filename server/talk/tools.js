@@ -22,13 +22,21 @@ export const TALK_TOOLS = Object.freeze([
 ]);
 
 /** The engine's own thinking, now and then written between these marks into what it says or hands over. */
-export const THINKING = '<ctrl94>[\\s\\S]*?(?:<ctrl95>|$)|<ctrl\\d+>';
-const ALL_THINKING = new RegExp(THINKING, 'g');
+export const THINKING = '<ctrl94>[\\s\\S]*?(?:</?ctrl95>|$)|</?ctrl95>';
+/** In a value the other marks stand for its quotes, so only they go. */
+const ALL_THINKING = new RegExp(`${THINKING}|</?ctrl\\d+>`, 'g');
 /** The arguments of a call without it. @param {any} value @returns {any} */
 export function withoutThinking(value) {
     if (typeof value === 'string') return value.replace(ALL_THINKING, '');
     if (Array.isArray(value)) return value.map(withoutThinking);
     return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutThinking(v)])) : value;
+}
+
+/** Whether a value held thinking and nothing else: what was meant is not known, which is not the same as left out.
+ *  @param {any} value @returns {boolean} */
+export function onlyThinking(value) {
+    if (typeof value === 'string') return /<\/?ctrl9[45]>/.test(value) && !withoutThinking(value).trim();
+    return !!value && typeof value === 'object' && Object.values(value).some(onlyThinking);
 }
 
 /** A refusal, in words for the model: no learner sees them. @param {string} why */
