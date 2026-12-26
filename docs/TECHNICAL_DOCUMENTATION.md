@@ -1036,8 +1036,9 @@ the preview showed (compare-and-set), records each field's before and after in
 `assistant_edits`, and undoes only a field that still holds what it wrote.
 **Everything prepared is checked before it is offered** (`server/assistantChecks.js`):
 a card is answered cold by a second model call that never sees its back, with a
-side-by-side second look when the answers differ, and a back that look rejects is
-not offered or added; a page is opened once (only with web search on) and saved
+side-by-side second look when the answers differ; a front that call finds no single
+answer to is read once more together with its back. A back found wrong, or a question
+with other answers as right as the back, is not offered or added; a page is opened once (only with web search on) and saved
 under its own title, and a page that does not exist is not saved. Verdicts are
 kept by content in `assistant_checks`, so a re-read pays nothing. Deletion, dates,
 a course's lesson language and closing a topic are deliberately not on the list.
