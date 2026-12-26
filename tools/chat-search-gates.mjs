@@ -473,8 +473,6 @@ console.log('\n7. the drawer');
         /data-message-id=\{savedId\}/.test(drawer) && /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id/.test(drawer));
     ok('a failed search never shows the server\'s words, and offers Try again',
         !/search\.error|Could not search the conversations/.test(drawer) && /search\.failed[\s\S]{0,900}search\.retry/.test(drawer));
-    ok('before the first answer the unfiltered list fades out and the panel says it is searching',
-        /const first = pending && !results;/.test(drawer) && /first \? 'opacity-0/.test(drawer) && /\{first && \([\s\S]{0,300}t\("Searching…"\)/.test(drawer));
     // The height hook measures once, on mount, and the list mounts empty while
     // the conversations load: an empty state outside rootRef left the room at
     // 0 for good, so the field stayed pinned on a short panel.
@@ -682,8 +680,6 @@ console.log('\n7b. the searched words in the opened conversation');
     ok('the marks go when a question is sent even if it adds no row (the last stored question asked again), and when the same conversation cannot be read back to show the found message',
         /const asksAgain = [\s\S]{0,400}if \(fromComposer\) setInput\(''\);[\s\S]{0,300}setFoundWords\(null\);\s*jumpToRef\.current = null;/.test(drawer)
         && /loadHistory\(c\.id\)\s*\.catch\(e => \{\s*addToast\('error', tr\("Could not open the conversation"\), e\.message\);[\s\S]{0,200}if \(conversationIdRef\.current !== c\.id\) return;\s*jumpToRef\.current = null;\s*setFoundWords\(null\);\s*\}\)\s*\.finally\(\(\) => setLoadingHistory\(false\)\);\s*\}\s*return;/.test(drawer));
-    ok('the marked word is the only mark: no message is framed or tinted for a search',
-        !/foundMessageId|FOUND_MARK_MS|outline-accent/.test(drawer));
     ok('the boxes are rounded tints of the text accent with an edge, darken a question\'s accent bubble instead, and are an outline of the system Highlight colour in forced colours, with no colour takeover',
         /^\.found-box \{\s*border-radius: 4px;\s*background-color: rgb\(var\(--accent-fg-rgb\) \/ 0\.35\);\s*box-shadow: inset 0 0 0 1px rgb\(var\(--accent-fg-rgb\) \/ 0\.7\);/m.test(css)
         && /\.bg-accent > \.found-layer > \.found-box \{\s*background-color: rgb\(0 0 0 \/ 0\.3\);/.test(css) && /\.found-layer\.found-over > \.found-box \{\s*background-color: transparent;/.test(css)

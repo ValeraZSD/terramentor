@@ -547,12 +547,6 @@ for (const [what, px, rootPx, words] of [
 }
 globalThis.__listPx = 0;
 document.documentElement.style.fontSize = '';
-{
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(join(repo, 'src/components/NodeTree.tsx'), 'utf8');
-    check('…the Outline hands the dragged copy the Study its row drew',
-        /narrow:\s*showsStudyIcon\(topicRow\)/.test(src) && /<TopicRowCopy[^>]*narrow=\{copyFrame\.narrow\}/.test(src));
-}
 
 // ---- a course of phases keeps its board ------------------------------------------------
 

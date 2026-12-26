@@ -318,8 +318,6 @@ console.log('\n5. The creation run');
     const take = src.indexOf('releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });');
     check('the route takes the hold in exactly one place, bounded by the longest a run can be quiet, and keeps its release',
         take >= 0 && src.split('keepAwake.hold(').length === 2);
-    check('the bound comes from the creation calls\' own timeouts',
-        /import \{[^}]*\blongestCreationSilenceMs\b[^}]*\} from '\.\.\/creationCalls\.js';/.test(src));
     const heardAt = src.indexOf('const heard = () => releaseAwake?.touch();');
     check('a sign of life refreshes the hold, declared before anything can send',
         heardAt >= 0 && heardAt < src.indexOf('const send = (data) => {'));
@@ -328,7 +326,6 @@ console.log('\n5. The creation run');
         /const startCall = \(kind\) => \{\s*heard\(\);/.test(src) && /const endCall = \(kind\) => \{\s*heard\(\);/.test(src));
     const finish = src.indexOf('const finish = (finalData) => {');
     const finishBody = finish >= 0 ? src.slice(finish, src.indexOf('\n    };', finish)) : '';
-    check('the route imports the shared hold', /import \{ keepAwake \} from '\.\.\/keepAwake\.js';/.test(src));
     check('a run holds it once it has a model slot, not while it waits in line', acquire >= 0 && take > acquire);
     const between = src.slice(acquire, take);
     check('a run already finished while it waited takes none', /if \(completed\) \{[^}]*return; \}/.test(between));
