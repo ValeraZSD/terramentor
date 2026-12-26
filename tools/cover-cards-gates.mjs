@@ -793,6 +793,17 @@ section('a course file');
             c.covers.shapes = c.covers.shapes.map(s => (s.n === its ? { ...s, name: 'Moved and renamed', at: [0.7, 0.8, 0.8, 0.9] } : s));
         } });
         same('…and one the file renames and moves at once', [both.cards().map(c => c.back), both.cards()[0].review_count], [['Moved and renamed', 'Q', 'R'], 3]);
+        // Another drawing that shares one name with this one: the other numbers are other parts there.
+        for (const [what, other] of [['on another picture', (c) => { delete c.covers.set; delete c.covers.picture; }], ['in a set of its own', (c) => { c.covers.set = '5b0c8d2e-6f1a-4c37-8a55-2d9e7f3b1a64'; }]]) {
+            const apart = await course(), [shared, ...others] = apart.cards(), stays = parseCovers(shared.covers).ask;
+            db.prepare('UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(shared.cover_set, apart.id);
+            update(apart, (theirs) => { for (const c of theirs) {
+                other(c);
+                if (c.covers.ask !== stays) c.back = `Organ ${c.covers.ask}`;
+                c.covers.shapes = c.covers.shapes.map(s => (s.n === stays ? s : { ...s, name: `Organ ${s.n}`, at: [s.at[0], 0.85, s.at[2], 0.95] }));
+            } });
+            same(`…while the other parts of a drawing ${what} that shares one name do not take these reviews`, [others.map(o => apart.cards().find(c => c.id === o.id)?.back), apart.cards().filter(c => /^Organ/.test(c.back) && c.review_count).length], [others.map(o => o.back), 0]);
+        }
         const mineNamed = await course(), [own] = mineNamed.cards();
         await call('PUT', `/api/ai/flashcards/${own.id}`, { back: 'My own word' });
         mineNamed.renewed({ sets: false, change: (theirs) => { for (const c of theirs) delete c.uuid; } });
@@ -801,7 +812,7 @@ section('a course file');
         await joined.save(page => [...page.shapes, box(page.highest + 1, 0.8, 'Mine')]);
         const mineN = parseCovers(joined.cards().find(c => c.back === 'Mine').covers).ask;
         update(joined, (theirs, e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { ...structuredClone(theirs[0]), back: 'Theirs', covers: { ...structuredClone(theirs[0].covers), ask: mineN, shapes: [...theirs[0].covers.shapes, box(mineN, 0.65, 'Theirs')] } }]; });
-        same('…while a part the learner added is not taken for the file\'s new one', joined.cards().filter(c => c.back === 'Mine').length, 1);
+        same('…while a part the learner added is not taken for the file\'s new one', joined.cards().map(c => c.back).sort(), ['Mine', 'P', 'Q', 'R', 'Theirs']);
         const redrawn = await course();
         db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(redrawn.cards()[0].id);
         const elsewhere = structuredClone(redrawn.had);

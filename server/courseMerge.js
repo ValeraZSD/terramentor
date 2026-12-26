@@ -206,13 +206,14 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             pairParts((u, l) => heading(u, l) && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held)
                 && (installedName(u, l) || onOnePlace(u.fields.covers, l.fields.covers)));
             pairParts((u, l) => heading(u, l) && installedName(u, l));
-            // Renamed and moved at once: it is that part where another of the same drawing still has its name.
+            // Renamed and moved at once: it is that part where another of the same drawing still has its name. Only on
+            // a picture known to be this one, and never in a set of the file's own: one shared name proves no more there.
             const together = new Set(left.filter(u => u.source?.covers && matched.has(u.ref)).flatMap((u) => {
                 const l = matched.get(u.ref);
                 return l.held?.set && (matchText(u.fields.back) === matchText(l.fields.back) || baseOfCard(l) && installedName(u, l)) && matchText(u.fields.back)
                     ? [`${l.held.set} ${fileSet(u)}`] : [];
             }));
-            if (together.size) pairParts((u, l) => heading(u, l) && !onOtherPicture(u.source.covers, l.held) && together.has(`${l.held.set} ${fileSet(u)}`));
+            if (together.size) pairParts((u, l) => heading(u, l) && !u.source.covers.set && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held) && together.has(`${l.held.set} ${fileSet(u)}`));
         }
     }
 
