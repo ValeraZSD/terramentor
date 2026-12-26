@@ -544,9 +544,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  screen, so nothing on it moves; turning the camera to a new middle instead would bend all
      *  the land away from that middle. `most` is the tallest the frame has
      *  been since; `lift` at scale `R` is what the zoom takes back, and `left` how much of it
-     *  still stands (`liftLeft`). */
-    const heldRef = useRef<{ at: number; w: number; h: number; most: number; lift: number; R: number; left: number } | null>(null);
+     *  still stands (`liftLeft`). `regions` are the course's own: their names keep their places. */
+    const heldRef = useRef<{ at: number; w: number; h: number; most: number; lift: number; R: number; left: number; regions: Set<number> | null } | null>(null);
     const wasTracingRef = useRef(false);
+    const tracedInRef = useRef<Set<number> | null>(null);
     /** The size the last frame was drawn at: a course can go in the same breath as the frame changes. */
     const drawnSizeRef = useRef({ w: 0, h: 0 });
 
@@ -1004,13 +1005,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // to the frame's own only with a move the reader asks for: the zoom takes the lift back as
         // it goes (`zoomTo`), a flight or a new course eases it away below.
         if (flatRef.current && wasTracingRef.current && !tracing) {
-            heldRef.current = { at: now, ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1 };
+            heldRef.current = { at: now, ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1, regions: tracedInRef.current };
             // The flight to the course ends with it; one asked for since is the reader's.
             if (targetRef.current?.course) targetRef.current = null;
             spinRef.current = 0;
             camVelRef.current = { yaw: 0, pitch: 0, lk: 0 };
         }
         wasTracingRef.current = !!tracing;
+        tracedInRef.current = tracedIn;
         const stood = heldRef.current;
         if (stood && (tracing || targetRef.current || !flatRef.current)) heldRef.current = null;
         else if (stood && (stood.w !== w || stood.h !== h)) {
@@ -2235,10 +2237,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
         const landNames: { rows: Box[]; a: number }[] = [];
+        // A course let go leaves its countries' names first in line, or a larger neighbour would take
+        // the place of one that was just being read, on a map that stands still.
+        const namedFirst = tracedIn ?? heldRef.current?.regions;
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
-            undimmed: regionMatches(p.region) && (!tracedIn || tracedIn.has(p.region.id)),
+            undimmed: regionMatches(p.region) && (!namedFirst || namedFirst.has(p.region.id)),
             size: p.region.size,
         });
         const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)) || a.p.region.id - b.p.region.id);
