@@ -218,16 +218,16 @@ export function chainFor(job, options = {}) {
 
 function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
     const main = getAISettings();
-    const first = model ? { ...main, model } : main;
+    // A `quiet` read (the polled status) files nothing: it finds the connection
+    // in use, and the model picked for it, in the active rows themselves.
+    const inUse = quiet ? { id: connectionInUse(), model: main.model } : null;
+    const first = { ...main, ...(model && { model }), ...(inUse && { connectionId: inUse.id }) };
     if (aiEnvOverride()) return stamped([first], job, false);
     const routes = getJobRoutes();
     // An entry with no model of its own is "the connection's saved model", and
     // for the connection in use the model picker writes the active rows, not
     // the row: let the row catch up before it is read.
-    // A `quiet` read (the polled status) files nothing: it takes that model
-    // from the active rows itself.
     if (!quiet) reconcile();
-    const inUse = quiet ? { id: connectionInUse(), model: main.model } : null;
     const read = (entry) => entrySettings(entry, inUse);
     const listed = routes[job] || [];
     const own = listed.map(read).filter(Boolean);
@@ -299,7 +299,9 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
 export function jobOpen(job, mainAnswers) {
     if (!jobReady(job)) return false;
     try {
-        const main = getAISettings();
+        // The saved connection the rows describe now, as the list below reads it:
+        // the one they name can still be the last one used.
+        const main = { ...getAISettings(), connectionId: connectionInUse() };
         const server = (s) => `${s.provider} ${s.provider === 'ollama' ? s.ollamaUrl : s.baseUrl}`;
         // Two connections can share an address (a key and a plan), so the saved
         // one is compared where both have it; an extension's entry may not.

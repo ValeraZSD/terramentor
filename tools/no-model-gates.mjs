@@ -552,6 +552,18 @@ try {
             }
             clearJobRoutes();
 
+            // Nothing listens at either address, and the rows still name the
+            // connection used before the address changed: a course can start on
+            // that one, not on the one the address is now.
+            setRow.run('ai_openai_base_url', 'http://127.0.0.1:9/v1');
+            useConnection(used);
+            setRow.run('ai_openai_base_url', 'http://127.0.0.1:10/v1');
+            const now = async (list) => { setJobRoute('courses', list); return (await (await api('/api/ai/status')).json()).coursesNow; };
+            const starts = [await now([{ connectionId: used, model: '', effort: '' }]), await now([{ connectionId: other, model: '', effort: '' }]), await now([])];
+            clearJobRoutes();
+            check('...and whether a course can start is read against the connection the address is now, not the one used before',
+                JSON.stringify(starts) === '[true,false,false]', JSON.stringify(starts));
+
             // The model in use changes while the old one is being asked.
             const gone = createServer(), alive = createServer();
             const gonePort = await listen(gone);
