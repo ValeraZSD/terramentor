@@ -367,6 +367,17 @@ const beside = () => {
 };
 
 if (bundled) {
+    // A dialog over the whole screen, written inside a small box that clips: the box does not hide its buttons.
+    const clip = document.createElement('div');
+    clip.innerHTML = '<div><button></button></div>';
+    clip.style.overflow = 'hidden';
+    clip.getBoundingClientRect = () => ({ top: 200, bottom: 300 });
+    document.body.appendChild(clip);
+    const over = clip.firstChild, inIt = over.firstChild, at = { top: 20, bottom: 50 };
+    check('a button past the edge of the box that clips it is out of sight', Pop.scrolledAway(inIt, at) === true);
+    over.style.position = 'fixed';
+    check('...but not one in a dialog over the screen that is only written inside that box', Pop.scrolledAway(inIt, at) === false);
+    clip.remove();
     for (const kind of ['menu', 'panel']) {
         const what = kind === 'menu' ? 'a MenuPopover' : 'a PanelPopover';
         if (kind === 'panel' && !Pop.PanelPopover) { check('a panel from a button has a shared primitive (PanelPopover)', false, 'none: each panel is placed by hand'); continue; }

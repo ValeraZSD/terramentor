@@ -360,7 +360,7 @@ try {
             // (and the question's untyped spans, so a retry is still not theirs)
             && /send\(t, \{ keepComposer: tapped, resend: retryFiles, untyped: turnError\.untyped \}\)/.test(drawer)
             && /const retryFiles = turnError \? turnError\.files \?\? \(turnError\.keptIn === 'chat' \? \[\] : undefined\) : undefined;/.test(drawer)
-            && /retryDisabled=\{streaming \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
+            && /retryDisabled=\{streaming \|\| talking \|\| cannotAnswer \|\| \(!turnError\.text && \(retryFiles \? !retryFiles\.length : !composer\.ready\.length\)\)\}/.test(drawer)
             && /const sentFiles: ComposerFile\[\] = keepComposer \? \[\] : resend \?\? files\.take\(\);/.test(drawer)
             && /const fromComposer = !keepComposer && resend === undefined;/.test(drawer)
             && /setTurnError\(turnErrorRef\.current = \{ message: failed, failure: failedRecord, text: message,/.test(drawer));
@@ -512,6 +512,22 @@ try {
         check('…and not while AI is turned off', off.chatReady === false, JSON.stringify({ chatReady: off.chatReady }));
         check('…and a course run is asked for on its own list: the chat job\'s model does not make it ready',
             routed.coursesReady === false, JSON.stringify({ coursesReady: routed.coursesReady }));
+        // A course job on a connection of its own can start while the main model
+        // is down (nothing listens there), but not once its saved model is gone.
+        {
+            const { useConnection } = await import('../server/aiConnections.js');
+            const [main, other] = ['m', 'other'].map(model => addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model }));
+            useConnection(main);
+            const asked = async (connectionId) => { setJobRoute('courses', [{ connectionId, model: '', effort: '' }]); return (await api('/api/ai/status')).json(); };
+            const same = await asked(main), open = await asked(other);
+            db.prepare("UPDATE ai_connections SET model = '' WHERE id = ?").run(other);
+            const emptied = await (await api('/api/ai/status')).json();
+            clearJobRoutes();
+            db.prepare('DELETE FROM ai_connections').run();
+            for (const k of ['ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection']) dropRow.run(k);
+            check('with the main model down, a course can start on another connection, even at the same address, and not on that one or on one with no model',
+                open.available === false && same.coursesNow === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([same, open, emptied].map(s => [s.available, s.coursesNow])));
+        }
         // The status is polled every minute: asking it files no connection
         // (a chat call does, aiConnections.js reconcile) and changes no row.
         setRow.run('ai_provider', 'openai');
