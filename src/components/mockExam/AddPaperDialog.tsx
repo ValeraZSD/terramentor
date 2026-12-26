@@ -12,6 +12,7 @@ import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { serverText } from '../../utils/serverText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
+import { failureText } from '../../utils/failureText';
 
 interface PartDraft { key: number; question: string; part: string; points: number; nodeId: number | null }
 
@@ -80,7 +81,7 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
             parts: parts.map(({ question, part, points, nodeId }) => ({ question, part, points, nodeId })),
         })
             .then(onAdded)
-            .catch(e => setError(e.message))
+            .catch(e => setError(failureText(e, t("The paper wasn't added. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -275,7 +276,7 @@ function UploadButton({ projectId, label, saving, onUploaded, onError, onBusy }:
             })
             .catch(e => {
                 if (timedOut) onError(t("The upload took too long. Try again."));
-                else if (!controller.signal.aborted) onError(e.message);
+                else if (!controller.signal.aborted) onError(failureText(e, t("The upload didn't finish")));
             })
             .finally(() => {
                 clearTimeout(limit);

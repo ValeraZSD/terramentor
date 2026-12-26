@@ -6,6 +6,7 @@ import type { BulkCandidate, BulkJobStatus, BulkKind } from '../types';
 import { todayStr } from '../utils/tree';
 import { durationParts } from '../utils/taskPlace';
 import { serverText } from '../utils/serverText';
+import { plainReason } from '../utils/failureText';
 import { useTapGuard } from '../hooks/useTapGuard';
 import {
     AlertTriangle, CheckCircle2, ChevronDown, Layers, Loader2, Pause, Search,
@@ -491,8 +492,8 @@ function RunPanel({ job, running, onCancel }: { job: BulkJobStatus; running: boo
                 <p className="mt-2 text-sm text-amber-600 dark:text-amber-400 flex items-start gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                     <span>
-                        {t("{{count}} topics failed and were skipped", { count: job.failed })}
-                        {job.failures[0] ? ` — ${job.failures[0].title}: ${serverText(job.failures[0])}` : ''}
+                        {t("Topics skipped: {{n}}", { n: job.failed })}
+                        {job.failures[0] && plainReason(serverText(job.failures[0])) ? ` — ${job.failures[0].title}: ${plainReason(serverText(job.failures[0]))}` : ''}
                     </span>
                 </p>
             )}

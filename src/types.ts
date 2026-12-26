@@ -2097,7 +2097,7 @@ export interface LessonWrite {
     state: 'writing' | 'failed';
     /** Why the write stopped, as the model or the writer said it. */
     reason?: string;
-    /** What `plainCause` and `retryMayHelp` read to say it in plain words. */
+    /** What `plainCause` and `failureFix` read to say it in plain words. */
     httpStatus?: number | null;
     model?: string | null;
     attempts?: number | null;
@@ -2543,6 +2543,8 @@ export interface AIStatus {
     model: string;
     enabled: boolean;
     available: boolean;
+    /** Not available on purpose and for now (the site or the account has AI paused); `error` says it whole. */
+    paused?: boolean;
     models?: { name: string }[];
     error?: string;
 }

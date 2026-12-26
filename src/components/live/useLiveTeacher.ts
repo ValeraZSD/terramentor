@@ -16,6 +16,7 @@ import { api } from '../../api';
 import { isDarkTheme, useStore } from '../../store';
 import { fromPcm16Base64, pausedStateReleases, shareProblem, takesOver, toPcm16 } from '../../utils/liveCapture';
 import type { LiveEvent, LiveHelpLevel, LiveMark, LiveState, LiveStatus, LiveWindow } from './liveTypes';
+import { failureText } from '../../utils/failureText';
 
 export type LivePhase =
     | 'loading' | 'unreached' | 'off' | 'no-key'
@@ -551,7 +552,7 @@ export function useLiveTeacher() {
             // The list gives way to the failure, and the pick with it: Start would otherwise watch a
             // window the learner can no longer see picked.
             setChosen(null);
-            setWindowList(prev => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : '' }));
+            setWindowList(prev => ({ ...prev, state: 'failed', error: failureText(err, '') }));
         }
     }, []);
     const loadWindowsRef = useRef(loadWindows);
@@ -857,7 +858,7 @@ export function useLiveTeacher() {
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
             // Another tab started one first: say so, as on opening the page.
             if (!resuming && reason === 'busy') { await refresh(); return; }
-            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            setProblem({ kind: 'server', text: failureText(err, ''), reason });
             // The window was closed while it was picked: the list without it.
             if (reason === 'window-gone') void loadWindowsRef.current();
             if (resuming) await refresh();
@@ -996,7 +997,7 @@ export function useLiveTeacher() {
         } catch (err) {
             if (isGone(err)) { lost(id); return; }
             const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
-            setProblem({ kind: 'server', text: err instanceof Error ? err.message : '', reason });
+            setProblem({ kind: 'server', text: failureText(err, ''), reason });
             if (reason === 'window-gone') void loadWindows();
         } finally {
             setSwitching(false);

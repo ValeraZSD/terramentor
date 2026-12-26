@@ -4,7 +4,7 @@ import { ExternalLink, Loader2 } from 'lucide-react';
 import Modal from './Modal';
 import { Button, ButtonLink } from './ui/Button';
 import { api } from '../api';
-import { useStore } from '../store';
+import { failureText } from '../utils/failureText';
 
 /** The document a dialog shows: its id, its title, and whether its original file can be opened. */
 export interface TextDocument {
@@ -21,8 +21,7 @@ export interface TextDocument {
  */
 export default function DocumentTextDialog({ doc, onClose }: { doc: TextDocument | null; onClose: () => void }) {
     const { t } = useTranslation();
-    const addToast = useStore(s => s.addToast);
-    const [loaded, setLoaded] = useState<{ id: number; text: string; failed?: boolean } | null>(null);
+    const [loaded, setLoaded] = useState<{ id: number; text: string; failed?: string } | null>(null);
     // Bumped by Retry, so the request runs again for the same document.
     const [attempt, setAttempt] = useState(0);
     const id = doc?.id;
@@ -30,7 +29,7 @@ export default function DocumentTextDialog({ doc, onClose }: { doc: TextDocument
     // The text of the document open NOW, or null while it loads: the one
     // shown last time is never drawn under another document's title.
     const text = current ? current.text : null;
-    const failed = !!current?.failed;
+    const failed = current?.failed;
 
     useEffect(() => {
         if (id == null) {
@@ -42,15 +41,12 @@ export default function DocumentTextDialog({ doc, onClose }: { doc: TextDocument
         let live = true;
         api.getDocumentText(id)
             .then(({ content }) => { if (live) setLoaded({ id, text: content ?? '' }); })
-            .catch((e: any) => {
-                if (!live) return;
-                addToast('error', t("Failed to load extracted text"), e?.message);
-                // A failed request is not an empty file: the dialog says so, and
-                // keeps saying it after the toast is gone.
-                setLoaded({ id, text: '', failed: true });
+            .catch((e: unknown) => {
+                // A failed request is not an empty file: the dialog says so.
+                if (live) setLoaded({ id, text: '', failed: failureText(e, t("The text didn't load.")) });
             });
         return () => { live = false; };
-    }, [id, attempt, addToast, t]);
+    }, [id, attempt, t]);
 
     return (
         <Modal isOpen={!!doc} onClose={onClose} title={doc?.title ?? ''} maxWidth="max-w-2xl" fill>
@@ -79,8 +75,8 @@ export default function DocumentTextDialog({ doc, onClose }: { doc: TextDocument
                     </div>
                 ) : failed ? (
                     <div className="flex flex-wrap items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
-                        <p role="alert">{t("Failed to load extracted text")}</p>
-                        <Button size="sm" onClick={() => { setLoaded(null); setAttempt(n => n + 1); }}>{t("Retry")}</Button>
+                        <p role="alert">{failed}</p>
+                        <Button size="sm" onClick={() => { setLoaded(null); setAttempt(n => n + 1); }}>{t("Try again")}</Button>
                     </div>
                 ) : text ? (
                     // The reading font, not a log's: line breaks kept, nothing monospaced.

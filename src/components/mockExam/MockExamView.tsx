@@ -16,6 +16,7 @@ import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
 import { runningSittings } from './courseMockState';
+import { failureText } from '../../utils/failureText';
 
 /**
  * Mock exam: a real past paper, written by hand with the app as the clock,
@@ -168,7 +169,7 @@ function StartPanel({ data, onStarted, onError }: {
         setBusy(true);
         api.startMock(paper.id, length === 'question' ? question : null)
             .then(r => onStarted(r.sitting.id))
-            .catch(e => onError(e.message))
+            .catch(e => onError(failureText(e, t("The mock exam didn't start. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -264,7 +265,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
             variant: 'danger',
         });
         if (!ok) return;
-        api.discardMock(id).then(onChanged).catch(e => addToast('error', e.message));
+        api.discardMock(id).then(onChanged).catch(e => addToast('error', failureText(e, t("It wasn't discarded. Try again."))));
     };
     const pending = (s: MockListSitting | CourseListSitting) => {
         if (s.status === 'marking') return t("Grade it");

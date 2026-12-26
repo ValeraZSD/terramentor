@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, PenLine, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Check, Code2, Copy, Download, Loader2, MessageSquareWarning, MoreHorizontal, Brush, Hourglass, PenLine, Wrench, X } from 'lucide-react';
 import { isQuestionSurface, kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure } from './resolveBrief';
@@ -14,7 +14,9 @@ import { api } from '../../api';
 import { copyText } from '../../utils/clipboard';
 import { repairPercent, type RepairProgress } from './repairProgress';
 import { useTranslation } from 'react-i18next';
+import { k } from '../../i18n';
 import { Button, IconButton } from '../ui/Button';
+import { Explain } from '../ui/Disclosure';
 import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
@@ -247,6 +249,19 @@ function useDebounced(value: string, delayMs: number): string {
  */
 let blockSeq = 0;
 
+const STILL_FIXING = k("Still being fixed. It appears here when you are back online.");
+const STILL_DRAWING = k("Still being drawn. It appears here when you are back online.");
+
+/** What the renderer or the builder said, for a bug report: closed. */
+function ErrorWords({ text }: { text: string }) {
+    const { t } = useTranslation();
+    return (
+        <Explain summary={t("Technical details")} className="mt-1 max-w-prose text-start">
+            <p className="break-words text-xs text-muted">{text}</p>
+        </Explain>
+    );
+}
+
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
     const { t: tr, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -353,7 +368,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * this model, the last build failed (and how), or a saved widget build does
      * not run. See `UndrawnReason` in resolveBrief.ts.
      */
-    const [undrawn, setUndrawn] = useState<{ reason: UndrawnReason; lastError: string }>({ reason: 'consent', lastError: '' });
+        const [undrawn, setUndrawn] = useState<{ reason: UndrawnReason; lastError: string }>({ reason: 'consent', lastError: '' });
     /**
      * "Draw it" was pressed: for THIS source, an expensive build is consented
      * to, whatever the host's autoBuild says. Reset when the source changes.
@@ -368,6 +383,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const originRef = useRef(origin);
     originRef.current = origin;
     const [error, setError] = useState('');
+    // The connection dropped and the work goes on elsewhere: a wait, not a fault.
+    const waiting = error === tr(STILL_FIXING) || error === tr(STILL_DRAWING);
     const errorRef = useRef(error);
     errorRef.current = error;
     /**
@@ -655,7 +672,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // The rebuild is a background task and runs on; the same
                     // request re-POSTed joins it (dedupe) and replays.
                     resumeRef.current = () => runRepair(badCode, message);
-                    setError(tr("The connection dropped while this was being repaired. The repair carries on on the server and is picked up when you come back."));
+                    setError(tr(STILL_FIXING));
                     return;
                 }
                 setError(message);
@@ -1144,7 +1161,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         setRenderNonce(n => n + 1);
                     };
                     setStatus('error');
-                    setError(tr("The connection dropped while this was being drawn. The drawing carries on on the server and is picked up when you come back."));
+                    setError(tr(STILL_DRAWING));
                     return;
                 }
                 // Auto-repair once, but only for a block that (a) has settled
@@ -1359,42 +1376,45 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 nodeId={nodeId}
             />
 
-            {status === 'error' && (
-                <div className="flex items-start gap-2 px-4 py-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200/60 dark:border-amber-800/40">
-                    <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-                    {noWebgl ? (
-                        // Not the app's fault and not the drawing's: a reload
-                        // would not help, the browser's own settings might.
+            {status === 'error' && waiting && (
+                <p role="status" className="flex items-center gap-2 px-4 py-2 text-sm text-secondary bg-inset border-b border-hairline">
+                    <Hourglass size={14} className="shrink-0" aria-hidden="true" />
+                    {error}
+                </p>
+            )}
+            {status === 'error' && !waiting && (
+                <div className="px-4 py-2 text-sm text-warning bg-warning-soft border-b border-warning-line">
+                    <div className="flex items-start gap-2">
+                        <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
                         <span className="break-words flex-1">
-                            {tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")}
+                            {noWebgl
+                                // Not the app's fault and not the drawing's: a reload
+                                // would not help, the browser's own settings might.
+                                ? tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")
+                                : appFault
+                                    ? tr("This {{label}} couldn't be drawn. Reload the page to try again.", { label: labelInSentence })
+                                    : fixFailed
+                                        ? tr("The AI's fix did not draw either, so the original is kept.")
+                                        : tr("This {{label}} couldn't be drawn. Press Fix with AI to redraw it.", { label: labelInSentence })}
                         </span>
-                    ) : appFault ? (
-                        // The renderer's words stay on screen: they are what a
-                        // bug report needs, and the only clue to WHICH fault.
-                        <span className="break-words flex-1">
-                            {tr("This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.", { label: labelInSentence })}
-                            <span className="block mt-0.5 opacity-80">{error}</span>
-                        </span>
-                    ) : (
-                        <span className="break-words flex-1">
-                            {tr("Couldn't render this {{label}}: {{error}}", { label: labelInSentence, error })}
-                            {/* Its own line: after a long parse error it read as part of it. */}
-                            {fixFailed && <span className="block mt-1">{tr("The AI's fix did not draw either, so the original is kept.")}</span>}
-                        </span>
-                    )}
-                    {!appFault && (
-                        <Button
-                            size="sm"
-                            variant="quiet"
-                            onClick={() => { repairTriedRef.current = false; runRepair(activeCode, error || 'render failed'); }}
-                            disabled={repairing}
-                            className="shrink-0 -my-1.5"
-                            title={tr("Ask the AI to fix this spec")}
-                            icon={<Wrench size={14} aria-hidden="true" />}
-                        >
-                            {tr("Fix with AI")}
-                        </Button>
-                    )}
+                        {appFault && !noWebgl ? (
+                            <Button size="sm" variant="quiet" onClick={() => window.location.reload()} className="shrink-0 -my-1.5">{tr("Reload")}</Button>
+                        ) : !appFault && (
+                            <Button
+                                size="sm"
+                                variant="quiet"
+                                onClick={() => { repairTriedRef.current = false; runRepair(activeCode, error || 'render failed'); }}
+                                disabled={repairing}
+                                className="shrink-0 -my-1.5"
+                                title={tr("Ask the AI to fix this spec")}
+                                icon={<Wrench size={14} aria-hidden="true" />}
+                            >
+                                {tr("Fix with AI")}
+                            </Button>
+                        )}
+                    </div>
+                    {/* The renderer's own words, for a bug report: closed. */}
+                    {!noWebgl && error && <ErrorWords text={error} />}
                 </div>
             )}
 
@@ -1566,7 +1586,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                 failed — which a press may or may not fix, so
                                 the learner is shown how it failed first. */}
                             <p className="max-w-prose text-sm text-slate-500 dark:text-slate-400" data-undrawn-reason={undrawn.reason}>
-                                {undrawn.reason === 'failed' ? tr("Its last build failed: {{error}}", { error: undrawn.lastError || tr("no reason was recorded") })
+                                {undrawn.reason === 'failed' ? tr("This didn't work last time. Press Try again to build it once more.")
                                     : undrawn.reason === 'broken' ? tr("The saved build for this widget is broken — rebuild it?")
                                         : undrawn.reason === 'off' ? tr("Not built on its own: this kind of visual is switched off in Settings → AI & Models.")
                                             : undrawn.reason === 'tier' ? tr("Not built on its own: your model is not set to build these (Settings → AI & Models).")
@@ -1575,9 +1595,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                                 : kind === 'widget' ? tr("Ready to build this interactive widget.")
                                                     : tr("Ready to draw from this description.")}
                             </p>
-                            {undrawn.reason === 'broken' && undrawn.lastError && (
-                                <p className="max-w-prose text-xs text-slate-500 dark:text-slate-400 break-words">{undrawn.lastError}</p>
-                            )}
+                            {(undrawn.reason === 'broken' || undrawn.reason === 'failed') && undrawn.lastError && <ErrorWords text={undrawn.lastError} />}
                             <Button
                                 variant="primary"
                                 onClick={requestDraw}

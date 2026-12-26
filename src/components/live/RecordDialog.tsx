@@ -46,11 +46,14 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
     const showConfirm = useStore(s => s.showConfirm);
     const [entries, setEntries] = useState<LiveRecordEntry[] | null>(null);
     const [failed, setFailed] = useState(false);
+    // Bumped by Try again, so the same record is asked for once more.
+    const [asked, setAsked] = useState(0);
     const [deleting, setDeleting] = useState(false);
     const [deleteFailed, setDeleteFailed] = useState(false);
 
     useEffect(() => {
         let gone = false;
+        setFailed(false);
         // A record file that is not a list of entries reads as failed, so it can still be deleted.
         api.liveRecord(id).then((r) => {
             if (gone) return;
@@ -58,7 +61,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
             else setFailed(true);
         }).catch(() => { if (!gone) setFailed(true); });
         return () => { gone = true; };
-    }, [id]);
+    }, [id, asked]);
 
     const levelName = (l: LiveHelpLevel) => (l === 'ask' ? t("Only when I ask") : l === 'coach' ? t("Coach me") : t("When I'm stuck"));
     const markName = (k: string) => (k === 'point' ? t("a dot") : k === 'ring' ? t("a ring") : k === 'arrow' ? t("an arrow") : k === 'label' ? t("a caption") : k);
@@ -111,9 +114,12 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                 </>
             )}
         >
-            {deleteFailed && <p role="alert" className="mb-3 text-sm text-danger">{t("The record was not deleted. Try again.")}</p>}
+            {deleteFailed && <p role="alert" className="mb-3 text-sm text-warning">{t("The record wasn't deleted. Try again.")}</p>}
             {failed ? (
-                <p className="py-10 text-center text-secondary">{t("This record could not be opened.")}</p>
+                <div role="alert" className="flex flex-col items-center gap-4 py-10 text-center">
+                    <p className="text-secondary">{t("This record couldn't be opened.")}</p>
+                    <Button onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
+                </div>
             ) : !entries ? (
                 <div className="flex flex-col items-center gap-3 py-10 text-muted" aria-busy="true">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />

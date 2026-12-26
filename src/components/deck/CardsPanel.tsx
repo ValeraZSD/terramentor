@@ -161,7 +161,7 @@ export default function CardsPanel({
             setEditingLimit(false);
             await load({ silent: true });
         } catch (e: any) {
-            addToast('error', t("Could not save"), e.message);
+            addToast('error', t("That wasn't saved"), e.message);
         }
     };
 

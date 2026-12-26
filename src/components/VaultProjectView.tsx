@@ -62,7 +62,7 @@ export default function VaultProjectView() {
             // click() cancels the download silently.
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
         } catch (e: any) {
-            addToast('error', t("Export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExporting(false);
         }
@@ -103,7 +103,7 @@ export default function VaultProjectView() {
                     `${t("{{count}} cards", { count: stats.notes })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`);
             }
         } catch (e: any) {
-            addToast('error', t("Anki export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExportingAnki(false);
         }

@@ -163,7 +163,7 @@ export default function WelcomeFlow() {
         if (mine === savedAbout.current) return true;
         let now: string | null = null;
         let error = t("About you is full. Remove a line in Settings, Learning, then add this one.");
-        try { now = await saveAboutYou(mine, savedAbout.current); } catch { error = t("Failed to save learner profile"); }
+        try { now = await saveAboutYou(mine, savedAbout.current); } catch { error = t("That wasn't saved"); }
         if (now === null) {
             setAboutError(error);
             return false;

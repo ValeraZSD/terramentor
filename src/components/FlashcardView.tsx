@@ -148,7 +148,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
-            addToast('error', t("Failed to update card"), e?.message);
+            addToast('error', t("Your rating wasn't saved. Rate the card again."), e?.message);
         } finally {
             writing.current = false;
             setSaving(false);

@@ -34,6 +34,7 @@ import { ClockToggle, ComeBackToggle, EXAM_BAR_TINY, ExamFrame, GridButton, Ques
 import type { CourseMockDetail, CourseReadiness, RealExam, ReviewGroup } from './mockExamTypes';
 import { useAnswerClocks } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
+import { failureText } from '../../utils/failureText';
 
 /**
  * A mock exam drawn from the course's own questions and answered on screen
@@ -93,7 +94,7 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
         setBusy(true);
         api.drawMock(projectId, size, clock && timeScale !== 'off' ? minutes : null)
             .then(r => onStarted(r.sitting.id))
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The mock exam didn't start. Try again."))))
             .finally(() => setBusy(false));
     };
     const sizeLabel = (n: number) => n === examSize && !SIZES.includes(n as typeof SIZES[number])
@@ -188,7 +189,7 @@ function RealExamDialog({ projectId, exam, onClose, onSaved }: {
             : { onScreen: true, questions, minutes, passRight: hasPass ? pass : null };
         api.setRealExam(projectId, body)
             .then(onSaved)
-            .catch(e => { addToast('error', e.message); setBusy(false); });
+            .catch(e => { addToast('error', failureText(e, t("That wasn't saved. Try again."))); setBusy(false); });
     };
 
     return (
@@ -422,7 +423,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
     const [finishing, setFinishing] = useState(false);
     const finishId = useRef<string | null>(null);
     const { queue, flush, saving } = useAnswerSaver(sitting.id, setProgress,
-        message => addToast('error', message || t("That answer could not be saved.")));
+        message => addToast('error', t("That wasn't saved. Try again."), message || undefined));
     // Each question's time on screen and to answer, over every visit
     // (`utils/answerClock.ts`), saved with its answer.
     const clocks = useAnswerClocks<number>(questions[Math.min(index, questions.length - 1)]?.partId ?? null, sitting.id);
@@ -485,7 +486,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
         setBusy(true);
         return api.mockClock(sitting.id, action)
             .then(r => onChange({ ...detail, sitting: r.sitting }))
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The clock didn't change. Try again."))))
             .finally(() => setBusy(false));
     }, [sitting.id, detail, onChange, addToast]);
 
@@ -538,7 +539,7 @@ export function CourseMockScreen({ detail, onChange, onLeave }: {
         finishId.current ??= newAttemptId();
         api.finishMock<CourseMockDetail>(sitting.id, { attemptId: finishId.current })
             .then(d => { finishId.current = null; onChange(d); })
-            .catch(e => { addToast('error', e.message); setBusy(false); setFinishing(false); });
+            .catch(e => { addToast('error', failureText(e, t("The mock exam didn't finish. Your answers are saved. Try again."))); setBusy(false); setFinishing(false); });
     };
 
     const paused = timed && !sitting.running;
