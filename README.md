@@ -6,16 +6,16 @@
 <p align="center"><b>Learn anything, from scratch to proven mastery. AI gets better, so do you.</b></p>
 
 <p align="center">
-  <a href="https://github.com/ValeraZSD/terramentor/releases">Download</a> ·
+  <a href="https://github.com/ValeraZSD/terramentor/releases/latest">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="docs/GETTING_STARTED.md">First steps</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ValeraZSD/terramentor/releases"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
+  <a href="https://github.com/ValeraZSD/terramentor/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="SECURITY.md"><img alt="no account needed · no telemetry" src="https://img.shields.io/badge/no_account_needed-no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="docs/SECURITY.md"><img alt="no account needed · no telemetry" src="https://img.shields.io/badge/no_account_needed-no_telemetry-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
@@ -44,7 +44,7 @@ is a whole learning system built around today's AI models, on methods with stron
 records: testing yourself, feedback on every answer and reviews spaced out over time. The goal is
 the best possible affordable way to study and learn, staying open source and built with the
 security and privacy of your data in mind. It aims for a
-[stable release](https://github.com/ValeraZSD/terramentor/releases) every week, with nightly
+[stable release](https://github.com/ValeraZSD/terramentor/releases/latest) every week, with nightly
 builds in between and fixes for what the learners who use it report.
 
 ## How it works, and why
@@ -212,7 +212,7 @@ course's topics while it is drafted, photos from Wikimedia Commons for the topic
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
 needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
-Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](SECURITY.md) lists every outbound connection.
+Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](docs/SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 
@@ -226,7 +226,7 @@ says how that is tested, gives the status of each criterion, and how to report a
 ## Install
 
 **Desktop.** Download the zip for your system from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it and start
+[latest release](https://github.com/ValeraZSD/terramentor/releases/latest), unpack it and start
 `Terramentor.exe` (Windows), `Terramentor.app` (macOS, Apple Silicon) or `./terramentor.sh`
 (Linux). There is nothing else to install. On Windows, the `-setup.exe` beside the zip installs
 it for your account instead (no administrator) and opens course files by double-click. The launcher
@@ -261,15 +261,15 @@ interface comes in twenty languages, Arabic and Persian right to left ([docs/I18
 
 - [First steps](docs/GETTING_STARTED.md): a five-minute tour.
 - [Install and update](docs/INSTALL.md): desktop, Docker, from source, phone access, upgrades.
-- [Why it exists](CoreIdea.md): what this is for, and what it is not.
+- [Why it exists](docs/CoreIdea.md): what this is for, and what it is not.
 - [Why it works](docs/WHY_IT_WORKS.md): the research behind the loop, and its limits.
 - [MCP server](docs/MCP.md): let Claude Code, Claude Desktop, VS Code or Cursor read your
   library and tell it how you answered. Where that app can show it, you take the mastery check
   or a card review right in its window.
 - [Architecture](docs/ARCHITECTURE.md): React and TypeScript, Node and SQLite, and why. Start
   here to contribute.
-- [Technical reference](TECHNICAL_DOCUMENTATION.md): schema, engines, API.
-- [Security](SECURITY.md): threat model and every outbound connection.
+- [Technical reference](docs/TECHNICAL_DOCUMENTATION.md): schema, engines, API.
+- [Security](docs/SECURITY.md): threat model and every outbound connection.
 - [Accessibility](docs/ACCESSIBILITY.md): what is tested and the WCAG 2.2 report.
 - [Contributing](CONTRIBUTING.md), [Roadmap](ROADMAP.md), [Changelog](CHANGELOG.md).
 

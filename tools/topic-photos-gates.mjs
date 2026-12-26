@@ -82,7 +82,7 @@
 // or imported photo's file carries the course's words as its description.
 //
 // `--server <dir>` runs the same cases against another copy of server/ (the
-// pre-change code, e.g. `git archive origin/main server src SECURITY.md | tar -x -C temp/head`:
+// pre-change code, e.g. `git archive origin/main server src docs/SECURITY.md | tar -x -C temp/head`:
 // the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
@@ -862,7 +862,7 @@ ok('no photo rows', topicsOf(off.id).every(n => photoRows(n.id).length === 0));
 
 // ---- 10. SECURITY.md -------------------------------------------------------------
 section('10. SECURITY.md names the new outbound hosts');
-const securityMd = readFileSync(SERVER_DIR ? join(SERVER_DIR, '..', 'SECURITY.md') : new URL('../SECURITY.md', import.meta.url), 'utf8');
+const securityMd = readFileSync(SERVER_DIR ? join(SERVER_DIR, '..', 'docs', 'SECURITY.md') : new URL('../docs/SECURITY.md', import.meta.url), 'utf8');
 ok('commons.wikimedia.org', securityMd.includes('commons.wikimedia.org'));
 ok('upload.wikimedia.org', securityMd.includes('upload.wikimedia.org'));
 ok('thumb.wikimedia.org', securityMd.includes('thumb.wikimedia.org'));
