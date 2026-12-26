@@ -468,8 +468,8 @@ console.log('--- the Atlas line opens the map on the topic ---');
                     loader: 'tsx', resolveDir: join(ROOT, 'src/components/atlas'),
                     contents: `import { forwardRef, useImperativeHandle } from 'react';
                         export default forwardRef(function GlobeMap(props, ref) {
-                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null }));
-                            return <div data-map={String(props.selectedId)} />;
+                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse() { } }));
+                            return <div data-map={String(props.selectedId)}>{props.player}</div>;
                         });`,
                 }));
                 b.onLoad({ filter: /[\\/]utils[\\/]scrollWithin\.ts$/ }, () => ({
@@ -487,7 +487,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
     const MAP = { available: true, regions: [region(0, [1, 2]), region(1, [3, 10, 4])], bridges: [], next: [], topicCount: 5, projectCount: 1, stats: {}, links: [] };
     const NONE = { available: false, reason: 'No topics have been mapped yet.', regions: [], bridges: [], next: [] };
     /** The page at `entries`' last address, the server's atlas being `atlas`. */
-    const atlasPage = async (entries, atlas, width = 1280) => {
+    const atlasPage = async (entries, atlas, width = 1280, shown = null) => {
         const d = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
         const w = d.window;
         w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
@@ -496,6 +496,8 @@ console.log('--- the Atlas line opens the map on the topic ---');
         w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: 700, width, height: 700 });
         w.IS_REACT_ACT_ENVIRONMENT = true; w.MessageChannel = MessageChannel;
         w.__flights = []; w.__rows = [];
+        // The courses this device's map has shown before.
+        if (shown) w.localStorage.setItem('terramentor-map-seen', JSON.stringify(shown));
         let held = null;
         w.fetch = async (url) => {
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
@@ -601,6 +603,57 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const p = await atlasPage(['/atlas?topic=10'], 'gone');
         check('the atlas could not be read: the page says so and keeps the address for its own retry', p.at() === '/atlas?topic=10' && /Couldn't load the atlas|Waiting for the atlas/.test(p.text()), `${p.at()} ${p.text().slice(0, 200)}`);
         p.close();
+    }
+
+    console.log('--- closing the course the map opened on by itself ---');
+    // On a phone the panel under the map is folded further while a course is shown: its search
+    // field goes, the two tabs stay. How it stands after the course is closed.
+    const bird = { ...topic(20), projectId: 2, projectName: 'Birds' };
+    const GROWN = { ...MAP, regions: [...MAP.regions, { ...region(2, []), size: 1, topics: [bird], projects: [{ id: 2, name: 'Birds', color: '#0ea5e9', count: 1 }] }] };
+    const panel = async (size, width, shown) => {
+        const p = await atlasPage(['/atlas'], GROWN, width, shown);
+        const $ = (q) => p.w.document.querySelector(q);
+        const press = async (el) => { p.w.__gate.act(() => el.click()); await p.flush(); };
+        const at = {
+            player: () => !!$('[aria-label="Course player"]'), search: () => !!$('input[type=search]'),
+            open: () => $('[data-sheet-handle]')?.getAttribute('aria-expanded') === 'true',
+            tabs: () => [...p.w.document.querySelectorAll('aside [role=radio], aside [role=tab], aside button')].filter(b => /^(Regions|Courses)$/.test(b.textContent)),
+        };
+        for (let i = 0; i < 40 && shown && !at.player(); i++) await p.flush();
+        return { p, press, ...at, x: () => press($('[aria-label="Stop tracing this course"]')), handle: () => press($('[data-sheet-handle]')) };
+    };
+    {
+        const a = await panel('phone', 390, [1]);
+        check('phone: the map opens on the new course, the panel folded to its tabs', a.player() && !a.search() && !a.open() && a.tabs().length === 2, `${a.player()} ${a.search()} ${a.open()} ${a.tabs().length}`);
+        await a.x();
+        check('...and closing it leaves the panel as it stood', !a.player() && !a.search() && !a.open() && a.tabs().length === 2, `${a.player()} ${a.search()} ${a.open()} ${a.tabs().length}`);
+        await a.handle();
+        check('...until it is pulled up', a.open() && a.search());
+        await a.handle();
+        check('...and folded again it is the usual one', !a.open() && a.search());
+        // Now a course picked by hand.
+        await a.press(a.tabs().find(b => b.textContent === 'Courses'));
+        await a.press([...a.p.w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => /Birds/.test(o.textContent)));
+        const low = a.player() && !a.search() && !a.open();
+        await a.x();
+        check('a course picked by hand and closed brings the usual panel back', low && !a.player() && a.search(), `${low} ${a.player()} ${a.search()}`);
+        a.p.close();
+    }
+    {
+        const a = await panel('phone', 390, [1]);
+        await a.press(a.p.w.document.querySelector('[aria-label="Course player"] button[aria-label*="lay"]'));
+        await a.x();
+        check('...as it does not after the replay of the course the map opened on', !a.player() && !a.search() && !a.open());
+        await a.p.again(['/atlas'], GROWN);
+        check('coming back to the Atlas opens the usual panel', !a.player() && a.search() && !a.open(), `${a.player()} ${a.search()}`);
+        a.p.close();
+    }
+    {
+        const a = await panel('computer', 1280, [1]);
+        const before = a.player() && a.search();
+        await a.x();
+        check('computer: the list beside the map keeps its search throughout', before && !a.player() && a.search());
+        a.p.close();
     }
 }
 

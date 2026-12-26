@@ -291,6 +291,11 @@ export default function AtlasView() {
     const [traceId, setTraceId] = useState<number | null>(null);
     /** The course the map opened on because it was not on it the last time. */
     const [arrivedId, setArrivedId] = useState<number | null>(null);
+    /** The map opened on that course by itself, so the reader is looking at the map: on a phone the
+     *  folded sheet stays as low as it is under a course, also once the course is closed, until the
+     *  reader pulls it up. */
+    const [sheetLow, setSheetLow] = useState(false);
+    useEffect(() => { if (sheetOpen) setSheetLow(false); }, [sheetOpen]);
     /** The reader has pressed something here: the map is theirs, and does not turn by itself. */
     const touched = useRef(false);
     /** Whether the viewer's own settings are open — see `AtlasSettingsModal`. */
@@ -541,6 +546,7 @@ export default function AtlasView() {
         if (id == null) return;
         setArrivedId(id);
         setTraceId(id);
+        setSheetLow(true);
         frameSoon(id);
     }, [data, frameSoon]);
 
@@ -1121,7 +1127,7 @@ export default function AtlasView() {
         // player already stands on it. The folded sheet gives the map all it
         // can and keeps only the handle and the two tabs, which say what is
         // underneath and open it.
-        const compact = narrow && !open && traceId != null;
+        const compact = narrow && !open && (traceId != null || sheetLow);
         // Searching on a phone is asking for the list: the colour switch and
         // its key step aside so the results start higher.
         const searching = narrow && query.trim() !== '';
