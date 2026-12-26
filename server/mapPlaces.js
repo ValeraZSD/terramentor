@@ -242,7 +242,7 @@ function findSpot(regions, made) {
     if (regions.length === 0) return [0, 1, 0];
     const known = regions.filter(r => r.centroid && r.u);
     const pull = pullOf(known, r => dot(r.centroid, made.centroid));
-    const own = ownLands(ownersOf(known), courseOf(made.members), made.centroid);
+    const own = ownLands(ownersOf(known), ownersOf([made]).get(made), made.centroid);
     let best = null, least = Infinity;
     for (const p of SPOTS) {
         let cost = 0;
