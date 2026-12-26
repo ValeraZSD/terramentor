@@ -51,7 +51,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
     }, [evidenceId]);
 
     const back = (
-        <Button variant="quiet" size="sm" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
+        <Button variant="quiet" edge size="sm" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
             {backLabel ?? t("Back to today")}
         </Button>
     );

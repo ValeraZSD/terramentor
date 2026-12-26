@@ -194,7 +194,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                                     {!!p.card_count && <span className="shrink-0 font-normal tabular-nums text-secondary">{t("{{count}} cards", { count: p.card_count })}</span>}
                                 </li>
                             ))}
-                            {courses > NAMED + 1 && <li className="ps-6 text-base text-secondary">{t("and {{count}} more", { count: courses - NAMED })}</li>}
+                            {courses > NAMED + 1 && <li className="ps-6 text-base text-secondary">{t("and {{count}} more courses", { count: courses - NAMED })}</li>}
                         </ul>
                     )}
                 </div>

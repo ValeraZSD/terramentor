@@ -378,6 +378,8 @@ const enPlurals: Record<string, string> = {
     "and {{count}} earlier days_other": "and {{count}} earlier days",
     "and {{count}} more change_one": "and {{count}} more change",
     "and {{count}} more change_other": "and {{count}} more changes",
+    "and {{count}} more courses_one": "and {{count}} more course",
+    "and {{count}} more courses_other": "and {{count}} more courses",
     "And {{count}} more lines_one": "And {{count}} more line",
     "And {{count}} more lines_other": "And {{count}} more lines",
     "and {{count}} more topics_one": "and {{count}} more topic",
