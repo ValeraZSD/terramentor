@@ -163,7 +163,7 @@ console.log('\n--- the lights ---');
     mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
     const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
     await esbuild.build({
-        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { aimAt } from './src/components/creation/globe/globeAim';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
+        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { aimAt, lookFor } from './src/components/creation/globe/globeAim';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
         bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'lights.mjs'), logLevel: 'silent',
     });
     const L = await import(pathToFileURL(join(dir, 'lights.mjs')).href);
@@ -189,7 +189,7 @@ console.log('\n--- the lights ---');
     m = L.foldScene(m, run(['created', 'created', 'created'], { status: 'complete' }), 20);
     check('at the end all of them are counted', L.landedAt(L.sceneAt(m, 40)) === 3, L.landedAt(L.sceneAt(m, 40)));
 
-    // Where the planet looks: at the topic in work and what was written beside it, never at the whole phase.
+    // Where the planet looks: at every topic written so far while they fit, the one in work among them.
     {
         const dir = (deg) => [Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180), 0];
         const place = (deg) => ({ u: dir(deg), from: dir(deg), movedAt: -1, at: 0 });
@@ -199,13 +199,47 @@ console.log('\n--- the lights ---');
         n = L.foldScene(n, run(['created', 'created', 'generating', 'pending']), 20);
         const ps = new Map([['p0s0t0', place(100)], ['p0s0t1', place(12)], ['p0s0t2', place(0)], ['p0s0t3', place(8)]]);
         const now = L.aimAt(n, ps);
-        check('the planet turns to the topic in work, with the written one beside it', deg(now.main) === 0 && now.places.map(deg).join() === '0,12', now.places.map(deg).join());
+        check('the planet looks for the topic in work and all that is written, the nearest first', deg(now.main) === 0 && now.places.map(deg).join() === '0,12,100', now.places.map(deg).join());
         ps.delete('p0s0t2');
         const bare = L.aimAt(n, ps);
-        check('...and to the last written one while that has no place yet', deg(bare.main) === 12 && bare.places.length === 1, bare.places.map(deg).join());
+        check('...and to the last written one while that has no place yet', deg(bare.main) === 12 && bare.places.length === 2, bare.places.map(deg).join());
         const done = L.aimAt(L.foldScene(n, run(['created', 'created', 'created', 'created'], { status: 'complete' }), 30), ps);
         check('at the end it takes in the whole course', done.places.length === 3 && done.main === null, done.places.length);
         check('with nothing of the course on it there is nothing to turn to', L.aimAt(n, new Map()) === null);
+
+        // The look itself. Longitude and latitude in degrees; a phone's room, in the planet's radius at zoom 1.
+        const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
+        const on = (lon, lat = 0) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
+        // Where a place is drawn from over `middle`, worked out by turning the ball: first round its axis, then towards the reader.
+        const seen = (u, look) => {
+            const lon = Math.atan2(look.middle[0], look.middle[1]), lat = Math.asin(look.middle[2]);
+            const x = u[0] * Math.cos(lon) - u[1] * Math.sin(lon), d = u[0] * Math.sin(lon) + u[1] * Math.cos(lon);
+            return { x: x * look.k, y: (u[2] * Math.cos(lat) - d * Math.sin(lat)) * look.k, front: d * Math.cos(lat) + u[2] * Math.sin(lat) };
+        };
+        const inside = (u, look) => { const s = seen(u, look); return s.front > 0.34 && Math.abs(s.x) < room.right && s.y < room.up && -s.y < room.down; };
+        const aim = (us, main = us[0]) => ({ key: '', places: main ? [...us].sort((a, b) => degreesOf(main, a) - degreesOf(main, b)) : us, main });
+        const degreesOf = (a, b) => Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) / rad;
+        const one = L.lookFor(aim([on(20, 30)]), room, null);
+        check('one topic is looked at from close by, in the middle', degreesOf(one.middle, on(20, 30)) < 0.1 && one.k === 1.9, JSON.stringify(one));
+        check('the next one beside it is in view already: nothing turns', L.lookFor(aim([on(28, 34), on(20, 30)]), room, one) === null);
+        const two = [on(105, 10), on(20, 30)], both = L.lookFor(aim(two), room, one);
+        check('one further off: the planet goes back until both are in view', !!both && both.k < 1.6 && both.k > 1.14 && two.every(u => inside(u, both)), JSON.stringify(both));
+        check('...with room to spare, so what comes beside them moves nothing', L.lookFor(aim([on(106, 12), ...two]), room, both) === null);
+        // A course that grows half round the planet, each topic a little beside the last.
+        const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
+        let look = null, moves = 0, lost = 0, nearest = Infinity;
+        path.forEach((u, i) => {
+            const next = L.lookFor(aim(path.slice(0, i + 1), u), room, look);
+            if (next) { look = next; moves++; nearest = Math.min(nearest, next.k); }
+            if (!inside(u, look) || (i < 60 && !path.slice(0, i + 1).every(v => inside(v, look)))) lost++;
+        });
+        check('a course that grows stays in view whole while it fits, and the topic in work always', lost === 0, lost);
+        check('...without a turn at every topic', moves > 2 && moves < path.length / 5, moves);
+        const kept = path.filter(u => inside(u, look)).length;
+        check('...and when it no longer fits, the planet goes back no further, and most of it is still seen', nearest === 1.14 && look.k === 1.14 && kept > 75 && kept < 150, `${nearest} ${kept}`);
+        const over = L.lookFor(aim(path, null), room, look);
+        check('at the end it is looked at from as far as the whole planet', over.k >= 1 && over.k <= 1.35 && path.filter(u => inside(u, over)).length > kept, path.filter(u => inside(u, over)).length);
+        check('a run continued after its end is come near to again, however well it stood', L.lookFor(aim([on(20, 30)]), room, null) !== null);
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
     check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',

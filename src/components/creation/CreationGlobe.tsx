@@ -10,8 +10,8 @@
  * (`/api/atlas/arrivals`), and new land comes in through the picture it replaces.
  * What is new on it is drawn over it: `globe/globeLights.ts`.
  *
- * The planet turns slowly while there is nothing to show, then faces the topic in work
- * (`globe/globeAim.ts`), and takes in the whole course at the end. Once the learner has turned it by hand
+ * The planet turns slowly while there is nothing to show, then keeps what is written in view,
+ * with the topic in work (`globe/globeAim.ts`), and takes in the whole course at the end. Once the learner has turned it by hand
  * it is theirs, and nothing moves it any more.
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -22,7 +22,7 @@ import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle } from '../atlas/GlobeMap';
 import type { SceneFrame } from './CreationScene';
-import { aimAt } from './globe/globeAim';
+import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { createLights, landedAt, type Place, placeAt } from './globe/globeLights';
 import { type SceneMemory, sceneAt } from './sceneState';
 
@@ -39,10 +39,10 @@ const REST_PX = 1;
 const CITIES_MS = 4000;
 /** A part that has no place yet is asked for again after this. */
 const AGAIN_MS = 1500;
-/** The topic in work is let this far from the middle of the view before the planet turns again. */
-const CALM = 0.5;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
+/** A light this near the edge of its picture is cut by it. */
+const EDGE_PX = 8;
 /** Two changes of land are at least this far apart. */
 const APART_MS = 1600;
 /** This long after the last change of a run that is over, the lights are drawn only when the planet is. */
@@ -237,23 +237,27 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     // ---- where the planet looks
     const faced = useRef('');
-    /** The run was over at the last look: the planet stands back, and a continued run brings it near again. */
-    const back = useRef(false);
+    /** Where the planet was last turned to; none once the run is over, so a continued one brings it near again. */
+    const looked = useRef<Look | null>(null);
     const face = useCallback((m: SceneMemory) => {
         if (taken.current || !globe.current || !env) return;
         const aim = aimAt(m, places.current);
-        if (!aim || aim.key === faced.current) return;
-        const first = !faced.current || back.current;
-        back.current = m.end !== null;
-        faced.current = aim.key;
-        setAimed(true);
-        // The next topic is often beside the last one: it is in view, and nothing has to turn.
+        // A window that changed its shape has other room, and is thought over again.
+        const key = `${aim?.key}|${env.w}x${env.h}`;
+        if (!aim || key === faced.current) return;
         const view = globe.current.view();
-        if (view && aim.main && !first) {
-            const s = view.spot(aim.main), half = Math.min(view.R, view.cx, view.cy);
-            if (s.front > 0 && Math.hypot(s.x - view.cx, s.y - view.cy) < half * CALM) return;
-        }
-        globe.current.face(aim.places, { omega: m.end !== null ? 1.1 : 1.3, closest: m.end !== null ? 1.35 : 1.9, instant: env.still });
+        if (!view) return;
+        faced.current = key;
+        setAimed(true);
+        // The room between the page's buttons and its words, where a light can be seen whole.
+        const one = view.R / view.k, foot = env.beside ? env.h - EDGE_PX : env.quiet.y - FADE_PX / 2;
+        const next = lookFor(aim, {
+            left: (view.cx - EDGE_PX) / one, right: (view.cx - EDGE_PX) / one,
+            up: (view.cy - env.buttons) / one, down: (foot - view.cy) / one,
+        }, looked.current);
+        if (!next) return;
+        looked.current = m.end !== null ? null : next;
+        globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still });
     }, [env]);
 
     // ---- frames

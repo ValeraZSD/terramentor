@@ -126,8 +126,8 @@ export interface GlobeMapHandle {
     placeOf: (topicId: number) => Vec3 | null;
     /** The planet as it is on screen now, for a page that draws over it; null before its first size. */
     view: () => GlobeView | null;
-    /** Turn, and come as close as fits, until these places are in front of the reader. */
-    face: (places: Vec3[], opts?: { omega?: number; closest?: number; instant?: boolean }) => void;
+    /** Turn until this place is in front of the reader, at this zoom. */
+    face: (middle: Vec3, k: number, opts?: { omega?: number; instant?: boolean }) => void;
     /** The planet has less than this many pixels left to turn, and its cities stand. A turn's last
      *  pixel takes as long as all the others, and nobody sees it. */
     atRest: (px: number) => boolean;
@@ -3300,12 +3300,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         if (targetRef.current) targetRef.current.course = true;
     }, [turnTo, reachK, pitchAt]);
 
-    const face = useCallback((places: Vec3[], { omega = EASE_OMEGA, closest = S.followK, instant = false }: { omega?: number; closest?: number; instant?: boolean } = {}) => {
-        const middle = meanDirection(places.map(u => ({ u, w: 1 })));
-        if (!middle) return;
-        const reach = places.reduce((a, u) => Math.max(a, angleBetween(middle, u)), 0);
-        turnTo(middle, clamp(reach > 1e-4 ? reachK(reach) : closest, 1, closest), { omega, kOmega: omega }, instant);
-    }, [turnTo, reachK, S]);
+    const face = useCallback((middle: Vec3, k: number, { omega = EASE_OMEGA, instant = false }: { omega?: number; instant?: boolean } = {}) => {
+        turnTo(middle, k, { omega, kOmega: omega }, instant);
+    }, [turnTo]);
 
     const frameOnCourse = useCallback((course: CourseTrace, opts?: { instant?: boolean }) => {
         takeInCourse(course, undefined, !!opts?.instant);
