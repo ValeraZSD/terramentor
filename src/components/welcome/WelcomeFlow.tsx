@@ -178,7 +178,7 @@ export default function WelcomeFlow() {
         const kept = await keepAbout();
         setWaiting(false);
         if (kept) await finish('/');
-        else setStep(ABOUT_STEP);
+        else if (here.current) setStep(ABOUT_STEP);
     };
     const leaveAbout = async (button: HTMLElement) => {
         setWaiting(true);
