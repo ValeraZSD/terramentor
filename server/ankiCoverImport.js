@@ -9,11 +9,11 @@
 import { MAX_MEDIA_BYTES } from './ankiMedia.js';
 import { SKIP_REASONS } from './ankiNotes.js';
 import {
-    MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, readMasks, tooManyCovers,
+    MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, pointsToThin, readMasks, tooManyCovers,
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { ANKI_MAX_NUMBER, MAX_COVER_POINTS, pictureCredit } from './pictureCovers.js';
+import { ANKI_MAX_NUMBER, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -135,7 +135,7 @@ async function pictureOf(row, { files, read, mode }) {
 /** The answer for a picture whose outlines are more than what is left for the deck. */
 const TOO_LONG = Symbol('too long');
 function overThinned(figures, budget) {
-    const points = figures.reduce((sum, f) => sum + (f.points?.length > MAX_COVER_POINTS ? f.points.length : 0), 0);
+    const points = figures.reduce((sum, f) => sum + pointsToThin(f.points), 0);
     if (budget.thinned + points > MAX_THINNED_POINTS) return true;
     budget.thinned += points;
     return false;

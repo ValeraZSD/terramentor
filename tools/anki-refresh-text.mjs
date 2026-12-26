@@ -194,6 +194,11 @@ const named = (set, shapes, old) => {
         if (s.n > ANKI_MAX_NUMBER && s.name && !held.has(as) && freshCovers.get(`${set}:${as}`)?.back === s.name) own.set(as, s.n);
     }
     const added = old.filter(s => s.n > ANKI_MAX_NUMBER && ![...own.values()].includes(s.n));
+    // A cover no card asks for has no number in Anki, and another one on the way back: at the place of one here it is that one.
+    const cardless = old.filter(x => !held.has(x.n) && !freshCovers.has(`${set}:${x.n}`));
+    shapes = shapes.map(s => (held.has(s.n) || freshCovers.has(`${set}:${s.n}`) ? s : { ...s, n: cardless.find(x => sameSpot(x, s))?.n ?? s.n }));
+    const at = new Map(old.map((s, i) => [s.n, i]));
+    shapes.sort((a, b) => (at.get(a.n) ?? old.length) - (at.get(b.n) ?? old.length));
     const only = (s) => held.has(s.n) && shapes.filter(x => x.n === s.n).length === 1;
     shapes = shapes.filter(s => own.has(s.n) || only(s) || !added.some(x => sameSpot(x, s))).map(s => (own.has(s.n) ? { ...s, n: own.get(s.n) } : s));
     const names = new Map(old.filter(s => s.name).map(s => [s.n, s.name]));

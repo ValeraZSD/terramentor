@@ -792,6 +792,15 @@ const openExport = async (buffer) => {
         const after = names([part(11, 2, b), part(12, 3)], [{ n: 1, hash: 'a'.repeat(64), node: 'n1' }]);
         same('…also after that part is deleted', [after['3'], after['2']], [set, before['2']]);
         same('…and on a device that holds the cards in another order', names([part(5, 2, b), part(6, 1), part(7, 3)]), before);
+        // A copied topic's cards have the same numbers: no deletion, picture or way of hiding hands one note's name to the other.
+        const both = [part(1, 1), part(2, 2), part(3, 1, { node: 'n2' }), part(4, 2, { node: 'n2' })];
+        const byTopic = (list, lost) => split(list, lost).map(n => [n.cards[0].card.node_uuid, n.guid]);
+        const [[, first], [, second]] = byTopic(both), lost = (n, node = 'n1') => ({ n, hash: 'a'.repeat(64), node });
+        same('a copied topic has a note with a name of its own', [first === set, second === set], [true, false]);
+        same('…also when the first topic\'s cards are deleted', byTopic(both.slice(2), [lost(1), lost(2)]), [['n2', second]]);
+        same('…when the picture is another one', byTopic([part(1, 1, b), part(2, 2, b), part(3, 1, { ...b, node: 'n2' })]), [['n1', set], ['n2', second]]);
+        same('…when it is replaced after the lowest part is deleted', byTopic([part(2, 2, b), part(4, 2, { ...b, node: 'n2' })], [lost(1), lost(1, 'n2')]), [['n1', set], ['n2', second]]);
+        same('…and when it hides one part instead of all', byTopic([part(1, 1, { hide: 'one' }), part(3, 1, { hide: 'one', node: 'n2' })]), [['n1', set], ['n2', second]]);
         const two = [part(1, 1), part(2, 2), part(3, 2, { node: 'n2' })];
         same('…two topics too', names(two.map((c, i) => ({ ...c, id: 9 - i, node_id: 9 - i })).reverse()), names(two));
     }
@@ -915,6 +924,12 @@ section('the refresh tool');
     writeFileSync(deck, await variant((await out(projectId)).buffer, { edit: c => setFields(c, f => { f[0] = f[0].replaceAll('left=0.8:top=0.8', 'left=0.7:top=0.8'); return f; }) }));
     const home = run('--write');
     ok('a part added here and moved in Anki moves here, once, on every card', cardsOf(projectId).every(r => { const at = place(r, 'Added'); return at.length === 1 && at[0][0] === 0.7; }), [home.stdout + home.stderr, cardsOf(projectId).map(r => place(r, 'Added'))]);
+    // A cover whose card was deleted goes out without a number: back at its place, it is the same cover.
+    db.prepare(`DELETE FROM flashcards WHERE id = ?`).run(cardsOf(projectId)[1].id);
+    writeFileSync(deck, (await out(projectId)).buffer);
+    run('--write');
+    const still = run();
+    ok('a cover without a card is not taken for a moved one', /changed: 0/.test(still.stdout) && cardsOf(projectId).every(r => new Set(parseCovers(r.covers).shapes.map(s => s.n)).has(2)), still.stdout + still.stderr);
     db.prepare(`DELETE FROM flashcards WHERE id IN (${cardsOf(projectId).slice(3).map(r => r.id).join()})`).run();
     after.splice(0, 3, ...cardsOf(projectId));
 

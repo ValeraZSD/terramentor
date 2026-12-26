@@ -78,9 +78,13 @@ function clipped(points) {
     return out;
 }
 
+const thinningStep = (points) => Math.ceil(points.length / MAX_RAW_POINTS);
+/** The points thinning an outline works through, none for one that is short enough as it is. */
+export const pointsToThin = (points) => (points?.length > MAX_COVER_POINTS ? Math.ceil(points.length / thinningStep(points)) : 0);
+
 /** An outline of at most `MAX_COVER_POINTS`: the point that changes it least goes first. */
 function thinned(points) {
-    const step = Math.ceil(points.length / MAX_RAW_POINTS);
+    const step = thinningStep(points);
     const out = step > 1 ? points.filter((_, i) => i % step === 0) : [...points];
     const area = (i) => {
         const a = out[(i + out.length - 1) % out.length], b = out[i], c = out[(i + 1) % out.length];

@@ -142,42 +142,53 @@ export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();
     const notes = new Map();   // first card -> its note
     const covered = cards.map(card => ({ card, ...coveredCard(card) })).filter(c => c.covers);
-    const seen = new Set(), twice = new Set();
-    for (const { card, covers } of covered) {
-        const part = `${card.cover_set} ${covers.ask}`;
-        if (seen.has(part)) twice.add(card.cover_set);
-        seen.add(part);
-    }
     // By number and uuid, never by row id: two devices have the same notes.
     const nodeOf = (card) => String(card.node_uuid ?? card.node_id ?? '');
-    const placeIn = (set, hash, node) => JSON.stringify([hash, twice.has(set) ? node : '']);
     const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    // Every part a set ever had. A number in two topics is a copied topic, also once one of the two is deleted.
+    const parts = new Map([...gone].map(([set, lost]) => [set, lost.map(g => ({ n: g.n, hash: g.hash, node: String(g.node ?? '') }))]));
+    for (const { card, covers, picture } of covered) parts.set(card.cover_set, [...parts.get(card.cover_set) ?? [], { n: covers.ask, hash: picture.hash, node: nodeOf(card) }]);
+    const twice = new Set(), topicOf = new Map();
+    for (const [set, all] of parts) {
+        for (const p of all) {
+            const key = `${set} ${p.n}`;
+            if ((topicOf.get(key) ?? p.node) !== p.node) twice.add(set);
+            topicOf.set(key, p.node);
+        }
+    }
     covered.sort((a, b) => a.covers.ask - b.covers.ask || order(nodeOf(a.card), nodeOf(b.card)) || order(String(a.card.uuid ?? ''), String(b.card.uuid ?? '')));
-    const bySet = new Map();   // a set -> its groups, the one with the lowest number first
     for (const { card, covers, picture } of covered) {
-        const place = placeIn(card.cover_set, picture.hash, nodeOf(card));
-        const key = JSON.stringify([card.cover_set, place, covers.hide]);
+        const topic = twice.has(card.cover_set) ? nodeOf(card) : null;
+        const key = JSON.stringify([card.cover_set, topic, picture.hash, covers.hide]);
         if (!groups.has(key)) groups.set(key, []);
         let group = groups.get(key).find(g => g.cards.length < ANKI_MAX_NUMBER && !g.cards.some(c => c.n === covers.ask));
         if (!group) {
-            group = { set: card.cover_set, first: card, picture, covers, cards: [], place, nth: groups.get(key).length };
+            group = { set: card.cover_set, first: card, picture, covers, cards: [], topic };
             groups.get(key).push(group);
-            bySet.set(card.cover_set, [...bySet.get(card.cover_set) ?? [], group]);
         }
         group.cards.push({ card, n: covers.ask, shapes: covers.shapes.filter(s => s.n === covers.ask) });
     }
     // The set names the note, so a course that comes back is the same picture.
-    // Of several notes the one with the lowest number ever used has that name,
-    // deleted parts included: a deletion must not hand it to another one, whose
-    // parts Anki would then put on these reviews.
-    const named = new Map([...bySet].map(([set, own]) => {
-        if (own.length === 1) return [set, own[0]];
-        const used = [...own.map(g => ({ n: g.cards[0].n, place: g.place })), ...(gone.get(set) ?? []).map(g => ({ n: g.n, place: placeIn(set, g.hash, g.node) }))];
-        const { place } = used.sort((a, b) => a.n - b.n || order(a.place, b.place))[0];
-        return [set, own.find(g => g.place === place)];
-    }));
-    for (const group of [...groups.values()].flat().sort((a, b) => cards.indexOf(a.first) - cards.indexOf(b.first))) {
-        const guid = named.get(group.set) === group ? group.set : derivedUuid(['anki-note', group.set, group.place, group.covers.hide, group.nth]);
+    // Of a copied topic's two notes, the one of the topic with the lowest number
+    // ever used has that name, deleted parts included: a deletion must not hand
+    // it to the other, whose parts of the same numbers Anki would then put on
+    // these reviews. In one topic the same goes for two pictures, by the picture;
+    // when one is left it has the name, for a replaced picture looks the same.
+    const names = new Map(), all = [...groups.values()].flat();
+    for (const own of Map.groupBy(all, g => JSON.stringify([g.set, g.topic])).values()) {
+        const { set, topic } = own[0], ever = parts.get(set).sort((a, b) => a.n - b.n || order(a.node, b.node) || order(String(a.hash), String(b.hash)));
+        const name = topic === null || topic === ever[0].node ? set : derivedUuid(['anki-note', set, topic]);
+        const pictures = new Set(own.map(g => g.picture.hash));
+        const first = pictures.size > 1 ? ever.find(p => topic === null || p.node === topic).hash : own[0].picture.hash;
+        const nth = new Map();
+        for (const g of own) {
+            const { hash } = g.picture, at = nth.get(hash) ?? 0;
+            nth.set(hash, at + 1);
+            g.guid = hash === first && !at ? name : derivedUuid(['anki-note', name, hash === first ? '' : hash, at]);
+        }
+    }
+    for (const group of all.sort((a, b) => cards.indexOf(a.first) - cards.indexOf(b.first))) {
+        const { guid } = group;
         const numbers = ankiNumbers(group.cards, (gone.get(group.set) ?? []).map(g => g.n));
         const own = group.cards.map(({ card, n, shapes }) => ({ card, n: numbers.get(n), shapes: shapes.map(s => ({ ...s, n: numbers.get(n) })) }))
             .sort((a, b) => a.n - b.n);
