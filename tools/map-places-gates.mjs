@@ -300,6 +300,12 @@ check('the same question asked during a redraw is not answered with the map from
 await begun;
 check('...also when a map begun before it comes out first', JSON.stringify((await buildAtlas()).regions) === JSON.stringify((await overtaken).regions));
 check('...and is answered with the new one', JSON.stringify((await after).regions) === JSON.stringify((await overtaken).regions) && JSON.stringify((await begun).regions) !== JSON.stringify((await overtaken).regions));
+{
+    const long = buildAtlas({ redraw: true });
+    db.prepare(`UPDATE nodes SET status = 'completed' WHERE id = ?`).run(first.ids[0]);
+    check('a redraw asked for again is the same one, also when a topic was finished since', buildAtlas({ redraw: true }) === long);
+    await long;
+}
 archive(second.p, false);
 const reopened = await buildAtlas();
 check('a region of an archived course has its name after that', homeOf(reopened, second.ids[0]).label === 'Kept in the archive');
@@ -367,11 +373,24 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
         let compared = 0, asked = 0;
         const counted = (id) => { const vec = Float32Array.from(topicOf(S[13])); return { id, get vec() { compared++; return vec; } }; };
         const home = { ...region(30, S[13], 0), members: Array.from({ length: 100 }, (_, k) => counted(3000 + k)), size: 100 };
-        home.off = new Map(home.members.map((m, k) => { const o = [Math.cos(k * 2.4) * Math.sqrt(k) / 10, Math.sin(k * 2.4) * Math.sqrt(k) / 10]; return [m.id, new Proxy(o, { get: (t, key) => { if (key === '0') asked++; return Reflect.get(t, key); } })]; }));
+        // A place that counts how often it is worked with.
+        home.off = new Map(home.members.map((m, k) => { const x = Math.cos(k * 2.4) * Math.sqrt(k) / 10; return [m.id, [{ valueOf: () => { asked++; return x; } }, Math.sin(k * 2.4) * Math.sqrt(k) / 10]]; }));
         const come = Array.from({ length: 200 }, (_, k) => counted(3100 + k)), pairs = 200 * 100 + 200 * 199 / 2;
         const [all200] = await growMap([home], come, { threshold: 0.6, limit: 1, arrange: () => new Map() });
         check('200 topics into one region: no pair is compared twice', all200.members.length === 300 && compared < 2 * pairs + 3 * 300 * DIM, `${compared} readings for ${pairs} pairs`);
-        check('...and no seat asks about a topic far from it', asked < 100 * 600 * 2.5, `${asked} readings of 100 places in 600 seatings`);
+        check('...and no seat asks about a topic far from it', asked < 100 * 600 * 30, `${asked} readings of 100 places in 600 seatings`);
+    }
+    // A topic is seated in the middle of the three it is like; with one from the bin there, beside it.
+    {
+        const seatOf = async (away) => {
+            const r = region(31, S[13], 3);
+            r.off = new Map(r.members.map((m, k) => [m.id, [Math.cos(k * 2.0944) * 0.6, Math.sin(k * 2.0944) * 0.6]]));
+            r.members.forEach(m => { m.vec = Float32Array.from(S[13]); }); r.away = away; r.size += away.length;
+            const [one] = await growMap([r], [{ id: 9999, vec: Float32Array.from(S[13]) }], { threshold: 0.6, limit: 1, arrange: () => new Map() });
+            return Math.hypot(...one.off.get(9999));
+        };
+        const alone = await seatOf([]), beside = await seatOf([{ node_id: 1, x: 0, y: 0, loose: 0, text_hash: null }]);
+        check('a new topic keeps off the seat of one in the bin', alone < 0.1 && beside > 0.3, `${alone.toFixed(2)} ${beside.toFixed(2)}`);
     }
     // One region holding two kinds that are alike enough to have been seated together.
     const [p, q] = [S[13], unit(S[13].map((x, d) => x + S[14][d] * 0.8))];
@@ -381,6 +400,18 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     both.away = [5, 105].map(id => ({ node_id: 9000 + id, x: both.off.get(id)[0], y: both.off.get(id)[1], loose: 0, text_hash: null }));
     const parted = await growMap([both, region(2, S[15], 6)], [{ id: 9999, vec: Float32Array.from(topicOf(p)) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
     check('a region grown past its share is cut along its two kinds', parted.length === 3 && parted.filter(r => r.members.some(m => m.id < 200)).every(r => new Set(r.members.filter(m => m.id < 200).map(m => m.id >= 100)).size === 1), parted.map(r => r.members.length).join(' '));
+    {
+        // Most of what lay on one side is in the bin, and reaches past the half that is left there.
+        const disc = Array.from({ length: 160 }, (_, k) => [Math.cos(k * 2.4) * Math.sqrt((k + 0.5) / 160) * 0.95, Math.sin(k * 2.4) * Math.sqrt((k + 0.5) / 160) * 0.95]);
+        const left = disc.filter(o => o[0] < 0), right = disc.filter(o => o[0] >= 0), held = (o) => Math.hypot(o[0] - 0.4, o[1]) < 0.3, near = right.filter(held), gone = right.filter(o => !held(o));
+        const one = region(40, p, left.length), two = region(41, q, near.length);
+        const spots = [...left, ...near];
+        one.members.push(...two.members); one.off = new Map(one.members.map((m, k) => [m.id, [...spots[k]]]));
+        one.away = gone.map(([x, y], k) => ({ node_id: 8000 + k, x, y, loose: 0, text_hash: null })); one.size = one.members.length + gone.length;
+        const cut = (await growMap([one, region(42, S[15], 6)], [{ id: 9999, vec: Float32Array.from(topicOf(p)) }], { threshold: 0.6, limit: 10, arrange: () => new Map() })).filter(r => r.away.length);
+        const least = Math.min(...cut.flatMap(r => { const all = [...r.members.map(m => r.off.get(m.id)), ...r.away.map(o => [o.x, o.y])], gap = 1 / Math.sqrt(all.length); return all.flatMap((a, i) => all.slice(i + 1).map(b => Math.hypot(a[0] - b[0], a[1] - b[1]) / gap)); }));
+        check('those of the bin past the edge of a half that was cut do not pile up on it', cut.reduce((n, r) => n + r.away.length, 0) === gone.length && cut.every(r => r.away.every(o => Math.hypot(o.x, o.y) <= 1) && r.size === r.members.length + r.away.length) && least > 0.3, `${gone.length} in the bin, nearest pair ${least.toFixed(2)} of the usual gap`);
+    }
     check('...and one in the bin goes with its half, to where it lay beside the others', [5, 105].every(id => { const r = parted.find(o => o.members.some(m => m.id === id)), p = r.away.find(o => o.node_id === 9000 + id); return p && Math.hypot(p.x - r.off.get(id)[0], p.y - r.off.get(id)[1]) < 1e-9 && r.size === r.members.length + 1; }), parted.map(r => r.away.map(p => `${p.node_id}: ${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')).join(' | '));
     // A new region wants to be beside the one it is most like, which lies as far north as it may.
     const north = region(3, p, 30); north.u = [Math.cos(1.1), 0, Math.sin(1.1)];

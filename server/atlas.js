@@ -1216,7 +1216,8 @@ async function drawApart(topics, threshold) {
  * joins the first. Keyed on the options AND the progress signature, so a request
  * after a topic was finished does not join a build that read the library before
  * it; and on the edition, so one that comes while the map is drawn again does not
- * join a build of the old map. A second redraw does join the first.
+ * join a build of the old map. A second redraw does join the first, whatever was
+ * finished since: the page asks again when the first takes longer than it can wait.
  *
  * @param {object} [opts]
  * @param {number} [opts.regionSimilarity] override the derived region threshold
@@ -1230,7 +1231,8 @@ export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
-    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${opts.redraw ? 'redraw' : edition}`;
+    const key = opts.redraw ? `redraw|${!!opts.includeArchived}`
+        : `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${edition}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));

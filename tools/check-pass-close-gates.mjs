@@ -506,9 +506,11 @@ console.log('--- the Atlas line opens the map on the topic ---');
         w.fetch = async (url, init) => {
             if (/\/atlas\/redraw$/.test(String(url))) {
                 const limit = limits.at(-1);
+                drawnAnew.asked = (drawnAnew.asked ?? 0) + 1;
                 drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
                 const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
-                return new Response(JSON.stringify(await Promise.race([drawnAnew.answer, over])), { headers: { 'content-type': 'application/json' } });
+                const map = await Promise.race([drawnAnew.answer, over]);
+                return new Response(JSON.stringify(map === 'refused' ? { error: 'Not now' } : map), { status: map === 'refused' ? 409 : 200, headers: { 'content-type': 'application/json' } });
             }
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
             const mine = isAtlas && held;
@@ -533,6 +535,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
                 return async (next) => { open(next); await flush(); };
             },
             /** The redraw's time is over before the server is done with it. */
+            askedAnew: () => drawnAnew.asked,
             giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
@@ -638,20 +641,22 @@ console.log('--- the Atlas line opens the map on the topic ---');
         p.close();
     }
     {
-        // A big library is drawn for longer than the page waits; the server goes on, and what is asked next waits there.
+        // A big library is drawn for longer than one request waits; the server goes on, and asked again it is the same redraw.
         const DRAWN = { ...MAP, regions: [region(6, [1, 2, 3, 10, 4])] };
         const p = await atlasPage(['/atlas'], MAP);
         const failed = () => p.w.__gate.useStore.getState().toasts.filter(t => t.type === 'error').length;
-        await p.redraw();
-        const answer = p.hold(), patience = await p.giveUp();
+        const drawn = await p.redraw(), patience = await p.giveUp();
         const button = [...p.w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent));
-        check('a redraw longer than the page waits is not called failed: the page asks for the map and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
-        await answer(DRAWN);
+        check('a redraw longer than the page waits is not called failed: the page asks for it again and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
+        await p.giveUp();
+        await drawn(DRAWN);
         check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
-        await p.redraw();
-        const lost = p.hold();
-        await p.giveUp(); await lost('gone');
-        check('...while one that cannot be read either is', failed() === 1 && /Region 6/.test(p.text()), `${failed()} error(s)`);
+        const refuse = await p.redraw();
+        await p.giveUp(); await refuse('refused');
+        check('...while one the server gives up in the end is', failed() === 1 && /Region 6/.test(p.text()), `${failed()} error(s)`);
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        await (await p.redraw())('refused');
+        check('...and one it refuses at once, which is not asked again', failed() === 1 && p.askedAnew() === 1, `${failed()} error(s), asked ${p.askedAnew()} time(s)`);
         p.close();
     }
     {

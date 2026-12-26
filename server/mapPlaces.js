@@ -104,6 +104,8 @@ function nearestRegion(regions, vec) {
 /** Keeps `near` the three most alike it was shown, the closest first. */
 function offer(near, item, s) {
     if (near.length === 3 && s <= near[2].s) return;
+    // It left the region and came back with the one that joined it.
+    if (near.some(n => n.item === item)) return;
     let at = near.length;
     while (at > 0 && s > near[at - 1].s) at--;
     near.splice(at, 0, { item, s });
@@ -279,15 +281,14 @@ function cutRegion(region, parts, isNew) {
         const t = off > 1e-9
             ? [0, 1, 2].map(k => (e1[k] * mx + e2[k] * my) / off)
             : spareTangent(region.u, i * Math.PI);
-        const away = region.away.filter(p => sideOf(p) === i).map(p => {
-            const x = (p.x - mx) / reach * 0.95, y = (p.y - my) / reach * 0.95, over = Math.max(1, Math.hypot(x, y) / 0.95);
-            return { ...p, x: x / over, y: y / over };
-        });
-        return {
+        const inBin = region.away.filter(p => sideOf(p) === i)
+            .map(p => ({ ...p, x: (p.x - mx) / reach * 0.95, y: (p.y - my) / reach * 0.95 }));
+        const reached = (p) => Math.hypot(p.x, p.y) <= 0.95;
+        const half = {
             ...(i === 0 ? region : { id: null, key: null, labelId: null, labelSize: 0 }),
             members,
-            away,
-            size: members.length + away.length,
+            away: inBin.filter(reached),
+            size: members.length + inBin.length,
             // The half that is new gives way, to its other half as to everyone else.
             old: region.old && i === 0,
             gained: true,
@@ -295,6 +296,12 @@ function cutRegion(region, parts, isNew) {
             off: new Map(members.map((m, k) => [m.id, [(at[k][0] - mx) / reach * 0.95, (at[k][1] - my) / reach * 0.95]])),
             loose: new Set(members.filter(m => region.loose.has(m.id)).map(m => m.id)),
         };
+        // Past the edge of the new half: the free seat nearest to where it lay.
+        for (const p of inBin) if (!reached(p)) {
+            const [x, y] = freeSeat(p.x, p.y, seatsTaken(half, members), 1 / Math.sqrt(half.size));
+            half.away.push({ ...p, x, y });
+        }
+        return half;
     });
     for (const half of made) half.centroid = middleOf(half);
     return made;
