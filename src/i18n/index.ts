@@ -31,7 +31,7 @@ import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import enPlurals from './enPlurals';
 import { intlTag } from './intlTag';
-import { signsStay } from './signs';
+import { signsStay } from '../../server/signs.js';
 
 /** Locales the app can be read in. Native names, because a person looking for
  *  their language in a list is looking for it in their language. Order is by

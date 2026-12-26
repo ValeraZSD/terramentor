@@ -280,7 +280,7 @@ function readdirAll(dir, out = []) {
 // ";", ":" and "»" and one after "«". A translator types an ordinary space,
 // which is where a line may break: on a phone a line then began with "%" or
 // "?". The files keep what was typed; the app reads it as a no-break space
-// (`src/i18n/signs.ts`). Asked here of the texts the app itself has read, in
+// (`server/signs.js`). Asked here of the texts the app itself has read, in
 // each language.
 {
     const { buildSync } = await import('esbuild');
@@ -314,6 +314,13 @@ function readdirAll(dir, out = []) {
     check("an extension's text as well", shown('fr', 'Only in an extension'), '{{n}}_%_?');
     check('...while a Turkish one keeps its spaces', shown('tr', 'Only in an extension'), '{{n}} %{{pct}} ?');
     delete globalThis.filesOf;
+    // What the server reads from the same files: a page of its own, and the names a settings search shows.
+    const { inLanguage } = await import('../server/clientError.js');
+    const { settingNames } = await import('../server/settingsSearch.js');
+    const { SETTINGS_INDEX } = await import('../server/settingsIndex.js');
+    const signed = Object.entries(texts.fr).filter(([, text]) => / [?!;:»%]|« /.test(text)).map(([key]) => key);
+    const onServer = [...signed.map((key) => inLanguage('fr', key)), ...SETTINGS_INDEX.flatMap((entry) => Object.values(settingNames(entry, 'fr')))];
+    check('...nor a French one the server writes', [signed.length > 0, onServer.filter((text) => /[^ ] [?!;:»%]|« /.test(text)).slice(0, 3)], [true, []]);
 }
 
 // i18n-translate.mjs on a scratch copy of the tree: an import with --dry
