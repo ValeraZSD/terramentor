@@ -14,7 +14,8 @@ import { holdBackEntry } from './dialogHistory';
  */
 
 // Open dialogs, oldest first. Only the last one answers Tab and Escape.
-const stack: symbol[] = [];
+interface OpenDialog { container: HTMLElement | null; opener: HTMLElement | null }
+const stack: OpenDialog[] = [];
 
 // The page-scroll lock is counted: closing a ConfirmDialog over a Modal must not
 // give the page its scroll back while the Modal is still open. Exported for an
@@ -130,12 +131,11 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
     useEffect(() => {
         if (!open) return;
         const container = containerRef.current;
-        const token = Symbol('dialog');
         // Drawn in place of another dialog (a panel whose code has just arrived,
         // over its placeholder), the opener read while rendering went with that
         // one, which has given focus back by now: its opener is ours too.
         const seen = openerRef.current;
-        const opener = seen?.isConnected ? seen : document.activeElement as HTMLElement | null;
+        const token: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null };
         stack.push(token);
         lockScroll();
 
@@ -175,6 +175,13 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
             document.removeEventListener('keydown', onKey);
             const i = stack.indexOf(token);
             if (i >= 0) stack.splice(i, 1);
+            const { opener } = token;
+            // Closed under a dialog it opened (a form that hands over to the
+            // screen of what it started): what opened this one is where that
+            // one gives focus back, its own opener being gone with this one.
+            for (const above of stack.slice(Math.max(0, i))) {
+                if (above.opener && container?.contains(above.opener)) above.opener = opener;
+            }
             unlockScroll();
             // Give focus back only if the dialog still held it (its own node is
             // gone by now, so that reads as the body): a close that moved focus

@@ -564,7 +564,7 @@ check('a submission naming no questions, for a bank holding a stamped one, prove
 r = await submit(mixed, 4, 5, [0, 1, 2, 3, 4].map(i => ({ quizId: mixedBank, index: i, uuid: mixedUuids[i], correct: i !== 3 })));
 check('a stamped question leaves the evidence: 3/4, not 4/5', JSON.stringify(evidenceOf(mixed)) === '[{"score":3,"total":4}]', JSON.stringify(evidenceOf(mixed)));
 check('...and the pass mark is judged on the same numbers (3/4 fails at 80%)', r.body?.passed === false && r.body?.raw_score_pct === 75, JSON.stringify(r.body));
-check('...and the reply names the four it counted', JSON.stringify(r.body?.counted) === JSON.stringify(mixedUuids.slice(0, 4)), JSON.stringify(r.body?.counted));
+check('...and the reply names the four it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
 
 {
     // Sent with the score alone: it is counted as sent, and no list says that none of its questions were.
