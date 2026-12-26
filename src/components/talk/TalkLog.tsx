@@ -28,7 +28,7 @@ function Tutors({ text }: { text: string }) {
     return (
         <div className="relative">
             <span className="sr-only">{t("Assistant said:")}</span>
-            <p dir="auto" className="whitespace-pre-wrap break-words text-body leading-7 sm:text-sm sm:leading-6 text-normal">{text}</p>
+            <p dir="auto" className="whitespace-pre-wrap break-words text-body leading-relaxed sm:text-sm text-normal">{text}</p>
         </div>
     );
 }
