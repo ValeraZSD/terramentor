@@ -88,9 +88,15 @@ export function createReach({ nodeId, projectId, page: first, conversationId, ac
     }
     fresh();
     const names = new Set(tools.map(t => t.name));
-    /** What the page and the look-ups showed that is no numbered passage: an address may come from there. @type {string[]} */
+    /** What the page and the look-ups showed that is no numbered passage: an address may come from there. `asked`:
+     *  what the tutor put in, which a look-up says back. @type {{ text: string, asked: string }[]} */
     const read = [];
-    const wasRead = (/** @type {string} */ text) => { if (text) { read.push(text); if (read.length > 12) read.shift(); } };
+    const wasRead = (/** @type {string} */ text, asked = '') => { if (text) { read.push({ text, asked: asked.toLowerCase() }); if (read.length > 12) read.shift(); } };
+    /** The texts an address may come from: not one the tutor itself had asked for that site in. @param {any} args */
+    function readFor(args) {
+        const site = /^(?:https?:\/\/)?(?:www\.)?([^\s/?#]+)/i.exec(String(args?.url ?? args?.address ?? '').trim())?.[1].toLowerCase();
+        return read.filter(r => !r.asked || (site && !r.asked.includes(site))).map(r => r.text);
+    }
 
     /** The refs of what the page shows. @returns {string[]} */
     const refs = () => {
@@ -131,8 +137,8 @@ export function createReach({ nodeId, projectId, page: first, conversationId, ac
             /** @type {any[]} */
             const calls = [];
             const { perCall: [mine] } = await runToolCalls({ wanted: [{ tool: name, arg }], tools, calls, items: [], context: [], own: [] });
-            // A look-up says back what it was asked for: an address the tutor put in would come out as one it read.
-            if (!/\S[./:]\S/.test(arg)) wasRead(mine.context.join('\n\n'));
+            // An earlier chat holds the assistant's own words too, and so any address it once made up.
+            if (name !== 'find_in_chats') wasRead(mine.context.join('\n\n'), arg);
             return {
                 found: mine.items.map((/** @type {any} */ i) => ({ title: String(i.title ?? ''), content: String(i.content ?? ''), ...(i.url ? { url: String(i.url) } : {}) })),
                 text: mine.context.length ? `${mine.context.join('\n\n')}\n\n${LIBRARY_TEXT_BOUNDARY}` : '',
@@ -142,7 +148,7 @@ export function createReach({ nodeId, projectId, page: first, conversationId, ac
             };
         },
         /** @param {string} name @param {unknown} args @param {string} given Where an address must come from. */
-        prepare: (name, args, given) => prepareChange(name, args, { nodeId, projectId, items: refs(), given: [given, ...read].join('\n') }),
+        prepare: (name, args, given) => prepareChange(name, args, { nodeId, projectId, items: refs(), given: [given, ...readFor(args)].join('\n') }),
     };
 }
 /** @typedef {ReturnType<typeof createReach>} Reach */

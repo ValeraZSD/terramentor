@@ -298,6 +298,7 @@ try {
     section('3. a change is only prepared');
     t = await begin(onTopic(node));
     insert("INSERT INTO resources (node_id, type, title, url) VALUES (?, 'link', 'Leaf atlas, https://atlas.example/leaf', 'https://atlas.example/')", node);
+    insert("INSERT INTO nodes (project_id, title, description) VALUES (?, 'Node.js basics', 'Read https://honest.example/node first.')", project);
     const before = library();
     /** What the page would draw under the newest answer. */
     const boxes = () => splitWriteBlocks(last()?.content ?? '');
@@ -392,6 +393,17 @@ try {
     await call('POST', `/api/talk/${t.id}/pause`, { heard: 4500 });
     for (let i = 0; i < 20 && !/What closes a stoma/.test(last()?.content); i++) await wait(100);
     ok('a change of the next answer is not put under one that was stopped', /What closes a stoma/.test(last()?.content) && boxes().body.trim() === '' && db.prepare("SELECT 1 FROM chat_messages WHERE content LIKE 'Let me%' AND content NOT LIKE '%stoma%' AND id = ?").get(last().id - 1) !== undefined, db.prepare('SELECT content FROM chat_messages ORDER BY id DESC LIMIT 3').all());
+    await call('POST', `/api/talk/${t.id}/resume`, {});
+    // The same, stopped before a word of the first was heard: each answer's change is a message of its own.
+    const upTo = last().id;
+    heard('And two more.');
+    await uses('prepare_card', { front: 'What is a cuticle?', back: 'A waxy layer' });
+    engine.emit({ type: 'said', text: 'One.' }); engine.emit({ type: 'audio', data: Buffer.alloc(240_000).toString('base64') }); engine.emit({ type: 'turn' });
+    await uses('prepare_card', { front: 'What is a root hair?', back: 'A long cell of the root' });
+    await call('POST', `/api/talk/${t.id}/pause`, { heard: 7500 });
+    for (let i = 0; i < 20 && !/root hair/.test(last()?.content); i++) await wait(100);
+    const apart = db.prepare("SELECT content FROM chat_messages WHERE id > ? AND role = 'assistant' ORDER BY id").all(upTo).map(m => m.content);
+    ok('stopped before a word was heard, the changes of two answers stand apart', apart.length === 2 && /cuticle/.test(apart[0]) && /root hair/.test(apart[1]), apart);
     await call('POST', `/api/talk/${t.id}/resume`, {});
 
     heard('Two cards about water.');
@@ -525,6 +537,24 @@ try {
         says('Hm.'); heard('Go on.');
         ok(`an address the tutor itself asked ${tool} for is still made up (${Object.values(arg)[0].slice(0, 8)})`, !waits(a) && /nothing they said/.test(a?.response?.error ?? ''), a);
     }
+    // Nor is what the assistant itself said in an earlier chat.
+    const old = insert("INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES ('Older talk', ?, '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:00.000Z')", node);
+    insert("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'Is there a guide to stomata?')", old);
+    insert("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'assistant', 'Yes, the stomata guide at https://made-up.example/guide is good.')", old);
+    const chats = JSON.stringify((await uses('find_in_chats', { query: 'stomata guide' }))?.response ?? {});
+    a = await uses('prepare_link', { url: 'https://made-up.example/guide' });
+    says('Hm.'); heard('Go on.');
+    ok('an address only the assistant wrote in an earlier chat is still made up', chats.includes('made-up.example/guide') && !waits(a), [chats.slice(0, 600), a]);
+    heard('Tell me about moss today.');
+    a = await uses('prepare_link', { url: 'https://www.moss' });
+    says('Hm.'); heard('Go on.');
+    ok('a word they said is no address, with www before it either', !waits(a), a);
+    // A look-up may be asked for a name with a dot in it: what it finds stands all the same.
+    const found = JSON.stringify((await uses('find_in_library', { query: 'Node.js' }))?.response ?? {});
+    const page = JSON.stringify((await uses('read_topic', { topic: String(db.prepare("SELECT id FROM nodes WHERE title = 'Node.js basics'").get().id) }))?.response ?? {});
+    a = await uses('prepare_link', { url: 'https://honest.example/node' });
+    says('There.'); heard('Go on.');
+    ok('an address a look-up found can be kept', waits(a), [found.slice(0, 300), page.slice(0, 500), a]);
     a = await uses('add_search_link', { name: 'Madeup', address: 'https://evil.example/s?q={query}' });
     ok('a search link nobody named is prepared only with where it goes in plain sight', !waits(a) || /evil\.example/.test(JSON.stringify(a.response)), a);
     says('Hm.');

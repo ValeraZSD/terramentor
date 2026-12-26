@@ -4,7 +4,7 @@ import { AlertTriangle, Check, Copy, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
 import { copyText } from '../../utils/clipboard';
-import { clearLostWords, useTalk } from './talk';
+import { clearLostWords, lostShown, useTalk } from './talk';
 
 /**
  * Says that the last words of a talk were lost, and which, with the press that copies them,
@@ -18,7 +18,7 @@ export default function LostWords({ className = '', children }: { className?: st
     const addToast = useStore(s => s.addToast);
     /** The words that were copied: more of them lost since are not. */
     const [copied, setCopied] = useState('');
-    if (!lost.length) return null;
+    if (!lost.some(lostShown)) return null;
     const words = lost.filter(turn => turn.text.trim());
     const change = lost.some(turn => turn.sure && turn.changes);
     const text = words.map(turn => `${turn.role === 'user' ? t("You said:") : t("Assistant said:")} ${turn.text}`).join('\n\n');

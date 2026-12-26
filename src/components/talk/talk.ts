@@ -666,7 +666,7 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     setTimeout(() => void r.ctx.close().catch(() => { }), FADE_S * 2000);
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
-        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null && (turn.text.trim() || (sure && turn.changes))).map(turn => ({ ...turn, talk: r.id, sure }))],
+        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null && (turn.text.trim() || turn.changes)).map(turn => ({ ...turn, talk: r.id, sure }))],
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
@@ -873,6 +873,9 @@ export async function endTalk(): Promise<void> {
     }
 }
 
+/** A lost turn the learner is told of: words that may be lost can be copied, a change alone is spoken of only when it is. */
+export const lostShown = (turn: { text: string; sure: boolean }): boolean => turn.sure || turn.text.trim() !== '';
+
 /** Ends the talk on the server when the press did not get there: until it does, or the server notices that
  *  no page follows, the engine is still billed. Asked on, more slowly, while the page shows words that only
  *  the answer can call saved or lost. */
@@ -883,7 +886,11 @@ async function endOnServer(id: string): Promise<void> {
             return;
         }
         catch (err) {
-            if ((err as { status?: number } | null)?.status === 404) return;
+            if ((err as { status?: number } | null)?.status === 404) {
+                // Nobody can say it any more: words stay as ones that may be lost, a change without words has nothing to copy.
+                set(s => ({ lost: s.lost.filter(turn => turn.talk !== id || lostShown(turn)) }));
+                return;
+            }
             await new Promise(res => setTimeout(res, tries < 5 ? 3000 : 30_000));
         }
     }

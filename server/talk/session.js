@@ -575,8 +575,10 @@ export function createTalkSession({
 
     /** What was prepared goes with the answer being kept, or stands without one. `of`: only those; the rest is the next answer's. @param {Set<Prepared> | null} [of] */
     function takePrepared(of = null) { const all = prepared.filter(p => !of || of.has(p)); prepared = prepared.filter(p => !all.includes(p)); return all; }
-    function keepPrepared() {
-        if (prepared.length) keep({ role: 'assistant', text: '', cited: [], searched: [], cut: false, prepared: takePrepared() });
+    /** @param {Set<Prepared> | null} [of] */
+    function keepPrepared(of = null) {
+        const all = takePrepared(of);
+        if (all.length) keep({ role: 'assistant', text: '', cited: [], searched: [], cut: false, prepared: all });
     }
 
     /**
@@ -622,7 +624,10 @@ export function createTalkSession({
         }
         // The engine often ends a turn between preparing and speaking of it. The question is written down by
         // now, so the box can stand under it; without one its words may still be on their way.
-        else if (question || cut || typed) keepPrepared();
+        else if (question || cut || typed) {
+            if (closed) keepPrepared(closed.boxes);
+            if (!closed || !whole) keepPrepared();
+        }
         asked = next;
         said = '';
         written = '';

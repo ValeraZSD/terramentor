@@ -678,6 +678,20 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     const before = now().lost.length;
     waiting('end')[1].res(ended([[1, 'assistant', '']])); await settle();
     ok('...nor when the End is answered late', before === 0 && now().lost.length === 0, [before, now().lost]);
+    // One that is only a change: said once the server says it is lost, however long that takes.
+    for (const [then, left] of [[() => ended([]), 0], [() => ({ ...ended([[1, 'assistant', '']]), lost: [{ n: 1, role: 'assistant', text: '', cut: false, changes: 1 }] }), 1], [null, 0]]) {
+        const c = await begin();
+        await c.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, changes: 1, unsaved: true });
+        const end = talk.endTalk(); await settle();
+        waiting('end')[0].rej(new Error('offline')); await end; await settle();
+        const shown = now().lost.filter(talk.lostShown).length;
+        for (let i = 1; i < 8; i++) { waiting('end')[i]?.rej(new Error('offline')); await settle(); mock.timers.tick(30_000); await settle(); }
+        const asked = waiting('end').length;
+        if (then) waiting('end')[8]?.res(then()); else waiting('end')[8]?.rej(Object.assign(new Error('gone'), { status: 404 }));
+        await settle();
+        ok(`a change alone waits unseen for the server's word (${then ? left ? 'lost' : 'saved' : 'forgotten'})`, shown === 0 && asked === 9 && now().lost.length === left && now().lost.every(x => x.sure && x.changes === 1), [shown, asked, now().lost]);
+        talk.clearLostWords();
+    }
     talk.clearLostWords();
 }
 {

@@ -8,7 +8,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
-import { clearPrepared, pauseTalk, preparedCount, showPrepared, talkMode, talkPageMoved, tellTalkPage, useTalk } from './talk';
+import { clearPrepared, lostShown, pauseTalk, preparedCount, showPrepared, talkMode, talkPageMoved, tellTalkPage, useTalk } from './talk';
 import LostWords from './LostWords';
 import { place } from './TalkGuide';
 import { useTalkEnd, useTalkWords } from './useTalkWords';
@@ -65,16 +65,18 @@ function Said() {
     const covered = useAssistantCovered();
     const idle = useTalk(s => s.phase === 'idle');
     const prepared = useTalk(s => preparedCount(s) > 0);
+    const newest = useTalk(s => Math.max(0, ...s.prepared.map(b => b.id)));
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const news = useTalkNews();
-    const [told, setTold] = useState('');
+    const [told, setTold] = useState({ id: 0, words: '' });
     useEffect(() => {
-        if (prepared) { setTold(waits); return; }
-        const id = setTimeout(() => setTold(''), TOLD_MS);
+        if (prepared) { setTold({ id: newest, words: waits }); return; }
+        const id = setTimeout(() => setTold(was => ({ ...was, words: '' })), TOLD_MS);
         return () => clearTimeout(id);
-    }, [prepared, waits]);
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? (prepared ? waits : told) : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</p>, document.body);
+    }, [prepared, newest, waits]);
+    // A new element for each change: the same words put in again would not be read out.
+    return createPortal(<p role="status" data-talk-said="" className="sr-only"><span key={prepared ? newest : told.id}>{panelOpen ? (prepared ? waits : told.words) : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</span></p>, document.body);
 }
 
 /** How many it prepared; the assistant shows what each is. */
@@ -99,7 +101,7 @@ function useTalkNews(): string {
 function Line({ canOpen = true }: { canOpen?: boolean }) {
     const { t } = useTranslation();
     const idle = useTalk(s => s.phase === 'idle');
-    const lost = useTalk(s => s.lost.length > 0) && idle;
+    const lost = useTalk(s => s.lost.some(lostShown)) && idle;
     const prepared = useTalk(s => preparedCount(s) > 0);
     /** Pressed, and the assistant is still busy with something else. */
     const coming = useTalk(s => s.showPrepared);

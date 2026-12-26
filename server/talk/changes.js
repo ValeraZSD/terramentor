@@ -319,6 +319,8 @@ function newCourse(a) {
 /** Whether `text` holds this whole address, with or without what people leave out when they say one. @param {string} text @param {string} url */
 function holdsAddress(text, url) {
     const bare = url.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '').replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+    // A word is no address, whatever is put before it.
+    if (!url.replace(/^https?:\/\/(?:www\.)?/i, '').split(/[/?#]/)[0].includes('.')) return false;
     // Not a piece of a longer one: neither the end of another name nor a page with more behind it.
     return new RegExp(`(?<![\\p{L}\\p{N}_.@/-])(?:https?://)?(?:www\\.)?${bare}/?(?![\\p{L}\\p{N}_/%?#=&~+-]|[.:,;(@][\\p{L}\\p{N}(])`, 'iu').test(text);
 }
