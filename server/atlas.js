@@ -25,7 +25,7 @@ import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
 import { cachedNamesFor, scheduleRegionNaming, nameModelFor, USER_MODEL } from './regionNaming.js';
-import { capsFor, placeTopics, regionKeys } from './mapPlaces.js';
+import { capsFor, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
 import {
     dot, normalizeInto, powerIteration, deflate, nearestNeighbours,
     INK_SHARE, LAYOUT_NEIGHBOURS, LAYOUT_ANCHOR as ANCHOR, LAYOUT_BUDGET,
@@ -94,8 +94,11 @@ const nextTick = () => new Promise(resolve => setImmediate(resolve));
  * so a whole layout is deterministic: region assignment is a single pass and
  * would otherwise depend on SQLite's row order.
  * `unreadable` counts those left out for good: their vector is there, and is not all numbers.
+ * `space` is the model that wrote the vectors. Null when they were dropped for another
+ * model's while they were being read.
  */
 async function loadTopics() {
+    const space = vectorSpace();
     const rows = db.prepare(`
         SELECT n.id, n.title, n.status, n.project_id, n.parent_id, ne.text_hash,
                COALESCE(p.status, 'active') = 'archived' AS archived,
@@ -169,9 +172,12 @@ async function loadTopics() {
         if (!Number.isFinite(vec.reduce((s, v) => s + v, 0))) { unreadable++; continue; }
         out.push({ ...r, vec });
         // Yield: this loop is the longest uninterrupted stretch of the build.
-        if (i % YIELD_EVERY === YIELD_EVERY - 1) await nextTick();
+        if (i % YIELD_EVERY === YIELD_EVERY - 1) {
+            await nextTick();
+            if (vectorSpace() !== space || !vecTableExists('vec_nodes')) return null;
+        }
     }
-    return { read: out, unreadable };
+    return { read: out, unreadable, space };
 }
 
 /**
@@ -1209,7 +1215,9 @@ async function drawApart(topics, threshold) {
  * One build at a time per set of options: a second caller arriving mid-build
  * joins the first. Keyed on the options AND the progress signature, so a request
  * after a topic was finished does not join a build that read the library before
- * it.
+ * it; and on the edition, so one that comes while the map is drawn again does not
+ * join a build of the old map. A second redraw does join the first, whatever was
+ * finished since: the page asks again when the first takes longer than it can wait.
  *
  * @param {object} [opts]
  * @param {number} [opts.regionSimilarity] override the derived region threshold
@@ -1218,12 +1226,16 @@ async function drawApart(topics, threshold) {
  * @param {boolean} [opts.redraw] lay the whole map out again: every place moves
  */
 const inflight = new Map();
+const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
+/** The press the map was last drawn again for. */
+let lastDrawn = '';
 
 export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
-    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${!!opts.redraw}`;
+    const key = opts.redraw ? redrawKey(opts.includeArchived)
+        : `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${edition}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));
@@ -1244,7 +1256,6 @@ async function buildAtlasNow({
     }
     if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.');
     if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.');
-    if (!vecTableExists('vec_nodes')) return unavailable('No topics have been mapped yet.');
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
     if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
@@ -1252,7 +1263,12 @@ async function buildAtlasNow({
     if (redraw) invalidateAtlas();
     let began = edition;
 
-    const { read: everything, unreadable } = await loadTopics();
+    let loaded = null;
+    while (!loaded) {
+        if (!vecTableExists('vec_nodes')) return unavailable('No topics have been mapped yet.');
+        loaded = await loadTopics();
+    }
+    const { read: everything, unreadable, space } = loaded;
     const active = everything.filter(t => !t.archived);
     const topics = includeArchived ? everything : active;
     const totalTopics = db.prepare(
@@ -1268,7 +1284,7 @@ async function buildAtlasNow({
     // courses have their places too, shown or not.
     const { regions, threshold, seedCapped } = regionSimilarity == null
         ? await placeTopics(everything, {
-            archived: includeArchived, redraw, limit: MAX_REGIONS,
+            space, archived: includeArchived, redraw, limit: MAX_REGIONS,
             waiting: () => countTopics() - everything.length - unreadable,
             layout: async (some) => layoutAfresh(some, await likenessIn(some)),
             likeness: likenessIn,
@@ -1379,9 +1395,17 @@ async function buildAtlasNow({
     return value;
 }
 
-/** Lay the whole map out again, on the learner's word: every region and topic may move. Names stay. */
-export function redrawAtlas({ includeArchived = false } = {}) {
-    return buildAtlas({ includeArchived, redraw: true });
+/**
+ * Lay the whole map out again, on the learner's word: every region and topic may move. Names stay.
+ *
+ * `press` names the press it is for. A page that could not wait for the answer asks again with the
+ * same name: one that is done is answered with its map, and only one that is not is drawn.
+ */
+export async function redrawAtlas({ includeArchived = false, press = '' } = {}) {
+    if (press && press === lastDrawn && !inflight.has(redrawKey(includeArchived))) return buildAtlas({ includeArchived });
+    const map = await buildAtlas({ includeArchived, redraw: true });
+    lastDrawn = press;
+    return map;
 }
 
 /** Drop the cached atlas (used by the reindex endpoints). */

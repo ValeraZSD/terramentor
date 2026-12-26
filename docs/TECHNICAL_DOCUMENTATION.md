@@ -103,7 +103,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `media_files` | Content-addressed store for a card's or a question's images and audio. Type sniffed by magic bytes. |
 | `visual_builds` | Specialist-authored `animation`/`p5` specs, cached by brief hash + contract version (`widget_builds` is the widget half). |
 | `visual_build_failures` | A widget/animation/p5 build the MODEL failed, keyed by the same hash and by model, so an unasked build is not re-run on every render (`server/visualBuilds.js`). An endpoint outage records nothing. |
-| `region_names`, `region_name_failures` | The atlas's region names, keyed on the member set, and the per-model failures behind a retry. |
+| `region_names`, `region_name_failures` | The atlas's region names, keyed on the topics each region started with, and the per-model failures behind a retry. |
 | `placement_probes` | The placement probe's questions and what the learner answered. |
 
 ### 2.2 Conventions that are load-bearing
@@ -1208,12 +1208,14 @@ seats only what is new, by the closeness bar that was measured for the whole
 layout and is kept with it: a topic joins the region it is most like, three or
 more alike topics that fit nowhere found a region on free ground beside their
 nearest kin, a topic with no kin yet is a guest that is asked again whenever the
-map grows, a region grown too large is cut in two where it lies, and past the limit on
-regions the smallest joins the one it is most like. A region already there is
+map grows, and a region grown too large is cut in two where it lies. Past the limit on
+regions the smallest one that lies beside the region it is most like joins it; where no
+two alike lie side by side none does, and new topics stay guests. A region already there is
 nudged only when a neighbour needs the room, and its name stays with it. The
 whole layout runs again only when the learner presses *Redraw the map*
 (`POST /api/atlas/redraw`) or the embedding model changes, once at most a tenth
-of the library still waits for a vector. Guard: `tools/map-places-gates.mjs`.
+of the library still waits for a vector. A layout worked out from vectors that another
+model replaced meanwhile is never saved. Guard: `tools/map-places-gates.mjs`.
 
 The same regions are also placed on a **sphere** (`server/globe.js`, called
 from `atlas.js`): three principal components, each axis scaled to its own span,
@@ -1286,7 +1288,8 @@ and writes a name that covers all of them, because the medoid can only ever be
 ONE member's title and a region spanning a discipline is otherwise named after
 one lesson inside it. It is an enrichment, never a step in drawing: no model,
 no cached name or a rejected answer leaves the map byte-identical. Names are
-cached in `region_names` **by member set alone**; the model that wrote one is
+cached in `region_names` **by the region's key**, the hash of the topics it
+started with, which it keeps as it grows; the model that wrote one is
 recorded but is not part of the key (a name is validated prose, not a vector in
 a model's own space, so switching models must not orphan the library's names).
 Failures are counted per region and per model in `region_name_failures`, so a

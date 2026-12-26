@@ -294,6 +294,7 @@ export const NOT_INDEXED_KEYS = {
     app_placement_notice_dismissed: 'a notice dismissed',
     onboarding_dismissed: 'a notice dismissed',
     celebrated_projects: 'a celebration shown once',
+    reopened_projects: 'a celebration shown once',
     placement_dismissed: 'a notice dismissed',
     catch_up: 'how reviews that piled up are shared out, set on Today',
     photos_looked_for: 'photo runs done, bookkeeping',
