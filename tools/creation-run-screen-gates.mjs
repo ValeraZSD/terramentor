@@ -913,7 +913,7 @@ if (!HEAD) {
     doc.activeElement.blur();
     await patchRun({ status: 'cancelled', tree: course(4, 'cancelled') });
     await elapse(40);
-    check('...and in what it says once stopped', doc.body.textContent.split('4 topics were written').length >= 3 && !doc.body.textContent.includes('2 topics were written'), doc.body.textContent.slice(0, 400));
+    check('...and in what it says once stopped', doc.body.textContent.split('4 topics were written').length >= 4 && !doc.body.textContent.includes('2 topics were written'), doc.body.textContent.slice(0, 400));
     check('a run that ends under the Outline does not take the keyboard from it', doc.activeElement === doc.body, doc.activeElement?.outerHTML.slice(0, 80));
     await show({ tree: course(4), track: { ...track(3, false), topicsDone: 2 } }, { landed: 4 });
     await click(button('Outline'));
@@ -933,8 +933,8 @@ if (!HEAD) {
     await click(button('Stop creating'));
     await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
     await elapse(40);
-    inQuestion.remove();
-    await act(async () => answer(false));
+    // As the real question goes: answered first, gone and its focus with it after.
+    await act(async () => { answer(false); for (let i = 0; i < 4; i++) await null; inQuestion.remove(); });
     await elapse(40);
     check('ended while the question to stop it was open: the keyboard comes back to this screen', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
     store.showConfirm = showConfirm;
