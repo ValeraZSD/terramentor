@@ -400,7 +400,7 @@ network, so they run identically on a laptop and on a CI runner:
 
 ```bash
 npm test                                # every suite; prints the live per-suite counts
-npm run check                           # types: frontend + tsconfig.server.json's modules
+npm run check                           # types: the frontend, then the server
 node --check server/app.js              # (and any other server file)
 ```
 

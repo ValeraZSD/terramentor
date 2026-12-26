@@ -155,7 +155,12 @@ export const RUNNER_FRAME_CSP = [
 
 export const RUNNER_FRAME_HTML = `<!doctype html><html><head><meta charset="utf-8"><title></title></head><body><script>${RUNNER_FRAME_SCRIPT}</script></body></html>`;
 
-/** Express handler: the shell, under its own policy instead of the page's. */
+/**
+ * Express handler: the shell, under its own policy instead of the page's.
+ * @param {unknown} req
+ * @param {{ setHeader(name: string, value: string): unknown, removeHeader(name: string): unknown,
+ *     type(type: string): { send(body: string): unknown } }} res
+ */
 export function sendRunnerFrame(req, res) {
     res.setHeader('Content-Security-Policy', RUNNER_FRAME_CSP);
     res.removeHeader('Content-Security-Policy-Report-Only');
