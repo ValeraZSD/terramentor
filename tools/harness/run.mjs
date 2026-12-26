@@ -737,7 +737,38 @@ console.log('\n--- a press of + or - ---');
     press(/^Zoom in$/); run(3); pointer('pointerdown', 300, 300); const caught = cam().k; run(20);
     check('a hand on the map stops it there', Math.abs(cam().k - caught) < 1e-9);
     pointer('pointermove', 320, 300); pointer('pointerup', 320, 300);
+    // Close in, where topics are named.
+    const at = regionLabel(home());
+    wheelTo(8, at?.x ?? 450, at?.y ?? 300); flush(120);
+    const lit = () => { reset(); flush(1); return snapshot().texts.filter(isTopicName).filter(t => t.a > 0.8).length; };
+    pointer('pointermove', 3, 3); // At rest nothing is drawn until something asks.
+    const named0 = lit();
+    press(/^Zoom out$/);
+    const during = Array.from({ length: 14 }, lit);
+    check('the topics keep their names while it zooms', named0 > 0 && Math.min(...during) >= named0 / 2, `${named0} at rest, ${Math.min(...during)} at the fewest`);
     home();
+
+    // Terra, and a reader who asked for less motion.
+    for (const less of [false, true]) {
+        if (less) window.document.documentElement.setAttribute('data-motion', 'reduce');
+        const box = window.document.createElement('div');
+        box.style.width = '900px'; box.style.height = '600px';
+        window.document.body.appendChild(box);
+        const g = globalThis.__mountGlobe(box, sheetProps);
+        flush(60);
+        const k = g.ref.current.camera().k;
+        globalThis.__act(() => [...box.querySelectorAll('button')].find(b => /^Zoom in$/.test(b.getAttribute('aria-label') ?? ''))
+            .dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+        flush(2);
+        const soon = g.ref.current.camera().k / k;
+        flush(40);
+        const end = g.ref.current.camera().k / k;
+        check(less ? 'with less motion asked for, a press is there at once' : 'Terra zooms the same way',
+            Math.abs(end - 1.4) < 1e-3 && (less ? Math.abs(soon - 1.4) < 1e-3 : soon < 1.15), `x${soon.toFixed(3)} after two frames, x${end.toFixed(3)} in the end`);
+        globalThis.__act(() => g.root.unmount());
+        box.remove();
+        window.document.documentElement.removeAttribute('data-motion');
+    }
 }
 
 console.log('\n--- search lights up the map ---');
