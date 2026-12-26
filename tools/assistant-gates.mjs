@@ -713,12 +713,13 @@ section('the log reads like a page: the question goes up once, the answer never 
     // Focus that asks not to scroll (`focus({ preventScroll: true })`, after
     // a tapped answer) moves nothing, so it is the one use of the log's
     // element left out, with the one that hands it to a size watcher: the bar
-    // under a talk grows, and what the watcher calls is the checked toBottom.
+    // under a talk grows, and what the watcher calls is the checked toBottom;
+    // whether a prepared box is in view is only measured.
     const watched = 'const log = scroll.ref.current;';
-    const calls = (drawerSrc.replace(watched, '').match(/scroll\.(?:anchor|toTop|toBottom|holdBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
+    const calls = (drawerSrc.replaceAll(watched, '').match(/scroll\.(?:anchor|toTop|toBottom|holdBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
     check('only opening, the list, a new chat, a new question, a dropped one, a search result, a running talk, a prepared change and the reader\'s press move the log',
         JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.holdBottom', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toBottom', 'scroll.toRow', 'scroll.toTop', 'scroll.toTop'])
-        && drawerSrc.split(watched).length === 2 && (drawerSrc.match(/\blog\.\w+/g) || []).length === 0
+        && drawerSrc.split(watched).length === 3 && (drawerSrc.match(/\blog\.(?!getBoundingClientRect\b|addEventListener\b|removeEventListener\b)\w+/g) || []).length === 0
         && !/\.scrollTop\s*=|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/.test(drawerSrc), calls.join(', '));
     check('a running talk moves the log only while the reader is at its end',
         drawerSrc.includes('if (followTalkRef.current) scroll.toBottom();')

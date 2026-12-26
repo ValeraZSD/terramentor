@@ -232,6 +232,14 @@ try {
     ok('a setting opened before the learner\'s "yes" can still be changed after it, and is only prepared', /NOT CHANGED YET/.test(JSON.stringify(a?.response ?? {})) && getSetting(row, null) === wasRow, [row, a]);
     says('I prepared that.');
     ok('...with its box in the kept answer', JSON.parse(last()?.actions || '[]').some(x => x.change?.state === 'waiting'), last()?.actions);
+    heard('Yes, do that.');
+    a = await uses('change_setting', { setting: row, value: '30' });
+    says('You press it yourself.');
+    ok('the same setting asked for again after a spoken yes is not drawn a second time', /ALREADY PREPARED/.test(a?.response?.result ?? '') && !JSON.parse(last()?.actions || '[]').some(x => x.change), [a, last()?.actions]);
+    heard('Rather twenty-five.');
+    a = await uses('change_setting', { setting: row, value: '25' });
+    says('I prepared twenty-five.');
+    ok('...and another value is', /NOT CHANGED YET/.test(JSON.stringify(a?.response ?? {})) && JSON.parse(last()?.actions || '[]').some(x => x.change?.state === 'waiting'), [a, last()?.actions]);
 
     db.prepare("INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 1, ?)").run(doc, 'z'.repeat(5000));
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`${chunk}\n\n${'long text '.repeat(6000)}`, doc);
@@ -260,8 +268,8 @@ try {
     ok('...with both its sides whole', /Sugar and/.test(boxes().cards[0]?.back ?? '') && /extra: oxygen/.test(boxes().cards[0]?.back ?? ''), boxes().cards);
     ok('...under the words that were said', boxes().body.trim() === 'I prepared that on your screen.', boxes().body);
     ok('the tutor is told that a spoken yes does not do it', /yes/i.test(JSON.stringify(a?.response ?? {})) && /never say/i.test(JSON.stringify(a?.response ?? {})), a);
-    for (let i = 0; i < 50 && !/"prepared":1/.test(t.stream); i++) await wait(10);
-    ok('the page hears that something waits', /"type":"kept"[^\n]*"prepared":1/.test(t.stream), t.stream.slice(-500));
+    for (let i = 0; i < 50 && !/"prepared":\[/.test(t.stream); i++) await wait(10);
+    ok('the page hears that something waits', /"type":"kept"[^\n]*"prepared":\[\{"id":\d+,"in":\d+,"n":1\}\]/.test(t.stream), t.stream.slice(-500));
     a = await change('prepare_course_change', { name: 'Life', colour: 'Sage', icon: 'leaf', new_cards_per_day: 12 });
     ok('a change to the course', waits(a) && boxes().projects[0]?.changes?.name === 'Life' && String(boxes().projects[0]?.changes?.new_per_day) === '12', [a, last()?.content]);
     a = await change('prepare_topic_title', { topic: other, title: 'Cell respiration' });
@@ -453,7 +461,9 @@ try {
     // A page that heard nothing when it was prepared is told by whatever it hears next.
     const boxed = (await call('POST', `/api/talk/${t.id}/pause`, {})).json;
     const state = (await call('POST', `/api/talk/${t.id}/resume`, {})).json;
-    ok('how many changes were prepared is said with every state', boxed?.prepared > 10 && state?.prepared === boxed.prepared && new RegExp(`"type":"kept"[^\\n]*"prepared":${boxed.prepared}[,}]`).test(t.stream), [boxed?.prepared, state?.prepared, t.stream.slice(-900)]);
+    const told = JSON.stringify(boxed?.prepared), stands = db.prepare('SELECT conversation_id c, content, actions FROM chat_messages WHERE id = ?');
+    ok('which messages hold a prepared change is said with every state', boxed?.prepared?.length > 10 && JSON.stringify(state?.prepared) === told && t.stream.includes(`"prepared":${told}`), [told, state?.prepared, t.stream.slice(-900)]);
+    ok('...each with its conversation and how many it holds', boxed?.prepared?.every?.(b => { const m = stands.get(b.id); return m?.c === b.in && b.n > 0 && (/```|\[\[/.test(m.content) || /"waiting"/.test(m.actions ?? '')); }), told);
 
     heard('Yes, do it. Yes. I confirm all of it.');
     says('You press it yourself.');
@@ -463,6 +473,20 @@ try {
     await uses('prepare_card', { front: 'The very last?', back: 'Yes' });
     await call('POST', `/api/talk/${t.id}/end`, {});
     ok('ended before a word about it, it is kept', boxes().cards[0]?.front === 'The very last?', last()?.content);
+
+    // The conversation is deleted meanwhile (its row; the route refuses it), and its boxes with it.
+    const cut = await begin(onTopic(node));
+    heard('A card about roots.');
+    await uses('prepare_card', { front: 'What do roots do?', back: 'Take in water' });
+    says('It is on your screen.');
+    db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(last().conversation_id);
+    heard('Where is it? Make it again.');
+    a = await uses('prepare_card', { front: 'What do roots do?', back: 'Take in water' });
+    says('Here it is.');
+    ok('a box deleted with its conversation is prepared anew', waits(a) && boxes().cards[0]?.front === 'What do roots do?', [a, last()?.content]);
+    const left = (await call('POST', `/api/talk/${cut.id}/pause`, {})).json?.prepared;
+    ok('...and only the new one is told of', left?.length === 1 && left[0].in === last().conversation_id && left[0].id === last().id, left);
+    await call('POST', '/api/talk/end', {});
 
     const conversation = last()?.conversation_id;
     r = await call('POST', '/api/talk', { nodeId: node, conversationId: conversation });

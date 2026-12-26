@@ -18,7 +18,7 @@ import { reportFrameActivity } from '../../utils/frameActivity';
 import type { LearnerPage } from '../../utils/learnerPage';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
-import type { TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
+import type { PreparedBox, TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
 export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string }
@@ -36,6 +36,8 @@ interface Talk {
     title: string;
     /** The topic it is about, once the server has said so. */
     nodeId: number | null;
+    /** The card of the feed it began on, when it began there. */
+    feedItemId: number | null;
     conversationId: number | null;
     why: string;
     usd: number;
@@ -67,22 +69,29 @@ interface Talk {
     begun: number;
     /** Moves on when a turn was stored, so a screen showing the conversation reads it again. */
     kept: number;
-    /** The conversation in which a change the tutor prepared waits, until the learner has it on screen. It outlives the talk. */
-    prepared: number | null;
-    /** How many wait there. */
-    preparedCount: number;
-    /** The learner asked to see that change: the assistant goes to its conversation. */
+    /** Answers with a change the tutor prepared, each until the learner has it in view. They outlive the talk and a reload. */
+    prepared: PreparedBox[];
+    /** The learner asked to see them, and the assistant is on its way there. */
     showPrepared: boolean;
     problem: TalkProblem | null;
     /** The talk that just ended, until the learner does something else. */
     over: { why: string; liveMs: number; usd: number } | null;
 }
 
+const PREPARED_KEY = 'terramentor-talk-prepared';
+/** What waited when the page was loaded again, in this tab. */
+function preparedBefore(): PreparedBox[] {
+    try {
+        const raw: unknown = JSON.parse(sessionStorage.getItem(PREPARED_KEY) ?? '[]');
+        return Array.isArray(raw) ? raw.filter(b => b && [b.id, b.in, b.n].every(Number.isInteger)) : [];
+    } catch { return []; }
+}
+
 const RUNNING = { speaking: false, thinking: false, half: false, looking: null, heard: '', said: '', next: '' };
 
 export const useTalk = create<Talk>(() => ({
-    status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
-    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: null, preparedCount: 0, showPrepared: false, problem: null, over: null, ...RUNNING,
+    status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, feedItemId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
+    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: preparedBefore(), showPrepared: false, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
@@ -454,14 +463,14 @@ function screenOn(r: Run, on: boolean): void {
     else { r.screen?.(); r.screen = null; }
 }
 
-/** How many prepared changes of the last talk this page has been told of. */
-let toldPrepared = 0;
+/** The answers with prepared changes this page was told of: one it was told of and has shown is not told again. */
+const toldPrepared = new Set<number>();
 /** Said with a stored turn and with every state, so one that was missed is told by the next. */
-function takePrepared(count: number | undefined, conversationId: number | null | undefined): void {
-    if (!count || !conversationId || count <= toldPrepared) return;
-    const more = count - toldPrepared;
-    toldPrepared = count;
-    set(s => ({ prepared: conversationId, preparedCount: more + (s.prepared === conversationId ? s.preparedCount : 0) }));
+function takePrepared(all: PreparedBox[] | undefined): void {
+    const more = (all ?? []).filter(b => !toldPrepared.has(b.id));
+    if (!more.length) return;
+    for (const b of more) toldPrepared.add(b.id);
+    set(s => ({ prepared: [...s.prepared, ...more] }));
 }
 
 function takeState(r: Run, s: TalkSessionState & { conversationId?: number | null }): boolean {
@@ -473,7 +482,7 @@ function takeState(r: Run, s: TalkSessionState & { conversationId?: number | nul
     set({ usd: s.usd, limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
     // Made while this page heard nothing.
     if (s.conversationId != null && s.conversationId !== get().conversationId) set(p => ({ conversationId: s.conversationId, kept: p.kept + 1 }));
-    takePrepared(s.prepared, s.conversationId);
+    takePrepared(s.prepared);
     // Saved while this page heard nothing: the conversation holds them, under numbers it was not told.
     // A turn that ended after the server said this is not among them.
     const saved = (turn: TalkTurn) => turn.id === null && turn.n <= s.turns;
@@ -521,7 +530,7 @@ function onEvent(r: Run, e: TalkEvent): void {
             return;
         case 'kept':
             // Not before it is stored: until then there is nothing to press.
-            if (e.id) takePrepared(e.prepared, e.conversationId);
+            if (e.id) takePrepared(e.prepared);
             // Shown already, and saved only now.
             if (get().turns.some(turn => turn.n === e.n)) {
                 set(s => ({
@@ -584,7 +593,8 @@ async function tellPage(r: Run): Promise<void> {
     r.telling = true;
     let after = 0;
     try { await api.talkPage(r.id!, page); r.page = now; }
-    catch { after = PAGE_AGAIN_MS; }
+    // It may have got there all the same, so going back to the page before is told too.
+    catch { r.page = ''; after = PAGE_AGAIN_MS; }
     r.telling = false;
     // Moved on meanwhile, or it did not get there.
     if (run === r && !r.moved) talkPageMoved(after);
@@ -691,7 +701,6 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     if (run) return;
     lastStart = { about, conversationId };
     lastTalk = null;
-    toldPrepared = 0;
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
@@ -701,7 +710,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
     run = r;
-    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
+    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, feedItemId: 'feedItemId' in about ? about.feedItemId : null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
     r.letGo.push(holdReload('talk'), () => screenOn(r, false));
     screenOn(r, true);
     // The conversation is kept as it was said, so leaving the page ends the talk and loses nothing.
@@ -856,7 +865,7 @@ export async function endTalk(): Promise<void> {
         if (run !== r) return settleLost(r.id, s);
         // Its last words may have made the conversation.
         if (s.conversationId !== null) set({ conversationId: s.conversationId });
-        takePrepared(s.prepared, s.conversationId);
+        takePrepared(s.prepared);
         finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd, unsaved: s.unsaved, lost: s.lost });
     } catch {
         finish(r, { why: 'learner' });
@@ -887,7 +896,7 @@ const putAway = new Set<string | null>();
 function settleLost(id: string, s: TalkShown): void {
     const before = get();
     const names = s.lost ?? [];
-    if (lastTalk === id) takePrepared(s.prepared, s.conversationId);
+    takePrepared(s.prepared);
     const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim()).map(turn => ({ ...turn, talk: id, sure: true }));
     set({
         lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
@@ -972,10 +981,21 @@ export function takeTalkDraft(): { text: string; said: Promise<boolean> | null }
     return { text, said: [...onTheWay].reverse().find(one => one.talk === lastTalk && one.text === text)?.said ?? null };
 }
 
-/** The learner has the prepared change on screen, or put its line away. It stays in its conversation. */
-export const clearPrepared = () => set({ prepared: null, preparedCount: 0, showPrepared: false });
-/** Its conversation is gone, and the change with it. */
-export const forgetPreparedIn = (conversationId: number) => { if (get().prepared === conversationId) clearPrepared(); };
+/** What the lines about prepared changes speak of: while a talk runs the assistant stays on it, so only its own. */
+const speaksOf = (s: Talk) => (b: PreparedBox) => s.phase === 'idle' || b.in === s.conversationId;
+/** How many prepared changes the learner has yet to see. */
+export const preparedCount = (s: Talk): number => s.prepared.filter(speaksOf(s)).reduce((n, b) => n + b.n, 0);
+const dropPrepared = (gone: (b: PreparedBox) => boolean) => { if (get().prepared.some(gone)) set(s => ({ prepared: s.prepared.filter(b => !gone(b)) })); };
+/** The learner put the line away. What it spoke of stays in its conversation. */
+export const clearPrepared = () => { dropPrepared(speaksOf(get())); set({ showPrepared: false }); };
+/** The learner has these answers in view, or they are no longer there. */
+export const preparedSeen = (ids: number[]) => dropPrepared(b => ids.includes(b.id));
+/** Their conversation is gone, and the changes with it. */
+export const forgetPreparedIn = (conversationId: number) => dropPrepared(b => b.in === conversationId);
+useTalk.subscribe((s, was) => {
+    if (s.prepared === was.prepared) return;
+    try { sessionStorage.setItem(PREPARED_KEY, JSON.stringify(s.prepared)); } catch { /* private mode: they live for this page only */ }
+});
 export const showPrepared = () => set({ showPrepared: true });
 
 export const clearTalkNotice = () => set({ problem: null, over: null });

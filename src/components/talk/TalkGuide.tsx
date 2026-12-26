@@ -4,7 +4,7 @@ import { useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { popoverBounds } from '../ui/Popover';
 import { FOCUS_RING } from '../ui/vocabulary';
-import { useTalk } from './talk';
+import { preparedCount, useTalk } from './talk';
 import { useTalkEnd, useTalkWords } from './useTalkWords';
 
 /** The one on top, where several screens lie over each other. */
@@ -23,7 +23,7 @@ const FLIGHT_MS = 460;
 
 /** What a line about the talk points at: its orb, on the bar or on a screen that covers it, else the assistant's button. */
 const PLACES = ['[data-talk-way=""]', '[data-talk-way="here"]', '[data-assistant]'];
-const place = () => PLACES.reduce<HTMLElement | null>((found, selector) => found ?? onTop(selector), null);
+export const place = () => PLACES.reduce<HTMLElement | null>((found, selector) => found ?? onTop(selector), null);
 
 /** The orb goes from `from` to `to` in a low arc, with a short trail; `land` is hidden until it is there. */
 function fly(from: DOMRect, to: DOMRect, land: HTMLElement): void {
@@ -75,7 +75,7 @@ export default function TalkGuide() {
     const end = useTalkEnd();
     const over = useTalk(s => s.over);
     /** The line under the header says that a change waits: its buttons stand where this one would. */
-    const waits = useTalk(s => s.prepared !== null);
+    const waits = useTalk(s => preparedCount(s) > 0);
     const [text, setText] = useState('');
     const onShown = useRef(() => { });
     /** The pause or the end the learner has been told of, here or in the assistant. */

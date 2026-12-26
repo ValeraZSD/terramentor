@@ -276,8 +276,8 @@ export function createTalkSession({
     /** The changes prepared lately, stored or not, and how often the learner had spoken by then. @type {{ made: Prepared, at: number, spoke: number }[]} */
     let lately = [];
     let spoke = 0;
-    /** How many stand in stored answers: a page that missed one learns of it by the next number it hears. */
-    let preparedKept = 0;
+    /** The messages that hold some, and how many: a page that missed one learns of it by whatever it hears next. @type {{ id: unknown, in: unknown, n: number }[]} */
+    let boxes = [];
     /** Where the learner is, and what the engine was last told of it. */
     let where = reach?.where() ?? '';
     let whereTold = '';
@@ -321,11 +321,11 @@ export function createTalkSession({
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     const snapshot = () => ({
-        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length, turns: keptTurns, prepared: preparedKept,
+        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length, turns: keptTurns, prepared: boxes,
     });
     const sayState = () => send({ type: 'state', ...snapshot() });
     /** A conversation the learner deleted is not told to the engine again. */
-    const forget = () => { if (forgotten?.()) turns.length = 0; };
+    const forget = () => { if (!forgotten?.()) return; turns.length = 0; lately = lately.filter(l => prepared.includes(l.made)); boxes = []; };
     const instructions = () => {
         forget();
         // Newest first, while they fit: a document read for ten minutes is not read again with every turn.
@@ -554,9 +554,9 @@ export function createTalkSession({
             let stored;
             try { stored = onTurn?.(unkept[0].turn, passages); } catch (err) { return /** @type {Error} */ (err); }
             const mine = /** @type {{ n: number, turn: Turn }} */ (unkept.shift());
-            const changes = mine.turn.prepared?.length ?? 0;
-            preparedKept += changes;
-            sayKept(mine, { ...(stored || {}), ...(changes ? { prepared: preparedKept } : {}) });
+            const n = mine.turn.prepared?.length ?? 0;
+            if (n && stored) boxes = [...boxes, { id: stored.id, in: stored.conversationId, n }];
+            sayKept(mine, { ...(stored || {}), ...(n ? { prepared: boxes } : {}) });
         }
         return null;
     }
@@ -729,6 +729,7 @@ export function createTalkSession({
             if (tail) tail.searched = tail.searched.filter(s => s !== looked);
             const added = addPrepared({ kind: 'setting', target: JSON.stringify([/** @type {any} */ (change).key, /** @type {any} */ (change).link?.url]), say: String(more.row.label ?? 'a setting'), row: more.row });
             if ('not' in added) return refuse(added.not);
+            if (added.again) return reply({ result: preparedAlready(added.box) });
         }
         if (!found) return refuse('The search failed, so nothing was checked. Say that you could not look it up.');
         if (!found.length && !more) return reply({ result: 'Nothing in their files matches. Say so; what you add from your own knowledge is not from their files.' });
@@ -752,7 +753,10 @@ export function createTalkSession({
     /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, or why the page would not show it.
      *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean } | { not: string }} */
     function addPrepared(made) {
-        const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && JSON.stringify(a.text ?? a.row?.change) === JSON.stringify(b.text ?? b.row?.change);
+        forget();
+        // Every change of a setting is given a `ref` of its own.
+        const what = (/** @type {Prepared} */ p) => JSON.stringify(p.text ?? { .../** @type {any} */ (p.row?.change), ref: null });
+        const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && what(a) === what(b);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
         const old = prepared.find(p => sameThing(p, made));
         const before = lately.findLast(l => sameThing(l.made, made)), newest = before?.made;

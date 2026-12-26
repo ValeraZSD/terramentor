@@ -8,8 +8,9 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
-import { clearPrepared, pauseTalk, showPrepared, talkMode, talkPageMoved, tellTalkPage, useTalk } from './talk';
+import { clearPrepared, pauseTalk, preparedCount, showPrepared, talkMode, talkPageMoved, tellTalkPage, useTalk } from './talk';
 import LostWords from './LostWords';
+import { place } from './TalkGuide';
 import { useTalkEnd, useTalkWords } from './useTalkWords';
 
 /** Full-window screens drawing the line themselves: the page under them leaves it out. `whole`: those that cover the assistant too. */
@@ -61,7 +62,7 @@ function Said() {
     const { t } = useTranslation();
     const covered = useAssistantCovered();
     const idle = useTalk(s => s.phase === 'idle');
-    const prepared = useTalk(s => s.prepared !== null);
+    const prepared = useTalk(s => preparedCount(s) > 0);
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const news = useTalkNews();
@@ -72,7 +73,7 @@ function Said() {
 function usePreparedWords(): string {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
-    const waiting = useTalk(s => s.preparedCount);
+    const waiting = useTalk(preparedCount);
     return waiting > 1 ? t("Changes the tutor prepared for you: {{n}}. Nothing changes until you confirm them in the assistant.", { n: fmt(waiting) })
         : t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
 }
@@ -91,16 +92,20 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     const { t } = useTranslation();
     const idle = useTalk(s => s.phase === 'idle');
     const lost = useTalk(s => s.lost.length > 0) && idle;
-    // While another talk runs, the assistant stays on that one.
-    const prepared = useTalk(s => s.prepared !== null && (s.phase === 'idle' || s.prepared === s.conversationId));
+    const prepared = useTalk(s => preparedCount(s) > 0);
+    /** Pressed, and the assistant is still busy with something else. */
+    const coming = useTalk(s => s.showPrepared);
     const waits = usePreparedWords();
     const news = useTalkNews();
     const panelOpen = useStore(s => s.assistantOpen);
     const examFocus = useStore(s => s.examFocus);
     const openAssistant = useStore(s => s.openAssistant);
-    if ((!lost && !prepared) || (panelOpen && canOpen) || examFocus) return null;
+    const under = panelOpen && canOpen;
+    if (examFocus || !(under ? prepared && coming : lost || prepared)) return null;
+    // The press takes its button away: the keyboard goes on at the assistant's own.
+    const dismiss = () => { clearPrepared(); requestAnimationFrame(() => { if (document.activeElement === document.body) place()?.focus({ preventScroll: true }); }); };
     return (<>
-        {lost && <div data-talk-line="lost" className="shrink-0 border-b border-line">
+        {lost && !under && <div data-talk-line="lost" className="shrink-0 border-b border-line">
             <LostWords className="safe-px-3">
                 {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
             </LostWords>
@@ -113,8 +118,8 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                         <p className="min-w-0 flex-1 break-words">{[news, waits].filter(Boolean).join(' ')}</p>
                     </div>
                     <div className="ms-auto flex shrink-0 items-center gap-1">
-                        {canOpen && <Button size="sm" variant="neutral" onClick={() => { showPrepared(); openAssistant(); }}>{t("Show")}</Button>}
-                        <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
+                        {canOpen && !under && <Button size="sm" variant="neutral" onClick={() => { showPrepared(); openAssistant(); }}>{t("Show")}</Button>}
+                        <IconButton size="sm" variant="quiet" onClick={dismiss} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
                     </div>
                 </div>
             </div>

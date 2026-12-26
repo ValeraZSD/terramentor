@@ -80,7 +80,7 @@ import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
-import { askInTalk, clearPrepared, clearTalkNotice, forgetPreparedIn, takeTalkDraft, useTalk } from './talk/talk';
+import { askInTalk, clearTalkNotice, forgetPreparedIn, preparedSeen, takeTalkDraft, useTalk } from './talk/talk';
 import { useAssistantCovered } from './talk/TalkLine';
 import { useTalkTopic } from './talk/TalkWay';
 import { useServerDown } from '../hooks/useServerDown';
@@ -1225,7 +1225,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // assistant to RE-READ an answer is at least as common as asking a new
         // question. There the learner taps the box when they mean to type.
         if (!typingIsCheap()) return;
-        const id = requestAnimationFrame(() => inputRef.current?.focus());
+        // While a talk goes on its bar has the message box's place.
+        const id = requestAnimationFrame(() => (inputRef.current ?? talkBarRef.current)?.focus());
         return () => cancelAnimationFrame(id);
     }, [open, inputRef]);
 
@@ -2362,38 +2363,78 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .finally(() => setLoadingHistory(false));
     };
 
-    // A change the tutor prepared in a talk: its line under the header goes once the
-    // conversation that holds it is on screen, and its press brings that one up.
-    const preparedIn = useTalk(s => s.prepared);
+    // Changes the tutor prepared in a talk: the line under the header speaks of each until its answer is in view
+    // here, and its press brings the conversation up.
+    const prepared = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
     const covered = useAssistantCovered();
-    // It waited out of sight (the assistant closed, or on its list or another conversation): more may have been
-    // said since, so its box is what opens.
-    const waitedRef = useRef(preparedIn !== null);
+    const inSight = open && !covered && !showList;
+    /** Their answers in the conversation on screen, oldest first. */
+    const preparedHere = useMemo(() => prepared.filter(b => b.in === conversationId).map(b => b.id), [prepared, conversationId]);
+    // Those that came while the learner could not see them (the assistant closed or covered, on its list or another
+    // conversation): more may have been said since, so the first of them is what opens.
+    const missedRef = useRef(new Set<number>());
+    /** The newest that was brought up as it came. */
+    const followedRef = useRef(0);
+    /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
+     *  check found), so the button at its foot stays until the reader touches the log. */
+    const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
     useEffect(() => {
-        if (!open || covered || showList || (conversationId !== null && preparedIn !== conversationId)) waitedRef.current = preparedIn !== null;
-        if (!open || covered || streaming || preparedIn === null) return;
-        if (preparedIn === conversationId) {
-            if (showList || loadingHistory) return;
-            clearPrepared();
-            const waited = waitedRef.current;
-            waitedRef.current = false;
-            if (waited || !talking || followTalkRef.current) setBoxShown({ in: conversationId, waited });
-        }
-        else if (bringPrepared && !talking && !loadingHistory) {
+        for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
+        if (!open || covered || streaming || loadingHistory || !prepared.length) return;
+        if (!preparedHere.length) {
+            if (!bringPrepared || talking) return;
             useTalk.setState({ showPrepared: false });
-            openConversation({ id: preparedIn });
+            openConversation({ id: prepared[prepared.length - 1].in });
+            return;
         }
-    }, [open, covered, streaming, preparedIn, bringPrepared, conversationId, showList, loadingHistory, talking]);
-    // Its box grows after it is drawn (a card says what its check found): the button
-    // at its foot stays in sight until the reader touches the log.
-    const [boxShown, setBoxShown] = useState<{ in: number; waited: boolean } | null>(null);
+        if (bringPrepared) { useTalk.setState({ showPrepared: false }); setShowList(false); }
+        if (showList) return;
+        const missed = preparedHere.find(id => missedRef.current.has(id));
+        const newest = preparedHere[preparedHere.length - 1];
+        for (const id of preparedHere) missedRef.current.delete(id);
+        if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
+        // Scrolled up in what was said, the reader is left where they are.
+        else if (newest !== followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
+        followedRef.current = newest;
+    }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
     useEffect(() => {
         if (!boxShown) return;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
-        return scroll.holdBottom(boxShown.waited ? '[data-prepared]' : undefined);
+        return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`);
     }, [boxShown, open, streaming, showList, conversationId, scroll]);
+    // Seen is what stands in the view to its foot, where its button is.
+    useEffect(() => {
+        const log = scroll.ref.current;
+        const content = scroll.contentRef.current;
+        if (!inSight || loadingHistory || !preparedHere.length || !log || !content) return;
+        const look = () => {
+            const view = log.getBoundingClientRect();
+            preparedSeen(preparedHere.filter(id => {
+                const row = content.querySelector(`[data-message-id="${id}"]`)?.getBoundingClientRect();
+                return row && row.bottom >= view.top && row.bottom <= view.bottom + 8;
+            }));
+        };
+        look();
+        log.addEventListener('scroll', look, { passive: true });
+        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look);
+        watch?.observe(content);
+        return () => { log.removeEventListener('scroll', look); watch?.disconnect(); };
+    }, [inSight, loadingHistory, preparedHere, messages, boxShown, docked, scroll]);
+    // The conversation on screen was read before they were stored, or could not be read since: once more, and what
+    // is still not in it was deleted.
+    const soughtRef = useRef(new Set<number>());
+    useEffect(() => {
+        if (!inSight) soughtRef.current.clear();
+        if (!inSight || loadingHistory || streaming || talking) return;
+        const lacking = preparedHere.filter(id => !heldIds.has(id) && !soughtRef.current.has(id));
+        if (!lacking.length) return;
+        for (const id of lacking) soughtRef.current.add(id);
+        loadHistory(conversationId)
+            .then(rows => { if (rows) preparedSeen(lacking.filter(id => !rows.some(m => m.id === id))); })
+            .catch(() => { /* read again when the assistant is next opened */ });
+    }, [inSight, loadingHistory, streaming, talking, preparedHere, heldIds, conversationId, loadHistory]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
@@ -2724,18 +2765,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
                     const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
-                    // What waits for a press: not an answer to choose, nor a change made already.
-                    const waits = settings.length + writes.cards.length + writes.reports.length
+                    const prepared = choices.length + changesOf(m.actions).length + settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
-                    const prepared = waits || choices.length + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
                     const mark = marks.get(m.id);
                     return (
-                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId} data-prepared={(m.role === 'assistant' && waits) || undefined}>
+                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {mark && <ModelMarkLine mark={mark} />}
                         {/* `relative`: "You said:" / "Assistant said:" are

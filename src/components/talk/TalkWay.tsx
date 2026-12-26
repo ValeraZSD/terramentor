@@ -16,10 +16,11 @@ export function useTalkAway(): boolean {
     return useStore(s => !s.assistantOpen) && on;
 }
 
-/** The topic the talk began on, and nothing while the learner is on another one: the tutor goes along with them. */
+/** The topic the talk began on, and nothing while the learner is on another one or on another card of the feed: the tutor goes along with them. */
 export function useTalkTopic(): string {
     const at = useStore(s => s.selectedNodeId);
-    return useTalk(s => (at === null || at === s.nodeId ? s.title : ''));
+    const card = useStore(s => s.feedFocusItemId);
+    return useTalk(s => (at === s.nodeId || (at === null && (card === null || card === s.feedItemId)) ? s.title : ''));
 }
 
 /** The name of a button that leads back to the talk, and what its tooltip adds: the cost so far and the topic. */
