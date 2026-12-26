@@ -152,10 +152,12 @@
 })();
 // An update is under way in this tab (src/utils/updateMoment.ts): its film
 // goes on over this page, from before the first paint until the updated app is
-// drawn behind it. Written, not appended: only a script the parser meets holds
-// the first paint in every browser.
+// drawn behind it. The same for the water of a page reloaded from the update
+// card (src/utils/reloadWater.ts); never both. Written, not appended: only a
+// script the parser meets holds the first paint in every browser.
 (function () {
     try {
         if (sessionStorage.getItem('terramentor:update-moment')) document.write('<script src="/update-moment.js"><\/script>');
+        else if (sessionStorage.getItem('terramentor:reload-water')) document.write('<script src="/reload-water.js"><\/script>');
     } catch (e) { /* no storage: no film, and the page starts as always */ }
 })();
