@@ -128,20 +128,26 @@ export default function SearchProvidersPanel() {
     // Removed at once: Undo puts back everything that was typed, and the switch
     // as it stood.
     const handleRemove = async (provider: SearchProvider) => {
-        await removeSearchProvider(provider.id);
         // Still there: the store has said why.
-        if (useStore.getState().searchProviders.some(p => p.id === provider.id)) return;
+        if (!await removeSearchProvider(provider.id)) return;
         const { enabled, builtin: _, ...manifest } = provider;
         addToast('info', t("Removed \"{{name}}\"", { name: providerName(provider) }), undefined, {
             label: t("Undo"),
             run: async () => {
-                // A link added since under the same name has its id now, and
-                // adding that id again would overwrite it.
-                const ids = useStore.getState().searchProviders.map(p => p.id);
-                const id = ids.includes(manifest.id) ? providerIdFor(provider.name ?? provider.label, ids) : manifest.id;
+                const show = (link: SearchProvider) => useStore.setState(s => ({ searchProviders: [...s.searchProviders.filter(p => p.id !== link.id), link] }));
                 try {
-                    await api.addSearchProvider({ ...manifest, id });
-                    if (!enabled) await api.setSearchProviderEnabled(id, false);
+                    // A link added since under the same name has its id now, and
+                    // adding that id again would overwrite it. The server's list
+                    // says so: the one on screen may not have been read since.
+                    const ids = (await api.getSearchProviders()).providers.map(p => p.id);
+                    const id = ids.includes(manifest.id) ? providerIdFor(provider.name ?? provider.label, ids) : manifest.id;
+                    const back = await api.addSearchProvider({ ...manifest, id });
+                    // Shown from the answer: the list below may fail to load.
+                    show(back);
+                    if (!enabled) {
+                        await api.setSearchProviderEnabled(id, false);
+                        show({ ...back, enabled: false });
+                    }
                 } catch (e: any) {
                     addToast('error', t("Couldn't undo that"), e?.message);
                 }

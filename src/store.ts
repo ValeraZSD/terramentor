@@ -1526,7 +1526,8 @@ interface AppState {
     cancelUpdateDownload: () => Promise<void>;
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
-    removeSearchProvider: (id: string) => Promise<void>;
+    /** Answers whether it was removed; a refusal is said here. */
+    removeSearchProvider: (id: string) => Promise<boolean>;
     /** Settings the assistant wrote on the server: the screens read them again. */
     adoptAssistantChanges: (changes: { what: string; key?: string }[]) => Promise<void>;
     /** Whether the settings were read; what is shown stays when they were not. */
@@ -2682,8 +2683,10 @@ export const useStore = create<AppState>((set, get) => ({
             // It is gone whether or not the list below can be read.
             set({ searchProviders: get().searchProviders.filter(p => p.id !== id) });
             await get().loadSearchProviders();
+            return true;
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not remove that search provider'), e.message);
+            return false;
         }
     },
 
