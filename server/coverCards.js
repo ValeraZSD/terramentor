@@ -24,7 +24,7 @@ import { sniffMediaType } from './fileKinds.js';
 import { keepFile } from './storageRoom.js';
 import { statementCache } from './statements.js';
 import { cardsOfSet, numbersOf, ownShapes, settleCoverSet } from './coverSets.js';
-import { MAX_COVERS, ankiNumber, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
+import { COVER_PICTURE_SIDE, MAX_COVERS, ankiNumber, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -33,7 +33,6 @@ const HEADING_MAX = 300;
 const NOTE_MAX = 2000;
 /** One picture, as the page sends it: it is made smaller there before it is sent. */
 export const COVER_PICTURE_BYTES = 12 * 1024 * 1024;
-const COVER_PICTURE_SIDE = 12_000;
 /** The kinds every browser draws and this server can read. */
 const PICTURE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 

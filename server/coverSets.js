@@ -9,7 +9,7 @@
 import db from './database.js';
 import { statementCache } from './statements.js';
 import { derivedUuid } from './syncTables.js';
-import { MAX_COVERS, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
+import { MAX_COVERS, cleanCovers, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -99,9 +99,11 @@ export function settleCoverSet(set, projectId, { last = [], gone = [] } = {}) {
         else if (!known.has(s.n)) shapes.push(s);
     }
     for (const n of own.keys()) place(n);
-    const kept = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
+    const all = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
     // Past the limit the last ones would be cut off, and with them what a card asks.
-    if (kept.length > MAX_COVERS) return null;
+    if (all.length > MAX_COVERS) return null;
+    // Two drawings that fit can be more outline points together than a synced text holds.
+    const kept = cleanCovers(all);
     let changed = 0;
     db.transaction(() => {
         const { covers: { hide, w, h }, card: { media } } = cards[0];

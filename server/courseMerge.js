@@ -59,13 +59,15 @@ export function matchText(s) {
     return String(s ?? '').normalize('NFKC').replace(/<[^>]*>/g, ' ').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+/** The number of the part a covered card asks: it stays when its cover is moved. */
+const partOf = (covers) => { try { return JSON.parse(covers).ask; } catch { return covers; } };
 /** The fallback key of an item: what an author would call "the same one". */
 const fallbackKey = (e) => {
     switch (e.kind) {
         case 'node': return matchText(e.fields.title);
         case 'question': return matchText(e.fields.content?.question);
         // The cards of one covered picture share a heading: the part each asks tells them apart.
-        case 'card': return matchText(e.fields.front) + (e.fields.covers ? `|${e.fields.covers}` : '');
+        case 'card': return matchText(e.fields.front) + (e.fields.covers ? `|${partOf(e.fields.covers)}` : '');
         case 'resource': return matchText(e.fields.url || e.fields.title);
         default: return '';
     }
@@ -375,8 +377,9 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         // holds down the whole branch: inserting it at the top would be a guess.
         if (u.parentRef != null && parent === undefined) { ambiguous.add(u.ref); continue; }
         // A part of the new picture has no place on the one that stays.
-        if (noPicture(u)) continue;
+        if (noPicture(u)) { if (b) leaveOut(u); continue; }
         if (pictureKept(u)) {
+            if (b) leaveOut(u);
             if (!b || deletedChanged(u, b)) keptOnPicture.set(setHere(u), cardOfSet.get(setHere(u)));
             continue;
         }

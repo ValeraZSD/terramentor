@@ -32,6 +32,8 @@ export const MAX_COVERS = 200;
 export const MAX_COVER_POINTS = 100;
 /** All outlines of one picture together: every card holds them, and one longer than a synced text would stay on this device. */
 const MAX_PICTURE_POINTS = 7000;
+/** The widest and tallest picture that can be covered, in pixels. */
+export const COVER_PICTURE_SIDE = 12_000;
 /** The highest cover number kept. */
 export const MAX_COVER_NUMBER = 2 ** 31 - 1;
 export const COVER_NAME_MAX = 120;
