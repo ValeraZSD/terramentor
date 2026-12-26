@@ -992,6 +992,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const wasAt = { yaw: cam.yaw, pitch: cam.pitch, k: cam.k };
         let sprung = false;
         let moving = false;
+        /** Under a press of + or -: nothing turns, so the topics keep their names, as they do under the wheel. */
+        let zooming = false;
 
         // ---- the replay's flight, settled BEFORE anything is painted --------
         //
@@ -1173,7 +1175,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const done = Math.abs(s.x) < 1e-3;
             zoomTo(cam.k * Math.exp(pressed.left + (done ? 0 : s.x)));
             stepRef.current = done ? null : { left: -s.x, v: s.v };
-            moving = true;
+            zooming = true;
         }
         if (target) {
             // On a SPRING, never an exponential ease.
@@ -2671,7 +2673,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // A cut still fading is the same: nothing may move, and the old path
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
-        const busy = moving || fading || arriving || citiesArriving || flying || !!flown?.cut;
+        const busy = moving || zooming || fading || arriving || citiesArriving || flying || !!flown?.cut;
         stillRef.current = !busy && !waiting && !nameSoon && !nameFading;
         // A topic's name that put its look off needs one frame once the map
         // rests, not every frame until then. A film draws every frame anyway.
