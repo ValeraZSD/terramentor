@@ -1,9 +1,7 @@
-import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
+import { CSSProperties, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { LABEL_PX, boundsOf, detailOf, guessedWidth, joinMarks, labelSpots, markLine, outlinePath, sizeOf, type Detail, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
 import type { PhotoMark } from '../../utils/photoMarks';
 import PhotoMarks from '../PhotoMarks';
-import CoverLayer from '../covers/CoverLayer';
-import type { CardCovers } from '../../utils/covers';
 
 export type { ImageBox, ImageMark } from '../../utils/markLayout';
 
@@ -95,9 +93,6 @@ function Name({ label, outline, spot, line }: { label: string; outline: Outline;
     );
 }
 
-/** What a card's picture has covered while it is open full screen. */
-export interface CoverView { covers: CardCovers; flipped: boolean; lifted?: ReadonlySet<number> | 'all' }
-
 /**
  * A picture with parts of it boxed (`marks`), each box drawn in fractions of
  * the PICTURE. So the element a box is positioned in must be
@@ -111,7 +106,8 @@ export interface CoverView { covers: CardCovers; flipped: boolean; lifted?: Read
  * width and height until the file has loaded, then from the file.
  *
  * `photoMarks`: a lesson photo's own marks (`PhotoMarks`), drawn over it in the same frame.
- * `covers`: a card's covered parts, on the side it shows (`CoverLayer`).
+ * `covers`: a card's covered parts, on the side it shows: the drawn `CoverLayer` itself, which the
+ * card has already, so the first load does not carry its code.
  */
 export default function MarkedImage({ src, width, height, marks, photoMarks, covers, maxWidth = '100%', maxHeight, alt = '', className = '', atOnce = false }: {
     src: string;
@@ -119,7 +115,7 @@ export default function MarkedImage({ src, width, height, marks, photoMarks, cov
     height?: number | null;
     marks?: ImageMark[] | null;
     photoMarks?: PhotoMark[] | null;
-    covers?: CoverView | null;
+    covers?: ReactNode;
     maxWidth?: string;
     maxHeight: string;
     alt?: string;
@@ -185,7 +181,7 @@ export default function MarkedImage({ src, width, height, marks, photoMarks, cov
                 style={w && h ? undefined : { maxHeight }}
             />
             {photoMarks && photoMarks.length > 0 && <PhotoMarks marks={photoMarks} />}
-            {covers && <CoverLayer {...covers} />}
+            {covers}
             {outlines.length > 0 && <Lines outlines={outlines} size={size} line={line} />}
             {marks?.map((m, i) => m.label && <Name key={i} label={m.label} outline={outlines[i]} spot={spots[i]} line={line} />)}
         </span>

@@ -195,7 +195,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                         picture={{
                             ...creditedPicture({ hash: picture.hash, width: covers.w, height: covers.h, ...NO_CREDIT, ...(picture.credit ?? {}) }, flipped && name.trim() ? name : heading.trim() || question),
                             ...(picture.credit ? {} : { footer: undefined }),
-                            alt, covers: layer,
+                            alt, covers: <CoverLayer {...layer} />,
                         }}
                     >
                         {/* In the feed a tall window gives the picture what the card's other parts leave of it, and the bar at the foot of a small one. */}
