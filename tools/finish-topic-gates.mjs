@@ -678,14 +678,13 @@ try {
             }
             await settle(50);
             const after = buttonsIn(el);
-            const failedOuts = after.filter(b => FINISH_WITHOUT_PROOF.test(b.label));
             check(`${mode}, a failed check: the result is on screen`,
-                /Not Yet Mastered/.test(el.textContent || ''), describe(after));
-            check(`${mode}, a failed check: Retry is the primary and the ways out are quiet`,
-                after.some(b => b.label === 'Retry the mastery check' && b.fill === 'primary')
-                && failedOuts.length > 0 && failedOuts.every(b => b.fill === 'quiet'), describe(after));
-            check(`${mode}, a failed check: the ways out carry the card's names`,
-                failedOuts.every(b => SAME_NAMES.test(b.label)), describe(failedOuts));
+                /Not yet mastered/.test(el.textContent || ''), describe(after));
+            const retry = after.find(b => b.label === 'Retry the mastery check');
+            const past = after.filter(b => FINISH_WITHOUT_PROOF.test(b.label));
+            check(`${mode}, a failed check: Retry is the primary beside ONE outlined way past, with the card's name`,
+                retry?.fill === 'primary' && past.length === 1 && past[0].fill === 'neutral' && SAME_NAMES.test(past[0].label)
+                && past[0].el.parentElement === retry.el.parentElement && / flex-nowrap /.test(` ${retry.el.parentElement.className} `), describe(after));
         });
     }
 
