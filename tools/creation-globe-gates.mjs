@@ -13,7 +13,7 @@
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -163,7 +163,7 @@ console.log('\n--- the lights ---');
     mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
     const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
     await esbuild.build({
-        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
+        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { aimAt } from './src/components/creation/globe/globeAim';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
         bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'lights.mjs'), logLevel: 'silent',
     });
     const L = await import(pathToFileURL(join(dir, 'lights.mjs')).href);
@@ -188,6 +188,29 @@ console.log('\n--- the lights ---');
     check('a spark is counted before it is out of the air', L.LANDED_S <= L.FLIGHT_S);
     m = L.foldScene(m, run(['created', 'created', 'created'], { status: 'complete' }), 20);
     check('at the end all of them are counted', L.landedAt(L.sceneAt(m, 40)) === 3, L.landedAt(L.sceneAt(m, 40)));
+
+    // Where the planet looks: at the topic in work and what was written beside it, never at the whole phase.
+    {
+        const dir = (deg) => [Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180), 0];
+        const place = (deg) => ({ u: dir(deg), from: dir(deg), movedAt: -1, at: 0 });
+        const deg = (u) => Math.round(Math.atan2(u[0], u[1]) * 180 / Math.PI);
+        let n = L.foldScene(null, run(['pending', 'pending', 'pending', 'pending']), 0, 'create');
+        n = L.foldScene(n, run(['created', 'pending', 'pending', 'pending']), 10);
+        n = L.foldScene(n, run(['created', 'created', 'generating', 'pending']), 20);
+        const ps = new Map([['p0s0t0', place(100)], ['p0s0t1', place(12)], ['p0s0t2', place(0)], ['p0s0t3', place(8)]]);
+        const now = L.aimAt(n, ps);
+        check('the planet turns to the topic in work, with the written one beside it', deg(now.main) === 0 && now.places.map(deg).join() === '0,12', now.places.map(deg).join());
+        ps.delete('p0s0t2');
+        const bare = L.aimAt(n, ps);
+        check('...and to the last written one while that has no place yet', deg(bare.main) === 12 && bare.places.length === 1, bare.places.map(deg).join());
+        const done = L.aimAt(L.foldScene(n, run(['created', 'created', 'created', 'created'], { status: 'complete' }), 30), ps);
+        check('at the end it takes in the whole course', done.places.length === 3 && done.main === null, done.places.length);
+        check('with nothing of the course on it there is nothing to turn to', L.aimAt(n, new Map()) === null);
+    }
+    const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
+    check('the planet is not turned while a still of the old land lies on it: its names would be seen twice',
+        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.indexOf('holding.current = true') < src.indexOf('globe.current?.settled(), REST_MS')
+        && /const ends = \(\) => \{ old\.remove\(\); free\(\); \};/.test(src));
 
     const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
     const mid = L.placeAt(glide, 5.35);

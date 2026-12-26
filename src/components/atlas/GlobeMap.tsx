@@ -147,6 +147,8 @@ export interface GlobeStage {
     inset: number;
     /** Turn slowly for as long as this holds. */
     drift: boolean;
+    /** What the page marks on the planet: no country's name is written over one of these. */
+    lights: () => Vec3[];
     /** Called at the end of every frame the planet draws. */
     onPaint: () => void;
     /** The reader took the planet in hand. */
@@ -1710,7 +1712,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // zoom changes them over everywhere: where the usual city has room for
         // its name, so one country of a single huge city cannot empty the map.
         const usual = !tracedIn ? usualCity : middleOf(all.filter(p => tracedIn.has(p.region.id)).map(p => cityMap?.get(p.region.id)?.cityAngle ?? p.roomAngle));
-        const cityNamesIn = arrive(0, cityNamesInRef.current, openingOf(detail, usual * R * seenAt).names, 0).on;
+        const cityNamesIn = arrive(0, cityNamesInRef.current, openingOf(detail, usual * R * seenAt).names, 0).on && !stageRef.current;
         cityNamesInRef.current = cityNamesIn;
         // One kind goes before the other comes: nothing of theirs overlaps.
         const countriesStillNamed = [...countryNamesRef.current.values()].some(n => n.at > NAME_GONE && n.frame === nameFrame.current);
@@ -1735,6 +1737,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // small its city is, so the walk reads the same at any framing.
                 o.circles = tracedIn ? 1 : Math.max(o.circles, picked.circles);
             }
+            // On a stage the only marks are the page's own.
+            if (stageRef.current) o.circles = 0;
             const f = country ? cityFadeRef.current : 0;
             const was = arrivingRef.current.get(id);
             const circles = arrive(was?.circles.at, was?.circles.on ?? false, o.circles, step);
@@ -2302,6 +2306,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
+        for (const u of stageRef.current?.lights() ?? []) {
+            const v = turn(u);
+            if (v[2] > 0) lookedFor.push(project(v, cx, cy, R));
+        }
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
@@ -2350,6 +2358,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
+                // A stage's planet has nothing round it: a name that ran over its rim would hang in the air.
+                && (!stageRef.current || rows.every(r => Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
                 && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)));
             name.room = fits ? name.room || now : 0;

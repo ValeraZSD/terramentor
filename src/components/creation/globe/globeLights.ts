@@ -29,6 +29,8 @@ const BLOOM_S = 1.1;
 const STAGGER_S = 0.035;
 /** Dots a spark leaves behind it. */
 const TAIL = 14;
+/** How far a light reaches over the ground round it, in pixels at rest. */
+const POOL = 52;
 /** Below this a place is on the rim, and goes out before it is round the back. */
 const LIMB = 0.14;
 
@@ -111,8 +113,8 @@ export function createLights(look: LightsLook): Lights {
     const { w, h, dark, still, em, accent } = look;
     const bright = dark ? mix(accent, [1, 1, 1], 0.45) : accent;
     const halo = glow(128, dark
-        ? [[0, css(bright, 0.95)], [0.16, css(accent, 0.55)], [0.45, css(accent, 0.16)], [1, css(accent, 0)]]
-        : [[0, css(accent, 0.5)], [0.3, css(accent, 0.26)], [0.62, css(accent, 0.08)], [1, css(accent, 0)]]);
+        ? [[0, css(bright, 0.95)], [0.18, css(accent, 0.62)], [0.48, css(accent, 0.2)], [1, css(accent, 0)]]
+        : [[0, css(accent, 0.62)], [0.3, css(accent, 0.36)], [0.62, css(accent, 0.12)], [1, css(accent, 0)]]);
     const spark = glow(48, dark
         ? [[0, css([1, 1, 1], 1)], [0.3, css(bright, 0.8)], [1, css(accent, 0)]]
         : [[0, css(accent, 1)], [0.4, css(accent, 0.55)], [1, css(accent, 0)]]);
@@ -228,6 +230,14 @@ export function createLights(look: LightsLook): Lights {
         const before = new Map(order.map((x, i) => [x.t.id, i ? order[i - 1] : null]));
         const start = m.tree.length ? at(m.tree[0].id) : null;
 
+        // The ground round what is written is lit first, under every light: one lit land, not dots with edges.
+        g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+        for (const { q, lit } of topics) {
+            const on = clamp((now - lit - (still ? 0 : FLIGHT_S)) / (still ? 0.4 : 1.4), 0, 1);
+            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * (dark ? 0.3 : 0.34));
+        }
+        g.globalCompositeOperation = 'source-over';
+
         for (const { t, q, lit } of topics) {
             const up = ease(clamp((now - q.p.at - t.i * STAGGER_S) / RISE_S, 0, 1));
             const flown = still ? now - lit : now - lit - FLIGHT_S;
@@ -236,16 +246,16 @@ export function createLights(look: LightsLook): Lights {
             if (glowed < 1 && q.on > 0.01) {
                 // Not written yet: a ring, and the one in work breathes.
                 const breath = active && !still ? 0.5 + 0.5 * Math.sin(now * 3.4) : active ? 1 : 0;
-                const r = (active ? 5.2 + 1.3 * breath : 3.1) * zoom * up;
+                const r = (active ? 6.6 + 1.6 * breath : 3.6) * zoom * up;
                 g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : dark ? 0.75 : 0.7);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
                 g.fillStyle = look.ring;
                 g.fill();
-                g.lineWidth = (active ? 2.2 : 1.5) * unit;
+                g.lineWidth = (active ? 2.8 : 1.6) * unit;
                 g.strokeStyle = line;
                 g.stroke();
-                if (active) stamp(g, halo, q.x, q.y, (18 + 10 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
+                if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
             }
             if (glowed > 0 && q.on > 0.01) {
                 const age = still ? 9 : flown / BLOOM_S;
@@ -254,15 +264,15 @@ export function createLights(look: LightsLook): Lights {
                 const wave = over >= 0 && !still ? Math.exp(-(((over - 0.15 - (t.n / Math.max(1, m.done)) * 1.1) / 0.16) ** 2)) : 0;
                 const a = q.on * glowed;
                 g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-                stamp(g, halo, q.x, q.y, (13 + 26 * bloom + 13 * wave) * zoom, a * (0.62 + 0.38 * Math.max(bloom, wave)));
+                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * (0.78 + 0.22 * Math.max(bloom, wave)));
                 g.globalCompositeOperation = 'source-over';
                 g.globalAlpha = a;
                 g.beginPath();
-                g.arc(q.x, q.y, (2.7 + 1.8 * bloom + 1.1 * wave) * zoom, 0, 7);
+                g.arc(q.x, q.y, (4.4 + 2.4 * bloom + 1.6 * wave) * zoom, 0, 7);
                 g.fillStyle = core;
                 g.fill();
                 if (!dark) {
-                    g.lineWidth = 1.2 * unit;
+                    g.lineWidth = 2 * unit;
                     g.strokeStyle = look.ring;
                     g.stroke();
                 }
@@ -272,7 +282,7 @@ export function createLights(look: LightsLook): Lights {
                     g.lineWidth = 1.6 * unit * bloom + 0.3;
                     g.strokeStyle = line;
                     g.beginPath();
-                    g.arc(q.x, q.y, (5 + 27 * (1 - bloom)) * zoom, 0, 7);
+                    g.arc(q.x, q.y, (7 + 34 * (1 - bloom)) * zoom, 0, 7);
                     g.stroke();
                 }
             }
@@ -298,7 +308,7 @@ export function createLights(look: LightsLook): Lights {
                     const on = clamp((s.front + 0.12) / 0.16, 0, 1) * seen;
                     const head = i === 0;
                     const gone = f > 1 ? 1 - (f - 1) / 0.35 : 1;
-                    stamp(g, spark, s.x, s.y, (head ? 9 : 5.4 * (1 - i / (TAIL + 2))) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
+                    stamp(g, spark, s.x, s.y, (head ? 12 : 7 * (1 - i / (TAIL + 2))) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
                 }
             }
             g.globalCompositeOperation = 'source-over';
@@ -308,7 +318,7 @@ export function createLights(look: LightsLook): Lights {
         const active = m.end === null ? topics.find(x => x.t.id === m.active?.id) : undefined;
         if (active && active.q.on > 0.5) {
             const up = clamp((now - active.q.p.at) / RISE_S, 0, 1);
-            slip(g, active.t.title, active.q.x, active.q.y, 15 * zoom, (active.q.on - 0.5) * 2 * up);
+            slip(g, active.t.title, active.q.x, active.q.y, 18 * zoom, (active.q.on - 0.5) * 2 * up);
         }
         g.globalAlpha = 1;
     };

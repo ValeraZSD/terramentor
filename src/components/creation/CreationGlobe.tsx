@@ -10,8 +10,8 @@
  * (`/api/atlas/arrivals`), and new land comes in through the picture it replaces.
  * What is new on it is drawn over it: `globe/globeLights.ts`.
  *
- * The planet turns slowly while there is nothing to show, faces the phase in work,
- * and takes in the whole course at the end. Once the learner has turned it by hand
+ * The planet turns slowly while there is nothing to show, then faces the topic in work
+ * (`globe/globeAim.ts`), and takes in the whole course at the end. Once the learner has turned it by hand
  * it is theirs, and nothing moves it any more.
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,9 +21,8 @@ import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle } from '../atlas/GlobeMap';
-import type { Vec3 } from '../atlas/globeProjection';
 import type { SceneFrame } from './CreationScene';
-import { globeInk } from './globe/globeInk';
+import { aimAt } from './globe/globeAim';
 import { createLights, landedAt, type Place, placeAt } from './globe/globeLights';
 import { type SceneMemory, sceneAt } from './sceneState';
 
@@ -37,6 +36,8 @@ const REST_MS = 2500;
 const CITIES_MS = 4000;
 /** A part that has no place yet is asked for again after this. */
 const AGAIN_MS = 1500;
+/** The topic in work is let this far from the middle of the view before the planet turns again. */
+const CALM = 0.5;
 /** Two changes of land are at least this far apart. */
 const APART_MS = 1600;
 
@@ -89,6 +90,10 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const nodes = useRef<{ id: number; path: string }[]>([]);
     const [regions, setRegions] = useState<AtlasRegion[] | null>(null);
     const [drift, setDrift] = useState(true);
+    /** Something of the course is on the planet: from here on it is faced, not turned past. */
+    const [aimed, setAimed] = useState(false);
+    /** The still of the old land is up: a planet that moved under it would be seen twice. */
+    const holding = useRef(false);
     const taken = useRef(false);
     const began = useRef<number | null>(null);
     const still = useRef(false);
@@ -148,6 +153,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (!first) {
                 await pause(Math.max(0, changedAt.current + APART_MS - performance.now()));
                 setDrift(false);
+                holding.current = true;
                 await until(() => taken.current || !!globe.current?.settled(), REST_MS);
                 if (gone) return;
                 old = document.createElement('canvas');
@@ -166,11 +172,11 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (gone) return;
             changedAt.current = performance.now();
             readPlaces(!first || next.nodes.some(n => !known.has(n.id)));
+            const free = () => { holding.current = false; if (!gone) setDrift(true); };
             if (old) {
-                const ends = () => old.remove();
+                const ends = () => { old.remove(); free(); };
                 old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
-            }
-            setDrift(true);
+            } else free();
         };
 
         const run = async () => {
@@ -210,7 +216,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
         };
         void run();
-        return () => { gone = true; };
+        return () => { gone = true; holding.current = false; };
     }, [projectId, memory, readPlaces]);
     const regionsRef = useRef(regions);
     regionsRef.current = regions;
@@ -219,15 +225,18 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const faced = useRef('');
     const face = useCallback((m: SceneMemory) => {
         if (taken.current || !globe.current || !env) return;
-        const of = (ids: string[]) => ids.map(id => places.current.get(id)?.u).filter((u): u is Vec3 => !!u);
-        const idsOf = (p: SceneMemory['tree'][number]) => [p.id, ...p.sections.flatMap(s => s.topics.map(t => t.id))];
-        const phase = m.active && m.end === null ? m.tree.find(p => p.sections.some(s => s.topics.includes(m.active!))) : undefined;
-        const ids = m.end !== null ? m.tree.flatMap(idsOf) : phase ? idsOf(phase) : m.tree.flatMap(idsOf);
-        const at = of(ids);
-        const key = `${m.end ?? ''}|${phase?.id ?? ''}|${at.length}`;
-        if (!at.length || key === faced.current) return;
-        faced.current = key;
-        globe.current.face(at, { omega: m.end !== null ? 1.1 : 1.5, closest: env.beside ? 1.12 : m.end !== null ? 1.35 : 1.75, instant: env.still });
+        const aim = aimAt(m, places.current);
+        if (!aim || aim.key === faced.current) return;
+        const first = !faced.current;
+        faced.current = aim.key;
+        setAimed(true);
+        // The next topic is often beside the last one: it is in view, and nothing has to turn.
+        const view = globe.current.view();
+        if (view && aim.main && !first) {
+            const s = view.spot(aim.main), half = Math.min(view.R, view.cx, view.cy);
+            if (s.front > 0 && Math.hypot(s.x - view.cx, s.y - view.cy) < half * CALM) return;
+        }
+        globe.current.face(aim.places, { omega: m.end !== null ? 1.1 : 1.3, closest: m.end !== null ? 1.35 : 1.9, instant: env.still });
     }, [env]);
 
     // ---- frames
@@ -272,7 +281,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
             const moment = sceneAt(m, now());
-            faceNow.current(m);
+            if (!holding.current) faceNow.current(m);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
             if (!still.current || t - drawnAt > 50) { drawnAt = t; painter.current(); }
             const said = { landed: landedAt(moment), said: moment.said, begun: true, covers: true };
@@ -295,17 +304,19 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     const hues = useMemo(() => courseHues((regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color })))), [regions]);
     const stage = useMemo(() => ({
-        inset, drift: drift && !leaving,
+        inset, drift: drift && !aimed && !leaving,
+        lights: () => [...places.current.values()].map(p => p.u),
         onPaint: () => painter.current(),
         onTake: () => { taken.current = true; },
-    }), [inset, drift, leaving]);
+    }), [inset, drift, aimed, leaving]);
     const nothing = useCallback(() => {}, []);
-    const water = useMemo(() => globeInk(env?.dark ?? true).water, [env?.dark, themeTint]); // eslint-disable-line react-hooks/exhaustive-deps
 
     if (!env || !box || regions === null) return null;
     return (
         <div ref={host} data-creation-globe className="absolute inset-0 isolate" aria-hidden="true">
-            <div className="absolute inset-y-0" style={box}>
+            {/* The page's words stand on the planet's lower part: it goes out there by itself. A sheet of the page's
+                colour laid over it left faint lines across the page. */}
+            <div className="absolute inset-y-0" style={env.beside ? box : { ...box, maskImage: `linear-gradient(to top, transparent ${Math.round(inset * 0.78)}px, #000 ${Math.round(inset) + 72}px)` }}>
                 <GlobeMap
                     ref={globe}
                     regions={regions}
@@ -328,13 +339,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 />
                 <canvas ref={over} className="pointer-events-none absolute inset-0 h-full w-full" />
             </div>
-            {/* The page's words stand on the planet's lower part: it goes under there. */}
-            {!env.beside && (
-                <div
-                    className="pointer-events-none absolute inset-x-0 bottom-0"
-                    style={{ height: inset + 72, background: `linear-gradient(to top, ${water} ${Math.round((inset / (inset + 72)) * 78)}%, transparent)` }}
-                />
-            )}
         </div>
     );
 }
