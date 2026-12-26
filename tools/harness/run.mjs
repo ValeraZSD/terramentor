@@ -708,6 +708,12 @@ console.log('\n--- a press of + or - ---');
     check('three quick presses add up, and end as soon as one does', Math.abs(after.at(-1) / k0 - 1.4 ** 3) < 1e-6 && after[15] / k0 > 1.4 ** 3 * 0.96, `x${(after[15] / k0).toFixed(3)} 16 frames after the last, x${(after.at(-1) / k0).toFixed(3)} in the end`);
     press(/^Zoom in$/); run(2); press(/^Zoom out$/); run(40);
     check('…and one the other way takes it back', Math.abs(cam().k / k0 - 1.4 ** 3) < 1e-6, `x${(cam().k / k0).toFixed(3)}`);
+    const stood = cam().k;
+    press(/^Zoom in$/); press(/^Zoom out$/);
+    check('…also before the first has moved', run(30).every(k => Math.abs(k / stood - 1) < 1e-3), `x${(cam().k / stood).toFixed(3)}`);
+    press(/^Zoom out$/); flush(1);
+    for (let i = 0; i < 6; i++) { idle(300); flush(1); }
+    check('a screen that draws three times a second gets there too', Math.abs(cam().k / stood - 1 / 1.4) < 1e-3, `x${(cam().k / stood).toFixed(3)}`);
     for (let i = 0; i < 30; i++) press(/^Zoom in$/);
     run(60);
     const top = cam().k; press(/^Zoom out$/); run(30);

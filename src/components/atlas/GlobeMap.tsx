@@ -1165,11 +1165,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // per FRAME is a different speed on every machine.
         const target = followRef.current && flown ? null : targetRef.current;
         // A press of + or - gives way to any other move. Its first frame after a rest moves
-        // nothing: the time that passed before the press is not its own.
+        // nothing (`rawMs` is 0 there), and a slow screen's long frames still carry it on.
         const pressed = stepRef.current;
         if (pressed && (target || (followRef.current && flown))) stepRef.current = null;
         else if (pressed) {
-            const s = reduceMotion ? { x: 0, v: 0 } : spring(-pressed.left, pressed.v, 0, STEP_OMEGA, frameMs / 1000);
+            const s = reduceMotion ? { x: 0, v: 0 } : spring(-pressed.left, pressed.v, 0, STEP_OMEGA, Math.min(rawMs, 100) / 1000);
             const done = Math.abs(s.x) < 1e-3;
             zoomTo(cam.k * Math.exp(pressed.left + (done ? 0 : s.x)));
             stepRef.current = done ? null : { left: -s.x, v: s.v };
@@ -3214,7 +3214,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const { k } = camRef.current, { minK, maxK } = surfaceRef.current;
         // Never past where the zoom ends, or a press the other way would first have to come back.
         const left = Math.log(clamp(k * Math.exp((going?.left ?? 0) + Math.log(f)), minK, maxK) / k);
-        if (reduceMotion || Math.abs(left) < 1e-3) zoomTo(k * f);
+        // Nothing left with one under way is a press that took it back; with none, the end of the range.
+        if (reduceMotion || (!going && Math.abs(left) < 1e-3)) zoomTo(k * f);
         else stepRef.current = { left, v: going?.v ?? 0 };
         requestDraw();
     }, [requestDraw, takeCamera, zoomTo, reduceMotion]);
