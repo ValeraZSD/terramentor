@@ -11,11 +11,12 @@
  * `tools/*harness/` folder (together, the suites `tools/run-gates.mjs` finds)
  * and `tools/fixtures/`. A picture or another binary file counts no lines.
  *
- * A change that adds no net gate line always passes. One that adds some passes
+ * A change that adds no net gate line and leaves the ceiling alone or lowers
+ * it passes. One that adds some passes
  * only when all three hold:
  *
  *   1. its description (--body) has a line that says why, naming a gate file
- *      that grew: `Test growth: tools/x-gates.mjs catches <the bug>`;
+ *      it changes: `Test growth: tools/x-gates.mjs catches <the bug>`;
  *   2. it adds at most LIMIT net lines: a larger one takes out as many lines
  *      as it adds beyond that, in this change;
  *   3. the suites stay under the ceiling in tools/test-growth.json.
@@ -117,10 +118,13 @@ function gateChanges(base, head) {
     return rows;
 }
 
-/** Every line under the gate paths at a revision; git counts a binary file as none. */
-function totalLines(rev) {
+/**
+ * Every line under the gate paths at a revision; git counts a binary file as
+ * none. Attributes come from the base, as in gateChanges.
+ */
+function totalLines(rev, attrsFrom) {
     // `<rev>:<path>\0<count>\n` per text file that has a line.
-    const rows = git('grep', '-I', '-c', '-z', '-e', '', rev, '--', 'tools').split('\n').filter(Boolean);
+    const rows = git(`--attr-source=${attrsFrom}`, 'grep', '-I', '-c', '-z', '-e', '', rev, '--', 'tools').split('\n').filter(Boolean);
     return rows.reduce((sum, row) => {
         const [name, count] = row.split('\0');
         return isGatePath(name.slice(rev.length + 1)) ? sum + Number(count) : sum;
@@ -138,26 +142,33 @@ function configAt(rev) {
 }
 
 /**
- * The description's reason: a `Test growth:` line that names a gate file which
- * grew and says something beside the name. The template's comment is no reason.
+ * The description's reason, as { reason } or { problem }: a paragraph that
+ * starts with `Test growth:`, names a gate file the change touches and says
+ * more than the name. The template's comment is no reason.
  */
 function reasonIn(body, rows) {
-    const grew = rows.filter((r) => r.added > r.removed).map((r) => r.path.split('/').at(-1));
-    const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
-    for (const line of lines) {
-        const text = /^\W*Test growth\W*:\W*(.+)$/i.exec(line)?.[1];
-        const name = text && grew.find((n) => text.includes(n));
-        if (name && text.replace(name, '').trim().split(/\s+/).length >= 6) return text.trim();
-    }
-    return null;
+    // As GitHub shows it: a comment nobody closed hides the rest.
+    const shown = body.replace(/\r\n/g, '\n').split('<!--').map((part, i) => {
+        const end = i ? part.indexOf('-->') : -3;
+        return i && end < 0 ? null : part.slice(end + 3);
+    });
+    const hidden = shown.indexOf(null);
+    const text = shown.slice(0, hidden < 0 ? undefined : hidden).join('');
+    const reasons = [...text.matchAll(/^[^\w\n]*Test growth\W*:\W*(.+(?:\n.*\S.*)*)/gim)].map((m) => m[1].replace(/\s+/g, ' ').trim());
+    if (!reasons.length) return { problem: 'the description does not say why' };
+    const names = rows.filter((r) => !r.isGone).map((r) => r.path.split('/').at(-1));
+    const named = reasons.map((reason) => ({ reason, name: names.find((n) => reason.includes(n)) })).filter((r) => r.name);
+    if (!named.length) return { problem: 'its "Test growth:" line names no gate file this pull request changes' };
+    const told = named.find((r) => (r.reason.replace(r.name, '').replace('tools/', '').match(/[\p{L}\p{N}-]+/gu) ?? []).length >= 4);
+    return told ? { reason: told.reason } : { problem: 'its "Test growth:" line does not say which bug the test catches' };
 }
 
 /** Why the change is refused, one sentence each; empty when it passes. */
-function refusals({ net, total, before, now, reason }) {
+function refusals({ net, total, before, now, problem }) {
     const out = [];
     if (now.ceiling > before.ceiling) out.push(`It raises the ceiling in ${CONFIG} from ${before.ceiling} to ${now.ceiling}; the ceiling only goes down.`);
     if (net <= 0) return out;
-    if (!reason) out.push(`It adds ${net} net lines and the description does not say why. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run this job.`);
+    if (problem) out.push(`It adds ${net} net lines and ${problem}. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run the failed jobs.`);
     if (net > LIMIT) out.push(`It adds ${net} net lines; one pull request may add ${LIMIT}. Take ${net - LIMIT} lines out in this change: a check that only reads one component's source as text is the first to go.`);
     const ceiling = Math.min(before.ceiling, now.ceiling);
     if (total > ceiling) out.push(`The suites would hold ${total} lines and the ceiling is ${ceiling}. Take out as many lines as it adds.`);
@@ -221,9 +232,9 @@ function main(opts) {
     const now = configAt(opts.head);
     if (!now) throw new Error(`${CONFIG} is missing`);
     const before = configAt(opts.base) ?? now;
-    const total = totalLines(opts.head);
-    const reason = opts.body ? reasonIn(readFileSync(opts.body, 'utf8'), rows) : null;
-    const refused = refusals({ net, total, before, now, reason });
+    const total = totalLines(opts.head, git('merge-base', opts.base, opts.head).trim());
+    const { reason, problem } = reasonIn(opts.body ? readFileSync(opts.body, 'utf8') : '', rows);
+    const refused = refusals({ net, total, before, now, problem });
     // The base's number decides: a change cannot move itself out of the rule.
     const reportOnly = Number(opts.pr ?? Infinity) < before.fromPr;
 

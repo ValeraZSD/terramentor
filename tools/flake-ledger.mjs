@@ -122,12 +122,19 @@ const NETWORK = [
 ];
 
 /**
+ * The jobs whose failure says nothing about a suite: the two that only sum up
+ * the shards, and Test growth, whose refusal is fixed in the description and
+ * passes on the second attempt.
+ */
+const NOT_A_TEST = /^(?:Node \d+ on |Test growth$)/;
+
+/**
  * Why one failed job failed, as causes with a key the ledger counts by and a
  * `flaky` verdict for the re-run: true (the runner's or network's doing, or a
  * known flaky line), false (a deterministic failure) or null (not readable).
  */
 export function jobCauses({ name, conclusion = 'failure', steps = [], log = '' }) {
-    if (/^Node \d+ on /.test(name)) return { rollup: true, causes: [] };
+    if (NOT_A_TEST.test(name)) return { rollup: true, causes: [] };
     const lines = logLines(log);
     const errors = lines.filter((l) => l.startsWith('##[error]'));
     const failedStep = (steps.find((s) => s.conclusion === 'failure') || {}).name || '';
@@ -286,7 +293,7 @@ async function ledger({ get, repo, days, workflow }) {
     let firstAttemptsFailed = 0;
     await pool(failedFirst, 4, async (run) => {
         const one = await jobsOf(get, repo, run.id, 1);
-        const failed = one.filter((j) => notPassed(j) && !/^Node \d+ on /.test(j.name));
+        const failed = one.filter((j) => notPassed(j) && !NOT_A_TEST.test(j.name));
         if (!failed.length) return;
         firstAttemptsFailed += 1;
         const two = run.run_attempt > 1 ? await jobsOf(get, repo, run.id, 2) : null;
@@ -337,7 +344,7 @@ function table(l) {
 
 export function decision(jobs) {
     const failures = jobs.filter((j) => !j.rollup);
-    if (!failures.length) return { rerun: false, why: 'no failed job other than the roll-ups' };
+    if (!failures.length) return { rerun: false, why: 'no failed job that runs a suite' };
     const all = failures.flatMap((j) => j.causes.map((c) => ({ ...c, job: j.name })));
     const blocking = all.filter((c) => c.flaky !== true);
     return { rerun: blocking.length === 0, causes: all, why: blocking.length ? 'a failure that a second run would repeat' : 'every failure looks like the runner, the network, or a known flaky line' };
@@ -351,7 +358,7 @@ async function decide({ get, repo, runId }) {
     let d;
     try {
         const one = await jobsOf(get, repo, runId, 1);
-        const failed = one.filter((j) => notPassed(j) && !/^Node \d+ on /.test(j.name));
+        const failed = one.filter((j) => notPassed(j) && !NOT_A_TEST.test(j.name));
         const jobs = [];
         for (const job of failed) jobs.push({ name: job.name, ...(await causesOf(get, repo, job, { cache: false, logWait: 15_000 })) });
         d = decision(jobs);
