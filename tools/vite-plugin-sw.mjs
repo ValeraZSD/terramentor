@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_NAME, WASM_NAME } from './vite-plugin-engine.mjs';
+import { RELOAD_WATER } from './lib/reloadWater.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = join(root, 'src', 'sw-template.js');
@@ -70,6 +71,8 @@ const ENGINE_FILE = new RegExp(`^assets/(${ENGINE_NAME}|${WASM_NAME})-[^/]+$`);
  *  `startup`: the part index.html itself loads. */
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);
+    // Built, but under a name that never changes: the water of a reload.
+    if (bundle[RELOAD_WATER]) out.add('/' + RELOAD_WATER);
     const seen = new Set();
     const walk = (fileName) => {
         if (seen.has(fileName)) return;
@@ -112,6 +115,7 @@ export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root
             const names = Object.keys(bundle).sort();
             const hash = createHash('sha256').update(names.join('\n'));
             for (const f of PUBLIC_SHELL) hash.update(`\n${f}\n`).update(readPublic(f));
+            if (bundle[RELOAD_WATER]) hash.update(bundle[RELOAD_WATER].source);
             const build = hash.digest('hex').slice(0, 12);
             const { shell, startup } = shellFiles(bundle);
             const source = readFileSync(TEMPLATE, 'utf8')
