@@ -77,6 +77,10 @@ export function bankLessons(quizId) {
     return row?.origin === 'lesson' ? taughtLesson(row.node_id, TAUGHT_TEXT_CHARS) : '';
 }
 
+// `quizzes.generated_by` exists since this day. An older row without it is the
+// app's own: a person's bank arrives in a course file, and those came later.
+const BANKS_NAME_THEIR_MODEL_SINCE = '2026-09-14';
+
 /**
  * The app's banks of a topic that were written before it had lessons to write
  * from (`origin` NULL, `generated_by` set) and that no learner has answered:
@@ -84,11 +88,21 @@ export function bankLessons(quizId) {
  * topic is taught, a bank written from its lessons replaces them
  * (`generateMaterial`). A bank with an answer stays, and so does a person's
  * bank (no `generated_by`).
+ * A bank older than the `generated_by` column counts as the app's too, unless
+ * a course file installed it (`course_base`). It is also older than
+ * `question_log`, so any check or quiz evidence on its topic keeps it.
  */
 export function unansweredOutlineBanks(nodeId) {
     return db.prepare(`
         SELECT q.id FROM live_quizzes q
-        WHERE q.node_id = ? AND q.generated_by IS NOT NULL AND q.origin IS NULL
+        WHERE q.node_id = ? AND q.origin IS NULL
+          AND (q.generated_by IS NOT NULL OR (
+              q.created_at < '${BANKS_NAME_THEIR_MODEL_SINCE}'
+              AND NOT EXISTS (SELECT 1 FROM mastery_evidence e WHERE e.node_id = q.node_id AND e.evidence_type IN ('mastery_check', 'quiz'))
+              AND NOT EXISTS (
+                  SELECT 1 FROM json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) je
+                  JOIN course_base b ON b.kind = 'question' AND b.uuid = json_extract(je.value, '$.uuid'))
+          ))
           AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
           AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id)
         ORDER BY q.id

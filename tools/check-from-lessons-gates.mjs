@@ -24,7 +24,8 @@
 //      its lessons the next time the feed prepares material, and from then on
 //      the draws ask the new one: an unanswered older bank is withdrawn once
 //      the new one holds a check, an answered one stays with its answers, and
-//      a person's bank is never replaced. The feed asks once per topic: a
+//      a person's bank is never replaced. A bank from before banks named
+//      their model is the app's too. The feed asks once per topic: a
 //      short bank, one waiting for verdicts, or a run stopped after the bank
 //      was saved is that try; a run stopped before it was saved is not.
 //
@@ -346,6 +347,31 @@ check('a taught topic holding an unanswered older bank is due a bank from its le
 check('an older bank a learner has answered stays: no new bank is due', feed.pendingMaterial(answered.id)?.kind !== 'mastery_check');
 check('...nor for one a learner has sat', feed.pendingMaterial(sat.id)?.kind !== 'mastery_check');
 check('a person\'s bank is never replaced', feed.pendingMaterial(person.id)?.kind !== 'mastery_check');
+// A bank from before `generated_by` existed names no model, and is the app's
+// all the same: imported course files came later.
+const undated = (title, setUp = () => {}) => {
+    const t = fullyPlanned(title, null);
+    db.prepare("UPDATE quizzes SET created_at = '2026-08-23 10:00:00' WHERE id = ?").run(t.quizId);
+    setUp(t);
+    return t;
+};
+const evidence = (type) => (t) => db.prepare("INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, ?, 4, 6, '2026-08-24 10:00:00')").run(t.id, type);
+const early2026 = undated('Series circuits (bank from before models were named)');
+const dueCheck = (t) => feed.pendingMaterial(t.id)?.kind === 'mastery_check';
+check('a bank from before banks named their model is replaced like the app\'s others', dueCheck(early2026), JSON.stringify(feed.pendingMaterial(early2026.id)));
+check('...not once its topic was checked, which its age leaves out of the ask-record',
+    !dueCheck(undated('Series circuits (undated bank, topic checked)', evidence('mastery_check'))));
+check('...nor once one of its questions was answered in the feed',
+    !dueCheck(undated('Series circuits (undated bank, topic practised)', evidence('quiz'))));
+check('...nor after a sitting', !dueCheck(undated('Series circuits (undated bank with a sitting)',
+    (t) => db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers) VALUES (?, 4, 6, ?)').run(t.quizId, '{}'))));
+check('...nor when a course file installed it', !dueCheck(undated('Series circuits (undated bank from a course file)', (t) => {
+    const { uuid } = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(t.quizId).questions)[0];
+    db.prepare("INSERT INTO course_base (project_id, kind, uuid, field, base_hash) VALUES (?, 'question', ?, 'content', 'x')").run(activePid, uuid);
+})));
+check('cards rated on the topic do not keep it: they answer no question of the bank',
+    dueCheck(undated('Series circuits (undated bank, cards rated)', evidence('flashcard'))));
+
 // The lesson's cards come first (they sit in the topic's stream, before its
 // checkpoint); the check from the lessons follows once they are made.
 const uncarded = fullyPlanned('Series circuits (lesson cards not made yet)', APP, { lessonCards: undefined });
@@ -367,6 +393,14 @@ check('...so the draws ask only the bank written from the lessons',
     draw.questions.length > 0 && draw.questions.every(b => b.quizId === fresh?.id), draw.questions.map(b => b.question.question.slice(0, 8)).join(','));
 check('...the older bank\'s placement by part is dropped, so the new bank is placed afresh', !('bankParts' in planMeta(unanswered.id)));
 check('...and no further bank is due', feed.pendingMaterial(unanswered.id)?.kind !== 'mastery_check');
+
+writerTag = 'T3';
+const ranEarly = await runFeedFor(early2026.id);
+check('the older bank with no model named is withdrawn the same way, its questions kept in the row',
+    ranEarly && quizRow(early2026.quizId)?.deleted_by === 'app' && questionsOf(early2026.id).every(r => originOf(r.id) === 'lesson')
+    && JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(early2026.quizId).questions).length === OLD.length,
+    JSON.stringify(quizRow(early2026.quizId)));
+check('...and the feed never wrote for a topic whose older bank was used', questionsOf(answered.id).length === 1 && questionsOf(person.id).length === 1);
 
 const answeredDraw = drawFromNode(answered.id, 20);
 check('the answered older bank stays the topic\'s check, with the answer given to it',
