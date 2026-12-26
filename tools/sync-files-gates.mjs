@@ -22,6 +22,7 @@
 //   * a file of a kind no store holds, too large, or damaged on its own disk
 //     stays "on this computer only" with its reason; a master with no room
 //     (`over_plan`) is asked again next round;
+//   * a first look at many files leaves other work its turns;
 //   * hostile requests are refused with a reason;
 //   * the routes: card media and a written answer's photo are served under
 //     the type their bytes show, an original under its row's kind only when
@@ -184,6 +185,87 @@ const marks = (c) => c.all('SELECT state, reason FROM sync_files ORDER BY state,
 const req = (d, extra) => ({ protocol: WIRE_PROTOCOL, device: d.device, ...extra });
 
 // ============================================================================
+console.log('--- a first look at many files leaves the app its turns ---');
+{
+    const w = world({ desktops: 1 });
+    const [d] = w.ds;
+    course(d);
+    await w.rows(d);
+    // Each file takes longer to read than a slice lasts, so a turn is due
+    // between any two of them, however fast or slow this machine is.
+    let reading = 0, turnsBetween = 0, asked = false;
+    const slow = (store) => new Proxy(store, { get: (t, k) => k !== 'readRange' ? (typeof t[k] === 'function' ? t[k].bind(t) : t[k]) : (...a) => {
+        if (!asked && a[1] === 0) reading++;
+        const until = performance.now() + 25;
+        while (performance.now() < until) { /* a slow disk */ }
+        return t.readRange(...a);
+    } });
+    const stores = { vault: slow(d.stores.vault), media: slow(d.stores.media) };
+    let done = false;
+    const other = () => { if (done || asked) return; if (reading > 0) turnsBetween++; setImmediate(other); };
+    setImmediate(other);
+    const r = await F.fileRound(d.db, stores, { ...w.net, files: (q) => { asked = true; return w.net.files(q); } }, { now: w.sim.now });
+    done = true;
+    check('other work runs between two files, before the master is asked anything', turnsBetween >= 2, true);
+    check('...and every file still goes up', [r.sent, r.waiting, r.local], [3, 0, 0]);
+    w.close();
+}
+{
+    // One slice at least per file looked at, so there is a pause between any two.
+    const slow = (store, each) => new Proxy(store, { get: (t, k) => typeof t[k] !== 'function' ? t[k] : (...a) => {
+        const out = t[k](...a);
+        if (k === 'size' || k === 'exists') { each(k, a[0]); const until = performance.now() + 25; while (performance.now() < until) { /* a slow disk */ } }
+        return out;
+    } });
+    const slowOf = (d, each) => ({ vault: slow(d.stores.vault, each), media: slow(d.stores.media, each) });
+    const w = world({ desktops: 2 });
+    const [d, d2] = w.ds;
+    const c = course(d);
+    await w.rows(d);
+
+    let looked = 0, stop = false;
+    const cut = await F.fileRound(d.db, slowOf(d, () => { looked++; setImmediate(() => { stop = true; }); }), w.net, { now: w.sim.now, stopped: () => stop }).then(() => 'done', (e) => e.kind);
+    check('turned off meanwhile, it ends at the next pause, with nothing asked', [cut, looked, w.requests.length], ['stopped', 1, 0]);
+
+    let turnsBetween = 0, counted = 0;
+    const state = await F.fileState(d.db, slowOf(d, () => { counted++; setImmediate(() => { if (counted < 3) turnsBetween++; }); }));
+    check('the count after a round leaves its turns too', [state.here, turnsBetween], [3, 2]);
+
+    // The person deletes the original while the look goes on: after its own
+    // turn in the look, and on the other computer before it.
+    const gone = c.files.original.hash;
+    const remove = (x) => { x.run('DELETE FROM documents WHERE file_hash = ?', gone); x.stores.vault.remove(gone); };
+    const r = await F.fileRound(d.db, d.stores, { ...w.net, files: (q) => { const out = w.net.files(q); remove(d); return out; } }, { now: w.sim.now });
+    check('a file deleted here after the look is left out, the others go up', [r.sent, w.requests.some(q => q[0] === 'put' && q[1].hash === gone)], [2, false]);
+
+    w.master.stores.vault.put(c.files.original.bytes);
+    await w.rows(d2);
+    let first = true;
+    const r2 = await F.fileRound(d2.db, slowOf(d2, () => { if (first) { first = false; setImmediate(() => remove(d2)); } }), w.net, { now: w.sim.now });
+    check('a file whose last row was deleted here is not fetched again', [r2.fetched, d2.stores.vault.exists(gone)], [2, false]);
+    w.close();
+}
+{
+    // The same between two parts of a file larger than one.
+    const w = world({ desktops: 2 });
+    const [d, d2] = w.ds;
+    const c = course(d, { original: pdf(5 * MB) });
+    const gone = c.files.original.hash;
+    const remove = (x) => { x.run('DELETE FROM documents WHERE file_hash = ?', gone); x.stores.vault.remove(gone); };
+    await w.rows(d);
+    await w.rows(d2);
+    let parts = 0;
+    const r = await F.fileRound(d.db, d.stores, { ...w.net, put: (q, bytes) => { const out = w.net.put(q, bytes); if (q.hash === gone && ++parts === 1) remove(d); return out; } }, { now: w.sim.now });
+    check('a file deleted here between two parts ends its upload, and the others go up', [parts, r.sent], [1, 2]);
+
+    w.master.stores.vault.put(c.files.original.bytes);
+    parts = 0;
+    const r2 = await F.fileRound(d2.db, d2.stores, { ...w.net, get: (q) => { const out = w.net.get(q); if (q.hash === gone && ++parts === 2) remove(d2); return out; } }, { now: w.sim.now });
+    check('...and one deleted during its download leaves nothing behind', [parts, r2.fetched, d2.stores.vault.exists(gone), d2.stores.vault.partSize(gone)], [2, 2, false, 0]);
+    w.close();
+}
+
+// ============================================================================
 console.log('--- the round ---');
 {
     const w = world();
@@ -200,12 +282,12 @@ console.log('--- the round ---');
     check('a settled library asks nothing', [again.requests, w.requests.length], [0, 0]);
 
     await w.rows(d2);
-    const before = F.fileState(d2.db, d2.stores);
+    const before = await F.fileState(d2.db, d2.stores);
     check('rows arrive before their files: three wait, none here', [before.named, before.here, before.waiting], [3, 0, 3]);
     const r2 = await w.files(d2);
     check('...the other desktop fetches them, a part each', [r2.fetched, r2.requests, r2.waiting], [3, 3, 0]);
     check('...byte for byte', all.map(f => holds(d2, f)), [true, true, true]);
-    check('...and nothing waits', F.fileState(d2.db, d2.stores).waiting, 0);
+    check('...and nothing waits', (await F.fileState(d2.db, d2.stores)).waiting, 0);
 
     // A file the site itself stored (an upload on the master) comes down too.
     const siteFile = jpeg();
@@ -283,7 +365,7 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('a fetch cut after a part keeps it', [cut2 instanceof S.Fault, d2.stores.media.partSize(files.picture.hash)], [true, 2 * MB]);
 
     // Meanwhile the row is there and its file is not: the placeholder.
-    const state = F.fileState(d2.db, d2.stores);
+    const state = await F.fileState(d2.db, d2.stores);
     check('a row whose file has not arrived is counted as waiting', [state.waiting >= 1, d2.stores.media.exists(files.picture.hash)], [true, false]);
     w.requests.length = 0;
     await w.files(d2);
@@ -323,7 +405,7 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     const lied = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
     check('bytes from the master that do not hash to their name are dropped', [lied.fetched, d3.stores.media.exists(files.picture.hash), d3.stores.media.partSize(files.picture.hash)], [0, false, 0]);
     const liedAgain = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
-    check('...and not fetched again every round', [liedAgain.requests, F.fileState(d3.db, d3.stores).refused.length > 0], [0, true]);
+    check('...and not fetched again every round', [liedAgain.requests, (await F.fileState(d3.db, d3.stores)).refused.length > 0], [0, true]);
     await F.fileRound(d3.db, d3.stores, w.net, { now: w.sim.now, recheck: true });
     check('...a recheck asks the master again', holds(d3, files.picture), true);
     // A master holding an original over this computer's cap (a bundle takes
@@ -360,7 +442,7 @@ console.log('--- on this computer only ---');
     const r = await w.files(d1);
     check('a damaged file and files over the plan stay on this computer, with why', [r.sent, r.local, marks(d1)],
         [1, 2, ['both', 'local:damaged', 'local:over_plan']]);
-    check('...listed for the Sync screen', F.fileState(d1.db, d1.stores).local.map(l => l.reason).sort(), ['damaged', 'over_plan']);
+    check('...listed for the Sync screen', (await F.fileState(d1.db, d1.stores)).local.map(l => l.reason).sort(), ['damaged', 'over_plan']);
     w.opts.allow = null;
     const r2 = await w.files(d1);
     check('the master has room again: the file over the plan goes up next round, the damaged one never', [r2.sent, marks(d1)],
@@ -570,13 +652,13 @@ async function sizeRun(copy, dir, vault) {
     let t = performance.now();
     const rows = await syncRound(desk, net, { now });
     const rowsMs = performance.now() - t;
-    const named = F.fileState(desk, deskStores);
+    const named = await F.fileState(desk, deskStores);
     const rowsPeak = peakNow();
     now += 1000;
     t = performance.now();
     const up = await F.fileRound(desk, deskStores, net, { now });
     const upMs = performance.now() - t, upPeak = peakNow();
-    const onMaster = F.fileState(master, masterStores);
+    const onMaster = await F.fileState(master, masterStores);
     // A named file missing from the library's own folder waits on both sides.
     check('every file the rows name and this computer holds goes up', [up.sent, up.local, up.waiting], [named.here, 0, named.waiting]);
     check('...and the master holds every one its rows name', onMaster.waiting, named.waiting);
