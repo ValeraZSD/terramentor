@@ -102,10 +102,13 @@ export default function WelcomeFlow() {
     useLayoutEffect(() => { arrived.current?.(); }, [pathname]);
     // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
+    // The lock screen can take the page while an answer is waited for: the
+    // welcome is then not over, and is there again, on its step, once unlocked.
+    const here = useRef(true);
+    useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
     const finish = async (to: string) => {
-        if (finished.current) return;
+        if (finished.current || !here.current) return;
         finished.current = true;
-        try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
         if (pathname === to) navigate(to);
         else await new Promise<void>((done) => {
             arrived.current = done;
@@ -114,6 +117,9 @@ export default function WelcomeFlow() {
             if (screenOf(pathname) !== screenOf(to)) moveAtOnce();
             navigate(to);
         });
+        const { authEnabled, authenticated } = useStore.getState();
+        if (authEnabled && !authenticated) return;
+        try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
         await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
@@ -181,7 +187,7 @@ export default function WelcomeFlow() {
             return;
         }
         const status = await statusAsk.current;
-        if (finished.current) return;
+        if (finished.current || !here.current) return;
         // At once: the water starts from the button as it reads, not as it waits.
         flushSync(() => setWaiting(false));
         if (status?.modelFixed) createCourse(button);
