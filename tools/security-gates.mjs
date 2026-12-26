@@ -858,9 +858,13 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
     delete process.env.AI_API_KEY; delete process.env.AI_BASE_URL;
 
     const route = indexSrc.slice(indexSrc.indexOf("app.put('/api/ai/key'"), indexSrc.indexOf("app.delete('/api/ai/key'"));
-    ok('PUT /api/ai/key saves the key with the origin it was entered for', route.includes('saveActiveKey(apiKey, origin)') && route.includes('apiKeyOriginOf('));
-    ok('clearing the key clears its origin', route.includes('clearActiveKey()')
-        && (ai.clearActiveKey(), !authDb().prepare('SELECT 1 FROM settings WHERE key = ?').get(ai.API_KEY_ORIGIN_SETTING)));
+    const { saveKeyFor } = await import('../server/aiConnections.js');
+    setRow('ai_provider', 'openai');
+    setRow('ai_openai_base_url', 'https://api.example.com/v1');
+    ok('PUT /api/ai/key saves the key with the origin it was entered for', route.includes('saveKeyFor(apiKey, baseUrl)')
+        && saveKeyFor('sk-typed', 'https://typed.example/v1') === 'https://typed.example' && ai.activeKey().origin === 'https://typed.example' && ai.getAISettings().apiKey === '');
+    ok('clearing the key clears its origin', (saveKeyFor('', 'https://typed.example/v1'), saveKeyFor(''), !ai.activeKey().stored)
+        && !authDb().prepare('SELECT 1 FROM settings WHERE key = ?').get(ai.API_KEY_ORIGIN_SETTING));
 
     // Upgrade: a library with a key and no origin row gets one on boot, bound
     // to the base URL it was using. Its own process, its own file.
