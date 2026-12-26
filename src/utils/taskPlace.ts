@@ -86,7 +86,7 @@ export function taskStateKey(task: Pick<AITaskSummary, 'status'>): string {
         case 'running': return k("Running");
         case 'queued': return k("Waiting its turn");
         case 'done': return k("Finished");
-        case 'error': return k("Failed");
+        case 'error': return k("Not finished");
         default: return k("Cancelled");
     }
 }

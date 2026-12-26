@@ -1,5 +1,6 @@
-import type { AITaskFailure, LessonWrite } from '../types';
+import type { AITaskFailure, AITaskSummary, LessonWrite } from '../types';
 import { k } from '../i18n';
+import { failureMessage } from './serverText';
 
 /** What a failure record must carry for a cause to be named: the message, and
  *  whichever of the record's facts the thrower knew. */
@@ -60,26 +61,6 @@ export function providerWords(f: FailureFacts): string {
     return fromBody(f.responseBody) ?? fromBody(tail) ?? message;
 }
 
-/** Would the same request, sent again unchanged, likely get through? Yes for a
- *  passing fault (a rate limit, a server error, a timeout, a model that looped
- *  or answered empty or out of shape); no for one that only a settings change
- *  fixes (a refused key, an unknown model, nothing listening, no model chosen),
- *  and no when the record says too little to tell. Decides which of "Try
- *  again" and "Set up AI" a creation that stopped before it made a project
- *  offers first. */
-export function retryMayHelp(f: FailureFacts | null): boolean {
-    if (!f) return false;
-    // A refusal that says it is final: sending it again changes nothing.
-    if (f.final) return false;
-    const msg = (f.message || '').toLowerCase();
-    if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
-    if (TOO_LONG.test(msg)) return false;
-    if (spentLimit(f) || outOfCredit(f)) return false;
-    if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
-    if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
-    return /abort|timeout|timed out|did not answer in time|json|parse|unexpected token/i.test(msg);
-}
-
 /** The likeliest cause, in words, for the handful of failures that are
  *  recognisable from the record alone. Returns a messageKey plus params — the
  *  SAME shape the server's creation frames use, and callers render it
@@ -127,10 +108,10 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
-        return { messageKey: k('The provider did not accept the API key. Check the key in Settings → AI & Models.') };
+        return { messageKey: k("The AI provider didn't accept your key. Check it in Settings → AI & Models.") };
     }
     if (f.httpStatus === 402) {
-        return { messageKey: k('The provider refused the request for billing reasons — the account is out of credit or the model is not on your plan.') };
+        return { messageKey: k("Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site.") };
     }
     if (f.httpStatus === 404) {
         if (f.model) {
@@ -146,15 +127,15 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         // in server/ai.js), so saying "retrying usually works" after several
         // attempts is advice that has already been taken and failed.
         if ((f.attempts ?? 1) > 1) {
-            return { messageKey: k('The provider is limiting requests and still refused after {{attempts}} tries. Wait a while, or pick another model in Settings → AI & Models.'), params: { attempts: f.attempts } };
+            return { messageKey: k('The AI provider is limiting requests right now. Wait a few minutes and try again, or pick another model in Settings → AI & Models.') };
         }
         return { messageKey: k('The provider is limiting requests right now. Wait a moment and try again.') };
     }
     if (f.httpStatus != null && f.httpStatus >= 500) {
-        return { messageKey: k('The model failed on its side. Try again in a moment. If it runs on this computer, it may need more video memory than is free.') };
+        return { messageKey: k("The AI model had a problem on its side. Try again in a moment.") };
     }
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
-        return { messageKey: k('The model could not be reached. If it runs on this computer, check that it is started.') };
+        return { messageKey: k("Can't reach your AI model. Check that it is running, or that you are online.") };
     }
     if (/abort|timeout|timed out|did not answer in time/i.test(msg)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
@@ -163,10 +144,10 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         if ((f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars) {
             return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
-        return { messageKey: k('The request took too long and was given up on.') };
+        return { messageKey: k("The AI model took too long to answer. Try again.") };
     }
     if (/no model selected/i.test(msg)) {
-        return { messageKey: k('No model is configured. Pick one in Settings → AI & Models.') };
+        return { messageKey: k("No AI model is chosen yet. Pick one in Settings → AI & Models.") };
     }
     if (/json|parse|unexpected token/i.test(msg)) {
         if (!rawShown) {
@@ -177,8 +158,74 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     return null;
 }
 
+/** What did not happen, as the learner would say it: the heading of a failure
+ *  dialog. The job's own title (the topic, the course) stands under it. */
+const NOT_DONE: Record<AITaskSummary['kind'], string> = {
+    today_chat: k("Your question wasn't answered"),
+    quiz: k("Your quiz wasn't made"),
+    mastery_check: k("Your mastery check wasn't made"),
+    flashcards: k("Your flashcards weren't made"),
+    create_project: k("Your course wasn't created"),
+    short_course: k("Your short course wasn't created"),
+    widget: k("The visual wasn't made"),
+    visual: k("The visual wasn't made"),
+    feed: k("The next lessons weren't written"),
+    embed: k("Search wasn't updated"),
+    bulk: k("The study material wasn't finished"),
+    recover: k("The maths in your PDF wasn't restored"),
+    placement: k("Your placement wasn't prepared"),
+    atlas: k("The names on your atlas weren't written"),
+    media_describe: k("Your pictures weren't described"),
+    srs_optimize: k("Your review times weren't adjusted"),
+    search_words: k("The search words weren't written"),
+    instruments: k("Your practice wasn't made"),
+    find_photos: k("The photos weren't added"),
+};
+export function notDoneKey(f: Pick<AITaskFailure, 'kind' | 'projectId'>): string {
+    // A course that has its row keeps what was written: it is unfinished, not gone.
+    if (f.kind === 'create_project' && f.projectId != null) return k("Your course isn't finished yet");
+    return NOT_DONE[f.kind as AITaskSummary['kind']] ?? k("This wasn't finished");
+}
+
+/**
+ * Why it failed, in one sentence a person can use, already translated. The
+ * dialog and the task bar both say this one: a cause the app recognises, else
+ * the app's own sentence, else a plain line. What the provider or the program
+ * wrote ("Chat request to https://… failed (402): {…") is never it; that stays
+ * under the dialog's details.
+ */
+export function failureReason(f: FailureFacts, t: (key: string, params?: Record<string, unknown>) => string): string {
+    const cause = plainCause(f, { rawShown: false });
+    if (cause) return t(cause.messageKey, cause.params);
+    return (f.messageKey ? failureMessage(f) : undefined)
+        ?? t("Something unexpected stopped it. Trying again usually helps.");
+}
+
+/**
+ * What the reader can do about it, for the one button that matters:
+ * - `credit`: pay at the provider (its page is known, `addCreditUrl`);
+ * - `settings`: a key, a model or a connection to put right;
+ * - `wait`: nothing to press here, it passes by itself or was said to be final;
+ * - `again`: start it once more. So is a model out of reach: the reason says
+ *   what to check, and trying is what comes after it.
+ */
+export type FailureFix = 'credit' | 'settings' | 'wait' | 'again';
+export function failureFix(f: FailureFacts): FailureFix {
+    if (f.interrupted) return 'again';
+    if (f.noModel) return 'settings';
+    if (f.final) return 'wait';
+    if (outOfCredit(f) && addCreditUrl(f)) return 'credit';
+    if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || TOO_LONG.test(f.message || '')) return 'settings';
+    if (/no model selected/i.test(f.message || '')) return 'settings';
+    return 'again';
+}
+
+/** Nothing broke: the app was closed, or the site or the account has AI paused.
+ *  Said without the red mark of a fault. */
+export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || !!f.final;
+
 /** A topic's failed lesson write (`LessonWrite`, from feedGen's record of the
- *  burst that failed) as the facts `plainCause` and `retryMayHelp` read. */
+ *  burst that failed) as the facts `plainCause` and `failureFix` read. */
 export function lessonFailureFacts(write: LessonWrite): FailureFacts {
     return {
         message: write.reason || '',

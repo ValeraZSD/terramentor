@@ -1,4 +1,4 @@
-import { Bot, WifiOff, RefreshCw } from 'lucide-react';
+import { Bot, CirclePause, WifiOff, RefreshCw } from 'lucide-react';
 import type { AIStatus } from '../types';
 import { describeAIUnavailable } from '../utils/aiStatus';
 import ConnectAIActions from './ConnectAIActions';
@@ -34,6 +34,16 @@ export default function AIUnavailableNotice({ status, onRetry, variant = 'inline
         <div className="mt-2"><ConnectAIActions returnTo={window.location.pathname} onLeave={onLeave} /></div>
     );
 
+    // Paused: one calm line. Nothing here is broken, and pressing Retry changes nothing.
+    if (info.paused) {
+        return (
+            <p className={`flex items-start gap-3 rounded-xl border border-line bg-inset p-4 text-sm text-normal ${className}`}>
+                <CirclePause className="mt-px h-5 w-5 shrink-0 text-secondary" aria-hidden="true" />
+                <span className="min-w-0 text-pretty">{info.headline}</span>
+            </p>
+        );
+    }
+
     if (variant === 'panel') {
         return (
             <div className={`p-4 bg-amber-50 dark:bg-amber-900/20 rounded-xl ${className}`}>
@@ -42,13 +52,6 @@ export default function AIUnavailableNotice({ status, onRetry, variant = 'inline
                     <span className="font-medium">{info.headline}</span>
                 </div>
                 <p className="text-sm text-amber-600 dark:text-amber-500 mb-3">{info.detail}</p>
-                {info.steps.length > 0 && (
-                    <div className="text-sm text-amber-600 dark:text-amber-500 space-y-1">
-                        {info.steps.map((step, i) => (
-                            <p key={i}>{i + 1}. {step}</p>
-                        ))}
-                    </div>
-                )}
                 {connect}
                 {onRetry && (
                     <Button className="mt-3" icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />} onClick={onRetry}>

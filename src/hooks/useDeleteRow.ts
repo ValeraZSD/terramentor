@@ -24,7 +24,7 @@ export function useDeleteRow() {
         try {
             removes = (await api.deleteEffect(node.id)).removes;
         } catch (e) {
-            addToast('error', t("Failed to delete \"{{title}}\"", { title: node.title }), failureText(e, '') || undefined);
+            addToast('error', t("\"{{title}}\" wasn't deleted", { title: node.title }), failureText(e, '') || undefined);
             return;
         }
         // When a phase or section goes too, the title names both rows: the

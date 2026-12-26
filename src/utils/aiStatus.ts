@@ -112,11 +112,12 @@ export function aiHealth(status: AIStatus | null): AIHealthInfo {
     if (!status.model) {
         return { level: 'warning', label: t('No model'), detail: t('No model is selected. Choose one in Settings → AI & Models.') };
     }
+    if (status.paused) return { level: 'offline', label: t('Paused'), detail: serverText(status) || t('Paused') };
     if (!status.available) {
         return {
             level: 'error',
             label: t('Unreachable'),
-            detail: serverText(status) || t('Can’t reach {{provider}} — the model server may not be running.', { provider: providerLabel(status) }),
+            detail: serverText(status) || t('Your AI model isn’t answering. Check that it is running, or choose another.'),
         };
     }
     return { level: 'online', label: t('Online'), detail: t('{{provider}} · {{model}} is responding.', { provider: providerLabel(status), model: status.model }) };
@@ -127,11 +128,11 @@ export interface AIUnavailableInfo {
     headline: string;
     /** One-line explanation, provider-aware. Prefers the server's own error text. */
     detail: string;
-    /** Optional numbered setup steps (Ollama gets these; API providers don't). */
-    steps: string[];
     /** Nothing is connected: offer the one-press connect and the other ways
      *  (`ConnectAIActions`), the same way in on every surface. */
     connect?: boolean;
+    /** Held back for now, on purpose: nothing to repair, so no alarm and no Retry. */
+    paused?: boolean;
 }
 
 // The single source of truth for *why* the AI is unavailable and what to tell the
@@ -144,21 +145,18 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
         return {
             headline: t('AI status unavailable'),
             detail: t('Could not reach the app server to check AI status.'),
-            steps: [],
         };
     }
     if (!status.enabled) {
         return {
             headline: t('AI features are turned off'),
             detail: t('Enable them in Settings → AI & Models.'),
-            steps: [],
         };
     }
     if (isAINotConnected(status)) {
         return {
             headline: t('Connect an AI model to start learning'),
             detail: t('The model writes your lessons, questions and visuals and answers your questions. A hosted model through OpenRouter takes one press to connect; Settings has every other way.'),
-            steps: [],
             connect: true,
         };
     }
@@ -166,18 +164,13 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
         return {
             headline: t('No model selected'),
             detail: t('Choose a model in Settings → AI & Models.'),
-            steps: [],
         };
     }
+    if (status.paused) return { headline: serverText(status) || t('Paused'), detail: '', paused: true };
     if (status.provider === 'ollama') {
         return {
             headline: t('Can’t reach Ollama'),
-            detail: serverText(status) || t('Make sure Ollama is running on your system.'),
-            steps: [
-                t('Install Ollama from ollama.com'),
-                t('Run: ollama pull {{model}}', { model: status.model }),
-                t('Start: ollama serve'),
-            ],
+            detail: serverText(status) || t("Ollama isn't running. Open it, then try again."),
         };
     }
     // OpenAI-compatible endpoint (llama-swap / llama.cpp / LM Studio / OpenRouter…).
@@ -186,7 +179,6 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
     const label = providerLabel(status);
     return {
         headline: t('Can’t reach {{provider}}', { provider: label }),
-        detail: serverText(status) || t('Make sure the model server at {{url}} is running.', { url: status.baseUrl }),
-        steps: [],
+        detail: serverText(status) || t('Your AI model isn’t answering. Check that it is running, or choose another.'),
     };
 }

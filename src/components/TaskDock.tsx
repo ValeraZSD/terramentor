@@ -1,7 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
+import { X, Check, AlertTriangle, ChevronUp, CirclePause, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
 import { useTyping } from './PhoneNavBar';
@@ -14,7 +14,9 @@ import { usePhoneNav } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
-import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
+import { progressLine, progressWord, storedError } from '../utils/serverText';
+import { failureIsCalm, failureReason } from '../utils/failureCause';
+import { retryForTask } from './creation/creationRuns';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
 import OwnLine from './ui/OwnLine';
@@ -134,6 +136,12 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
+/** AI is paused, and this is the app's own work or a chat turn: nobody waits for
+ *  the first, and the chat says it under the question. A row here would only
+ *  repeat the pause the page already states, each time the app looks. */
+const saidElsewhere = (t: AITaskSummary): boolean =>
+    t.status === 'error' && !!t.failure?.final && (t.origin?.surface === 'app' || t.origin?.surface === 'assistant');
+
 /** The one task the closed row of several speaks for: a failure (a result that
  *  landed after it must not hide it), else what just landed (news for the few
  *  seconds it stays), else what is running, else what is next. One the last run
@@ -204,14 +212,18 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
     );
 }
 
+/** It ended without a result, and nothing broke: the app was closed, or AI is paused. */
+const isCalm = (task: AITaskSummary) => !!task.failure && failureIsCalm(task.failure);
+
 /** The task's state as a shape: working, waiting, done, failed, or stopped. */
 function StateIcon({ task }: { task: AITaskSummary }) {
     const shape = 'h-5 w-5 shrink-0';
     if (task.status === 'running') return <Loader2 className={`${shape} animate-spin text-accent-fg`} aria-hidden="true" />;
     if (task.status === 'queued') return <Hourglass className={`${shape} text-secondary`} aria-hidden="true" />;
     if (task.status === 'done') return <Check className={`${shape} text-success`} aria-hidden="true" />;
-    if (task.status === 'error' && !task.failure?.interrupted) return <AlertTriangle className={`${shape} text-danger`} aria-hidden="true" />;
-    return <CircleStop className={`${shape} text-secondary`} aria-hidden="true" />;
+    if (task.status === 'error' && !isCalm(task)) return <AlertTriangle className={`${shape} text-warning`} aria-hidden="true" />;
+    const Ended = task.failure?.final ? CirclePause : CircleStop;
+    return <Ended className={`${shape} text-secondary`} aria-hidden="true" />;
 }
 
 /** What a row's two lines say. `state` is never left out; `about` is where the
@@ -221,11 +233,11 @@ function useRowWords(task: AITaskSummary) {
     const kindLabel = tr(KIND_LABEL[task.kind] ?? k("AI task"));
     const title = taskTitle(task, tr);
     const said = (words: string) => title.toLowerCase().includes(words.toLowerCase());
-    const reason = task.status === 'error' ? failureMessage(task.failure) ?? storedError(task) : undefined;
+    const reason = task.status !== 'error' ? undefined : task.failure ? failureReason(task.failure, tr) : storedError(task);
     const state = startOfLine(progressText(task));
-    // Stopped with the app: the reason is the whole of it, and it is no fault.
-    if (task.failure?.interrupted && reason) return { kindLabel, title, state: reason, about: '', own: false };
-    if (reason) return { kindLabel, title, state, about: reason, own: false };
+    // Stopped with the app, or paused: the reason is the whole of it, and it is no fault.
+    if (isCalm(task) && reason) return { kindLabel, title, state: reason, about: '', own: false, reason };
+    if (reason) return { kindLabel, title, state, about: reason, own: false, reason };
     if (task.projectName && !said(task.projectName)) return { kindLabel, title, state, about: task.projectName, own: true };
     return { kindLabel, title, state, about: said(kindLabel) ? '' : kindLabel, own: false };
 }
@@ -290,7 +302,7 @@ interface TaskRowProps {
 function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
     const { t: tr } = useTranslation();
     const accentVars = useTaskAccent(task.projectColor);
-    const { kindLabel, title, state, about, own } = useRowWords(task);
+    const { kindLabel, title, state, about, own, reason } = useRowWords(task);
     const written = progressSize(task);
     const active = isActive(task);
     // A row that is taken away (the list closes, a second task arrives) never
@@ -310,7 +322,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
     const tooltip = `${kindLabel}: ${title}` +
         (task.projectName ? ` · ${task.projectName}` : '') +
         (active && progressLine(task.progress) ? `\n${progressLine(task.progress)}` : '') +
-        (task.error ? `\n${storedError(task)}` : '');
+        (reason ? `\n${reason}` : '');
 
     return (
         <div
@@ -334,7 +346,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 aria-haspopup="dialog"
                 className={PRESS}
                 aria-label={diagnosed
-                    ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
+                    ? tr("Why “{{label}}” was not finished", { label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
                 <StateIcon task={task} />
@@ -395,7 +407,7 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
-                        state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
+                        state={isCalm(lead) ? tr(taskStateKey(lead)) : state} about={title} own={!lead.labelKey} />}
                 {!expanded && running && running !== lead && (
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
@@ -414,7 +426,8 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
 
 export default function TaskDock() {
     const { t: tr } = useTranslation();
-    const aiTasks = useStore(s => s.aiTasks);
+    const allTasks = useStore(s => s.aiTasks);
+    const aiTasks = useMemo(() => allTasks.filter(t => !saidElsewhere(t)), [allTasks]);
     const dismissAiTask = useStore(s => s.dismissAiTask);
     const cancelAiTask = useStore(s => s.cancelAiTask);
     const openAiTask = useStore(s => s.openAiTask);
@@ -634,11 +647,15 @@ export default function TaskDock() {
         setReading(null);
         setExpanded(false);
     };
+    const retryOf = (task: AITaskSummary) => {
+        const again = retryForTask(task);
+        return again && (() => { setReading(null); setExpanded(false); again(); });
+    };
     // Portalled to the body by their own files, so the card's transform (which
     // would be the containing block of anything `fixed` inside it) never
     // reaches them. See tools/dock-harness/run.mjs.
     const dialogs = readTask && (reading.what === 'failure' && readTask.failure
-        ? <TaskFailureModal failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} />
+        ? <TaskFailureModal failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} onRetry={retryOf(readTask)} />
         : <TaskDetailModal task={readTask} onClose={() => setReading(null)} onOpen={() => goTo(readTask)} onDismiss={beginExit} />);
 
     if (!shown) return <>{dialogs}</>;
