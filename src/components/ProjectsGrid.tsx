@@ -44,6 +44,7 @@ import { RecordCard } from './projects/RecordCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
 import LivingWater from './welcome/LivingWater';
+import ArrivingCourses from './feed/ArrivingCourses';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
@@ -576,7 +577,7 @@ export default function ProjectsGrid() {
                     {/* With the computer unreachable the list is unknown, not empty: the
                         line under the header says so, and "No courses yet" would be false.
                         So it is before any load has brought the list back. */}
-                    {empty && (
+                    {empty && <div className="max-w-2xl mx-auto"><ArrivingCourses>
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
@@ -587,7 +588,7 @@ export default function ProjectsGrid() {
                                 {t("New course")}
                             </Button>
                         </div>
-                    )}
+                    </ArrivingCourses></div>}
                 </div>
 
                 {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link. */}

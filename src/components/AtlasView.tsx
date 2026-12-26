@@ -25,6 +25,8 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
+import { useSyncState } from '../hooks/useSyncState';
+import { arrivalOf } from './feed/ArrivingCourses';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
 import { CHROME_SURFACE } from './atlas/chromeSurface';
 import { atlasEscapeLayer, pageMayTakeEscape, searchFieldEscape } from '../utils/escapeKey';
@@ -183,6 +185,7 @@ export default function AtlasView() {
     const theme = useStore(s => s.theme);
     const accentColor = useStore(s => s.accentColor);
     const navigate = useAppNavigate();
+    const arriving = arrivalOf(useSyncState()) != null;
     const openProjectNode = useStore(s => s.openProjectNode);
     const addToast = useStore(s => s.addToast);
     const colorMode = useStore(s => s.atlasColorMode);
@@ -700,9 +703,10 @@ export default function AtlasView() {
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
                     {tr("Once you have a course, its topics appear here, grouped by meaning.")}
                 </p>
-                <Button variant="primary" onClick={() => navigate('/projects', { state: { create: true } })}>
+                {/* An account's courses still to come: one made now would be a second library. */}
+                {!arriving && <Button variant="primary" onClick={() => navigate('/projects', { state: { create: true } })}>
                     {tr("New course")}
-                </Button>
+                </Button>}
             </div>
         );
     }

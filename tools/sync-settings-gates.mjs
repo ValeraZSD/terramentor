@@ -62,6 +62,8 @@ try {
                 import AccountCard from './src/components/feed/AccountCard';
                 import AiSetupCard from './src/components/feed/AiSetupCard';
                 import ArrivingCourses from './src/components/feed/ArrivingCourses';
+                import ProjectsGrid from './src/components/ProjectsGrid';
+                import AtlasView from './src/components/AtlasView';
                 import { refreshSyncState } from './src/hooks/useSyncState';
                 import { sectionShown } from './src/components/settings/sections';
                 import { useStore } from './src/store';
@@ -73,7 +75,7 @@ try {
                 go.reload = () => { window.__reloaded = (window.__reloaded ?? 0) + 1; };
                 const mount = (el, what) => {
                     const r = createRoot(el);
-                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : what === 'welcome' ? h(WelcomeFlow) : what === 'account-card' ? h(AccountCard) : what === 'ai-card' ? h(AiSetupCard) : what === 'today' ? h(ArrivingCourses, null, 'Create your first course') : h(SyncSettings, { active: true }))));
+                    act(() => r.render(h(MemoryRouter, null, what === 'connect' ? h(SyncConnectPage) : what === 'topic' ? h(DetailPanel) : what === 'welcome' ? h(WelcomeFlow) : what === 'account-card' ? h(AccountCard) : what === 'ai-card' ? h(AiSetupCard) : what === 'today' ? h(ArrivingCourses, null, 'Create your first course') : what === 'courses' ? h(ProjectsGrid) : what === 'atlas' ? h(AtlasView) : h(SyncSettings, { active: true }))));
                     return r;
                 };
                 window.__gate = { refreshSyncState, setReauthHandler, mount, act, sectionShown, useStore, toasts: () => useStore.getState().toasts.map(t => t.message) };`,
@@ -128,6 +130,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
     w.MessageChannel = MessageChannel;
     if (!w.Headers) w.Headers = Headers;
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    w.IntersectionObserver = w.ResizeObserver;
     const calls = [];
     w.fetch = async (u, init = {}) => {
         const path = new URL(String(u), 'http://localhost').pathname;
@@ -1515,6 +1518,14 @@ if (bundle) {
             check(`Today, ${name}: the first course is asked for`, s.text() === 'Create your first course', s.text());
             s.close();
         }
+        for (const what of ['courses', 'atlas']) {
+            const s = await open(what, early('offline', { offline: 'offline' }), { 'GET /api/atlas': { available: false, empty: true, reason: 'no_topics' } });
+            await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ projects: [], projectsLoaded: true }); });
+            check(`${what}, account not asked yet: no New course button`, !s.button('New course') && s.text().includes(what === 'courses' ? 'Your courses are on their way' : 'Nothing to map yet') && !s.text().includes('No courses yet'), s.text());
+            await s.now(on({ awaiting: false }));
+            check(`${what}, account asked and empty: New course is there`, !!s.button('New course'), s.text());
+            s.close();
+        }
         const s = await open('welcome', { ...base });
         await s.press(s.button('I already have an account'));
         await s.now(early('idle'));
@@ -1554,6 +1565,21 @@ if (bundle) {
         check('Continue ends it, saved', store().welcome === 'done' && s.sent('PUT', '/api/settings/welcome_done').length === 1, store().welcome);
         check('…and leaves the account\'s About you answer alone', s.sent('PUT', '/api/settings/about_you_ask').length === 0);
         s.close();
+    }
+
+    {
+        // A small library is here within one read: its settings come with the first answer that says connected.
+        const s = await open('welcome', { ...base, changes: 0 }, { [LIST]: [course] });
+        await s.press(s.button('I already have an account'));
+        s.answer('GET /api/settings', { welcome_done: 'true' });
+        await s.w.__gate.act(async () => { await s.w.__gate.useStore.getState().loadSettings(); });
+        check('settings read before the page knows it is connected do not end the welcome', s.w.__gate.useStore.getState().welcome !== 'done', s.w.__gate.useStore.getState().welcome);
+        s.close();
+        const c = await open('welcome', early('removed'));
+        await c.press(c.button('Open Settings'));
+        await c.w.__gate.act(async () => { await new Promise(r => setTimeout(r, 700)); });
+        check('Open Settings leaves the account\'s About you answer alone', c.sent('PUT', '/api/settings/welcome_done').length === 1 && c.sent('PUT', '/api/settings/about_you_ask').length === 0, JSON.stringify(c.sent('PUT', '/api/settings/about_you_ask')));
+        c.close();
     }
 
     section('…where the focus goes, and which server a refusal names');

@@ -318,7 +318,7 @@ export default function WelcomeFlow() {
                         </div>
                     )}
 
-                    {step === SIGN_IN_STEP && <SignInStep title={title} onBack={() => setStep(0)} onDone={signedIn} onChoose={() => void finish('/settings#sync')} />}
+                    {step === SIGN_IN_STEP && <SignInStep title={title} onBack={() => setStep(0)} onDone={signedIn} onChoose={() => { fromAccount.current = true; void finish('/settings#sync'); }} />}
 
                     {step === ABOUT_STEP && (
                         <div className="space-y-5">

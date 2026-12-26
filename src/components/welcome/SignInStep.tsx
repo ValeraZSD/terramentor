@@ -69,7 +69,9 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
     const holdWelcome = useStore(s => s.holdWelcome);
     const [read, setRead] = useState(false);
     const [unread, setUnread] = useState(0);
-    useEffect(() => { if (connected) holdWelcome(); else setRead(false); }, [connected, holdWelcome]);
+    // From the start: a small library's settings can come with the first answer that says connected.
+    useEffect(() => { holdWelcome(); }, [holdWelcome]);
+    useEffect(() => { if (!connected) { setRead(false); setUnread(0); } }, [connected]);
     useEffect(() => {
         if (!settled || read) return;
         let live = true;
