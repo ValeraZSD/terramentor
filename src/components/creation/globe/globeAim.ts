@@ -3,8 +3,9 @@
  *
  * Every topic written so far, for as long as they fit in one look with the topic in work among
  * them; after that the topic in work and as many of the others, the nearest first, as do fit.
- * A look is kept for as long as it holds what has to be in it: a planet that turned at every
- * topic would never stand still.
+ * A few that lie far from all the rest are left out: kept in view, they would push the course to
+ * the edge. A look is kept for as long as it holds what has to be in it: a planet that turned at
+ * every topic would never stand still.
  */
 import { angleBetween, cross3, dot3, unit3, type Vec3 } from '../../atlas/globeProjection';
 import type { SceneMemory } from '../sceneState';
@@ -24,6 +25,12 @@ const HELD = 0.96;
 const HELD_MAIN = 0.8;
 /** Then it is brought this far in. */
 const INNER = 0.65;
+/** Of so many topics one can be a stray: it lies this many times further from the middle of them than half do… */
+const STRAY_OF = 10, STRAY = 2.5;
+/** …and at least this far (radians). */
+const STRAY_LEAST = 0.6;
+/** A look that still holds is left for one that brings the course this much of the room nearer the middle. */
+const BETTER = 0.35;
 /** Nearer the rim than this (the cosine of the angle from the middle) a place is seen from the side. */
 const RIM = 0.36;
 /** The least room a side is taken to have: a window can be too low to leave any. */
@@ -101,14 +108,26 @@ function around(places: Vec3[], room: Room): { middle: Vec3; most: number } {
     return best;
 }
 
+/** The places without the few that lie far from all the others. The topic in work is never one of those. */
+function course(places: Vec3[], main: Vec3 | null): Vec3[] {
+    const most = Math.floor(places.length / STRAY_OF);
+    if (!most) return places;
+    const heart = mean(places), far = places.map(u => ({ u, d: angleBetween(u, heart) })).sort((a, b) => b.d - a.d);
+    const least = Math.max(STRAY_LEAST, STRAY * far[far.length >> 1].d);
+    const strays = new Set(far.slice(0, most).filter(p => p.d > least && p.u !== main).map(p => p.u));
+    return strays.size ? places.filter(u => !strays.has(u)) : places;
+}
+
 /** Where to look from, or null when `now` still holds what has to be in view. */
-export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Look | null {
-    if (!places.length) return null;
+export function lookFor({ places: every, main }: Aim, room: Room, now: Look | null): Look | null {
+    if (!every.length) return null;
+    const places = course(every, main);
     const closest = main ? CLOSEST : CLOSEST_END, furthest = main ? FURTHEST : 1;
     const fits = (most: number) => most * furthest <= HELD;
     let view = around(places, room);
     const whole = !main || fits(view.most);
-    if (main && now?.near && taken(whole ? places : [main], now.middle, room).most * now.k <= (whole ? HELD : HELD_MAIN)) return null;
+    const holds = main && now?.near && taken(whole ? places : [main], now.middle, room).most * now.k <= (whole ? HELD : HELD_MAIN);
+    if (holds && !whole) return null;
     // Framed with room to spare, so the next topics find their place in the same look.
     if (whole) {
         const k = Math.min(closest, Math.max(furthest, view.most > 0 ? FRAMED / view.most : closest));
@@ -116,7 +135,9 @@ export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Lo
         const heart = mean(places);
         let s = 1;
         while (s > 0 && taken(places, between(view.middle, heart, s), room).most * k > SIDE) s = s > 0.05 ? s - 0.05 : 0;
-        return { middle: between(view.middle, heart, s), near: !!main, k };
+        const next = { middle: between(view.middle, heart, s), near: !!main, k };
+        const off = (look: Look) => taken([heart], look.middle, room).most * look.k;
+        return holds && off(now) - off(next) < BETTER ? null : next;
     }
     // They no longer fit: as many of the nearest as do.
     let n = 1, over = places.length;

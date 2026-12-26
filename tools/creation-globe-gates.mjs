@@ -225,11 +225,20 @@ console.log('\n--- the lights ---');
         const two = [on(105, 10), on(20, 30)], both = L.lookFor(aim(two), room, one);
         check('one further off: the planet goes back until both are in view', !!both && both.k < 1.6 && both.k > 1.14 && two.every(u => inside(u, both)), JSON.stringify(both));
         check('...with room to spare, so what comes beside them moves nothing', L.lookFor(aim([on(106, 12), ...two]), room, both) === null);
-        // Fourteen beside each other, and one that belongs elsewhere.
-        const flock = Array.from({ length: 14 }, (_, i) => on(50 + (i % 4) * 4, 12 + (i >> 2) * 4)), stray = on(-4, -14);
+        // Eight beside each other, and one that belongs elsewhere.
+        const flock = Array.from({ length: 8 }, (_, i) => on(50 + (i % 4) * 4, 12 + (i >> 2) * 4)), stray = on(-4, -14);
         const lean = L.lookFor(aim([...flock, stray], flock[0]), room, null), side = (u) => Math.hypot(seen(u, lean).x, seen(u, lean).y);
-        const typical = flock.map(side).sort((a, b) => a - b)[7];
+        const typical = flock.map(side).sort((a, b) => a - b)[4];
         check('one topic far from all the others stays in view, and they are nearer the middle than it', [...flock, stray].every(u => inside(u, lean)) && typical < side(stray) * 0.7, `${typical.toFixed(2)} ${side(stray).toFixed(2)}`);
+        // With more of them the one is left out, and the look it had pushed aside is given up.
+        const crowd = Array.from({ length: 18 }, (_, i) => on(50 + (i % 5) * 4, 8 + (i % 4) * 4)), whole = [...crowd, stray];
+        const early = L.lookFor(aim([...crowd.slice(0, 6), stray], crowd[0]), room, null), later = L.lookFor(aim(whole, crowd[0]), room, early);
+        const offOf = (l) => crowd.map(u => { const p = seen(u, l); return Math.hypot(p.x, p.y); }).reduce((a, b) => a + b) / crowd.length;
+        check('of many topics a single one far away is left out: the course comes to the middle', !!later && crowd.every(u => inside(u, later)) && offOf(later) < offOf(early) * 0.6, `${offOf(early).toFixed(2)} ${later && offOf(later).toFixed(2)}`);
+        check('...and that look is kept', L.lookFor(aim([on(60, 10), ...whole]), room, later) === null);
+        check('...but the topic in work is in view wherever it lies', inside(stray, L.lookFor(aim(whole, stray), room, later)));
+        const last = L.lookFor(aim(whole, null), room, null);
+        check('...and at the end the course is in the middle too', offOf(last) < 0.45, offOf(last).toFixed(2));
         // A course that grows half round the planet, each topic a little beside the last.
         const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
         let look = null, moves = 0, lost = 0, nearest = Infinity;
