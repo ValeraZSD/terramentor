@@ -13,10 +13,11 @@ import { cardCode } from './feed/feedCards';
 
 /**
  * What the app frame opens over a page: the assistant, the mastery check,
- * placement, the Anki import, Explain on selected text, the day's activity.
+ * placement, the Anki import, Explain on selected text, the day's activity, the
+ * record of a task.
  *
- * Each draws course text, so each brings Markdown and KaTeX, and none is on
- * the first screen of a visit. Their code is fetched in the first idle moment
+ * None is on the first screen of a visit, and most draw course text, so they
+ * bring Markdown and KaTeX. Their code is fetched in the first idle moment
  * (`preloadOverlays`), and here each keeps its own name and props, so a place
  * that mounts one reads as it would with the component itself. The same reason
  * as `ScheduleModalHost`, for what the frame mounts directly.
@@ -58,6 +59,8 @@ type Placement = typeof import('./PlacementModal')['default'];
 type Anki = typeof import('./AnkiImportModal')['default'];
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
+type TaskDetail = typeof import('./TaskDetailModal')['default'];
+type TaskFailure = typeof import('./TaskFailureModal')['default'];
 
 /** The panel once KaTeX's faces are here too, so a formula in it does not change
  *  width a moment after it is drawn (`feed/feedCards.tsx` does the same). */
@@ -73,6 +76,8 @@ const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')
 const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
+const taskDetail = onDemand<TaskDetail>(() => import('./TaskDetailModal').then(m => m.default));
+const taskFailure = onDemand<TaskFailure>(() => import('./TaskFailureModal').then(m => m.default));
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
@@ -134,6 +139,8 @@ export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => (
 export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskFailureModal = overlay<ComponentProps<TaskFailure>>(taskFailure, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 /** Waits for a selection, not a press: nobody is kept waiting, so nothing is
  *  said when it is late. A first selection made before its code asks for it. */
@@ -159,5 +166,5 @@ export function SelectionExplain() {
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, anki, taskDetail, taskFailure].map(o => o.preload()));
 }
