@@ -1463,9 +1463,9 @@ app.get('/api/ai/creation-status', (req, res) => {
             // 'running' until it settles; then how it ended, for a few minutes.
             outcome: handle.outcome || 'running',
             finishedAt: handle.finishedAt || null,
-            // Recomputed NOW rather than at the last frame, so a reattached
-            // page counts down from the present.
-            track: handle.outcome ? handle.status.track : handle.tracker.snapshot(now),
+            // The clocks as of NOW, not the last frame's; the time left is that
+            // frame's, which the page runs on by itself (timeLeft.js).
+            track: handle.outcome ? handle.status.track : handle.tracker.snapshot(now, { commit: false }),
         });
     }
     res.json({ generations });

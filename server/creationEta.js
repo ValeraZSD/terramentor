@@ -264,8 +264,14 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
             if (s) s.done = Math.min(s.topics ?? Infinity, s.done + 1);
             topicsDone += 1;
         },
-        /** Everything a frame carries about where the run is and what is left. */
-        snapshot(at) {
+        /**
+         * Everything a frame carries about where the run is and what is left.
+         *
+         * `commit: false` is for a page that only asks. The number shown moves
+         * when a frame goes out, for every page at once: moved by one page's
+         * question, a rise and its reason would be over before the others hear.
+         */
+        snapshot(at, { commit = true } = {}) {
             const { ops, topicsLeft, topicsKnown, complete } = remainingOps(shape, { curate });
             const avg = averages();
             let etaMs = null;
@@ -286,10 +292,12 @@ export function createCreationTracker({ seeds = {}, curate = true, carriedOn = f
             const active = activeMs + (activeSince != null ? at - activeSince : 0);
             const topicsTotal = topicsLeft == null ? null : topicsDone + topicsLeft;
             const topicsExact = !!shape.phases && shape.phases.every(p => p.sections && p.sections.every(s => s.topics != null));
-            const settled = left != null || CREATION_OPS.every(k => (ops[k] || 0) <= FEW_LEFT || seeds[k] > 0 || durations[k].length >= ENOUGH_CALLS);
-            left = follow(left, { at, etaMs: settled ? etaMs : null, floorMs: etaFloorMs, topics: topicsTotal });
-            about = aboutTopics(about, { total: topicsTotal, exact: topicsExact, done: topicsDone });
-            if (about) share = Math.max(share, Math.min(1, topicsDone / Math.max(1, about.n)));
+            if (commit) {
+                const settled = left != null || CREATION_OPS.every(k => (ops[k] || 0) <= FEW_LEFT || seeds[k] > 0 || durations[k].length >= ENOUGH_CALLS);
+                left = follow(left, { at, etaMs: settled ? etaMs : null, floorMs: etaFloorMs, topics: topicsTotal });
+                about = aboutTopics(about, { total: topicsTotal, exact: topicsExact, done: topicsDone });
+                if (about) share = Math.max(share, Math.min(1, topicsDone / Math.max(1, about.n)));
+            }
             return {
                 stage,
                 stageTimes: JSON.parse(JSON.stringify(stageTimes)),
