@@ -257,6 +257,17 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
     });
 }
 {
+    const server = vaultServer();
+    world({ api: server.api });
+    await mounted('VaultPanel, an Undo whose list cannot be read', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(12));
+        server.api.getDocuments = async () => { throw new Error('offline'); };
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        await flush();
+        check('files Undo took out leave the list though it cannot be read again', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
+    });
+}
+{
     const server = vaultServer({ holds: (id) => id === 103 });
     world({ api: server.api });
     await mounted('VaultPanel, an Undo that half works', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
@@ -273,11 +284,12 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
         await choose(el, pick(3));
         check('a few files make no success notice: they are on the list', good().length === 0 && toasts.every((x) => x.type === 'error'), said());
         check('…a screen reader still hears how many landed', /Added 2 files/.test(await heard()), await heard());
+        check('the one that could not be read is said, by name', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
+        toasts = [];
         doc.querySelector('[data-announcer]').textContent = '';
         await choose(el, pick(3, 1).map((f, i) => i === 1 ? f : new window.File(['x'], `Again ${i}.md`)));
         check('…and hears it again when the next upload is as big', /Added 2 files/.test(await heard()), await heard());
-        toasts = toasts.slice(0, 1);
-        check('the one that could not be read is said, by name', bad().length === 1 && /New 2\.md/.test(bad()[0].message), said());
+        check('…and so is the one of the next upload, once', toasts.length === 1 && /New 2\.md/.test(bad()[0]?.message ?? ''), said());
         check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/(New|Again) \d+\.md/)?.[0]).join() === 'Again 0.md,Again 2.md',
             [...el.querySelectorAll('li[data-just-added]')].length + ' marked');
     });
@@ -382,12 +394,13 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
     const calls = [];
     world({
         api: {
+            getSearchProviders: async () => ({ providers: [theirs] }),
             addSearchProvider: async (m) => { calls.push(['add', m]); return { ...m, enabled: true, builtin: false }; },
             setSearchProviderEnabled: async (id, on) => { calls.push(['enabled', id, on]); },
         },
         state: {
             searchProviders: [theirs, own],
-            removeSearchProvider: async (id) => { calls.push(['remove', id]); globalThis.__setState({ searchProviders: globalThis.__st.state.searchProviders.filter((p) => p.id !== id) }); },
+            removeSearchProvider: async (id) => { calls.push(['remove', id]); globalThis.__setState({ searchProviders: globalThis.__st.state.searchProviders.filter((p) => p.id !== id) }); return true; },
             addSearchProvider: async () => { calls.push(['store add']); return true; },
         },
     });
@@ -401,12 +414,14 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
         check('Undo sends back everything that was typed', ['id', 'kind', 'label', 'name', 'icon', 'description', 'urlTemplate'].every((key) => back?.[key] === own[key]) && back?.surfaces.join() === 'topic', JSON.stringify(back));
         check('…and it comes back switched off, as it was', calls.some((c) => c.join() === 'enabled,pubchem,false'), JSON.stringify(calls.map((c) => c[0])));
         check('…with no second notice about it', toasts.length === 1, said());
+        // `loadSearchProviders` reads nothing here, as when the list cannot be loaded.
+        check('…and it is on screen, off, though the list was not read again', globalThis.__st.state.searchProviders.some((p) => p.id === 'pubchem' && p.enabled === false) && !!byName(el, 'Remove PubChem'), JSON.stringify(globalThis.__st.state.searchProviders.map((p) => p.id)));
     });
 }
 {
     world({
-        api: { addSearchProvider: refuse },
-        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); } },
+        api: { getSearchProviders: async () => ({ providers: [] }), addSearchProvider: refuse },
+        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); return true; } },
     });
     await mounted('SearchProvidersPanel, Undo refused', h(bundled.SearchProvidersPanel), async (el) => {
         await press(byName(el, 'Remove PubChem'));
@@ -414,20 +429,26 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
         check('an Undo that fails is said', bad().length === 1, said());
     });
     const sent = [];
+    const taken = { ...own, urlTemplate: 'https://example.org/?q={query}' };
     world({
-        api: { addSearchProvider: async (m) => { sent.push(m.id); return m; }, setSearchProviderEnabled: async (id) => { sent.push(`off ${id}`); } },
-        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); } },
+        api: { getSearchProviders: async () => ({ providers: [taken] }), addSearchProvider: async (m) => { sent.push(m.id); return m; }, setSearchProviderEnabled: async (id) => { sent.push(`off ${id}`); } },
+        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); return true; } },
     });
     await mounted('SearchProvidersPanel, the name taken again', h(bundled.SearchProvidersPanel), async (el) => {
         await press(byName(el, 'Remove PubChem'));
-        await act(async () => { globalThis.__setState({ searchProviders: [{ ...own, urlTemplate: 'https://example.org/?q={query}' }] }); });
+        // Added since, and the list on screen has not been read again: only the server knows.
         await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
         check('Undo stands beside a new link of the same name, never over it', sent.length === 2 && !sent.includes('pubchem') && sent[1] === `off ${sent[0]}`, sent.join());
     });
-    world({ state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__st.state.addToast('error', 'Could not remove that search provider', 'disk full'); } } });
+    world({ state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__st.state.addToast('error', 'Could not remove that search provider', 'disk full'); return false; } } });
     await mounted('SearchProvidersPanel, removal refused', h(bundled.SearchProvidersPanel), async (el) => {
         await press(byName(el, 'Remove PubChem'));
         check('a link that is still there offers no Undo', toasts.length === 1 && !toasts[0].action, said());
+    });
+    world({ state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [{ ...own, urlTemplate: 'https://example.org/?q={query}' }] }); return true; } } });
+    await mounted('SearchProvidersPanel, replaced while it was removed', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        check('a link that was removed offers Undo though another has its name by then', !!toasts[0]?.action, said());
     });
 }
 
@@ -479,6 +500,17 @@ await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSet
         check('…the second press was made before the first answer', refuse.length === 2, String(refuse.length));
         const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
         check('how a topic is proven: two refused presses end on what is stored', on === 0, String(on));
+    });
+    // Both saved, and the first press is answered last.
+    const saved = [];
+    world({ api: { setSetting: () => new Promise((yes) => saved.push(yes)) } });
+    await mounted('Learning, answers out of order', h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), async (el) => {
+        const radios = () => [...el.querySelectorAll('input[type="radio"],[role="radio"]')];
+        await press(radios()[1]);
+        await press(radios()[2]);
+        for (const yes of saved.reverse()) { yes(); await flush(); }
+        const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
+        check('…and two saved ones on the last press, whichever is answered first', saved.length === 2 && on === 2, String(on));
     });
 }
 for (const [name, method, values, go] of [
@@ -596,6 +628,29 @@ section('a job started from Settings is watched there, so no notice says it star
         await act(async () => { await handle.loadEmbStatus({ force: true }); });
         await act(async () => { older(); });
         check('a read from before the change leaves the settings chosen since', handle.embStatus.config.model === 'after' && handle.embModelInput === 'after', `${handle.embStatus.config.model} / ${handle.embModelInput}`);
+        // A whole read waits on the model while the count and the model are asked again.
+        const held = [];
+        const later = (answer) => new Promise((r) => held.push(() => r(answer)));
+        globalThis.__api.getEmbeddingStatus = () => later(of('chosen'));
+        await act(async () => { void handle.loadEmbStatus({ force: true }); });
+        globalThis.__api.getEmbeddingStatus = async () => ({ ...of('chosen'), probe: null });
+        await act(async () => { await handle.loadEmbStatus({ probe: false }); });
+        globalThis.__api.getEmbeddingStatus = async () => of('chosen');
+        await act(async () => { await handle.loadEmbStatus({ force: true, only: 'probe' }); });
+        await act(async () => { held.shift()(); });
+        check('…and the field names the model chosen, though the count was read in between', handle.embModelInput === 'chosen', handle.embModelInput);
+        // Two polls answered in the wrong order.
+        const count = (pending) => ({ ...of('chosen'), probe: null, stats: { ...status().stats, pending } });
+        globalThis.__api.getEmbeddingStatus = () => later(count(0));
+        await act(async () => { void handle.loadEmbStatus({ probe: false }); });
+        globalThis.__api.getEmbeddingStatus = async () => count(5);
+        await act(async () => { await handle.loadEmbStatus({ probe: false }); });
+        await act(async () => { held.shift()(); });
+        check('a count that arrives after a newer one is not shown', handle.embStatus.stats.pending === 5, String(handle.embStatus.stats.pending));
+        // The count after a re-index could not be read; the model's answer brings it.
+        globalThis.__api.getEmbeddingStatus = async (opts) => { if (opts?.probe === false) throw new Error('offline'); return { ...of('chosen'), stats: { ...status().stats, pending: 8 } }; };
+        await act(async () => { await handle.loadEmbStatus({ probe: false }); await handle.loadEmbStatus({ force: true, only: 'probe' }); });
+        check('a count that could not be read comes with the model\'s answer', handle.embStatus.stats.pending === 8, String(handle.embStatus.stats.pending));
         globalThis.__api.getEmbeddingStatus = async () => { throw new Error('offline'); };
         await act(async () => { await handle.loadEmbStatus({ force: true }); });
         check('a question nobody answered leaves no older "connected" on screen', !/connected/.test(el.textContent), el.textContent.slice(-300));
@@ -615,6 +670,22 @@ for (const [name, element, api, press1, api2] of [
         await press(byName(el, press1));
         await flush();
         check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /No gain/.test(announced(el)), `${said()} / ${announced(el)}`);
+        await press(byName(el, 'Reset to defaults'));
+        await flush();
+        for (const again of ['Reset to defaults', press1]) {
+            const region = [...el.querySelectorAll('[role="status"]')].find((n) => n.textContent);
+            const before = announced(el);
+            if (again === press1) { await press(byName(el, press1)); await flush(); }
+            const heardSo = announced(el);
+            let emptied = false;
+            const watch = new window.MutationObserver(() => { if (!region.textContent) emptied = true; });
+            watch.observe(region, { childList: true, subtree: true, characterData: true });
+            await press(byName(el, again));
+            await flush();
+            await flush();
+            watch.disconnect();
+            check(`${name}: "${again}" pressed twice is heard twice`, emptied && announced(el) === heardSo && !!heardSo, `${emptied} / ${before} / ${announced(el)}`);
+        }
         await press(byName(el, 'Reset to defaults'));
         await flush();
         check(`${name}: a reset is heard, not popped up`, toasts.length === 0 && /default/i.test(announced(el)), `${said()} / ${announced(el)}`);
@@ -649,7 +720,7 @@ section('a pasted reply answers on its own page');
     await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
         await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
         await press(buttons(el).find((b) => /to add it/.test(b.textContent)));
-        check('what was added, and what was not, stands in the box below, and the first is heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings/.test(await heard()), `${said()} / ${await heard()}`);
+        check('what was added, and what was not, stands in the box below, and both are heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings.*Not added \(1\): Orbits/.test(await heard()), `${said()} / ${await heard()}`);
     });
 }
 
