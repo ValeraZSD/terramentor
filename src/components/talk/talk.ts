@@ -673,7 +673,13 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const problem = await opening;
     if (run !== r) return;
     set({ askingMic: false });
-    if (problem) { finish(r, null); set({ problem }); return; }
+    if (problem) {
+        // The server may have begun already.
+        void starting.then(s => s && api.talkControl(s.id, 'end')).catch(() => { });
+        finish(r, null);
+        set({ problem });
+        return;
+    }
     try {
         const s = await starting;
         if (!s || run !== r) return;

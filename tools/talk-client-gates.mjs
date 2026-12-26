@@ -644,6 +644,17 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
 }
 
 {
+    // The microphone is allowed, and fails after the server has begun.
+    let refuse; micDelay = new Promise((_, no) => { refuse = () => no(new Error('in use')); }); micDelay.catch(() => { });
+    talks++; calls.length = 0;
+    const started = talk.startTalk({ nodeId: 5 }); await settle();
+    waiting('start')[0].res(state()); await settle();
+    refuse(); await started; await settle();
+    ok('a talk whose microphone fails late is ended on the server too', now().phase === 'idle' && !!now().problem && waiting('end').length === 1, [now().phase, now().problem, calls.map(c => c.name)]);
+    micDelay = null;
+}
+
+{
     // The picture: who speaks moves it, and in silence nothing does.
     const built = await esbuild.build({
         stdin: { contents: "export { stepFrame, newFrame } from './src/components/talk/talkMotion';", resolveDir: ROOT, loader: 'ts' },

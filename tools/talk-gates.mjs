@@ -990,6 +990,29 @@ try {
         t.f.emit({ type: 'voice', on: true }); await wait(400); const over = t.f.prompts.length; quiet(t.f); await wait(600);
         ok('...and after a second sound, once it is quiet', over === 1 && t.f.prompts.length === 2, [over, t.f.prompts]);
         t.s.end('learner');
+        // A question over an answer that is all there: the engine answers before the words are written down.
+        for (const whole of [false, true]) {
+            t = await makeTalk();
+            heard(t.f, 'Why green?');
+            tells(t.f, 'Leaves hold chlorophyll,', ' which absorbs', ' red light.'); t.f.emit({ type: 'turn' });
+            t.clock += 1900; t.s.heardTo(1900);
+            t.f.emit({ type: 'voice', on: true }); quiet(t.f);
+            tells(t.f, 'Water is split.'); if (whole) t.f.emit({ type: 'turn' });
+            heard(t.f, 'And water?');
+            if (!whole) { tells(t.f, ' It gives oxygen.'); t.f.emit({ type: 'turn' }); }
+            t.clock += 9000; await wait(2300);
+            ok(`an answer that began before the question was written down is heard (${whole ? 'whole' : 'half'})`, words(t) === `L:Why green? | T:Leaves hold chlorophyll, which absorbs~ | L:And water? | T:Water is split.${whole ? '' : ' It gives oxygen.'}`, words(t));
+            t.s.end('learner');
+        }
+        // A question begun while a lost answer waits to be asked for: its words are waited for.
+        t = await makeTalk({ wordsMs: 1200, goOnMs: 200 });
+        tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
+        breaks(t.f); heard(t.f, 'Mm-hmm.'); quiet(t.f); await wait(500);
+        t.clock += 9000; await wait(1050);
+        t.f.emit({ type: 'voice', on: true }); await wait(100); quiet(t.f); await wait(700);
+        heard(t.f, 'And water?'); await wait(900);
+        ok('a lost answer is not asked for over a question whose words are on their way', t.f.prompts.length === 1, t.f.prompts);
+        t.s.end('learner');
         // What the next answer looks up and names is its own.
         t = await makeTalk({ find: async () => [{ title: 'b.pdf', content: 'Water splits.' }] });
         heard(t.f, 'Why green?');

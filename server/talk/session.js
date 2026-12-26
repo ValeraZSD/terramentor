@@ -276,8 +276,8 @@ export function createTalkSession({
     let wait = null;
     /** The engine is done with an answer the page is still playing: the turn is over when it has been heard,
      *  and what the engine sends meanwhile waits. `cited` and `searched` are that answer's, `lost`: one that had
-     *  begun behind it was given up.
-     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, lost: boolean } | null} */
+     *  begun behind it was given up, `voiceAt`: how many events waited when a voice was last heard over it.
+     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, lost: boolean, voiceAt: number } | null} */
     let tail = null;
     /** That lost answer is asked for again, unless the engine gives it by itself first. @type {ReturnType<typeof setTimeout> | null} */
     let again = null;
@@ -405,9 +405,12 @@ export function createTalkSession({
         if (words && (asksNow() || !isListening(words))) {
             over += wait.words;
             counts.spoke++;
+            // The engine may answer before their words are written down.
+            const answer = tail ? tail.events.slice(tail.voiceAt) : [];
             stopSpeaking();
             // Somebody was heard, whether or not their words could be written down.
             owed = true;
+            for (const e of answer) onEvent(e);
         } else if (sure) goOn();
     }
 
@@ -794,7 +797,7 @@ export function createTalkSession({
                 if (!speaking && !written && isHalf()) { broken = true; return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
                     const left = sentMs - heardMs();
-                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), lost: false };
+                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), lost: false, voiceAt: Infinity };
                     cited = new Set();
                     searched = searched.filter(s => s.running).map(s => Object.assign(s, { at: 0 }));
                     return;
@@ -803,8 +806,12 @@ export function createTalkSession({
                 return send({ type: 'turn' });
             case 'voice':
                 voiceOn = !!e.on;
-                if (voiceOn) { if ((tail || goingOn) && !wait) breakIn(); }
+                if (voiceOn) {
+                    if (tail) tail.voiceAt = tail.events.length;
+                    if ((tail || goingOn) && !wait) breakIn();
+                }
                 // Its words are written down as it ends, or not at all.
+                else if (again) { clearTimeout(again); again = later(askAgain, wordsMs); }
                 else if (wait) { clearTimeout(wait.timer); wait.timer = later(noWords, MORE_WORDS_MS); }
                 return;
             case 'interrupted':
