@@ -196,7 +196,7 @@ export function clampRadius(value) {
 
 /**
  * What a caller hands over as an icon: anything, each field read on its own.
- * @typedef {{ style?: any, background?: unknown, radius?: unknown } | null | undefined} RawIcon
+ * @typedef {{ style?: unknown, background?: unknown, radius?: unknown } | null | undefined} RawIcon
  */
 
 /**
@@ -209,7 +209,7 @@ export function clampRadius(value) {
 export function normalizeAppIcon(raw) {
     const r = raw || {};
     return {
-        style: ICON_STYLES.includes(r.style) ? r.style : DEFAULT_STYLE,
+        style: ICON_STYLES.find((style) => style === r.style) ?? DEFAULT_STYLE,
         background: normalizeHex(r.background) || DEFAULT_BACKGROUND,
         radius: clampRadius(r.radius),
     };
