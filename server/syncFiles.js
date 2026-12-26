@@ -35,6 +35,7 @@
 import { createHash } from 'node:crypto';
 import { deviceId, syncIsOn } from './syncChanges.js';
 import { checkRequest } from './syncMaster.js';
+import { SyncHttpError } from './syncHttp.js';
 import { WIRE_PROTOCOL, cached } from './syncWire.js';
 import { originalKind, sniffMediaType } from './fileKinds.js';
 import { FILE_HOLDERS, HASH, keyOf, namedFiles } from './storedFiles.js';
@@ -67,6 +68,25 @@ export function fileKindOk(store, head) {
     if (store === 'media') return !!sniffMediaType(head);
     if (store === 'vault') return originalKind(head) != null;
     return false;
+}
+
+/**
+ * How long looking at the files here holds the thread before other work gets a
+ * turn. A first round reads every file whole: over a library of 15,000 files,
+ * in one go, the app answered nothing for minutes.
+ */
+const SLICE_MS = 20;
+/** Turns for other work in a long loop: `if (turns.due()) await turns.give()`. Stopped meanwhile, the loop ends there. */
+function turnsFor(stopped) {
+    let since = performance.now();
+    return {
+        due: () => performance.now() - since >= SLICE_MS,
+        give: async () => {
+            await new Promise(resolve => setImmediate(resolve));
+            if (stopped()) throw new SyncHttpError('stopped', 'sync was stopped');
+            since = performance.now();
+        },
+    };
 }
 
 /** SHA-256 of `size` bytes read through `read(offset, length)`, a part at a time. */
@@ -273,8 +293,10 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * older backup than its rows), one lost here is fetched (a start of the app
  * may ask it; a round after an edit need not). `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
+ * `stopped` is asked at every pause in the first look, which can last minutes:
+ * true ends the round there, as it ends one between two requests.
  */
-export async function fileRound(db, stores, master, { now = Date.now(), fault = null, recheck = false } = {}) {
+export async function fileRound(db, stores, master, { now = Date.now(), fault = null, recheck = false, stopped = () => false } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureFileTables(db);
     const at = new Date(now).toISOString();
@@ -284,12 +306,16 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
     for (const s of STORES) stores?.[s]?.dropStaleParts?.(STALE_PART_MS, now);
     const named = namedFiles(db);
     const marks = new Map(cached(db, 'SELECT store, hash, state, reason FROM sync_files').all().map(m => [keyOf(m.store, m.hash), m]));
-    for (const [k, m] of marks) {
-        if (!named.has(k)) cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(m.store, m.hash);
-    }
+    db.transaction(() => {
+        for (const [k, m] of marks) {
+            if (!named.has(k)) cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(m.store, m.hash);
+        }
+    })();
 
     const up = [], down = [];
+    const turns = turnsFor(stopped);
     for (const [k, f] of named) {
+        if (turns.due()) await turns.give();
         const m = marks.get(k);
         if (m?.state === 'both') {
             if (!recheck) continue;
@@ -349,6 +375,9 @@ async function sendFile(db, store, f, from, master, base, tally, at, fault) {
     // Each part moves the file on, or the master names where it stands: a
     // master that answers neither ends the file's turn.
     for (let tries = 2 * Math.ceil(f.size / FILE_PART_BYTES) + 2; tries > 0; tries--) {
+        // Deleted here since the look, or between two parts: nothing to send,
+        // and its row goes up next round.
+        if (!store.exists(f.hash)) break;
         const data = store.readRange(f.hash, offset, Math.min(FILE_PART_BYTES, f.size - offset));
         const res = await master.put({ ...base, store: f.store, hash: f.hash, size: f.size, offset }, data);
         tally.requests++;
@@ -377,6 +406,8 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         const offset = store.partSize(f.hash);
         const res = await master.get({ ...base, store: f.store, hash: f.hash, offset });
         tally.requests++;
+        // Its last row was deleted here meanwhile: kept, nothing would ever free it again.
+        if (!namedHere(db, f.store, f.hash)) { store.dropPart(f.hash); return; }
         const size = res?.size;
         // A part here longer than the file (the master refuses the offset) can
         // only be wrong: the next round starts the file again.
@@ -425,15 +456,19 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
  * What a Sync screen counts: files the rows name, how many are here, how many
  * wait (named, not here: their rows show a placeholder), the files kept on
  * this computer with why, and the files whose bytes from the master this
- * computer refused (`refused`, among the waiting).
+ * computer refused (`refused`, among the waiting). `stopped` as in `fileRound`.
  */
-export function fileState(db, stores) {
+export async function fileState(db, stores, { stopped = () => false } = {}) {
     const named = namedFiles(db);
     const marked = (state) => (hasFileTable(db)
         ? cached(db, 'SELECT store, hash, reason, at FROM sync_files WHERE state = ? ORDER BY at DESC').all(state)
             .filter(m => named.has(keyOf(m.store, m.hash)))
         : []);
     let here = 0;
-    for (const f of named.values()) if (stores[f.store]?.exists(f.hash)) here++;
+    const turns = turnsFor(stopped);
+    for (const f of named.values()) {
+        if (turns.due()) await turns.give();
+        if (stores[f.store]?.exists(f.hash)) here++;
+    }
     return { named: named.size, here, waiting: named.size - here, local: marked('local'), refused: marked('refused') };
 }
