@@ -1,5 +1,4 @@
 // What a course file carries out and brings back in, shared by the JSON doors and the .studyvault bundle.
-import { randomUUID } from 'node:crypto';
 import db from './database.js';
 import { readProjectSetting } from './projectSettings.js';
 import { sanitizeQuestionMedia } from './agentic.js';
@@ -14,6 +13,7 @@ import { syncPhotoCards } from './photoCards.js';
 import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { lazyStatement } from './statements.js';
 import { coveredPicture, coversColumn, coversForFile } from './pictureCovers.js';
+import { setInFile } from './coverSets.js';
 
 /**
  * The model id out of a stored `generated_by` (`{"provider","model"}` or
@@ -304,7 +304,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             }
             insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, media,
                 declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say),
-                card.covers ? coversColumn(card.covers) : null, card.covers ? card.covers.set ?? randomUUID() : null);
+                card.covers ? coversColumn(card.covers) : null, card.covers ? setInFile(newProjectId, card.covers, media) : null);
             cardCount++;
         }
         const markModel = (model) => (model ? { model, via: 'import' } : null);

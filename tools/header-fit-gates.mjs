@@ -155,7 +155,7 @@ check('the title is measured at its full length, on one line',
 
 console.log('\n--- how the bar is drawn ---');
 const wide = layout.slice(layout.indexOf(') : (<>'), layout.indexOf('</header>'));
-const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<SearchBar', 'ref={rightRef}', '<UpdateControl', 't("Assistant")', 't("Settings")'].map(s => wide.indexOf(s));
+const wideOrder = ['<BrandLogo', 'ref={leftRef}', '<SearchBar', 'ref={rightRef}', '<UpdateControl', '<AssistantAction', 't("Settings")'].map(s => wide.indexOf(s));
 check('wide: the logo, the places, the search, then the update (it comes and goes, so before what must not move), the assistant and Settings', wideOrder.every((n, i) => n >= 0 && (!i || n > wideOrder[i - 1])), wideOrder.join());
 check('the search is centred by both sides growing from nothing, and only while the bar says so',
     /<div className="flex items-center gap-2 grow basis-0 min-w-0">\s*\{bar\?\.logo/.test(wide) && /bar\?\.centred \? 'grow basis-0' : ''/.test(wide));

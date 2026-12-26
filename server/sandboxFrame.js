@@ -57,7 +57,12 @@ export const SANDBOX_FRAME_HTML = `<!doctype html><html><head><meta charset="utf
 })();
 </script></body></html>`;
 
-/** Express handler: the shell, under its own policy instead of the page's. */
+/**
+ * Express handler: the shell, under its own policy instead of the page's.
+ * @param {unknown} req
+ * @param {{ setHeader(name: string, value: string): unknown, removeHeader(name: string): unknown,
+ *     type(type: string): { send(body: string): unknown } }} res
+ */
 export function sendSandboxFrame(req, res) {
     res.setHeader('Content-Security-Policy', SANDBOX_FRAME_CSP);
     res.removeHeader('Content-Security-Policy-Report-Only');

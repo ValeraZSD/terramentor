@@ -6,6 +6,8 @@ import { usePortalAccent } from '../../hooks/usePortalAccent';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { cx } from '../ui/vocabulary';
+import { TalkLineOverPage } from '../talk/TalkLine';
+import { TalkWayHere } from '../talk/TalkWay';
 
 /**
  * A run through a topic's cards when some of them ask about a picture: over the
@@ -34,6 +36,8 @@ export default function PictureRun({ onClose, children }: { onClose: () => void;
                             // A phone on its side: every line of height goes to the card.
                             '[@media(max-height:30rem)]:safe-p-0 [@media(max-height:30rem)]:!h-full [@media(max-height:30rem)]:!max-w-none [@media(max-height:30rem)]:!rounded-none')}
                     >
+                        <TalkLineOverPage canOpen={false} />
+                        <div className="flex shrink-0 justify-end px-4 pt-2 empty:hidden"><TalkWayHere /></div>
                         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
                     </div>
                 </div>

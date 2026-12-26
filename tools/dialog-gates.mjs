@@ -68,7 +68,7 @@ section('every overlay shares the counted scroll lock, and one Escape closes one
 {
     // A hand-rolled overlay writing `body.style.overflow = ''` on close gave
     // the page its scroll back under a Modal still open beneath it.
-    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/drills/DrillModal.tsx'];
+    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/completion/GlobeScreen.tsx', 'src/components/drills/DrillModal.tsx'];
     for (const p of overlays) {
         const src = read(p);
         // Directly, or through useDialogFocus, which takes the same counted lock.
@@ -1487,8 +1487,8 @@ section('the review session and the phone assistant are the same kind of dialog'
     check('the import media row puts a space between its counts and the size',
         mediaRow !== '' && /\{' '\}/.test(mediaRow), mediaRow);
     const done = read('src/components/completion/CompletionSummary.tsx');
-    check('the finished-project screen takes the hook and keeps landing on its one action',
-        /useDialogFocus\(!!data, dialogRef, \{ initialFocus: primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
+    check('the finished-project summary takes the hook and lands on its one action, or on the dialog where it replaced the globe',
+        /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: able \? dialogRef : primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* swept later */ }

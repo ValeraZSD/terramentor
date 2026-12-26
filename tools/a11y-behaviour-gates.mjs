@@ -395,6 +395,21 @@ try {
         await key(doc.body, 'z', { ctrlKey: true });
         ok('…and Ctrl+Z still undoes', undos === 1, `${undos}`);
         K.setSingleKeyShortcuts(true);
+        // The talk's panel over a card, its pressed button gone: focus is on the page.
+        const over = doc.body.appendChild(doc.createElement('div'));
+        const { PanelPopover } = await load('PanelPopover', `export { PanelPopover } from './src/components/ui/Popover';`);
+        const { createRef } = React;
+        const panel = createRoot(over);
+        await act(() => panel.render(h(PanelPopover, { open: true, onClose() { }, anchorRef: createRef(), label: 'Talk', width: 'w-72' }, 'Paused')));
+        const before = [flips, undos].join();
+        await key(doc.querySelector('[role="dialog"]'), ' ');
+        await key(doc.body, ' ');
+        await key(doc.body, 'z', { ctrlKey: true });
+        ok('a small panel open over the card: the session\'s keys do nothing', [flips, undos].join() === before, `${flips} flips, ${undos} undos`);
+        await act(() => panel.unmount());
+        over.remove();
+        await key(doc.body, ' ');
+        ok('…and work again once it is closed', flips === 2, `${flips}`);
         await s.unmount();
     }
 
