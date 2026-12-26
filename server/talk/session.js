@@ -28,7 +28,7 @@
 // `tick()` runs the checks; the route calls it every few seconds.
 
 import { randomBytes } from 'node:crypto';
-import { TALK_TOOLS, readTalkCall } from './tools.js';
+import { TALK_TOOLS, THINKING, readTalkCall, withoutThinking } from './tools.js';
 import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, nowOn, talkInstructions, unheard } from './instructions.js';
 import { MOST, preparedAlready, preparedNote, sameThing, together, waitingWords } from './changes.js';
 import { isListening } from './listening.js';
@@ -75,10 +75,10 @@ const QUIET_VOICE_MS = 5_000;
 const QUIET_MORE_MS = 15_000;
 /** The engine now and then writes its own workings into the words it says it spoke: a block such as
  *  `<tool_code>…</tool_code>`, never heard aloud. With these names it goes even when it never closes. */
-const OWN = '(?:(?:prompt|tool)_\\w+|thoughts?|ctrl\\d+)';
+const OWN = '(?:(?:prompt|tool)_\\w+|thoughts?)';
 /** What may stand in a tag after its name; a comparison ("count <max and count >min") is no tag. */
 const ATTRS = '(?=[^<>]{0,90}>)(?:\\s+\\w+\\s*=\\s*(?:"[^"<>]*"|\'[^\'<>]*\'|[\\w.,-]+))*\\s*';
-const WORKINGS = new RegExp(`<(${OWN})${ATTRS}>[\\s\\S]*?(?:</\\1>|$)|</${OWN}>`, 'gi');
+const WORKINGS = new RegExp(`${THINKING}|<(${OWN})${ATTRS}>[\\s\\S]*?(?:</\\1>|$)|</${OWN}>`, 'gi');
 /** The names change (`<generator>…</generator>`), so a short block under any other name goes too, once it
  *  closes. Not HTML, which a lesson may be about, nor a type (`vector<size_t>`). */
 const HTML = 'abbr|address|area|article|aside|audio|base|bdi|bdo|blockquote|body|button|canvas|caption|cite|code|col|colgroup|data|datalist|del|details|dfn|dialog|div|embed|fieldset|figcaption|figure|font|footer|form|frame|head|header|hgroup|html|iframe|img|input|ins|kbd|label|legend|link|main|map|mark|math|menu|meta|meter|nav|noscript|object|optgroup|option|output|param|picture|pre|progress|samp|script|search|section|select|slot|small|source|span|strong|style|sub|summary|sup|svg|table|tbody|template|textarea|tfoot|thead|time|title|track|var|video|wbr';
@@ -666,7 +666,8 @@ export function createTalkSession({
     }
 
     /** @param {{ id: string, name: string, args: unknown }} call */
-    async function onTool({ id: callId, name, args }) {
+    async function onTool({ id: callId, name, args: raw }) {
+        const args = withoutThinking(raw);
         /** An answer it speaks about in a turn of its own. @param {Record<string, unknown>} response */
         const reply = (response) => { owed = true; due++; engine.answer(callId, name, response, 'WHEN_IDLE'); };
         // Told to the model, never shown, so English.

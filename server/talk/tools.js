@@ -21,6 +21,16 @@ export const TALK_TOOLS = Object.freeze([
     },
 ]);
 
+/** The engine's own thinking, now and then written between these marks into what it says or hands over. */
+export const THINKING = '<ctrl94>[\\s\\S]*?(?:<ctrl95>|$)|<ctrl\\d+>';
+const ALL_THINKING = new RegExp(THINKING, 'g');
+/** The arguments of a call without it. @param {any} value @returns {any} */
+export function withoutThinking(value) {
+    if (typeof value === 'string') return value.replace(ALL_THINKING, '');
+    if (Array.isArray(value)) return value.map(withoutThinking);
+    return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutThinking(v)])) : value;
+}
+
 /** A refusal, in words for the model: no learner sees them. @param {string} why */
 const refused = (why) => ({ error: why });
 

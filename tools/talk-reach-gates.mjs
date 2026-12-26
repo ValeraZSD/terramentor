@@ -340,6 +340,18 @@ try {
     says('There they are.');
     ok('as many as the page draws, and the tutor hears of the rest', boxes().cards.length === five.filter(waits).length && five.filter(waits).length === 3 && five.every(x => waits(x) || x?.response?.error), [boxes().cards.length, five.map(waits)]);
 
+    ok('the tutor knows that a card is checked before it can be added', /checks it first/.test(five[0]?.response?.result ?? '') && !/checks it first/.test(JSON.stringify(await uses('prepare_topic_title', { title: 'Leaves and light' }))), five[0]);
+    says('There.');
+    // The engine's own thinking can stand inside what it hands over.
+    heard('Save that as a card.');
+    a = await uses('prepare_card', { front: 'Besides<ctrl94>thought\nI call `prepare_card`.<ctrl95> electrons, what does splitting water release?', back: 'Oxygen<ctrl94>thought\nLet me see.\n<ctrl95> and protons', topic: `${node}<ctrl94>thought\nDone.` });
+    says('It is there.');
+    ok('a card never holds the engine\'s own thinking', boxes().cards[0]?.front === 'Besides electrons, what does splitting water release?' && boxes().cards[0]?.back === 'Oxygen and protons' && !/ctrl|thought/.test(JSON.stringify(a?.response)), [boxes().cards, a]);
+    heard('Two sections.');
+    await uses('prepare_outline', { steps: [{ do: 'add', section: 'top', title: 'Lichens<ctrl94>thought\nok<ctrl95>' }] });
+    says('There.');
+    ok('...nor a step of an outline', boxes().outlines[0]?.ops[0]?.title === 'Lichens', last()?.content);
+
     // Two changes of one kind in one answer: both stand, or the tutor hears that one does not.
     heard('Add Mitosis and Meiosis.');
     const add = (...titles) => ({ steps: titles.map(title => ({ do: 'add', section: 'top', title })) });
