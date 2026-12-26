@@ -71,9 +71,11 @@ server/chatgptAuth.js
 server/chatgptWire.js
 server/checkFeedback.js
 server/citations.js
+server/citedPassages.js
 server/claims.js
 server/comparisonTopics.js
 server/completion.js
+server/completionScene.js
 server/courseContext.js
 server/courseFiles.js
 server/courseMerge.js
@@ -190,6 +192,7 @@ server/pagePhotoDraw.js
 server/pagePhotoLooks.js
 server/pagePhotoWorker.js
 server/paper.js
+server/passageLinks.js
 server/passageSearch.js
 server/pastMistakes.js
 server/pdfOptions.js
@@ -335,8 +338,10 @@ server/syncProtocol.js
 server/syncRestore.js
 server/syncTables.js
 server/syncWire.js
+server/talk/listening.js
 server/taskStore.js
 server/tasks.js
+server/timeLeft.js
 server/today.js
 server/topicDates.js
 server/topicPhotos.js
