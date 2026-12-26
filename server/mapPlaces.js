@@ -102,7 +102,7 @@ function nearestRegion(regions, vec) {
 }
 
 /** Keeps `near` the three most alike it was shown, the closest first. */
-function offer(near, item, s) {
+export function offer(near, item, s) {
     if (near.length === 3 && s <= near[2].s) return;
     // It left the region and came back with the one that joined it.
     if (near.some(n => n.item === item)) return;

@@ -692,7 +692,10 @@ export default function AtlasView() {
         const mine = ++redrawAsked;
         try {
             // Longer than one request can wait: it goes on there, and asked again it is the same one.
-            const drawn = (more: number): Promise<AtlasData> => api.redrawAtlas().catch(e => { if (e?.timedOut && more) return drawn(more - 1); throw e; });
+            const drawn = (more: number, again = false): Promise<AtlasData> => api.redrawAtlas(again).catch(e => {
+                if (e?.timedOut && more && mine === redrawAsked) return drawn(more - 1, true);
+                throw e;
+            });
             const next = await drawn(4);
             if (mine !== redrawAsked) return;
             redrawn++;

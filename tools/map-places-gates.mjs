@@ -41,7 +41,7 @@ const { default: db, vecAvailable } = await import(B + 'database.js');
 const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
-const { capsFor, growMap, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
+const { capsFor, growMap, offer, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
 const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
@@ -392,6 +392,11 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
         const alone = await seatOf([]), beside = await seatOf([{ node_id: 1, x: 0, y: 0, loose: 0, text_hash: null }]);
         check('a new topic keeps off the seat of one in the bin', alone < 0.1 && beside > 0.3, `${alone.toFixed(2)} ${beside.toFixed(2)}`);
     }
+    {
+        const near = [], [one, two, three] = [{}, {}, {}];
+        for (const [item, s] of [[one, 0.9], [two, 0.8], [one, 0.9], [three, 0.7]]) offer(near, item, s);
+        check('the three most alike are three topics, also when one is shown twice', near.map(n => n.item).every((n, i) => n === [one, two, three][i]) && near.length === 3);
+    }
     // One region holding two kinds that are alike enough to have been seated together.
     const [p, q] = [S[13], unit(S[13].map((x, d) => x + S[14][d] * 0.8))];
     const both = region(0, p, 20), more = region(1, q, 20);
@@ -526,6 +531,8 @@ for (const s of S.slice(12, 20)) for (let i = 0; i < 6; i++) addTopic(two2, topi
 const asGrown = await buildAtlas();
 const route = routes.calls.find(c => c.method === 'post' && c.args[0] === '/api/atlas/redraw');
 const redrawn = await new Promise((done) => route.args.at(-1)({ query: {}, body: {} }, { status() { return this; }, json: done }));
+const askedAfter = await new Promise((done) => route.args.at(-1)({ query: {}, body: { again: true } }, { status() { return this; }, json: done }));
+check('asked after when it is done, the map that was drawn is the answer, not one more', askedAfter === redrawn);
 check('drawing the map again moves it', median(movesOf(asGrown, redrawn)) > 5, `${median(movesOf(asGrown, redrawn)).toFixed(1)}°`);
 check('...keeps the name of a region that is still there', homeOf(redrawn, insider).label === 'The first half');
 for (const id of left1.slice(0, 13)) db.prepare(`UPDATE nodes SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?`).run(id);

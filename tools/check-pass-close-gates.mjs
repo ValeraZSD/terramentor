@@ -507,6 +507,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
             if (/\/atlas\/redraw$/.test(String(url))) {
                 const limit = limits.at(-1);
                 drawnAnew.asked = (drawnAnew.asked ?? 0) + 1;
+                (drawnAnew.again ??= []).push(JSON.parse(init.body).again);
                 drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
                 const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
                 const map = await Promise.race([drawnAnew.answer, over]);
@@ -534,8 +535,9 @@ console.log('--- the Atlas line opens the map on the topic ---');
                 await w.__gate.act(async () => { [...w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent)).click(); });
                 return async (next) => { open(next); await flush(); };
             },
-            /** The redraw's time is over before the server is done with it. */
             askedAnew: () => drawnAnew.asked,
+            againSaid: () => drawnAnew.again.join(),
+            /** The redraw's time is over before the server is done with it. */
             giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
@@ -650,6 +652,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         check('a redraw longer than the page waits is not called failed: the page asks for it again and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
         await p.giveUp();
         await drawn(DRAWN);
+        check('...saying that it is the same one', p.againSaid() === 'false,true,true', p.againSaid());
         check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
         const refuse = await p.redraw();
         await p.giveUp(); await refuse('refused');

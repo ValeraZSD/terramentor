@@ -2575,8 +2575,8 @@ export const api = {
         // Many new topics are seated first, which takes longer than an ordinary answer.
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
-    /** Lays the whole map out again: every place may move. Answers with the new map. */
-    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST', timeout: 120_000 }),
+    /** Lays the whole map out again: every place may move. Answers with the new map; `again` asks after one that took too long. */
+    redrawAtlas: (again = false) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ again }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 

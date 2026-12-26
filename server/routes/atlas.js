@@ -31,7 +31,7 @@ app.get('/api/atlas', async (req, res) => {
 // map otherwise keeps them (server/mapPlaces.js). Answers with the new map.
 app.post('/api/atlas/redraw', async (req, res) => {
     try {
-        res.json(await redrawAtlas());
+        res.json(await redrawAtlas({ again: req.body?.again === true }));
     } catch (err) {
         if (err.status !== 409) console.error('[Atlas] Error:', err.message);
         sendError(res, err);
