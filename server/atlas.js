@@ -18,6 +18,7 @@
 import { createHash } from 'node:crypto';
 import db, { vecAvailable } from './database.js';
 import { embeddingReady, vecTableExists, getEmbeddingConfig } from './embeddings.js';
+import { hasNodeVector } from './nodeEmbeddings.js';
 import { TRANSFER_MIN_SIMILARITY } from './masteryTransfer.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
@@ -171,6 +172,18 @@ async function loadTopics() {
         if (i % YIELD_EVERY === YIELD_EVERY - 1) await nextTick();
     }
     return { read: out, unreadable };
+}
+
+/**
+ * Whether this topic has a place on the map: `loadTopics`' own conditions for
+ * one node, without building anything. An archived course is not drawn.
+ */
+export function topicOnAtlas(nodeId) {
+    if (!embeddingReady() || !hasNodeVector(nodeId)) return false;
+    return !!db.prepare(`
+        SELECT 1 FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
+        WHERE n.id = ? AND n.is_note = 0 AND COALESCE(p.status, 'active') != 'archived' AND ${TOPIC_NODE}
+    `).get(nodeId);
 }
 
 /**

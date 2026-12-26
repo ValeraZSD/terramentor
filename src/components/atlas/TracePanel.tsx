@@ -212,10 +212,11 @@ export default function TracePanel({
         // viewport breakpoint: `MapOverlay` centres it, or gives it the whole
         // width on a narrow map. What comes and goes in it — Restart, the
         // timeline — GROWS in (`Reveal`) rather than jumping the box in a frame.
+        // A course that is new, with nothing to replay, is a name: as wide as the task card under it.
         <div
             role="group"
             aria-label={tr("Course player")}
-            className={`pointer-events-auto w-full max-w-[34rem] min-w-0 p-1.5 ${CHROME_SURFACE}`}
+            className={`pointer-events-auto w-full ${arrived && steps === 0 ? 'max-w-[22rem] group-data-[stacked=true]/strip:max-w-none' : 'max-w-[34rem]'} min-w-0 p-1.5 ${CHROME_SURFACE}`}
         >
             <div className="flex items-center">
                 {/* Transport first, where Play is found at every state: ↺

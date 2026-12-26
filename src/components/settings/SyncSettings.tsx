@@ -45,6 +45,10 @@ export default function SyncSettings({ active }: { active: boolean }) {
     return <SyncPanel active={active} state={state} />;
 }
 
+/** The site this project runs. */
+const OUR_HOST = 'learn.terramentor.com';
+const OUR_ORIGIN = `https://${OUR_HOST}`;
+
 type Pending = null | 'connect' | 'cancel' | 'now' | 'choose' | 'off';
 
 function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
@@ -74,8 +78,10 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     // With two libraries and the question open, nothing is being copied yet.
     const firstCopy = phase === 'choose' ? null : state.firstCopy;
     const locale = uiLocale();
-    const defaultHost = hostOf(state.defaultMaster ?? '') ?? 'learn.terramentor.com';
+    const defaultHost = hostOf(state.defaultMaster ?? '') ?? OUR_HOST;
     const typedHost = hostOf(address);
+    // Where the copy would go: the default only while no address is typed, and null for one that cannot be read.
+    const goesTo = address.trim() ? originOf(address) : originOf(state.defaultMaster ?? '') ?? OUR_ORIGIN;
     const host = state.connection?.host ?? state.handover?.host ?? typedHost ?? defaultHost;
     const press = state.mayPress;
     const canConnect = state.onComputer && press;
@@ -148,6 +154,12 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             {/* First: under the pitch and the server fold, it was missed. */}
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            {/* Before the first press: where the copy is, and for our own site when we open it, as its
+                                privacy policy promises. "We can read it" read as a threat, with the when beside it too.
+                                Nothing is said of an address that cannot be read: no copy goes anywhere. */}
+                            {goesTo && <p className="mt-1">{goesTo === OUR_ORIGIN
+                                ? t("Your online copy is kept on our server in Germany. We never open it unless you ask us for help or the law requires it.")
+                                : t("Your online copy is kept on {{host}}, by whoever runs that server.", { host: typedHost ?? defaultHost })}</p>}
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")
@@ -741,11 +753,17 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
 
 // ---- words for times and sizes -------------------------------------------------------
 
-function hostOf(address: string): string | null {
+function urlOf(address: string): URL | null {
     const raw = address.trim();
     if (!raw) return null;
-    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`).host || null; } catch { return null; }
+    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
 }
+const hostOf = (address: string) => urlOf(address)?.host || null;
+/** Scheme and all: what is promised about our own site holds over https only. */
+const originOf = (address: string) => {
+    const url = urlOf(address);
+    return url && /^https?:$/.test(url.protocol) ? url.origin : null;
+};
 
 /** "just now", "3 minutes ago", "yesterday", in the app's language. */
 function ago(at: number, locale: string, t: (key: string) => string): string {

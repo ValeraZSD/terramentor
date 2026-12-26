@@ -2,8 +2,8 @@
 
 How this system is put together, and why it is put together that way. If you are
 looking for an exhaustive list of endpoints and columns, that is
-[TECHNICAL_DOCUMENTATION.md](../TECHNICAL_DOCUMENTATION.md); if you are looking
-for what the product is *for*, that is [CoreIdea.md](../CoreIdea.md). This
+[TECHNICAL_DOCUMENTATION.md](TECHNICAL_DOCUMENTATION.md); if you are looking
+for what the product is *for*, that is [CoreIdea.md](CoreIdea.md). This
 document is the middle layer: the shape of the system and the decisions that
 hold it in that shape.
 
@@ -58,7 +58,7 @@ The HTTP layer is three parts: `server/routes/`, one file per area of the API;
 `server/app.js`, whose `createApp()` mounts those files' routes in one ordered list
 without opening a port; and `server/index.js`, which listens and starts the
 background work. Where a new route goes, and why the mount order matters, is in
-[TECHNICAL_DOCUMENTATION.md §8](../TECHNICAL_DOCUMENTATION.md#8-api-surface).
+[TECHNICAL_DOCUMENTATION.md §8](TECHNICAL_DOCUMENTATION.md#8-api-surface).
 
 `better-sqlite3` is **synchronous**, which is the single most load-bearing fact
 about the backend. There is no connection pool, no transaction interleaving and
@@ -152,7 +152,7 @@ topic whose only children are notes is still a leaf. A leaf is not automatically
 carry cards and are never taught, so everything that counts, plans, schedules or
 teaches uses the *work* leaf. The rule is written twice, once on each side of the
 wire; the names of both mirrors and the guard that holds them together are in
-[TECHNICAL_DOCUMENTATION §2.2](../TECHNICAL_DOCUMENTATION.md#22-conventions-that-are-load-bearing).
+[TECHNICAL_DOCUMENTATION §2.2](TECHNICAL_DOCUMENTATION.md#22-conventions-that-are-load-bearing).
 
 **Integer ids are internal, uuids are for boundaries.** Every project, node,
 resource and flashcard carries both. FKs, joins and URLs use the integer; the
@@ -161,7 +161,7 @@ autoincrement ids would collide. A uuid is never a join key. Questions carry one
 too, although they have no row of their own. A course file carries all of them out
 and back in, which is what a later edition needs to update a course in place
 instead of installing beside it. How each is stamped:
-[TECHNICAL_DOCUMENTATION §2.2](../TECHNICAL_DOCUMENTATION.md#22-conventions-that-are-load-bearing).
+[TECHNICAL_DOCUMENTATION §2.2](TECHNICAL_DOCUMENTATION.md#22-conventions-that-are-load-bearing).
 
 **Dates are `YYYY-MM-DD`, parsed as UTC midnight, always.** Local-time parsing of
 a date-only string silently shifts a day depending on the reader's timezone.
@@ -175,7 +175,7 @@ That honesty is the point of the whole Prove stage.
 A leaf closes as proven on either of two clauses: the learner model's estimate
 reached the threshold, or a real assessment of enough questions was passed at the
 pass mark. The exact clauses, their constants and the three gate modes are in
-[TECHNICAL_DOCUMENTATION §4.2](../TECHNICAL_DOCUMENTATION.md#42-the-gate); what
+[TECHNICAL_DOCUMENTATION §4.2](TECHNICAL_DOCUMENTATION.md#42-the-gate); what
 follows is why they have that shape.
 
 The assessment clause keeps the gate honest to the score the learner saw. The
@@ -191,7 +191,7 @@ not proving something.
 How much one right answer is worth depends on the question's *format*, because
 a coin-flip and a multi-step calculation are not the same evidence. So the
 learner model's guess rate is read per format from the answer-format registry
-(values in [TECHNICAL_DOCUMENTATION §4.1](../TECHNICAL_DOCUMENTATION.md#41-bkt)),
+(values in [TECHNICAL_DOCUMENTATION §4.1](TECHNICAL_DOCUMENTATION.md#41-bkt)),
 and the other two rates are fitted to the learner's own history once there is
 enough of it.
 
@@ -228,14 +228,14 @@ Two consumers:
   from zero again. It can make the teaching shorter (`headStart.js`, shared with
   the placement probe) and it can never close a gate; the rules that hold that
   boundary are in
-  [TECHNICAL_DOCUMENTATION §7.3](../TECHNICAL_DOCUMENTATION.md#73-mastery-transfer-servermasterytransferjs).
+  [TECHNICAL_DOCUMENTATION §7.3](TECHNICAL_DOCUMENTATION.md#73-mastery-transfer-servermasterytransferjs).
 - **`atlas.js`**: the library drawn as one space, grouped into regions by
   meaning, on a flat map and on a sphere (the *Terra* view). Drawing it calls no
   model; only a region's *name* is a model enrichment, and it falls back to the
   region's most central topic. The map keeps its places (`mapPlaces.js`): a new
   topic is seated beside what it is like and nothing else moves, until the
   learner presses *Redraw the map*. How it is laid out and kept bounded:
-  [TECHNICAL_DOCUMENTATION §7.2](../TECHNICAL_DOCUMENTATION.md#72-atlas-serveratlasjs).
+  [TECHNICAL_DOCUMENTATION §7.2](TECHNICAL_DOCUMENTATION.md#72-atlas-serveratlasjs).
 
 ### The degradation contract
 
@@ -252,7 +252,7 @@ state to discard.
 Everything a model writes is treated as a draft. Five gates in `feedQuality.js`,
 all failing *closed* toward serving less rather than serving wrong (the functions
 behind each are listed in
-[TECHNICAL_DOCUMENTATION §5.3](../TECHNICAL_DOCUMENTATION.md#53-quality-gates-feedqualityjs)):
+[TECHNICAL_DOCUMENTATION §5.3](TECHNICAL_DOCUMENTATION.md#53-quality-gates-feedqualityjs)):
 
 1. **Mechanical**: unclosed fences, foreign-script leakage, ASCII art,
    deterministic arithmetic checks (`arithmetic.js`), and stripping the
@@ -318,7 +318,7 @@ written from the decoded URL, and every navigation action changes the URL rather
 than the store. So back, forward, refresh, deep links and the phone's back gesture
 all work without any of them being implemented. The one writer and the four
 fields it owns:
-[TECHNICAL_DOCUMENTATION §9.1](../TECHNICAL_DOCUMENTATION.md#91-routing).
+[TECHNICAL_DOCUMENTATION §9.1](TECHNICAL_DOCUMENTATION.md#91-routing).
 
 **The interface is translated; the key is the English text.** `t("Mark done
 anyway")` (react-i18next, `src/i18n/`), locale files in `src/locales/` loaded as
@@ -347,8 +347,8 @@ every page load.
 
 ## 9. Privacy and trust boundaries
 
-The product's central claim is that data stays on the machine, and the
-architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.md)):
+The product's central claim is that data stays on the machine unless you turn
+on sync, and the architecture has to make that claim *checkable* (see [SECURITY.md](SECURITY.md)):
 
 - The server binds `127.0.0.1` by default; remote access is expected to go
   through a private overlay network rather than a forwarded port.
@@ -359,7 +359,8 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   and manifest; the empty `/sandbox.html` and `/runner.html` frames are open too
   (the second runs code answers in the browser, `src/runner/`). Without a
   password, another device gets in only as a device connected by a one-time QR
-  code or, once its switch is turned on (it starts off), as the computer's own
+  code, as a computer that syncs with this library (the sync routes only) or,
+  once its switch is turned on (it starts off), as the computer's own
   Tailscale account (`server/devices.js`); a
   connected device also works beside a password, Tailscale alone does not.
 - Outbound traffic is the configured model endpoint (and the OpenRouter key
@@ -369,9 +370,12 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   makes when that switch is on (plus any hosted search engine you saved a key
   for), Wikimedia Commons for photos of a topic learned by sight (while a course is
   created, setting `creation_find_photos`, and when you press Look again; and for
-  an assistant answer's photo lookup while the web lookups switch is on), the update
+  an assistant answer's photo lookup while the web lookups switch is on), Google's
+  Gemini Live during a talk with the tutor or a screen-teacher session, the update
   check when you ask for one or turn the automatic check on, and on
-  the desktop app the update download when you press the update button. All
+  the desktop app the update download when you press the update button. With sync
+  on, the library's changes and files also go to the server you connected, which
+  can read them. All
   of it is visible in a packet capture; SECURITY.md enumerates it.
 - **The server never installs anything.** A desktop update is staged by the
   server (`server/appUpdate.js`, into `.update/` inside the app folder, every

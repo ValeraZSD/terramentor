@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
-import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
+import { usePhoneNav } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
@@ -278,7 +278,7 @@ function RowProgress({ task }: { task: AITaskSummary }) {
 /** `first`: at the top of a card or a list that draws its own edge. */
 const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-center bg-surface', phone ? 'min-h-14' : 'min-h-12 [@media(pointer:coarse)]:min-h-14', !first && 'border-t border-hairline');
 /** The part of a row that is one press. The ring is inside: the bar clips. */
-const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset`;
+const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 interface TaskRowProps {
     task: AITaskSummary;
@@ -428,10 +428,6 @@ export default function TaskDock() {
     const showConfirm = useStore(s => s.showConfirm);
     const hideConfirm = useStore(s => s.hideConfirm);
     const phone = usePhoneNav();
-    // A topic opened on a phone fills the screen (`Workspace`), this bar's
-    // place in the page included, and work is started from it: the bar then
-    // stands at the foot of the screen and the topic ends above it.
-    const overTopic = useTopicOverPage();
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
@@ -591,7 +587,7 @@ export default function TaskDock() {
         const ro = new ResizeObserver(publish);
         ro.observe(el);
         return () => { ro.disconnect(); clear(); };
-    }, [shown, phone, overTopic]);
+    }, [shown, phone]);
 
     // The open list closes on Escape, on the phone's Back, and on a phone (where
     // it lies over the page) on a press outside it.
@@ -706,17 +702,18 @@ export default function TaskDock() {
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
-                    // In the page flow above the places, `fixed` only over a topic.
-                    ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 safe-pb-0' : 'relative', expanded ? 'z-[42]' : overTopic && 'z-40')
+                    // In the page flow above the places. Its open list lies over the page, a topic too.
+                    ? cx('relative shrink-0 bg-surface safe-px-0', expanded && 'z-[42]')
                     : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a
                 // fixed element has no other way to learn that the page it
                 // belongs to no longer fills the screen. The panel docks at the
                 // line's end, the left in right to left, so the column's centre
-                // moves the other way there (`--inline-sign`, index.css).
+                // moves the other way there (`--inline-sign`, index.css). Over a map
+                // it is the map's own middle (`--task-dock-x`, MapOverlay).
                 style={phone ? undefined : {
-                    transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
+                    transform: 'translateX(calc(-50% + var(--task-dock-x, var(--assistant-w, 0px) / -2 * var(--inline-sign, 1))))',
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
                     // The last row takes the card with it, not an empty frame. And a
                     // course just asked for is shown by its own screen: the card

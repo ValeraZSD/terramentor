@@ -687,7 +687,7 @@ invalidateAtlas();
 // produces a PICTURE when it is wrong — the canvas cannot report a journey in
 // the wrong order, it can only draw one.
 const coursePaths = await bundleTs('src/components/atlas/coursePaths.ts', scratch,
-    { what: 'course paths', needs: ['listCourses', 'traceCourse'] });
+    { what: 'course paths', needs: ['listCourses', 'traceCourse', 'onOwnLand'] });
 
 if (coursePaths) {
     const fresh = await buildAtlas({ refresh: true });
@@ -707,6 +707,15 @@ if (coursePaths) {
     check('...and reports the one it cannot', courses.find(c => c.id === course)?.undated === 1);
     check('a project with nothing on the map cannot be traced',
         coursePaths.traceCourse(fresh.regions, 99999) === null);
+
+    // The view a new course opens in: `n` topics of course 1 beside `m` of course 2 in each region.
+    {
+        let id = 0;
+        const land = (...pairs) => pairs.map(([n, m], r) => ({ id: r, projects: [], topics: [...Array(n).fill(1), ...Array(m).fill(2)].map(projectId => ({ id: ++id, projectId, projectName: 'x', x: 0, y: 0 })) }));
+        const framed = (...pairs) => { const l = land(...pairs), t = coursePaths.traceCourse(l, 1), own = coursePaths.onOwnLand(l, t); return [own.points.size, new Set([...own.points.values()].map(p => p.regionId)).size, t.points.size]; };
+        check('a new course is framed on its own land, without its guests far away', String(framed([5, 0], [4, 1], [1, 9], [1, 20])) === '9,2,11', String(framed([5, 0], [4, 1], [1, 9], [1, 20])));
+        check('...and whole when most of it are guests', String(framed([3, 0], [2, 9], [2, 9])) === '7,3,7', String(framed([3, 0], [2, 9], [2, 9])));
+    }
 
     check('a trace holds only its own course',
         !!traced && [...traced.points.values()].every(p => p.topic.projectId === course));
@@ -2054,6 +2063,10 @@ if (framing) {
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
+    check('a course let go holds the ground until the reader moves the map, through a change of its size',
+        /if \(flatRef\.current && wasTracingRef\.current && !tracing\) \{/.test(globeSrc)
+        && /sameGround\(stood, stood\.R, stood, \{ cx: w \/ 2, cy: h \/ 2 \}\)/.test(globeSrc)
+        && /const takeCamera = useCallback\(\(\) => \{\s*targetRef\.current = null;\s*heldRef\.current = null;/.test(globeSrc));
     check('the map hears the strip\'s height',
         (globeSrc.match(/<MapOverlay [^>]*onInset=\{onInset\}/g) || []).length === 1
         && /onInset\(Math\.max\(0, stage\.getBoundingClientRect\(\)\.bottom - el\.getBoundingClientRect\(\)\.top/.test(overlaySrc));
@@ -2095,6 +2108,10 @@ if (framing) {
     check('the map strip stands on the dock wherever the map reaches the bottom',
         /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
         && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
+    const dockSrc = readFileSync(new URL('../src/components/TaskDock.tsx', import.meta.url), 'utf8');
+    const overlayText = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
+    check('...and the dock stands under the player, in the middle of the map',
+        /translateX\(calc\(-50% \+ var\(--task-dock-x, /.test(dockSrc) && /setProperty\('--task-dock-x'/.test(overlayText) && /removeProperty\('--task-dock-x'\)/.test(overlayText));
     check('the side-by-side list ends with room to scroll past the dock',
         /\{!narrow && <div aria-hidden="true" style=\{\{ height: 'var\(--task-dock-h, 0px\)' \}\} \/>\}/.test(listBody));
 

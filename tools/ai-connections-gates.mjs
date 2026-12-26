@@ -952,7 +952,7 @@ check('every region has its own https key page (keys are made per console)',
 check('every lab region links the lab\'s own page of model names (the typed model has to come from somewhere)',
     ['zai', 'qwen', 'kimi'].every(k => Object.values(K[k]?.regions || { none: {} }).every(r => /^https:\/\//.test(r.modelsUrl || ''))) && /^https:\/\//.test(K.deepseek?.modelsUrl || ''));
 check('no kind names a model as a default', Object.values(K).every(v => !('model' in v) && !('defaultModel' in v)));
-const securityMd = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+const securityMd = readFileSync(new URL('../docs/SECURITY.md', import.meta.url), 'utf8');
 const unlisted = [...new Set(everyAddress.map(([, u]) => { try { return new URL(u).hostname; } catch { return String(u); } }))].filter(h => !securityMd.includes(`\`${h}\``));
 check('SECURITY.md names every lab host the app can reach', everyAddress.length > 4 && unlisted.length === 0, unlisted.join(', '));
 

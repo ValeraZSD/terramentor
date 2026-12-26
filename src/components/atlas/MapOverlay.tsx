@@ -35,11 +35,13 @@ const INSET_GAP_PX = 8;
  * course picked in the list is framed a frame later, by which time the player
  * it brought has been laid out and reported.
  */
-export default function MapOverlay({ top, player, controls, onInset, clearDock = false }: {
+export default function MapOverlay({ top, player, controls, above, onInset, clearDock = false }: {
     top?: ReactNode;
     player?: ReactNode;
     /** Null while the phone's sheet is pulled open over the map. */
     controls?: MapControl[] | null;
+    /** Stands over the controls, a button of the app's own (a talk going on). */
+    above?: ReactNode;
     onInset?: (px: number) => void;
     /** The map reaches the bottom of the screen, where the task dock floats
      *  (`--task-dock-h`, 0px when it is not shown): the strip stands on it. */
@@ -81,6 +83,22 @@ export default function MapOverlay({ top, player, controls, onInset, clearDock =
         dock?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
         return () => { watch.disconnect(); dock?.disconnect(); onInset(0); };
     }, [onInset, stack, hasPlayer, clearDock]);
+    // The dock stands in the middle of the page, and the map is not all of the page: over a map
+    // it stands in the middle of the map, under the player that is centred there.
+    useLayoutEffect(() => {
+        const stage = ref.current?.offsetParent;
+        if (!clearDock || !stage) return;
+        const root = document.documentElement;
+        const place = () => {
+            const box = stage.getBoundingClientRect();
+            root.style.setProperty('--task-dock-x', `${Math.round(box.left + box.width / 2 - root.clientWidth / 2)}px`);
+        };
+        place();
+        const watch = new ResizeObserver(place);
+        watch.observe(stage);
+        window.addEventListener('resize', place);
+        return () => { watch.disconnect(); window.removeEventListener('resize', place); root.style.removeProperty('--task-dock-x'); };
+    }, [clearDock]);
     return (
         <>
             {top && (
@@ -97,6 +115,7 @@ export default function MapOverlay({ top, player, controls, onInset, clearDock =
             >
                 {stack ? (
                     <>
+                        {above}
                         {controls && <MapControls controls={controls} row />}
                         {player && <div ref={playerRef} className="w-full min-w-0 flex">{player}</div>}
                     </>
@@ -106,7 +125,10 @@ export default function MapOverlay({ top, player, controls, onInset, clearDock =
                             on the MAP rather than on what the cluster leaves. */}
                         <div aria-hidden="true" className="w-11 shrink-0" />
                         <div ref={playerRef} className="flex-1 min-w-0 flex justify-center">{player}</div>
-                        {controls ? <MapControls controls={controls} /> : <div aria-hidden="true" className="w-11 shrink-0" />}
+                        <div className="flex w-11 shrink-0 flex-col items-center gap-3">
+                            {above}
+                            {controls && <MapControls controls={controls} />}
+                        </div>
                     </>
                 )}
             </div>

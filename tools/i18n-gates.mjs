@@ -51,7 +51,7 @@ const en = JSON.parse(readFileSync(join(localesDir, 'en.json'), 'utf8'));
 const expected = {};
 for (const [key, { plural, english }] of used) Object.assign(expected, englishEntries(key, plural, english));
 const missingFromEn = Object.keys(expected).filter((k) => !(k in en));
-check('every key in the source has an en.json entry (run tools/i18n-extract.mjs)', missingFromEn.slice(0, 5), []);
+check('every key in the source has an en.json entry (run tools/i18n-sync-en.mjs --write --prune)', missingFromEn.slice(0, 5), []);
 const staleInEn = Object.keys(en).filter((k) => !(k in expected));
 check('en.json carries no key the source stopped using', staleInEn.slice(0, 5), []);
 const rawContext = [...used].filter(([key, { english }]) => english && en[key] !== english).map(([key]) => key);
