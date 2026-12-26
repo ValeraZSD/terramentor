@@ -372,6 +372,8 @@ const FOLLOW_OMEGA = 3.2;
 /** How briskly the disc rises above the course player as it appears, and
  *  settles back when the course is put away. */
 const LIFT_OMEGA = 6;
+/** How briskly a press of + or - (or its key) is carried out: 95% of it in a fifth of a second. */
+const STEP_OMEGA = 24;
 /** A course is brought this much closer at most to spare the sheet a band under its edge. */
 const COVER_STRETCH = 1.12;
 /** …and on a map taller than it is wide this much closer: the names are as large there as on a
@@ -543,6 +545,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  been since; `lift` at scale `R` is what the zoom takes back, and `left` how much of it
      *  still stands (`liftLeft`). `regions` are the course's own: their names keep their places. */
     const heldRef = useRef<{ w: number; h: number; most: number; lift: number; R: number; left: number; regions: Set<number> | null } | null>(null);
+    /** What is still to come of the presses of + and -, as the logarithm of a zoom, and how fast it
+     *  is going. A press while one is under way adds to it, so quick ones never queue. */
+    const stepRef = useRef<{ left: number; v: number } | null>(null);
     const wasTracingRef = useRef(false);
     const tracedInRef = useRef<Set<number> | null>(null);
     /** The size the last frame was drawn at: a course can go in the same breath as the frame changes. */
@@ -864,6 +869,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  back and leaves the replay running where the reader left it. */
     const takeCamera = useCallback(() => {
         targetRef.current = null;
+        stepRef.current = null;
         // A camera the reader has taken hold of carries nothing over: a drag
         // that ends does not fling the planet, and the flick that IS meant to
         // is `spinRef`, thrown on purpose by the release.
@@ -986,6 +992,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const wasAt = { yaw: cam.yaw, pitch: cam.pitch, k: cam.k };
         let sprung = false;
         let moving = false;
+        /** Under a press of + or -: nothing turns, so the topics keep their names, as they do under the wheel. */
+        let zooming = false;
 
         // ---- the replay's flight, settled BEFORE anything is painted --------
         //
@@ -1158,6 +1166,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the idle drift. One clock for all of them, in seconds, because a share
         // per FRAME is a different speed on every machine.
         const target = followRef.current && flown ? null : targetRef.current;
+        // A press of + or - gives way to any other move. Its first frame after a rest moves
+        // nothing (`rawMs` is 0 there), and a slow screen's long frames still carry it on.
+        const pressed = stepRef.current;
+        if (pressed && (target || (followRef.current && flown))) stepRef.current = null;
+        else if (pressed) {
+            const s = reduceMotion ? { x: 0, v: 0 } : spring(-pressed.left, pressed.v, 0, STEP_OMEGA, Math.min(rawMs, 100) / 1000);
+            const done = Math.abs(s.x) < 1e-3;
+            zoomTo(cam.k * Math.exp(pressed.left + (done ? 0 : s.x)));
+            stepRef.current = done ? null : { left: -s.x, v: s.v };
+            zooming = true;
+        }
         if (target) {
             // On a SPRING, never an exponential ease.
             // An ease is fastest on its first frame and slower every frame
@@ -1233,7 +1252,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             camVelRef.current = {
                 yaw: (cam.yaw - wasAt.yaw) / dt,
                 pitch: (cam.pitch - wasAt.pitch) / dt,
-                lk: Math.log(cam.k / wasAt.k) / dt,
+                // A press of + or - keeps its own speed: a flight that took it over would first
+                // zoom on the way the press was going.
+                lk: pressed ? 0 : Math.log(cam.k / wasAt.k) / dt,
             };
         }
         // Zooming the sheet out straightens it: the tip a close view allowed is
@@ -2652,7 +2673,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // A cut still fading is the same: nothing may move, and the old path
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
-        const busy = moving || fading || arriving || citiesArriving || flying || !!flown?.cut;
+        const busy = moving || zooming || fading || arriving || citiesArriving || flying || !!flown?.cut;
         stillRef.current = !busy && !waiting && !nameSoon && !nameFading;
         // A topic's name that put its look off needs one frame once the map
         // rests, not every frame until then. A film draws every frame anyway.
@@ -3199,21 +3220,29 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }), [flyTo, reset, frameOnCourse, endJourney, followJourney, dismissCard]);
 
     const zoomBy = useCallback((f: number) => {
+        const going = stepRef.current;
         takeCamera();
-        zoomTo(camRef.current.k * f);
+        const { k } = camRef.current, { minK, maxK } = surfaceRef.current;
+        // Never past where the zoom ends, or a press the other way would first have to come back.
+        const left = Math.log(clamp(k * Math.exp((going?.left ?? 0) + Math.log(f)), minK, maxK) / k);
+        // Nothing left with one under way is a press that took it back; with none, the end of the range.
+        if (reduceMotion || (!going && Math.abs(left) < 1e-3)) zoomTo(k * f);
+        else stepRef.current = { left, v: going?.v ?? 0 };
         requestDraw();
-    }, [requestDraw, takeCamera, zoomTo]);
+    }, [requestDraw, takeCamera, zoomTo, reduceMotion]);
 
     // ---- keyboard ------------------------------------------------------------
     const onKeyDown = (e: ReactKeyboardEvent) => {
         // One key press moves the land as far as a short drag would, on either
         // surface: `pan` already knows how far a pixel turns each.
         const step = Math.max(radius(), 1) * 0.12;
+        // The zoom a press of + asked for goes on while an arrow moves the map.
+        const nudge = (dx: number, dy: number) => { const going = stepRef.current; takeCamera(); stepRef.current = going; pan(dx, dy); };
         const acts: Record<GlobeKeyAction, () => void> = {
-            left: () => { takeCamera(); pan(step, 0); },
-            right: () => { takeCamera(); pan(-step, 0); },
-            up: () => { takeCamera(); pan(0, step); },
-            down: () => { takeCamera(); pan(0, -step); },
+            left: () => nudge(step, 0),
+            right: () => nudge(-step, 0),
+            up: () => nudge(0, step),
+            down: () => nudge(0, -step),
             zoomIn: () => zoomBy(1.3),
             zoomOut: () => zoomBy(1 / 1.3),
             reset: () => reset(),
