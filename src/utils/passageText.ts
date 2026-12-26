@@ -151,7 +151,8 @@ export function layOutPassage(content: string, start: number, end: number, first
  * and last words, because one changed character in the middle would lose it.
  */
 export function atWords(url: string, text: string): string {
-    const words = text.replace(/\s+/g, ' ').trim();
+    // Half of a character that takes two (a text cut there) has no address.
+    const words = text.replace(/\p{Cs}/gu, '').replace(/\s+/g, ' ').trim();
     if (!words) return url;
     // A comma, a hyphen and an ampersand are the fragment's own punctuation.
     const part = (s: string) => encodeURIComponent(s).replace(/-/g, '%2D');

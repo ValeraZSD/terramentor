@@ -39,6 +39,25 @@ export const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p
 /** What a source's text holds that a quote of it leaves out: reference numbers, page marks, a transcript's times. */
 const NOISE = /\[(?:\d{1,3}|note \d{1,3}|[a-z])\]|(?:^|\n)\[(?:\d+:)?\d{1,2}:\d{2}\]|(?:^|\n)-- \d+ of \d+ --(?=\n|$)|(?:^|\n)\[Page \d+\](?=\n|$)/g;
 
+/** A raised or lowered digit, a digit in a circle, a fraction: a number of its own beside the digit before it. */
+const OWN_DIGIT = /\p{No}/u;
+/** `text` in plain characters, "10\u00B3" as "10^3": as 103 it would be another number. */
+const plainText = (text) => String(text ?? '').replace(/(?<=\p{Nd})(?=\p{No})/gu, '^').normalize('NFKC');
+
+/**
+ * What stands between two digits that follow each other in a text's letters:
+ * '' inside one number, also one written "1 000", else a mark that says one
+ * number ended and another began. Which sign parts them counts ("1:5" is not
+ * "1/5"), a space, a table's bar and Markdown marks do not.
+ */
+function digitGap(s, from, to) {
+    const between = s.slice(from + 1, to);
+    const own = OWN_DIGIT.test(s[to]) && (between !== '' || !OWN_DIGIT.test(s[from]));
+    if (!between && !own) return '';
+    if (/^[ \u00A0\u2009\u202F]$/.test(between) && /^\d{3}(?!\d)/.test(s.slice(to, to + 4)) && /(?<![\d.,])\d{1,3}(?:[ \u00A0\u2009\u202F]\d{3})*$/.test(s.slice(Math.max(0, from - 30), from + 1))) return '';
+    return `|${between.replace(NOISE, '').replace(/[\s|*_\\`]/g, '').replace(/[\u2010-\u2015\u2212\u207B]/g, '-')}${own ? '^' : ''}`;
+}
+
 /**
  * `text` as its letters and digits alone, lower-cased, with where each came
  * from: a line broken in the middle of a sentence, a hyphen at its end, curly
@@ -66,8 +85,8 @@ function lettersOf(text) {
     return { letters, at };
 }
 
-/** Reference numbers and list indices, `[2]`, and the signs that turn a statement round. A quotation's `>` opens its line. */
-const SIGNS = /\[\d{1,3}\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)|[\u00D7\u00F7]|(?<=\d ?)[xX](?!\p{L})|(?<=\d )\\?\*(?= \d)|(?<=[\p{L})] )\u2212(?= [\p{L}\p{N}(])|(?<=\p{N} )\u2212(?= [\p{L}(])/gu;
+/** Reference marks and list indices, `[2]` and `[i]`, and the signs that turn a statement round. A quotation's `>` opens its line. */
+const SIGNS = /\[(?:\d{1,3}|[a-z])\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)|[\u00D7\u00F7]|(?<=\d ?)[xX](?!\p{L})|(?<=\d )\\?\*(?= \d)|(?<=[\p{L})] )\u2212(?= [\p{L}\p{N}(])|(?<=\p{N} )\u2212(?= [\p{L}(])/gu;
 const signNamed = (x) => ({ '<=': '\u2264', '>=': '\u2265', '\u2212': '-', x: '\u00D7', X: '\u00D7', '*': '\u00D7', '\\*': '\u00D7' }[x] ?? x);
 const signsOf = (text) => (String(text).match(SIGNS) ?? []).map(signNamed);
 
@@ -99,7 +118,7 @@ const boundNumbers = (text) => [...String(text).matchAll(BOUND_NUMBER)].map(m =>
  * A `[2]` only the source has is a footnote the quote left out.
  */
 function sameSigns(text, start, end, said) {
-    const says = inPlace(text, start, end), wanted = signsOf(quoted(said, says)), there = signsOf(says + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
+    const says = inPlace(text, start, end), wanted = signsOf(quoted(said, says)), there = signsOf(says + (/^(?:\[(?:\d{1,3}|[a-z])\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
     const plain = (list) => list.filter(x => x[0] !== '[').join('');
     let from = 0;
     return plain(wanted) === plain(there)
@@ -108,7 +127,7 @@ function sameSigns(text, start, end, said) {
 
 /** Are the quote's numbers in the source in the order it gives them? "A 12, B 30" is not "A 30, B 12". */
 function sameOrder(says, quote) {
-    const list = (text) => (String(text).normalize('NFKC').match(/\d+(?:[.,]\d+)*/g) ?? []).map(plainNumber);
+    const list = (text) => (plainText(text).match(/\d+(?:[.,]\d+)*/g) ?? []).map(plainNumber);
     const there = list(says);
     let from = 0;
     return list(quote).every(n => { const i = there.indexOf(n, from); from = i + 1; return i !== -1; });
@@ -117,7 +136,7 @@ function sameOrder(says, quote) {
 /** Does the source join two words of the quote with a sign the quote left out? "alpha + beta" is not "alpha beta". */
 function joinsWithSign(says, quote) {
     const WORD = /[\p{L}\p{M}]+|\d+(?:[.,]\d+)*/gu;
-    const plain = (text) => String(text).normalize('NFKC').toLowerCase();
+    const plain = (text) => plainText(text).toLowerCase();
     const words = new Set(plain(quote).match(WORD) ?? []);
     const kept = signsOf(quoted(quote, says));
     return [...says.matchAll(SIGNS)].some(m => {
@@ -153,6 +172,13 @@ export function standsAlone(text, start, end) {
     return !splits(text[end - 1], text[end], null, text[end + 1]);
 }
 
+/** What parts each two digits that follow each other in the quote's letters, by their place in them. */
+function digitGapsOf({ said, letters, at }) {
+    const out = [];
+    for (let i = 1; i < letters.length; i++) if (at[i] !== at[i - 1] && /\p{N}/u.test(letters[i - 1]) && /\p{N}/u.test(letters[i])) out.push([i, digitGap(said, at[i - 1], at[i])]);
+    return out;
+}
+
 /** Where the quote has a space, as places in its letters: "the rapist" is not "therapist". */
 function spacesOf({ said, letters, at }) {
     const out = [];
@@ -175,14 +201,14 @@ export function findQuote(text, quote, near = null, { whole = false } = {}) {
     const unspaced = UNSPACED.test(wanted);
     const parts = (whole ? [wanted] : wanted.split(/\s*(?:\u2026|\.{3,}|\[\u2026\]|\[\.\.\.\])\s*/))
         .map(p => ({ said: p, ...lettersOf(p) }))
-        .map(p => ({ ...p, spaces: spacesOf(p) }));
+        .map(p => ({ ...p, spaces: spacesOf(p), gaps: digitGapsOf(p) }));
     const told = parts.length > 1 ? parts.filter(p => p.letters.length >= (unspaced ? PART_MIN_UNSPACED : PART_MIN)) : parts;
     if (told.reduce((n, p) => n + p.letters.length, 0) < (whole ? 1 : unspaced ? QUOTE_MIN_UNSPACED : QUOTE_MIN)) return null;
     const source = lettersOf(raw);
     const read = (from) => {
         const spans = [];
         let first = -1;
-        for (const { said, letters, spaces } of told) {
+        for (const { said, letters, spaces, gaps } of told) {
             let span = null;
             for (let i = source.letters.indexOf(letters, from); i !== -1 && !span; i = source.letters.indexOf(letters, i + 1)) {
                 let start = source.at[i];
@@ -190,6 +216,8 @@ export function findQuote(text, quote, near = null, { whole = false } = {}) {
                 const end = last + String.fromCodePoint(raw.codePointAt(last)).length;
                 if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
                 if (spaces.some(k => source.at[i + k] - source.at[i + k - 1] === 1 && splits(raw[source.at[i + k - 1]], raw[source.at[i + k]]))) continue;
+                // "15 mg" is not what "stage 1, 5 mg" says, nor "103" what "10³" does.
+                if (gaps.some(([k, gap]) => source.at[i + k] === source.at[i + k - 1] || digitGap(raw, source.at[i + k - 1], source.at[i + k]) !== gap)) continue;
                 // "20 degrees" is not what "-20 degrees" says: the sign in front of the first number is part of the words.
                 if (/\d/.test(raw[start])) start -= BOUND_BEFORE.exec(raw.slice(Math.max(0, start - 40), start))?.[0].length ?? 0;
                 if (!sameSigns(raw, start, end, said)) continue;
@@ -270,7 +298,7 @@ function withTables(text, units) {
 /** The words of a sentence as they are compared: beginnings for long ones, pairs for scripts without spaces. */
 function termsOf(text) {
     const out = new Set();
-    for (const [raw] of String(text ?? '').normalize('NFKC').toLowerCase().matchAll(/\d+(?:[.,]\d+)*|[\p{L}\p{M}]+/gu)) {
+    for (const [raw] of plainText(text).toLowerCase().matchAll(/\d+(?:[.,]\d+)*|[\p{L}\p{M}]+/gu)) {
         if (/^\d/.test(raw)) { out.add(plainNumber(raw)); continue; }
         if (UNSPACED.test(raw)) {
             if (raw.length === 1) out.add(raw);
@@ -369,7 +397,7 @@ function grown(text, span) {
 function says(sentence, quote) {
     if (findQuote(sentence, quote, null, { whole: true })) return true;
     // The same words however they are set: a link, bold, curly quotes, 1,000 for 1000, \u00D7 for x.
-    const flat = (s) => s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*/g, '').normalize('NFKC')
+    const flat = (s) => plainText(s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*/g, ''))
         .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u00D7/g, 'x').replace(/(?<=\d)[, ](?=\d{3}(?!\d))/g, '')
         .replace(/\s+/g, ' ').trim().toLowerCase();
     const there = flat(sentence), wanted = flat(quote);

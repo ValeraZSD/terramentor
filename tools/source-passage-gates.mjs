@@ -96,6 +96,35 @@ check('one short side of an ellipsis does not choose the place',
     (() => { const t = `Speed limit rules apply. ${'x y z. '.repeat(200)}Asbestos causes cancer.`; const r = findQuote(t, 'it \u2026 asbestos causes cancer'); return r && t.slice(r.start, r.end) === 'Asbestos causes cancer'; })());
 check('a number on the line above is not part of the words', findQuote('See section 3\n10 minutes of contact time', '10 minutes of contact time') !== null);
 check('a footnote in the source does not hide the words', findQuote('The river[2] is long and wide.', 'The river is long and wide') !== null);
+// Where one number ends and the next begins is what the source says.
+for (const [text, quote] of [
+    ['In stage 1, 5 mg of iron is given.', '15 mg of iron is given'],
+    ['In stage 15 mg of iron is given.', '1, 5 mg of iron is given'],
+    ['The daily dose is 10-20 mg of iron.', 'daily dose is 1020 mg of iron'],
+    ['The mixing ratio is 1:5 by weight.', 'mixing ratio is 15 by weight'],
+    ['The mixing ratio is 1:5 by weight.', 'mixing ratio is 1/5 by weight'],
+    ['There are 10\u00B3 cells in the sample.', 'There are 103 cells in the sample'],
+    ['There are 10\u00B3 cells in the sample.', 'There are 10 3 cells in the sample'],
+    ['Drug X | Group 2 | 0 patients recovered', '20 patients recovered'],
+    ['Drug X | Group 2 | 0 patients recovered\nDrug Y | Group 3 | 9 patients recovered', 'Group 20 patients recovered'],
+]) check(`"${quote}" is never proof at "${text}"`, findQuote(text, quote) === null && (locateSupport(text, { quote }) ?? { close: true }).close === true, at(text, { quote }) ?? '');
+for (const [text, quote] of [
+    ['There are 10\u00B3 cells in the sample.', 'There are 10\u00B3 cells in the sample'],
+    ['There are 10\u00B3 cells in the sample.', 'There are 10^3 cells in the sample'],
+    ['Take 5\u201310 minutes at 10\u201320 degrees.', 'Take 5-10 minutes at 10-20 degrees'],
+    ['Chlorine | 1000 | 10 | minutes of contact', 'Chlorine 1000 10 minutes of contact'],
+    ['It holds 1 000 litres of water.', 'It holds 1000 litres of water'],
+    ['It holds 1\u202F000 litres of water.', 'It holds 1 000 litres of water'],
+    ['It holds 12 000 000 litres of water.', 'It holds 12000000 litres of water'],
+    ['Built in 1999\n20 people work in it today.', 'Built in 1999 20 people work in it'],
+    ['See table 4[2] 12 people work there.', 'See table 4 12 people work there'],
+    ['Add 1\u00BD cups of flour to it.', 'Add 1\u00BD cups of flour to it'],
+]) check(`"${quote}" is found`, findQuote(text, quote) !== null);
+check('a letter in brackets the quote names is the source\'s too',
+    locateSupport('Option [a] is safe for children.', { quote: 'Option [b] is safe for children' }) === null
+    && locateSupport('The value grid[j] is read once.', { quote: 'value grid[i] is read once' }) === null
+    && at('Option [b] is safe for children.', { quote: 'Option [b] is safe for children' }) !== null
+    && at('The river[a] is long and wide.', { quote: 'The river is long and wide' }) !== null);
 check('a sentence the source does not support marks nothing', locateSupport(LABEL, { sentence: 'Volcanoes form where plates pull apart.' }) === null);
 check('words the source never said, and a sentence it does not support: nothing',
     locateSupport(LABEL, { sentence: 'Watch for sore legs.', quote: 'watch for tired legs' }) === null);
@@ -512,6 +541,12 @@ const wrapped = 'The usual starting dose of the medicine is five\nhundred millig
 const re = layOutPassage(wrapped, wrapped.indexOf('five'), wrapped.indexOf(', taken'));
 check('a PDF\'s line breaks are read as spaces, the mark still on its words', markedOf(re) === 'five hundred milligrams' && re.blocks.some(b => b.runs?.map(r => r.text).join('').includes('five hundred milligrams, taken twice')));
 check('a web link names the words, short ones whole', atWords('https://a.org/p', 'at most 2 g, a week') === 'https://a.org/p#:~:text=at%20most%202%20g%2C%20a%20week');
+{
+    // Half of a character that takes two, at the end of a cut text, has no address.
+    let address = null;
+    try { address = atWords('https://example.org/a', 'The reef is alive \uD83D'); } catch { /* reported below */ }
+    check('half a character at the end of the words still opens the page', address === 'https://example.org/a#:~:text=The%20reef%20is%20alive', String(address));
+}
 const longLink = atWords('https://a.org/p', 'one two three four five six seven eight nine ten eleven twelve thirteen-b');
 check('...long ones by their two ends', longLink === 'https://a.org/p#:~:text=one%20two%20three%20four%20five,nine%20ten%20eleven%20twelve%20thirteen%2Db', longLink);
 
