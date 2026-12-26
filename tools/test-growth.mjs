@@ -103,7 +103,7 @@ function gateChanges(base, head) {
         const st = status.get(to) || { code: 'M' };
         if (from && toGate && !fromGate) {
             // Renamed in from elsewhere: every line of it is new to the suites.
-            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, isNew: !isFixture(to), isGone: false });
+            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, binary, isNew: !isFixture(to), isGone: false });
         } else if (from && fromGate && !toGate) {
             rows.push({ path: from, to, added: 0, removed: binary ? 0 : linesAt(mergeBase, from), isNew: false, isGone: !isFixture(from) });
         } else {
@@ -112,7 +112,7 @@ function gateChanges(base, head) {
             const fileBefore = st.code !== 'A' && !isFixture(from ?? to);
             const fileAfter = st.code !== 'D' && !isFixture(to);
             const isGone = fileBefore && !fileAfter;
-            rows.push({ path: isGone && from ? from : to, from, added, removed, isNew: fileAfter && !fileBefore, isGone });
+            rows.push({ path: isGone && from ? from : to, from, added, removed, binary, isNew: fileAfter && !fileBefore, isGone });
         }
     }
     return rows;
@@ -131,6 +131,9 @@ function totalLines(rev, attrsFrom) {
     }, 0);
 }
 
+/** The names of the suites at a revision. */
+const suitesAt = (rev) => git('ls-tree', '--name-only', rev, 'tools/').split('\n').filter(isGatePath).map((p) => p.split('/').at(-1));
+
 /** tools/test-growth.json at a revision, or null where the file does not exist yet. */
 function configAt(rev) {
     if (!git('ls-tree', '--name-only', rev, '--', CONFIG).trim()) return null;
@@ -141,34 +144,49 @@ function configAt(rev) {
     return config;
 }
 
+/** The description as GitHub shows it: no comments, and one nobody closed hides the rest. */
+function shownText(body) {
+    // `<!--` inside a code span is text, not a comment.
+    const src = body.replace(/\r\n/g, '\n').replace(/`[^`\n]*`/g, (span) => span.split('<!--').join(''));
+    let text = '';
+    for (let at = 0; ;) {
+        const open = src.indexOf('<!--', at);
+        if (open < 0) return text + src.slice(at);
+        text += src.slice(at, open);
+        const close = src.indexOf('-->', open + 4);
+        if (close < 0) return text;
+        at = close + 3;
+    }
+}
+
 /**
  * The description's reason, as { reason } or { problem }: a paragraph that
  * starts with `Test growth:`, names a gate file the change touches and says
- * more than the name. The template's comment is no reason.
+ * more than the name. When a fixture or a harness file grew, any suite may be
+ * named: the one that reads it need not have changed.
  */
-function reasonIn(body, rows) {
-    // As GitHub shows it: a comment nobody closed hides the rest.
-    const shown = body.replace(/\r\n/g, '\n').split('<!--').map((part, i) => {
-        const end = i ? part.indexOf('-->') : -3;
-        return i && end < 0 ? null : part.slice(end + 3);
-    });
-    const hidden = shown.indexOf(null);
-    const text = shown.slice(0, hidden < 0 ? undefined : hidden).join('');
+function reasonIn(body, rows, suites) {
+    const text = shownText(body);
     const reasons = [...text.matchAll(/^[^\w\n]*Test growth\W*:\W*(.+(?:\n.*\S.*)*)/gim)].map((m) => m[1].replace(/\s+/g, ' ').trim());
     if (!reasons.length) return { problem: 'the description does not say why' };
     const names = rows.filter((r) => !r.isGone).map((r) => r.path.split('/').at(-1));
-    const named = reasons.map((reason) => ({ reason, name: names.find((n) => reason.includes(n)) })).filter((r) => r.name);
+    if (rows.some((r) => r.added > r.removed && !r.path.endsWith('-gates.mjs'))) names.push(...suites);
+    const words = (reason) => reason.split(/[^\w.-]+/).map((w) => w.replace(/\.$/, ''));
+    const named = reasons.map((reason) => ({ reason, name: names.find((n) => words(reason).includes(n)) })).filter((r) => r.name);
     if (!named.length) return { problem: 'its "Test growth:" line names no gate file this pull request changes' };
     const told = named.find((r) => (r.reason.replace(r.name, '').replace('tools/', '').match(/[\p{L}\p{N}-]+/gu) ?? []).length >= 4);
     return told ? { reason: told.reason } : { problem: 'its "Test growth:" line does not say which bug the test catches' };
 }
 
 /** Why the change is refused, one sentence each; empty when it passes. */
-function refusals({ net, total, before, now, problem }) {
+function refusals({ rows, net, total, before, now, problem }) {
     const out = [];
     if (now.ceiling > before.ceiling) out.push(`It raises the ceiling in ${CONFIG} from ${before.ceiling} to ${now.ceiling}; the ceiling only goes down.`);
+    // git counts no lines in a file with a NUL byte, so code with one would hide its size.
+    const uncounted = rows.filter((r) => r.binary && /\.(?:[cm]?[jt]sx?|json)$/.test(r.path)).map((r) => r.path);
+    if (uncounted.length) out.push(`git reads ${uncounted.join(', ')} as binary, so its lines cannot be counted. Take the NUL byte out.`);
     if (net <= 0) return out;
-    if (problem) out.push(`It adds ${net} net lines and ${problem}. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run the failed jobs.`);
+    if (problem) out.push(`It adds ${net} net lines and ${problem}. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run the failed jobs or push a commit.`);
     if (net > LIMIT) out.push(`It adds ${net} net lines; one pull request may add ${LIMIT}. Take ${net - LIMIT} lines out in this change: a check that only reads one component's source as text is the first to go.`);
     const ceiling = Math.min(before.ceiling, now.ceiling);
     if (total > ceiling) out.push(`The suites would hold ${total} lines and the ceiling is ${ceiling}. Take out as many lines as it adds.`);
@@ -233,8 +251,8 @@ function main(opts) {
     if (!now) throw new Error(`${CONFIG} is missing`);
     const before = configAt(opts.base) ?? now;
     const total = totalLines(opts.head, git('merge-base', opts.base, opts.head).trim());
-    const { reason, problem } = reasonIn(opts.body ? readFileSync(opts.body, 'utf8') : '', rows);
-    const refused = refusals({ net, total, before, now, problem });
+    const { reason, problem } = reasonIn(opts.body ? readFileSync(opts.body, 'utf8') : '', rows, suitesAt(opts.head));
+    const refused = refusals({ rows, net, total, before, now, problem });
     // The base's number decides: a change cannot move itself out of the rule.
     const reportOnly = Number(opts.pr ?? Infinity) < before.fromPr;
 

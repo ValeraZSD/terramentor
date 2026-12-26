@@ -255,11 +255,11 @@ says the check is dropped for good.
 
 **The suites do not grow by themselves.** The **Test growth** job in CI counts the lines a pull
 request adds to and removes from the gate suites and their fixtures. A pull request
-that adds no net lines passes. One that adds some needs all three:
+that adds no net lines passes, unless it raises the ceiling. One that adds some needs all three:
 
-- a line in its description that names a suite it changes and the bug the test catches:
+- a line in its description that names a suite it changes (or, for a fixture, the suite that reads it) and the bug the test catches:
   `Test growth: tools/srs-gates.mjs catches a card rated twice after Undo (#123)`. After adding the
-  line, re-run the failed jobs;
+  line, re-run the failed jobs or push a commit;
 - at most 150 net lines. For more, take lines out in the same pull request: checks that only read
   one component's source as text go first, never a check of behaviour, safety, data or grades;
 - room under the ceiling in `tools/test-growth.json`. The ceiling only goes down.
