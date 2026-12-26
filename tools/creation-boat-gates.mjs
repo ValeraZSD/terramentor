@@ -144,7 +144,8 @@ const RUNS = {
     'two phases': { course: course([[3, 4, 3], [4, 3]], [4, 1.5, 0.8, 0.45]) },
     'twelve phases': { course: course([...EIGHT.slice(0, 7), ...FIVE], [5, 0.8, 0.4, 0.15]) },
     'opened when all is written': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), openAt: 90 },
-    'the picture made anew on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), anew: [9.4, 23.7, 41.2] },
+    'stopped as the plan arrives, then tried again': { course: course([6], [9, 0, 0, 2.5]), stopAt: 9.2, again: 13 },
+    'the picture made anew on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), anew: [2.6, 9.4, 15.4, 23.7, 41.2] },
     'a phase taken out on the way': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), without: [16, 'c3'] },
     'motion reduced': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), env: { still: true } },
 };
@@ -163,7 +164,7 @@ const ashore = (L) => {
 };
 
 /** One whole run, 60 frames a second: where the boat is in every one of them. */
-function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, upTo = Infinity, anew = [], without }) {
+function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Infinity, upTo = Infinity, anew = [], without }) {
     const told = {};
     const gl = card(told);
     const P = PAGES[page];
@@ -176,17 +177,18 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, upTo = Infi
     const screen = (x, y, z) => { const vy = y - D * st, vz = z - D * ct, dz = -vy * st - vz * ct; return [X + F * x / dz, Y - F * (vy * ct - vz * st) / dz, F / dz]; };
     const open = openAt ? 'return' : 'create';
     let memory = null, live = [], k = 0, seconds = 0;
-    const run = (status) => ({ name: 'A course', status, shape: c.shape, attempt: 0, startedAt: 0, tree: without && memory && seconds >= without[0] ? live.filter(p => p.key !== without[1]) : live, track: null });
+    const run = (status) => ({ name: 'A course', status, shape: c.shape, attempt: seconds >= again ? 1 : 0, startedAt: 0, tree: without && memory && seconds >= without[0] ? live.filter(p => p.key !== without[1]) : live, track: null });
     const frames = [];
-    const last = Math.min(upTo, Math.max(8, Math.min(c.end, stopAt) + 22 - openAt)); // on a narrow page it may have to sail on to open water before it can come round
+    const pause = again < Infinity ? again - stopAt : 0; // tried again, it is written on from where it stopped
+    const last = Math.min(upTo, Math.max(8, Math.min(c.end + pause, again < Infinity ? Infinity : stopAt) + 22 - openAt)); // on a narrow page it may have to sail on to open water before it can come round
     let status = 'live', dirty = true, slow = 0, slowAt = 0;
     for (let i = 0; i / 60 <= last; i++) {
         const t = i / 60, now = t + openAt;
         seconds = now;
         // The window was resized or the card lost its memory: a second scene goes on where the first one was.
         if (anew.some(v => Math.round(v * 60) === i)) scene = make(scene.boat?.() ?? null);
-        while (k < c.steps.length && c.steps[k][0] <= Math.min(now, stopAt)) { live = c.steps[k++][1](); dirty = true; }
-        const s = now >= stopAt ? 'cancelled' : now >= c.end ? 'complete' : 'live';
+        while (k < c.steps.length && c.steps[k][0] <= (now >= again ? now - pause : Math.min(now, stopAt))) { live = c.steps[k++][1](); dirty = true; }
+        const s = now >= stopAt && now < again ? 'cancelled' : now >= c.end + pause ? 'complete' : 'live';
         if (s !== status || dirty) { status = s; memory = foldScene(memory, run(s), t, open); dirty = false; }
         told.Bo = told.Bw = told.hv = null;
         const moment = sceneAt(memory, t);

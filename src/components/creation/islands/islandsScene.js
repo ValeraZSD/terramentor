@@ -2398,6 +2398,7 @@ export function createIslands(canvas, env) {
         const met = C && st.tree[0].at < -900;
         // an outline that was there all along may come a moment after the screen has opened, under the tide
         if (helm && !goal && met && now < ENTER && st.open === 'return') helm = null;
+        const anew = !helm && !!env.boat;
         if (!helm) {
             // in the same picture it goes on where it was; in another from the nearest open water, never from under the words
             const o = env.boat,
@@ -2421,7 +2422,7 @@ export function createIslands(canvas, env) {
                 return p;
             },
             go = (p) => {
-                const s = env.boat && fresh < 9 ? 0 : PLOT; // in a picture made anew it has no way to sail on by
+                const s = anew ? 0 : PLOT; // in a picture made anew it has no way to sail on by
                 search = { looks: chartWay(C, helm.soon(s), p), way: null, from: now, s };
             },
             off = (p) => hyp(p[0] - b.x, p[1] - b.z) / SHIP;
@@ -2452,7 +2453,6 @@ export function createIslands(canvas, env) {
                 }
             }
         }
-        if (over) search = null;
         if (search) {
             const part = search.s ? (now - search.from) / search.s : 1;
             while (!search.way) {
