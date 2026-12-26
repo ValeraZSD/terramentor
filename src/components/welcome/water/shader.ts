@@ -13,7 +13,7 @@ export const FRAGMENT = `precision highp float;
 // H: its corner, how high its water stands over its rim, how much the water in it is squeezed. V: how broken a falling edge is
 // B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
 // K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it.
-// ...of the round one: how much of its edge is in short waves (and how little foam its upper side has), 1 and how far its waves have run down, and how much smaller all of them are
+// ...of the round one: how much of its edge is in short waves (and how little foam the side it leaves behind has), 1 and how far its waves have run down (under 1: up), and how much smaller all of them are
 // J: the tongues that fall out of a round one: where the tip is, how thick it is there, and at its root (0: none), which lies at the button's height, part of the way across to the tip
 // sk: the shade it throws on the page
 // S: the waves in the button. D: how far what lies in the water is moved
@@ -72,7 +72,7 @@ void main(){
   // ...and its foam runs down with it: around a flat body the round pattern would be drawn out into streaks
   if(J[0].w>0.)f=p+vec2(0.,E.z*.55);
   g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
-  float fi=ff*mix(.35,1.,max(fast,tip))*(K.x>0.?1.:max(.85*tip,1.-K.y*(ss(-.3,.9,nb.y)+.5*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
+  float fi=ff*mix(.35,1.,max(fast,tip))*(K.x>0.?1.:max(.85*tip,1.-K.y*(ss(-.3,.9,dr<0.?-nb.y:nb.y)+(dr<0.?.8:.5)*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
   float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
   s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
   float S=max(s,0.)*z0,z=S/fw/(.4+.9*b0*b0),w=(S+li)/(.95+N(vec2(y.x*1.3+.3,s*.4-t*.2)))+g.x*.08*fa*exp(-S*9.),
