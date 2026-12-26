@@ -1940,6 +1940,12 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     const span = (pts) => Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y));
     check('its land is seen, in the middle of the width', free.length > 8 && Math.abs(Math.min(...free.map(p => p.x)) + Math.max(...free.map(p => p.x)) - 390) < 4,
         `${free.length} points, ${Math.min(...free.map(p => p.x)).toFixed(1)} to ${Math.max(...free.map(p => p.x)).toFixed(1)} of 390`);
+    /** The course's lands as they stand, with nothing asked of the camera. */
+    const shown = () => { reset(); pointer('pointermove', 3, 3); flush(1); return snapshot(); };
+    const now = () => { const all = landColours(shown()), most = Math.max(...all.map(f => f.a)); return all.filter(f => f.a > most - 0.01).flatMap(f => f.pts); };
+    const foot = (pts) => Math.max(...pts.map(p => p.y));
+    resizeTo(390, 340); flush(120);
+    const lowFree = foot(now());
     sw = { x: high.x - 60, w: 120, bottom: high.y + 20 };
     renderWith({ trace: null, journeyStep: null, children });
     resizeTo(390, 565); resizeTo(390, 564); home();
@@ -1948,6 +1954,20 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     const behind = (pts) => pts.filter(p => p.x > sw.x && p.x < sw.x + sw.w && p.y < sw.bottom).length;
     check('land behind the switch comes down from under it', behind(free) > 0 && behind(clear) === 0, `${behind(free)} points behind it, then ${behind(clear)}`);
     check('…at the same size', Math.abs(span(clear) / span(free) - 1) < 0.02, `${span(free).toFixed(1)} px tall, then ${span(clear).toFixed(1)}`);
+    const again = its();
+    check('…and asked for again', Math.abs(span(again) / span(clear) - 1) < 0.01 && behind(again) === 0, `${span(clear).toFixed(1)} px tall, then ${span(again).toFixed(1)}`);
+    // Another course picked and the map taken in hand before it goes there: nothing slides.
+    const others = atlas.regions.flatMap(r => r.projects).find(p => p.id !== trace.projectId);
+    const stands = () => foot(landColours(shown()).flatMap(f => f.pts));
+    const stood = stands();
+    renderWith({ trace: globalThis.__coursePaths.traceCourse(atlas.regions, others.id), journeyStep: null, children }); flush(120);
+    check('…and another course picked, but not gone to, moves nothing', Math.abs(stands() - stood) < 1, `${stood.toFixed(1)}, then ${stands().toFixed(1)}`);
+    renderWith({ trace, journeyStep: null, children }); flush(120);
+    // The list pulled up over the map takes the room under the course, so it stands no lower there.
+    resizeTo(390, 340); flush(120);
+    const low = foot(now());
+    resizeTo(390, 564); flush(120);
+    check('a map that gets shorter takes the course up again', low < lowFree + 2 && behind(now()) === 0, `its foot at ${low.toFixed(1)} of 340, ${lowFree.toFixed(1)} with no switch; ${behind(now())} behind it after`);
     window.Element.prototype.getBoundingClientRect = boxOf;
     if (was) Object.defineProperty(proto, 'offsetParent', was);
     else delete proto.offsetParent;
