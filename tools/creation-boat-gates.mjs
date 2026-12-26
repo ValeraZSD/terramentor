@@ -60,6 +60,8 @@ if (isMainThread) {
     });
 }
 const { foldScene, sceneAt, createIslands } = await import(pathToFileURL(join(scratch, 'scene.mjs')).href);
+// How the shader uses the shifts of the waves: which one, and times how much.
+const SHIFTS = [...readFileSync(join(scratch, 'islands', 'shaders.js'), 'utf8').matchAll(/\b(o[ABC])\.(xy|zw)(?:\s*\*\s*([\d.]+))?/g)].map(m => ({ n: m[1], at: m[2] === 'xy' ? [0, 1] : [2, 3], by: Number(m[3] ?? 1) }));
 
 // ---- the stand-ins for the graphics card and the letters
 const pen = () => new Proxy({ font: '' }, {
@@ -70,7 +72,7 @@ const pen = () => new Proxy({ font: '' }, {
 });
 globalThis.document = { createElement: () => { const p = pen(); return { width: 1, height: 1, getContext: () => p }; } };
 
-/** Keeps what the program `boat` is told, and nothing else. */
+/** Keeps what the program `boat` is told and how far the waves have shifted, and nothing else. */
 function card(told) {
     let program = null;
     const get = {
@@ -86,7 +88,7 @@ function card(told) {
         useProgram: (P) => { program = P; },
         drawArrays: () => {},
     };
-    const keep = (l, ...v) => { if (l && l.P === program && (l.n === 'Bo' || l.n === 'Bw' || l.n === 'hv')) told[l.n] = v; };
+    const keep = (l, ...v) => { if (l && l.P === program && (l.n === 'Bo' || l.n === 'Bw' || l.n === 'hv' || /^o[ABC]$/.test(l.n))) told[l.n] = v; };
     return new Proxy(get, {
         get: (o, k) => k in o ? o[k] : /^uniform\df$/.test(k) ? keep : /^[A-Z0-9_]+$/.test(k) ? 1 : () => {},
     });
@@ -181,7 +183,7 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
     const frames = [];
     const pause = again < Infinity ? again - stopAt : 0; // tried again, it is written on from where it stopped
     const last = Math.min(upTo, Math.max(8, Math.min(c.end + pause, again < Infinity ? Infinity : stopAt) + 22 - openAt)); // on a narrow page it may have to sail on to open water before it can come round
-    let status = 'live', dirty = true, slow = 0, slowAt = 0;
+    let status = 'live', dirty = true, slow = 0, slowAt = 0, waves = null, glint = 0, glintAt = 0;
     for (let i = 0; i / 60 <= last; i++) {
         const t = i / 60, now = t + openAt;
         seconds = now;
@@ -196,6 +198,13 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
         scene.draw({ ...moment, open: memory.open, t, leave: -1 });
         const took = performance.now() - from;
         if (i > 60 && took > slow) { slow = took; slowAt = t; }
+        // The picture of the waves repeats: a shift by whole tiles shows nothing, any other step is a jump.
+        const sea = { oA: told.oA, oB: told.oB, oC: told.oC };
+        if (waves?.oA && sea.oA) for (const { n, at, by } of SHIFTS) for (const j of at) {
+            const d = (sea[n][j] - waves[n][j]) * by, leap = Math.abs(d - Math.round(d));
+            if (leap > glint) { glint = leap; glintAt = t; }
+        }
+        waves = sea;
         const seen = told.Bo ? Math.min(1, (told.hv?.[0] ?? 1)) : 0;
         const [x, , z, a] = told.Bo ?? [0, 0, 0, 0];
         const [sx, sy, scale] = screen(x, 0, z);
@@ -209,7 +218,7 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, again = Inf
         }
         frames.push({ t, dry, x: sx, y: sy, a, seen, u: scale, wx: x, wz: z, ship: size });
     }
-    return { frames, page, slow, slowAt };
+    return { frames, page, slow, slowAt, glint, glintAt };
 }
 
 const turn = (a, b) => Math.abs(((b - a) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * 180 / Math.PI;
@@ -247,7 +256,7 @@ if (!isMainThread) {
     parentPort.on('message', ({ page, name }) => {
         const s = sail(page, RUNS[name]), n = numbers(s);
         if (SAVE) writeFileSync(join(SAVE, `${page}-${name.replace(/ /g, '-')}.json`), JSON.stringify(s.frames.map(f => [f.t, f.x, f.y, f.a, f.seen].map(v => +v.toFixed(4)))));
-        parentPort.postMessage({ page, name, ...n, frames: s.frames.length, slow: s.slow, slowAt: s.slowAt });
+        parentPort.postMessage({ page, name, ...n, frames: s.frames.length, slow: s.slow, slowAt: s.slowAt, glint: s.glint, glintAt: s.glintAt });
     });
 }
 
@@ -289,6 +298,7 @@ for (const page of Object.keys(PAGES)) {
         check(`${o.name}: it goes where its bow points`, o.side === 0, `${o.side} frames`);
         check(`${o.name}: it gathers way and loses it gently`, o.jerk <= 0.012, `${(o.jerk * 100).toFixed(1)}% of its length from one frame to the next`);
         check(`${o.name}: it stays on the picture`, o.off === 0, `${o.off} frames`);
+        if (RUNS[o.name].upTo) check(`${o.name}: the glints on the water never jump`, SHIFTS.length > 8 && o.glint < 0.01, `${(o.glint * 100).toFixed(0)}% of a tile in one frame at ${o.glintAt.toFixed(1)} s`);
         if (!RUNS[o.name].upTo) check(`${o.name}: at the end it lies still`, o.still < 0.5, o.still.toFixed(2));
     }
 }

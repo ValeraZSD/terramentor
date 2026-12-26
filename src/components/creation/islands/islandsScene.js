@@ -2670,7 +2670,8 @@ export function createIslands(canvas, env) {
             u('t', TW);
             u('comp', comp);
             u('calm', 1 - 0.35 * rest);
-            const f4 = (n, a) => u(n, ...a.map(([o, v]) => fr(o + v * TW)));
+            // The shader takes these shifts times 1.3, 1.4, 0.2 and the like. They begin again at ten, where every one of those is a whole number of tiles: at one, all the glints would jump.
+            const f4 = (n, a) => u(n, ...a.map(([o, v]) => fr((o + v * TW) / 10) * 10));
             f4('oA', [
                 [0.1, 0.004],
                 [0.2, 0.0062],
