@@ -212,15 +212,13 @@ export default function WelcomeFlow() {
 
     // Someone with a library online: only where this computer can sign in to it.
     const sync = useSyncState(false);
-    const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster;
-    // Connected after Back was pressed (the browser was faster): the first card
-    // would say no account is needed over one that is signed in.
+    // Not over courses made here already: signing in would ask which library to keep.
+    const hasCourses = useStore(s => s.projects.length > 0);
+    const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !hasCourses;
+    // Connected (the browser was faster than Back, or the app was restarted):
+    // the first card would say no account is needed over one that is signed in.
     const signedInHere = !!sync?.connection;
-    const wasSignedIn = useRef(signedInHere);
-    useEffect(() => {
-        if (signedInHere && !wasSignedIn.current && step === 0) setStep(SIGN_IN_STEP);
-        wasSignedIn.current = signedInHere;
-    }, [signedInHere, step]);
+    useEffect(() => { if (signedInHere && step === 0) setStep(SIGN_IN_STEP); }, [signedInHere, step]);
     // What the account brought ends the welcome: the language and About you came
     // with it, and its lessons can be read at once. A model, which is this
     // computer's own, is asked for on Today: asked here, right after the courses
@@ -346,7 +344,7 @@ export default function WelcomeFlow() {
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => { setAboutError(''); setStep(0); }} waiting={waiting}>
+                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>

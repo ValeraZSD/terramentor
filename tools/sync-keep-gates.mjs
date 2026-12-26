@@ -580,6 +580,36 @@ console.log('--- the backups before a library is replaced ---');
 }
 
 // ============================================================================
+console.log('--- signed in, and the account could not be asked yet ---');
+{
+    const m = master(), c = computer(m);
+    course(m.db, 'Account course');
+    check('before the first answer: the account\'s courses may still come', c.status().awaiting, true);
+    m.hook = () => lost();
+    await c.sync();
+    check('…offline too, with no copy begun', [c.status().phase, c.status().firstCopy, c.status().awaiting], ['offline', null, true]);
+    c.restart();
+    check('…after a restart too', [c.status().phase, c.status().awaiting], ['idle', true]);
+    m.hook = (path) => (path === '/api/sync/pull' ? lost() : null);
+    await c.sync();
+    check('the copy begun says it itself', [c.status().firstCopy?.way, c.status().awaiting], ['down', false]);
+    m.hook = null;
+    clock += 60_000;
+    await c.sync();
+    check('the courses here: nothing more is awaited', [names(c.db), c.status().firstCopy, c.status().awaiting], [['Account course'], null, false]);
+    const empty = computer(master());
+    await empty.sync();
+    check('an empty account, asked: nothing is awaited', [empty.status().phase, empty.status().awaiting], ['idle', false]);
+    const own = master(), mine = computer(own);
+    course(mine.db, 'Mine');
+    own.hook = () => lost();
+    await mine.sync();
+    check('courses made here: this is no empty library', mine.status().awaiting, false);
+    await mine.driver.disconnect();
+    check('signed out: nothing is awaited', mine.status().awaiting, false);
+}
+
+// ============================================================================
 console.log('--- a server put back from an older copy during a first copy down ---');
 {
     const m = master(), c = computer(m);

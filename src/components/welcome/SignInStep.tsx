@@ -18,6 +18,8 @@ const AGAIN_TEXT: Record<string, string> = {
     'offline': k("This computer lost its connection before it could finish. Open the sign-in page again."),
     'refused': k("The server did not accept this computer. Open the sign-in page again."),
 };
+/** Course lists that did not load before the reader may go on without one. */
+const LIST_TRIES = 3;
 /** Courses named once they are here; more than one above this are counted. */
 const NAMED = 4;
 /** The account cannot be reached for now, so starting without it is on the reader's mind. */
@@ -57,7 +59,8 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
     const host = state?.connection?.host ?? state?.handover?.host ?? hostOf(address) ?? defaultHost;
     const connected = !!state?.connection && !['off', 'waiting', 'checking', 'choose'].includes(phase);
     const arrival = connected ? arrivalOf(state, true) : null;
-    const settled = connected && !arrival && phase !== 'syncing' && !state?.firstCopy;
+    // A copy up is of the courses here already: nothing to wait for.
+    const settled = connected && !arrival && phase !== 'syncing' && !state?.awaiting && state?.firstCopy?.way !== 'down';
 
     // What the account holds is said only from a course list read after the
     // copy: "no courses yet" over courses a moment away is the one thing a
@@ -65,6 +68,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
     const loadProjects = useStore(s => s.loadProjects);
     const holdWelcome = useStore(s => s.holdWelcome);
     const [read, setRead] = useState(false);
+    const [unread, setUnread] = useState(0);
     useEffect(() => { if (connected) holdWelcome(); else setRead(false); }, [connected, holdWelcome]);
     useEffect(() => {
         if (!settled || read) return;
@@ -73,8 +77,10 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
         const load = async () => {
             await loadProjects({ silent: true });
             if (!live) return;
-            if (useStore.getState().projectsLoadError) timer = setTimeout(() => void load(), 2000);
-            else setRead(true);
+            if (useStore.getState().projectsLoadError) {
+                setUnread(n => n + 1);
+                timer = setTimeout(() => void load(), 2000);
+            } else setRead(true);
         };
         void load();
         return () => { live = false; clearTimeout(timer); };
@@ -82,13 +88,15 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
 
     const checking = phase === 'checking' || (connected && !arrival && !read);
     const heading = phase === 'choose' ? 'choose' : arrival ?? (checking ? 'checking' : connected ? 'here' : 'ask');
-    const shown = useRef(heading);
+    // The button pressed is gone while the browser is waited for, so that moves the focus too.
+    const place = heading === 'ask' && phase === 'waiting' ? 'waiting' : heading;
+    const shown = useRef(place);
     const box = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (shown.current === heading) return;
-        shown.current = heading;
+        if (shown.current === place) return;
+        shown.current = place;
         box.current?.querySelector('h1')?.focus({ preventScroll: true });
-    }, [heading]);
+    }, [place]);
 
     const signIn = async () => {
         setBusy(true);
@@ -138,7 +146,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                             : t("Your browser opens at {{host}}. Sign in there and press Connect. Your courses, cards and progress are copied to this computer and stay online too.", { host })}
                     </p>}
                 </div>
-                <ConnectProblem refusal={refusal} error={state?.connectError ?? null} host={host} again={AGAIN_TEXT} />
+                <ConnectProblem refusal={refusal} error={state?.connectError ?? null} host={refusal?.host ?? host} again={AGAIN_TEXT} />
                 {NOT_NOW.has(refusal?.why ?? state?.connectError ?? '') && (
                     <p className="text-base text-secondary">{t("Your courses online are safe. Sign in before you make courses here if you can: the two cannot be joined later.")}</p>
                 )}
@@ -162,7 +170,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
 
             {arrival && state && <>
                 <div>
-                    <h1 tabIndex={-1} className={h1}><ArrivalTitle arrival={arrival} /></h1>
+                    <h1 ref={title} tabIndex={-1} className={h1}><ArrivalTitle arrival={arrival} /></h1>
                     {state.connection?.label && <p className="mt-2 text-base text-secondary">{t("Signed in as {{account}}", { account: state.connection.label })}</p>}
                 </div>
                 <ArrivalProgress state={state} arrival={arrival} />
@@ -170,15 +178,15 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
 
             {heading === 'choose' && (
                 <div>
-                    <h1 tabIndex={-1} className={h1}>{t("This computer and your account both have a library")}</h1>
+                    <h1 ref={title} tabIndex={-1} className={h1}>{t("This computer and your account both have a library")}</h1>
                     <p className="mt-2 text-base text-secondary">{t("In Settings you see what each holds and choose the one to keep. The other is replaced, and a backup of it is saved first. Until you choose, nothing changes, and the courses from your account do not come here.")}</p>
                 </div>
             )}
 
             {heading === 'here' && (
                 <div>
-                    <ConnectProblem refusal={refusal} error={null} host={host} />
-                    <h1 tabIndex={-1} className={h1}>{courses ? t("Your courses are here") : t("This account has no courses yet")}</h1>
+                    <ConnectProblem refusal={refusal} error={null} host={refusal?.host ?? host} />
+                    <h1 ref={title} tabIndex={-1} className={h1}>{courses ? t("Your courses are here") : t("This account has no courses yet")}</h1>
                     {state?.connection?.label && <p className="mt-2 text-base text-secondary">{t("Signed in as {{account}}", { account: state.connection.label })}</p>}
                     <p className="mt-2 text-base text-secondary">
                         {courses
@@ -205,7 +213,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                     : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
                     : heading === 'choose' || heading === 'stopped' ? <Button variant="quiet" edge onClick={() => onDone(true)}>{t("Not now")}</Button> : <span />}
-                {heading === 'checking' ? null : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
+                {heading === 'checking' ? unread >= LIST_TRIES && <Button variant="neutral" onClick={() => onDone(true)}>{t("Continue")}</Button> : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
                     ? phase === 'waiting' ? state?.handover?.page && <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
                     : <Button variant="primary" onClick={() => void signIn()} busy={busy} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the sign-in page")}</Button>
                     // A wrong account costs more than one press too many: its courses would be made in it.

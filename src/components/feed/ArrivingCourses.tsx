@@ -14,15 +14,16 @@ const STOPPED = new Set(['paused', 'removed']);
 
 /**
  * Signed in, and the account's courses are not all here: on their way, or
- * stopped on it. Null otherwise. `justNow`: signed in a moment ago, so a round
- * that never ended counts too, though it had not begun to copy.
+ * stopped on it. Null otherwise. An account that could not be asked yet counts
+ * too: a course made meanwhile would be a second library. `inWelcome`: its own
+ * sign-in step says "Checking your account" while the first question is out.
  */
-export function arrivalOf(state: SyncState | null, justNow = false): 'copying' | 'stopped' | null {
+export function arrivalOf(state: SyncState | null, inWelcome = false): 'copying' | 'stopped' | null {
     const phase = state?.phase ?? 'off';
     if (!state?.connection || phase === 'off' || phase === 'choose') return null;
-    if (state.firstCopy?.way !== 'down' && !(justNow && !state.lastRound)) return null;
+    if (state.firstCopy ? state.firstCopy.way !== 'down' : !state.awaiting) return null;
     if (STOPPED.has(phase)) return 'stopped';
-    return state.firstCopy || phase === 'offline' || phase === 'error' ? 'copying' : null;
+    return state.firstCopy || phase === 'offline' || phase === 'error' || !inWelcome ? 'copying' : null;
 }
 
 export function ArrivalTitle({ arrival }: { arrival: 'copying' | 'stopped' }) {
