@@ -23,13 +23,13 @@ import {
 } from './journeyStyle';
 import AtlasCard, { AtlasFocus } from './AtlasCard';
 import MapOverlay from './MapOverlay';
-import { discView, viewAbove } from './framing';
+import { discView, liftAt, liftLeft, viewAbove } from './framing';
 import { regionNamesShown } from './atlasSettings';
 import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheelPixels } from './globeInput';
 import {
     CAP_FILL, CapEllipse, Vec3, angleBetween, capEllipse, capPoint, faceOn, project, rotate,
     tangentBasis, topicOffset, unit3, unrotate, flatXY, flatLonLat, viewOfLonLat,
-    FLAT_DX_DLON, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK, flatRow,
+    FLAT_DX_DLON, FLAT_HALF_H, flatScale, flatScaleMax, flatCosLat, flatUnit, flatMinK, flatRow,
 } from './globeProjection';
 import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuild';
 import { cityAt } from './globeCities';
@@ -38,7 +38,7 @@ import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofCo
 import { nameSpot, type NameSpot } from './countryNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
-import { landView, flatHomeYaw } from './homeView';
+import { flatHomeYaw, keepHome, landView, lastHome } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -372,6 +372,11 @@ const FOLLOW_OMEGA = 3.2;
 /** How briskly the disc rises above the course player as it appears, and
  *  settles back when the course is put away. */
 const LIFT_OMEGA = 6;
+/** A course is brought this much closer at most to spare the sheet a band under its edge. */
+const COVER_STRETCH = 1.12;
+/** …and on a map taller than it is wide this much closer: the names are as large there as on a
+ *  wide one, and at the wide map's distance those of the course's own regions stand in each other's way. */
+const UPRIGHT_CLOSER = 1.2;
 // The window it holds, its dead bands and the zoom's and the ending's arms are
 // `journeyStyle.ts`, measured once and read from there by both surfaces. The ending is
 // still the softest arm here, and its zoom still the stiffer half, so the planet
@@ -460,7 +465,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      * different kind of move.
      */
     const targetRef = useRef<
-        { yaw: number; pitch: number; k?: number; omega?: number; kOmega?: number } | null
+        { yaw: number; pitch: number; k?: number; omega?: number; kOmega?: number; course?: boolean } | null
     >(null);
     /**
      * How fast the camera is moving — radians a second in yaw and pitch, and
@@ -532,6 +537,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  disc is lifted for it right now (`framing.ts`). */
     const insetRef = useRef(0);
     const liftRef = useRef(0);
+    /** The sheet as it stood when a traced course was let go. Its middle keeps its height on
+     *  screen, so nothing on it moves; turning the camera to a new middle instead would bend all
+     *  the land away from that middle. `most` is the tallest the frame has
+     *  been since; `lift` at scale `R` is what the zoom takes back, and `left` how much of it
+     *  still stands (`liftLeft`). `regions` are the course's own: their names keep their places. */
+    const heldRef = useRef<{ w: number; h: number; most: number; lift: number; R: number; left: number; regions: Set<number> | null } | null>(null);
+    const wasTracingRef = useRef(false);
+    const tracedInRef = useRef<Set<number> | null>(null);
+    /** The size the last frame was drawn at: a course can go in the same breath as the frame changes. */
+    const drawnSizeRef = useRef({ w: 0, h: 0 });
 
     const [hover, setHover] = useState<Hit | null>(null);
     const [pinned, setPinned] = useState<Hit | null>(null);
@@ -647,14 +662,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
     /**
      * Where each surface opens (`homeView.ts`): the planet facing the most
-     * land, and the sheet with its seam on the least. Asked of the regions
-     * alone, so the same library opens the same way.
+     * land, and the sheet with its seam on the least. It opens as it did last
+     * time while that is still a good view, so a library that grew is found
+     * where it was.
      */
     const home = useMemo(() => {
         const land = placed0.map(p => ({ u: p.u, cap: p.cap }));
-        if (flat) return { yaw: flatHomeYaw(land), pitch: 0 };
-        return landView(land) ?? { yaw: 0, pitch: EMPTY_PITCH };
+        if (flat) return { yaw: flatHomeYaw(land, lastHome('flat')?.yaw), pitch: 0 };
+        return landView(land, lastHome('globe')) ?? { yaw: 0, pitch: EMPTY_PITCH };
     }, [placed0, flat]);
+    useEffect(() => { if (placed0.length) keepHome(flat ? 'flat' : 'globe', home); }, [placed0, flat, home]);
     const homeRef = useRef(home);
     homeRef.current = home;
     /** The camera has been put somewhere: by the reader, or by a move. Until
@@ -816,10 +833,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const reachK = useCallback((reach: number) => {
         if (!flatRef.current) return (FOLLOW_FILL * 0.5) / (BASE_FILL * Math.sin(Math.min(reach, Math.PI / 2)));
         const { w, h } = sizeRef.current;
-        const side = Math.max(1, Math.min(w, h - 2 * liftRef.current));
-        const k1 = radius() / camRef.current.k;
+        // A held lift goes with the move this is asked for (`heldRef`).
+        const { side } = discView(w, h, heldRef.current ? 0 : liftRef.current);
+        const k1 = flatUnit(w, Math.max(1, h - 2 * (heldRef.current ? 0 : liftRef.current))) || 1;
         return (FOLLOW_FILL * 0.5 * side) / (k1 * Math.max(reach, 1e-6));
-    }, [radius]);
+    }, []);
 
     /** A pitch the surface allows at zoom `k`. */
     const pitchAt = useCallback((pitch: number, k: number) => {
@@ -978,6 +996,37 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             trace: tracing, journeyStep: stepNow, tracePlaces: traceAt,
             tracedRegions: tracedIn, pace: paceNow,
         } = live.current;
+        // A course let go leaves the sheet exactly where it is: camera, scale and middle. The
+        // player gives its room back and the phone's list grows, and the lift takes the difference
+        // in the frame's height (`liftAt`), so all of the land stands still. The middle goes back
+        // to the frame's own only with a move the reader asks for: the zoom takes the lift back as
+        // it goes (`zoomTo`), a flight or a new course eases it away below.
+        if (flatRef.current && wasTracingRef.current && !tracing) {
+            heldRef.current = { ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1, regions: tracedInRef.current };
+            // The flight to the course ends with it; one asked for since is the reader's.
+            if (targetRef.current?.course) targetRef.current = null;
+            spinRef.current = 0;
+            camVelRef.current = { yaw: 0, pitch: 0, lk: 0 };
+        }
+        wasTracingRef.current = !!tracing;
+        tracedInRef.current = tracedIn;
+        const stood = heldRef.current;
+        if (stood && (tracing || targetRef.current || !flatRef.current)) heldRef.current = null;
+        else if (stood && (stood.w !== w || stood.h !== h)) {
+            // Another width is a frame of its own to fill. The list opening and closing under a map
+            // of the same width moves nothing, unless the map is now taller than the course left it
+            // and the sheet ends above its foot: then the middle is eased back.
+            if (stood.w !== w) {
+                heldRef.current = null;
+                liftRef.current = 0;
+            } else {
+                const { cy } = discView(w, stood.h, liftRef.current);
+                liftRef.current = liftAt(h, cy);
+                const R = radius(), bare = h > stood.most && cy + FLAT_HALF_H * R < h - 1;
+                heldRef.current = bare ? null : { ...stood, h, most: Math.max(stood.most, h), lift: liftRef.current, R, left: 1 };
+            }
+        }
+        drawnSizeRef.current = { w, h };
         const flown = advanceFlight(flightRef.current, tracing, stepNow, frameMs, reduceMotion, paceNow);
         if (!flown) followKRef.current = null;
         const flying = flown?.flying ?? false;
@@ -1194,12 +1243,19 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // While a course is traced the disc rises into the box above the
         // player's strip (`framing.ts`), eased so the planet slides up as the
         // player arrives instead of jumping.
-        const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift : 0;
+        const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift : heldRef.current ? liftRef.current : 0;
         if (liftRef.current !== liftGoal) {
             const e = reduceMotion ? 1 : 1 - Math.exp(-LIFT_OMEGA * dt);
+            const R = radius();
             liftRef.current += (liftGoal - liftRef.current) * e;
             if (Math.abs(liftGoal - liftRef.current) < 0.5) liftRef.current = liftGoal;
             else moving = true;
+            // A lift going with no move of the camera keeps the land its size: a zoom is a share of
+            // the box the lift leaves, and that box grows.
+            if (flatRef.current && !tracing && !targetRef.current) {
+                cam.k = clamp(R / flatUnit(w, Math.max(1, h - 2 * liftRef.current)), surfaceRef.current.minK, surfaceRef.current.maxK);
+                cam.pitch = pitchAt(cam.pitch, cam.k);
+            }
         }
         // The sheet's floor follows the frame (`flatMinK`), lift included, so
         // it is read after the lift moved: a phone turned on its side, or the
@@ -2187,10 +2243,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
         const landNames: { rows: Box[]; a: number }[] = [];
+        // A course let go leaves its countries' names first in line, or a larger neighbour would take
+        // the place of one that was just being read, on a map that stands still.
+        const namedFirst = tracedIn ?? heldRef.current?.regions;
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
-            undimmed: regionMatches(p.region) && (!tracedIn || tracedIn.has(p.region.id)),
+            undimmed: regionMatches(p.region) && (!namedFirst || namedFirst.has(p.region.id)),
             size: p.region.size,
         });
         const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)) || a.p.region.id - b.p.region.id);
@@ -2630,11 +2689,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // where it is drawn.
             canvas.width = capture ? capture.width : Math.round(r.width * dpr);
             canvas.height = capture ? capture.height : Math.round(r.height * dpr);
-            requestDraw();
+            // A resized canvas is empty, and it is shown before the next frame runs.
+            drawRef.current();
         });
         ro.observe(wrap);
         return () => ro.disconnect();
-    }, [requestDraw, capture]);
+    }, [capture]);
 
     // `trace` and `journeyStep` too: the loop stops once
     // nothing moves, and a replay's first step can reach `live` AFTER the frame
@@ -2697,6 +2757,54 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         cam.yaw -= dx / (R * across) / Math.max(0.35, Math.cos(cam.pitch));
         cam.pitch = pitchAt(cam.pitch + dy / R, cam.k);
     }, [radius, pitchAt]);
+
+    /**
+     * Zoom to `k`: the planet about its own middle, the sheet about `at`, the point on screen
+     * whose ground stays under the pointer. Moving it by the pixels the zoom carried it is exact
+     * at the sheet's middle and close everywhere a zoomed-in reader points.
+     *
+     * On a sheet held where a course left it (`heldRef`) the zoom also brings the middle back to
+     * the frame's own, a share at a time (`liftLeft`): zoomed all the way out it fills the frame.
+     */
+    const zoomTo = useCallback((k: number, at?: { x: number; y: number }) => {
+        const cam = camRef.current;
+        const { w, h } = sizeRef.current;
+        const k0 = cam.k, R0 = radius();
+        const { cx, cy } = discView(w, h, liftRef.current);
+        cam.k = clamp(k, surfaceRef.current.minK, surfaceRef.current.maxK);
+        if (!flatRef.current || !w || !h) return;
+        const held = heldRef.current;
+        if (cam.k === k0) {
+            // No further out to go, and asked to: what is left of the lift is eased away.
+            if (held && k < k0) heldRef.current = null;
+            return;
+        }
+        if (held) {
+            // Gone by the scale at which the sheet just fills the frame: any later, and a band
+            // would show under it. A course that was wider than that has the whole world's to go.
+            const R = radius(), fills = flatUnit(w, h);
+            const floor = held.R > fills * 1.001 ? fills : fills * flatMinK(w, h);
+            const { maxK } = surfaceRef.current;
+            const left = liftLeft(held.left, R0, R, held.R, floor);
+            const kAt = (lift: number) => R / flatUnit(w, Math.max(1, h - 2 * lift));
+            // As close as the zoom goes, what a smaller lift takes off the scale cannot be made up
+            // for: the lift stays, or zooming in would draw the land smaller.
+            if (kAt(held.lift * left) <= maxK) {
+                held.left = left;
+                liftRef.current = held.lift * left;
+            }
+            // Out there, or where it leaves a band beside a sheet that could fill the frame, what is
+            // left is eased away like any other lift.
+            const spare = FLAT_HALF_H * R - h / 2;
+            if (!held.left || R <= floor * 1.001 || (R >= fills && Math.abs(liftRef.current) > spare)) heldRef.current = null;
+            cam.k = clamp(kAt(liftRef.current), surfaceRef.current.minK, maxK);
+        }
+        if (!at) return;
+        const grow = radius() / R0;
+        // A middle on its way back slides the whole sheet and is not panned against: a turn of the
+        // camera bends the land at the edges by far more than the slide moves it.
+        pan((at.x - cx) * (1 - grow), (at.y - cy) * (1 - grow));
+    }, [radius, pan]);
 
     // ---- pointer -------------------------------------------------------------
     useEffect(() => {
@@ -2774,17 +2882,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const d = Math.hypot(a.x - b.x, a.y - b.y);
                 const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
                 if (pinchBase > 0) {
-                    const k0 = camRef.current.k;
-                    camRef.current.k = clamp(k0 * (d / pinchBase), surfaceRef.current.minK, surfaceRef.current.maxK);
                     // On the sheet the ground between the fingers stays between
                     // them, as under the wheel's pointer; the planet zooms
                     // about its middle, as it does for the wheel.
-                    if (flatRef.current && camRef.current.k !== k0) {
-                        const { w, h } = sizeRef.current;
-                        const { cx, cy } = discView(w, h, liftRef.current);
-                        const grow = 1 - camRef.current.k / k0;
-                        pan((mid.x - cx) * grow, (mid.y - cy) * grow);
-                    }
+                    zoomTo(camRef.current.k * (d / pinchBase), mid);
                     // Two fingers sliding together carry the map with them.
                     pan(mid.x - pinchMid.x, mid.y - pinchMid.y);
                     requestDraw();
@@ -2901,19 +3002,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // Turning is what a drag is for.
             //
             // The sheet IS a plane, and there the anchor is what every map
-            // does: the ground under the pointer stays under it. Moving it by
-            // the pixels the zoom carried it is exact at the sheet's middle and
-            // close everywhere a zoomed-in reader points.
-            const cam = camRef.current;
-            const k0 = cam.k;
-            cam.k = clamp(k0 * Math.exp(-wheelPixels(e) * 0.0015), surfaceRef.current.minK, surfaceRef.current.maxK);
-            if (flatRef.current && cam.k !== k0) {
-                const { w, h } = sizeRef.current;
-                const { cx, cy } = discView(w, h, liftRef.current);
-                const p = local(e as unknown as PointerEvent);
-                const grow = 1 - cam.k / k0;
-                pan((p.x - cx) * grow, (p.y - cy) * grow);
-            }
+            // does: the ground under the pointer stays under it (`zoomTo`).
+            zoomTo(camRef.current.k * Math.exp(-wheelPixels(e) * 0.0015), local(e as unknown as PointerEvent));
             requestDraw();
         };
 
@@ -2931,7 +3021,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             canvas.removeEventListener('pointerleave', onLeave);
             canvas.removeEventListener('wheel', onWheel);
         };
-    }, [anchorFor, dismissCard, pan, pick, requestDraw, takeCamera]);
+    }, [anchorFor, dismissCard, pan, pick, requestDraw, takeCamera, zoomTo]);
 
     // ---- the handle ----------------------------------------------------------
     /** Turn to face `u`, taking the short way round, and hold the camera there. */
@@ -2976,14 +3066,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // The whole sheet shows every country a few per cent of the frame wide,
         // so on the sheet a fly-to also comes close enough to see the country,
         // stopping short of a small one filling the frame, and never back out.
+        // A held lift goes on the way, so the scale stood at is told in the frame without it.
+        const { w, h } = sizeRef.current;
+        const stands = heldRef.current ? radius() / flatUnit(w, h) : camRef.current.k;
         const k = flatRef.current
-            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), FLY_TO_K))
+            ? Math.max(stands, Math.min(reachK(p.cap * 1.6), FLY_TO_K))
             : undefined;
         targetRef.current = { yaw: wrapped, pitch: pitchAt(pitch, k ?? camRef.current.k), k };
         spinRef.current = 0;
         setSpinning(false);
         requestDraw();
-    }, [requestDraw, pitchAt, reachK]);
+    }, [requestDraw, pitchAt, reachK, radius]);
 
     const reset = useCallback(() => {
         // The opening view is a place on the planet, not a number of turns
@@ -3037,12 +3130,22 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         let reach = 0;
         for (const p of seen) reach = Math.max(reach, angleBetween(middle, p.u));
         const S = surfaceRef.current;
-        const fit = reach > 1e-4 ? reachK(reach) : S.followK;
+        let fit = reach > 1e-4 ? reachK(reach) : S.followK;
+        // The sheet's middle stands above the player, so its lower edge can end just short of the
+        // map's: a course that leaves only a thin band there comes that much closer instead.
+        const { w, h } = sizeRef.current;
+        if (flatRef.current && w && h) {
+            if (w < h) fit *= UPRIGHT_CLOSER;
+            const above = viewAbove(w, h, insetRef.current);
+            const covers = (h / 2 + above.lift) / (FLAT_HALF_H * flatUnit(w, above.h));
+            if (fit < covers && fit * COVER_STRETCH >= covers) fit = covers;
+        }
         // The replay lets go of the camera: while it follows, a target is
         // ignored, and the ending (`endJourney`) stood still on the last step.
         followRef.current = false;
         followKRef.current = null;
         turnTo(middle, clamp(fit, S.minK, S.followK), ease, instant);
+        if (targetRef.current) targetRef.current.course = true;
     }, [turnTo, reachK]);
 
     const frameOnCourse = useCallback((course: CourseTrace, opts?: { instant?: boolean }) => {
@@ -3097,9 +3200,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
     const zoomBy = useCallback((f: number) => {
         takeCamera();
-        camRef.current.k = clamp(camRef.current.k * f, surfaceRef.current.minK, surfaceRef.current.maxK);
+        zoomTo(camRef.current.k * f);
         requestDraw();
-    }, [requestDraw, takeCamera]);
+    }, [requestDraw, takeCamera, zoomTo]);
 
     // ---- keyboard ------------------------------------------------------------
     const onKeyDown = (e: ReactKeyboardEvent) => {
