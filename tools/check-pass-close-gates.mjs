@@ -500,8 +500,16 @@ console.log('--- the Atlas line opens the map on the topic ---');
         // The courses this device's map has shown before.
         if (shown) w.localStorage.setItem('terramentor-map-seen', JSON.stringify(shown));
         let held = null, drawnAnew = null;
-        w.fetch = async (url) => {
-            if (/\/atlas\/redraw$/.test(String(url))) return new Response(JSON.stringify(await drawnAnew.answer), { headers: { 'content-type': 'application/json' } });
+        // How long each request may take, and a way to have that time over.
+        const limits = [], clock = w.setTimeout.bind(w);
+        w.setTimeout = (fn, ms, ...rest) => { if (ms >= 30_000) limits.push({ fn, ms }); return clock(fn, ms, ...rest); };
+        w.fetch = async (url, init) => {
+            if (/\/atlas\/redraw$/.test(String(url))) {
+                const limit = limits.at(-1);
+                drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
+                const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
+                return new Response(JSON.stringify(await Promise.race([drawnAnew.answer, over])), { headers: { 'content-type': 'application/json' } });
+            }
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
             const mine = isAtlas && held;
             if (mine) await mine.wait;
@@ -524,6 +532,8 @@ console.log('--- the Atlas line opens the map on the topic ---');
                 await w.__gate.act(async () => { [...w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent)).click(); });
                 return async (next) => { open(next); await flush(); };
             },
+            /** The redraw's time is over before the server is done with it. */
+            giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
             again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
@@ -625,6 +635,23 @@ console.log('--- the Atlas line opens the map on the topic ---');
         await p.go('/atlas?topic=99');
         await again(DRAWN); await late(MAP, DRAWN);
         check('...also one that has nowhere to go', p.at() === '/atlas' && p.w.__flights.join() === '7' && /Region 6/.test(p.text()), `${p.w.__flights} ${p.at()}`);
+        p.close();
+    }
+    {
+        // A big library is drawn for longer than the page waits; the server goes on, and what is asked next waits there.
+        const DRAWN = { ...MAP, regions: [region(6, [1, 2, 3, 10, 4])] };
+        const p = await atlasPage(['/atlas'], MAP);
+        const failed = () => p.w.__gate.useStore.getState().toasts.filter(t => t.type === 'error').length;
+        await p.redraw();
+        const answer = p.hold(), patience = await p.giveUp();
+        const button = [...p.w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent));
+        check('a redraw longer than the page waits is not called failed: the page asks for the map and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
+        await answer(DRAWN);
+        check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
+        await p.redraw();
+        const lost = p.hold();
+        await p.giveUp(); await lost('gone');
+        check('...while one that cannot be read either is', failed() === 1 && /Region 6/.test(p.text()), `${failed()} error(s)`);
         p.close();
     }
     {

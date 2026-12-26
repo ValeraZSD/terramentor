@@ -2572,10 +2572,11 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
     /** Lays the whole map out again: every place may move. Answers with the new map. */
-    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST' }),
+    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST', timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 

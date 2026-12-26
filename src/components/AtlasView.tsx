@@ -691,7 +691,8 @@ export default function AtlasView() {
         setRedrawing(true);
         const mine = ++redrawAsked;
         try {
-            const next = await api.redrawAtlas();
+            // Given up on here, it goes on there: the next answer waits for it.
+            const next = await api.redrawAtlas().catch(e => { if (e?.timedOut) return api.getAtlas(); throw e; });
             if (mine !== redrawAsked) return;
             redrawn++;
             lastAtlas = next;
