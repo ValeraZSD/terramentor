@@ -2571,17 +2571,19 @@ export const api = {
 
     // ATLAS — the library as one space (server/atlas.js). Never rejects on a
     // missing topic space: `available:false` + `reason` is the answer.
-    getAtlas: (opts: { refresh?: boolean; archived?: boolean } = {}) => {
+    getAtlas: (opts: { refresh?: boolean; archived?: boolean; names?: boolean } = {}) => {
         const params = new URLSearchParams();
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
+        // false: no model is asked to name what has no name yet.
+        if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
     },
-    /** Lays the whole map out again: every place may move. Answers with the new map. */
-    /** Vectors and places for what a course being written has so far. */
+    /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
     mapArrivals: (projectId: number) =>
-        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }) }),
+        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
+    /** Lays the whole map out again: every place may move. Answers with the new map. */
     redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST' }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),

@@ -327,7 +327,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         void pick(view);
     };
 
-    const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> | null => {
+    const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> & { buttons: number } | null => {
         const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
         if (!el || !text || !a || !b || !el.clientWidth || !el.clientHeight) return null;
         const w = el.clientWidth, h = el.clientHeight;
@@ -348,6 +348,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             field: !beside ? { x: 0, y: fieldTop, w, h: room }
                 : { x: rtl ? at.right : 0, y: fieldTop, w: rtl ? w - at.right : at.left, h: room },
             edge: [left.width ? left.right : 0, right.width ? w - right.left : 0],
+            buttons: Math.max(a.bottom, b.bottom) + 8,
             origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10, fill: null },
             seed: run.seed,
             words: phrases(),

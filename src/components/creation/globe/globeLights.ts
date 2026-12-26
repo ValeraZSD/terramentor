@@ -32,7 +32,7 @@ const TAIL = 14;
 /** How far a light reaches over the ground round it, in pixels at rest. */
 const POOL = 52;
 /** Below this a place is on the rim, and goes out before it is round the back. */
-const LIMB = 0.14;
+const LIMB = 0.34;
 
 export interface Place {
     u: Vec3;
@@ -107,6 +107,8 @@ const STARS = Array.from({ length: 170 }, (_, i) => {
 
 export interface Lights {
     draw: (g: CanvasRenderingContext2D, view: GlobeView, moment: SceneMoment, places: Map<string, Place>, seen: number) => void;
+    /** Where the title of the topic in work was last written, or null. */
+    title: () => { x0: number; y0: number; x1: number; y1: number } | null;
 }
 
 export function createLights(look: LightsLook): Lights {
@@ -171,6 +173,7 @@ export function createLights(look: LightsLook): Lights {
         ball(-0.42, -0.5, 0, 0.95, [[0, css([1, 1, 1], dark ? 0.13 : 0.34)], [0.5, css([1, 1, 1], dark ? 0.045 : 0.12)], [1, css([1, 1, 1], 0)]]);
     };
 
+    let written: ReturnType<Lights['title']> = null;
     /** The title of the topic in work, on a slip of its own: the land under it has names too. */
     const slip = (g: CanvasRenderingContext2D, text: string, x: number, y: number, off: number, a: number) => {
         if (a <= 0.02) return;
@@ -187,6 +190,7 @@ export function createLights(look: LightsLook): Lights {
         const above = y - off - high >= look.top;
         const top = above ? y - off - high : y + off;
         if (top + high > look.bottom) return;
+        written = { x0: left - 3, y0: top - 3, x1: left + wide + 3, y1: top + high + 3 };
         g.globalAlpha = a * 0.94;
         g.beginPath();
         g.roundRect(left, top, wide, high, high / 2);
@@ -208,6 +212,7 @@ export function createLights(look: LightsLook): Lights {
 
     const draw: Lights['draw'] = (g, v, m, places, seen) => {
         const now = m.now;
+        written = null;
         sky(g, v, seen);
         const at = (id: string) => {
             const p = places.get(id);
@@ -323,5 +328,5 @@ export function createLights(look: LightsLook): Lights {
         g.globalAlpha = 1;
     };
 
-    return { draw };
+    return { draw, title: () => written };
 }

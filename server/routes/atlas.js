@@ -20,6 +20,7 @@ app.get('/api/atlas', async (req, res) => {
             regionSimilarity: Number.isFinite(raw) ? Math.max(0.5, Math.min(0.95, raw)) : undefined,
             includeArchived: req.query.archived === 'true',
             refresh: req.query.refresh === 'true',
+            names: req.query.names !== 'false',
         });
         res.json(atlas);
     } catch (err) {

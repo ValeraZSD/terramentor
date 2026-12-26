@@ -128,6 +128,11 @@ export interface GlobeMapHandle {
     view: () => GlobeView | null;
     /** Turn, and come as close as fits, until these places are in front of the reader. */
     face: (places: Vec3[], opts?: { omega?: number; closest?: number; instant?: boolean }) => void;
+    /** The planet has less than this many pixels left to turn, and its cities stand. A turn's last
+     *  pixel takes as long as all the others, and nobody sees it. */
+    atRest: (px: number) => boolean;
+    /** What a page lays over the planet has changed: its names make room, or take it back. */
+    redraw: () => void;
 }
 
 export interface GlobeView {
@@ -149,6 +154,10 @@ export interface GlobeStage {
     drift: boolean;
     /** What the page marks on the planet: no country's name is written over one of these. */
     lights: () => Vec3[];
+    /** What of the page stands over the planet, its buttons and its words: no name is written there. In CSS pixels. */
+    covered: () => Box[];
+    /** The countries' names go on a canvas of the page's, over whatever it lays on the land. */
+    names: () => HTMLCanvasElement | null;
     /** Called at the end of every frame the planet draws. */
     onPaint: () => void;
     /** The reader took the planet in hand. */
@@ -286,6 +295,8 @@ const DRIFT_MS = 4800;
 const DRIFT_EASE_MS = 1600;
 /** …and how long a stage's own turn takes to begin or to come to rest, in seconds. */
 const STAGE_EASE_S = 1.2;
+/** The room a light of the page's keeps from a country's name, in CSS pixels. */
+const LIGHT_CLEAR = 9;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -722,6 +733,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         if (placedCamRef.current) return;
         const was = homedRef.current;
         if (was && Math.abs(was.yaw - home.yaw) < 1e-9 && Math.abs(was.pitch - home.pitch) < 1e-9) return;
+        // On a page's stage new land never turns the planet: the page does.
+        if (was && stageRef.current) return;
         homedRef.current = home;
         camRef.current = { yaw: home.yaw, pitch: clamp(home.pitch, -MAX_PITCH, MAX_PITCH), k: camRef.current.k };
     }, [home]);
@@ -2232,9 +2245,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // `flush`: names are placed first, so a circle knows which of them
         // would cover it.
         let fading = false;
-        const labeller = createLabeller(ctx, {
+        const layer = stageRef.current?.names(), words = layer?.getContext('2d');
+        if (layer && words) {
+            if (layer.width !== canvas.width || layer.height !== canvas.height) { layer.width = canvas.width; layer.height = canvas.height; }
+            words.setTransform(1, 0, 0, 1, 0, 0);
+            words.clearRect(0, 0, layer.width, layer.height);
+            words.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        const labeller = createLabeller(words ?? ctx, {
             width: w, height: h, ink: palette.ink, halo: palette.lit, defer: true,
         });
+        for (const b of stageRef.current?.covered() ?? []) labeller.reserve(b.x0, b.y0, b.x1, b.y1);
         // The panels floating over the map (the surface switch, the course
         // panel, the zoom buttons, the player) cover whatever is drawn under
         // them, so no name is placed there: one under a panel is cut in half
@@ -2319,9 +2340,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
+        const lit: { x: number; y: number }[] = [];
         for (const u of stageRef.current?.lights() ?? []) {
             const v = turn(u);
-            if (v[2] > 0) lookedFor.push(project(v, cx, cy, R));
+            if (v[2] > 0) lit.push(project(v, cx, cy, R));
         }
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
@@ -2374,6 +2396,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // A stage's planet has nothing round it: a name that ran over its rim would hang in the air.
                 && (!stageRef.current || rows.every(r => Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
+                && !lit.some(c => rows.some(r => c.x > r.x0 - LIGHT_CLEAR && c.x < r.x1 + LIGHT_CLEAR && c.y > r.y0 - LIGHT_CLEAR && c.y < r.y1 + LIGHT_CLEAR))
                 && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
@@ -3271,7 +3294,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             };
         },
         face,
-    }), [flyTo, reset, frameOnCourse, endJourney, followJourney, dismissCard, radius, face]);
+        redraw: requestDraw,
+        atRest: px => {
+            const R = radius(), cam = camRef.current, to = targetRef.current, v = camVelRef.current;
+            const left = to ? Math.hypot(to.yaw - cam.yaw, to.pitch - cam.pitch, to.k == null ? 0 : Math.log(to.k / cam.k)) * R : 0;
+            return left < px && Math.hypot(v.yaw, v.pitch, v.lk) * R < px * 2 && !citiesRef.current.pending
+                && live.current.cityMap === citiesRef.current.built && (!live.current.cityMap || cityFadeRef.current >= 1);
+        },
+    }), [flyTo, reset, frameOnCourse, endJourney, followJourney, dismissCard, radius, face, requestDraw]);
 
     const zoomBy = useCallback((f: number) => {
         takeCamera();

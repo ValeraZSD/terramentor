@@ -124,7 +124,7 @@ else {
     check('...under the name the screen knows it by', first.nodes.find(n => n.id === topics[3])?.path === 'p0s0t3');
     check('only what is new is asked of the embedding model', embedded === 10, embedded);
     const moved = oldIds.map(id => degrees(before.get(id), now.get(id))).sort((a, b) => a - b);
-    check('nothing that lay there is laid out again', moved[Math.floor(moved.length / 2)] < 3, moved.at(-1).toFixed(1));
+    check('nothing that lay there is laid out again', moved[Math.floor(moved.length / 2)] < 3 && moved.at(-1) < 8, moved.at(-1).toFixed(1));
     const homes = new Set(first.atlas.regions.filter(r => r.topics.some(t => topics.includes(t.id))).map(r => r.id));
     check('topics of one subject lie together', homes.size === 1, homes.size);
     check('no region is named meanwhile: the chat model is the course writer\'s', named === 0, named);
@@ -208,9 +208,15 @@ console.log('\n--- the lights ---');
         check('with nothing of the course on it there is nothing to turn to', L.aimAt(n, new Map()) === null);
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
-    check('the planet is not turned while a still of the old land lies on it: its names would be seen twice',
-        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.indexOf('holding.current = true') < src.indexOf('globe.current?.settled(), REST_MS')
+    check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',
+        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.includes('holding.current = true') && src.indexOf('holding.current = true') < src.indexOf('globe.current?.atRest(REST_PX), REST_MS')
         && /const ends = \(\) => \{ old\.remove\(\); free\(\); \};/.test(src));
+    check('...nor before its longest turn is over', Number(/const REST_MS = (\d+)/.exec(src)?.[1]) >= 8000);
+    check('a run continued on this screen gets its new places: the asking does not end with the run',
+        /while \(!gone\) \{[\s\S]*?await pause\(missing\.length \? AGAIN_MS : 400\);\n\s*\}/.test(src.replace(/\r/g, '')) && !/m\?\.end[^\n]*\) return;/.test(src));
+    // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
+    check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
+        /canvas\.after\(old\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
 
     const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
     const mid = L.placeAt(glide, 5.35);
