@@ -55,7 +55,8 @@ async function start(key: string): Promise<Engine | null> {
     const files = engineFiles();
     if (!files) return null;
     const [texts, wasm] = await Promise.all([
-        courseTexts(heldCourses()),
+        // Of a setting two copies bring, the first counts: the one the computer was asked about last.
+        courseTexts([...heldCourses()].sort((a, b) => b.at - a.at)),
         fetch(files[1], { signal: AbortSignal.timeout(FILE_MS) }).then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${files[1]}: ${res.status}`)))),
     ]);
     if (!texts) return null;
