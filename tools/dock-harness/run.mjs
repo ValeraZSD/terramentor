@@ -466,13 +466,27 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...the arrow opens that task, and Stop stays the last', parts().map(n => n.split(' ')[0]), ['You', 'Open', 'Stop']);
     await click($$('[data-task-open]')[0]);
     check('...with its record', [!!$$('[role=dialog]').length, went.length], [true, 0]);
-    act(() => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-    await settle();
+    const closeRecord = async () => {
+        act(() => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle();
+    };
+    await closeRecord();
+    firstLessons.delete(7);
+    check('...and so do its words when the lesson is not there any more', [await pressStudy(), $$('[role=dialog]').length], [['', 1], 1]);
+    firstLessons.add(7);
+    await closeRecord();
+    for (const [what, task] of [['an app job', map], ['a job for another course', { ...map, projectId: 5, projectName: 'Human anatomy' }]]) {
+        await show([lessons, task]);
+        await show([task]);
+        check(`${what} is all that is left: the words name the course they go to`, [said(), await pressStudy()], ['You can study nowMusic theory', ['/project/7/study', 1]]);
+    }
+    check('...and a screen reader hears that line too', study().getAttribute('aria-description'), 'Music theory');
     await show([lessons, map]);
     for (const [why, gone] of [['its lesson is being written again', () => firstLessons.delete(7)], ['the course is gone', () => noAnswer.add(7)]]) {
         gone();
+        act(() => study().focus());
         check(`pressed when ${why}: the list, and no page`, await pressStudy(), ['', 2]);
-        check('...with the keyboard on the button that closes it', document.activeElement === summary() || document.activeElement === document.body, true);
+        check('...with the keyboard on the button that closes it', document.activeElement === summary(), true);
         await click(summary());
         firstLessons.add(7); noAnswer.delete(7);
     }
@@ -480,6 +494,16 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await click(study()); await click(study());
     await act(() => new Promise(r => setTimeout(r, 1500)));
     check('an answer that does not come: it goes by what the bar says, once', went.splice(0), ['/project/7/study']);
+    await click(study()); await click(summary());
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('the arrow pressed while it waits: the list, and the page stays', [chips().length, went.splice(0)], [2, []]);
+    await click(summary());
+    const walk = (path) => act(() => { dom.window.history.pushState({}, '', path); dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')); });
+    const wasAt = dom.window.location.pathname;
+    await click(study()); walk('/today');
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('gone to another page while it waits: the reader stays there', went.splice(0), []);
+    walk(wasAt);
     lateAnswer.delete(7);
     await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
     check('a failure, and any other state, is one button that opens the list', [!!study(), parts().length], [false, 1]);

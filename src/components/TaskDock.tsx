@@ -245,7 +245,7 @@ function useRowWords(task: AITaskSummary) {
 /** The same two lines while the app prepares a course that was just written:
  *  what the learner can do, then what goes on by itself. No percentage and no
  *  line along the edge; how far each task has got is in the list. */
-function useReadyWords(ready: CourseReady | null, { only = false, here = false } = {}) {
+function useReadyWords(ready: CourseReady | null, { only = false, here = false, goes = false } = {}) {
     const { t: tr } = useTranslation();
     if (!ready) return null;
     const { say, lessons, projectId, projectName, work } = ready;
@@ -258,8 +258,8 @@ function useReadyWords(ready: CourseReady | null, { only = false, here = false }
     if (here) return { title, state: projectName ?? '', ownState: !!projectName, about: '', own: false };
     if (lessons) return { title, state: doing, about: projectName ?? '', own: true };
     // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
-    // Not on a row with its own Stop: that says what it stops.
-    return projectName && !only ? { title, state: projectName, ownState: true, about: '', own: false } : { title, state: doing, about: elsewhere ?? '', own: true };
+    // Not on a row with its own Stop, which says what it stops, unless a press on the words goes to that course.
+    return projectName && (!only || goes) ? { title, state: projectName, ownState: true, about: '', own: false } : { title, state: doing, about: elsewhere ?? '', own: true };
 }
 
 /** Its shape: a book to open, or work that goes on. */
@@ -311,8 +311,8 @@ const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-cente
 /** The part of a row that is one press. The ring is inside: the bar clips. */
 const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
-/** The arrow at its end while its words go elsewhere: the same press, as wide as a finger. */
-const ARROW = `flex w-12 shrink-0 items-center justify-center self-stretch border-s border-hairline transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
+/** The arrow at its end while its words go elsewhere: the same press, and the arrow where it stood. */
+const ARROW = `flex shrink-0 items-center self-stretch border-s border-hairline px-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 /** The icon and the words of a course that can be studied: the way to its lesson. */
 function StudyPress({ ready, words, phone, onStudy }: {
@@ -321,7 +321,8 @@ function StudyPress({ ready, words, phone, onStudy }: {
     const { t: tr } = useTranslation();
     const act = ready.projectName ? tr("Start studying {{name}}", { name: ready.projectName }) : tr("Start Studying");
     return (
-        <button data-dock type="button" data-task-study="" onClick={onStudy} className={PRESS} aria-label={`${words.title}: ${act}`}>
+        <button data-dock type="button" data-task-study="" onClick={onStudy} className={PRESS}
+            aria-label={`${words.title}: ${act}`} aria-description={words.about ? `${words.state} · ${words.about}` : words.state}>
             <ReadyIcon ready={ready} />
             <RowText phone={phone} ownTitle={false} {...words} />
         </button>
@@ -351,7 +352,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
     // The app's own colour while it speaks to the learner: in the course's, a red
     // course read as something gone wrong.
     const accentVars = useTaskAccent(ready ? null : task.projectColor);
-    const readyWords = useReadyWords(ready, { only: true });
+    const readyWords = useReadyWords(ready, { only: true, goes: !!onStudy });
     const { kindLabel, title, state, about, own } = useRowWords(task);
     const split = ready && readyWords && onStudy;
     const written = progressSize(task);
@@ -403,7 +404,9 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
-                {split ? <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" /> : ready && readyWords ? <>
+                {split ? <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
+                    <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" />
+                </span> : ready && readyWords ? <>
                     <ReadyIcon ready={ready} />
                     <RowText phone={phone} ownTitle={false} {...readyWords} />
                 </> : <>
@@ -473,7 +476,7 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                 aria-label={split ? list : undefined}
                 title={split ? list : undefined}
             >
-                {split ? <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" /> : <>
+                {!split && <>
                 {/* Open, its words stay where they were, over the rows' own. */}
                 {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
                 {expanded
@@ -489,11 +492,11 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                         {running.progress.percent != null && <span>{running.progress.percent}%</span>}
                     </span>
                 )}
+                </>}
                 {/* In a box of the rows' own button, so it stands in their column. */}
                 <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
-                    {count > 1 && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
+                    {(split || count > 1) && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
                 </span>
-                </>}
             </button>
         </div>
     );
@@ -773,16 +776,18 @@ export default function TaskDock() {
     // The bar's words were drawn a moment ago: the course can have gone since, or its lesson be
     // written again. So the press asks what Start Studying is offered on (`useFirstLesson`), and
     // opens the list where the answer is no. One that does not come goes by what the bar says.
-    const studyAsked = useRef(false);
+    // Another press on the bar meanwhile is what the reader wants instead.
+    const studyAsked = useRef<object | null>(null);
     const study = async (id: number) => {
         if (studyAsked.current) return;
-        studyAsked.current = true;
+        const asked = studyAsked.current = {};
         const from = window.location.href;
         const there = await Promise.race([
             api.getFirstLesson(id).then(r => r.written, () => false),
             new Promise<boolean>(done => { window.setTimeout(done, STUDY_ANSWER_MS, true); }),
         ]);
-        studyAsked.current = false;
+        if (studyAsked.current !== asked) return;
+        studyAsked.current = null;
         // The reader has gone somewhere else meanwhile.
         if (window.location.href !== from) return;
         const left = useStore.getState().aiTasks;
@@ -861,6 +866,7 @@ export default function TaskDock() {
                 inert={mapFullscreen && phone && !expanded}
                 onFocusCapture={e => { focusInRef.current = true; onStudyRef.current = e.target.hasAttribute('data-task-study'); }}
                 onBlurCapture={() => { focusInRef.current = false; }}
+                onClickCapture={e => { if (!(e.target as Element).closest('[data-task-study]')) studyAsked.current = null; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}
                 className={phone
