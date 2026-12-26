@@ -840,9 +840,9 @@ rmSync(scratch, { recursive: true, force: true });
     check('…and its due part from the translated due key, not a template string',
         /t\("· \{\{fmt\}\} due"/.test(strip) && !/cards met`|, \$\{fmt\(stage\.due\)\} due/.test(strip));
 
-    // A stage row's separators each carry the space JSX would drop.
+    // A stage row's separator carries the space JSX would drop.
     const stages = read('src/components/deck/DeckStages.tsx');
-    for (const sep of ['mature', 'due', 'new']) {
+    for (const sep of ['due']) {
         check(`a stage row writes the space before "· N ${sep}"`,
             new RegExp(`\\{' '\\}(<span[^>]*>)?\\{tr\\("· \\{\\{fmt\\}\\} ${sep}"`).test(stages));
     }

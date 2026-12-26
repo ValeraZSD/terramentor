@@ -302,6 +302,15 @@ try {
         releases.pt();
         await third;
         check('a single pick is written', writes.join(' ') === 'ui_language=pt', writes.join(' '));
+
+        // A search link is removed, and the list cannot be read again.
+        useStore.setState({ searchProviders: [{ id: 'a' }, { id: 'b' }] });
+        Object.assign(g.__api, { removeSearchProvider: async () => ({}), getSearchProviders: async () => { throw new Error('offline'); } });
+        const removed = await useStore.getState().removeSearchProvider('a');
+        check('a removed search link is gone though the list cannot be read again', removed === true && useStore.getState().searchProviders.map(p => p.id).join() === 'b', JSON.stringify(useStore.getState().searchProviders));
+        g.__api.removeSearchProvider = async () => { throw new Error('refused'); };
+        const refused = await useStore.getState().removeSearchProvider('b');
+        check('...and one the server refused to remove stays', refused === false && useStore.getState().searchProviders.map(p => p.id).join() === 'b');
         delete g.__api;
         delete g.__apply;
     }

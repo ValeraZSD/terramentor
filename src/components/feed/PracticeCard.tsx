@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { announce } from '../../utils/a11y';
 import Markdown from '../Markdown';
 import MathText from '../MathText';
 import {
@@ -54,7 +55,6 @@ type Phase = 'brief' | 'adjust' | 'grading' | 'result' | 'selfmark';
  */
 export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
-    const addToast = useStore(s => s.addToast);
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
     // The exercise's time on screen, and its time to answer: up to the photo
     // of the work, or to opening the solution to mark it (`utils/answerClock.ts`).
@@ -256,9 +256,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 return;
             }
             setUnproven(result.unproven === true);
-            addToast('success', t("Marked {{size}} of {{length}} — recorded", { size: selfMarked.size, length: card.rubric.length }));
             onDone(card.key);
             setPhase('result');
+            announce(t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next."));
         } catch (err: any) {
             setProblem(err.message);
         } finally {

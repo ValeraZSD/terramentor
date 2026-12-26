@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
+import { announce } from '../../utils/a11y';
 import { api } from '../../api';
 import type { DeletedItem } from '../../types';
 import { k } from '../../i18n';
@@ -86,7 +87,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
         try {
             // The list is newest first: nothing deleted after what was shown goes.
             await api.emptyDeleted(items[0].deletedAt);
-            addToast('success', tr("Recently deleted is empty"));
+            announce(tr("Nothing deleted"));
             await load();
         } catch (e: any) {
             addToast('error', tr("Could not empty Recently deleted"), e?.message);

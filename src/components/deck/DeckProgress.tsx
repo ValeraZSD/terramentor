@@ -109,11 +109,10 @@ export function StateTicks({ map, height = 'h-2', gap }: {
  * row gives this figure — never one of the two renderings, or the measurement
  * would follow whatever was drawn last.
  */
-export default function DeckProgress({ map, states, height, label }: {
+export default function DeckProgress({ map, states, height }: {
     map?: string;
     states: Record<DeckCardState, number>;
     height?: string;
-    label?: string;
 }) {
     const ref = useRef<HTMLDivElement>(null);
     const width = useElementWidth(ref);
@@ -123,7 +122,7 @@ export default function DeckProgress({ map, states, height, label }: {
         <div ref={ref} className="w-full">
             {plan && map
                 ? <StateTicks map={map} height={height} gap={plan.gap} />
-                : <StateBar states={states} height={height} label={label} />}
+                : <StateBar states={states} height={height} />}
         </div>
     );
 }

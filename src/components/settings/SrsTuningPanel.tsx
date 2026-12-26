@@ -38,24 +38,25 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
     const [status, setStatus] = useState<SrsStatus | null>(null);
     const [busy, setBusy] = useState(false);
     const [last, setLast] = useState<SrsFitResult | null>(null);
+    const [wasReset, setWasReset] = useState(false);
 
     const load = useCallback(async () => {
         try { setStatus(await api.getSrsStatus()); } catch { /* the panel just shows nothing */ }
     }, []);
     useEffect(() => { if (active) load(); }, [active, load]);
 
+    // Gone before the next answer: the same words again are a new answer, and
+    // only a change in the live region is heard.
+    const clearAnswer = () => { setLast(null); setWasReset(false); };
+
     const optimise = async () => {
         if (busy) return;
         setBusy(true);
+        clearAnswer();
         try {
             const r = await api.optimizeSrs();
             setLast(r);
-            if (r.accepted) {
-                configureSrs({ w: r.w });
-                addToast('success', tr("Spaced repetition tuned"), tr("Your reviews are now scheduled with parameters fitted to your own history."));
-            } else {
-                addToast('success', tr("Defaults kept"), r.reason || tr("The fit did not beat the defaults."));
-            }
+            if (r.accepted) configureSrs({ w: r.w });
             await load();
         } catch (e: any) {
             addToast('error', tr("Could not tune spaced repetition"), e.message);
@@ -64,12 +65,12 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
         }
     };
     const reset = async () => {
+        clearAnswer();
         try {
             await api.resetSrsParams();
             configureSrs({ w: null });
-            setLast(null);
             await load();
-            addToast('success', tr("Back to the published defaults"));
+            setWasReset(true);
         } catch (e: any) {
             addToast('error', tr("Could not reset"), e.message);
         }
@@ -111,6 +112,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                         : tr("Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.", { minReviews: status.minReviews, predicted: num(status.predicted) })
                     : ''}
             </span>}
+            quietResult={wasReset ? tr("Back to the published defaults") : undefined}
             result={last && (
                 <p data-testid="srs-last-result">
                     {last.accepted
