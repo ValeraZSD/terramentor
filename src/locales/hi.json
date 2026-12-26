@@ -5241,6 +5241,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "भेजी गई सामग्री उससे लंबी थी जितना मॉडल एक बार में पढ़ सकता है। कम भेजें (कम या छोटी फ़ाइलें, छोटी बातचीत), या सेटिंग्स → AI और मॉडल में ज़्यादा पढ़ सकने वाला मॉडल चुनें।",
   "What was written before it stopped is saved.": "रुकने से पहले जो लिखा गया था, वह सहेजा गया है।",
   "What went wrong": "क्या गड़बड़ हुई",
+  "What will you learn first?": "आप सबसे पहले क्या सीखेंगे?",
   "What you already know": "आप पहले से क्या जानते हैं",
   "What you already know (sets the floor)": "आप पहले से क्या जानते हैं (शुरुआती स्तर तय करता है)",
   "What you can do": "आप क्या कर सकते हैं",

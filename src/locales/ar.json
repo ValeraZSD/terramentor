@@ -6393,6 +6393,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "ما أرسل أطول مما يستطيع النموذج قراءته دفعة واحدة. يرجى إرسال محتوى أقل (ملفات أقل أو أقصر، أو محادثة أقصر)، أو اختيار نموذج يستطيع قراءة المزيد في الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "What was written before it stopped is saved.": "تم حفظ ما كتب قبل التوقف.",
   "What went wrong": "ما الخطأ الذي حدث",
+  "What will you learn first?": "بماذا يبدأ تعلّمك؟",
   "What you already know": "معرفتك الحالية",
   "What you already know (sets the floor)": "معرفتك الحالية (تحدد نقطة البداية)",
   "What you can do": "ما يمكن فعله",

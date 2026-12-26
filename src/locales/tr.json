@@ -5241,6 +5241,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "Gönderilen içerik, modelin tek seferde okuyabileceğinden uzundu. Daha az gönderin (daha az veya daha kısa dosya, daha kısa bir sohbet) ya da Ayarlar → Yapay zekâ ve modeller bölümünden daha fazlasını okuyabilen bir model seçin.",
   "What was written before it stopped is saved.": "Durmadan önce yazılanlar kaydedildi.",
   "What went wrong": "Ne ters gitti",
+  "What will you learn first?": "Önce ne öğreneceksiniz?",
   "What you already know": "Zaten bildikleriniz",
   "What you already know (sets the floor)": "Zaten bildikleriniz (başlangıç düzeyini belirler)",
   "What you can do": "Neler yapabilirsiniz",
