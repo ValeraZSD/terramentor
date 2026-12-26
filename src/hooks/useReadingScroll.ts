@@ -180,6 +180,20 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
         if (el) el.scrollTop = el.scrollHeight;
     }, [release]);
 
+    /** Go to the newest message and stay there while it grows, until the reader touches the log. Returns the way to stop. */
+    const holdBottom = useCallback(() => {
+        toBottom();
+        const el = ref.current;
+        const content = contentRef.current;
+        if (!el || !content || typeof ResizeObserver === 'undefined') return () => { };
+        const watch = new ResizeObserver(toBottom);
+        watch.observe(content);
+        const touches = ['pointerdown', 'wheel', 'keydown'] as const;
+        const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, stop); };
+        for (const name of touches) el.addEventListener(name, stop, { passive: true });
+        return stop;
+    }, [toBottom]);
+
     /** Back to the top: the conversation list, a new empty chat. */
     const toTop = useCallback(() => {
         release();
@@ -356,8 +370,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     // One identity for the life of the panel: `below` is NOT in it (see above).
     // `ref` reads the scroller now (to focus it); `scrollerRef` is what attaches it.
     const scroll = useMemo(
-        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage }),
-        [scrollerRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage],
+        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, holdBottom, toTop, toRow, release, measure, nextPage }),
+        [scrollerRef, anchor, retarget, toBottom, holdBottom, toTop, toRow, release, measure, nextPage],
     );
     return [scroll, below] as const;
 }

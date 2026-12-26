@@ -27,8 +27,9 @@ import { LEAF_NODE } from '../today.js';
 /**
  * A change as the session keeps it. `target`: what it changes, so a newer one replaces it;
  * `text`: the block or marker the page reads; `say`: the change in a few words, for the tutor;
- * `row`: a setting's change, which the page draws from the answer's look-ups instead of a block.
- * @typedef {{ kind: string, target: string, text?: string, say: string, row?: Record<string, unknown> }} Prepared
+ * `row`: a setting's change, which the page draws from the answer's look-ups instead of a block;
+ * `again`: it stood there already.
+ * @typedef {{ kind: string, target: string, text?: string, say: string, row?: Record<string, unknown>, again?: boolean }} Prepared
  * @typedef {{ nodeId: number, projectId: number, items: string[], given: string }} Around
  *   `nodeId`, `projectId`: the talk's own; `items`: the refs of what stands on the learner's page;
  *   `given`: everything the learner said or typed and the files that were read, to find an address in
@@ -229,11 +230,11 @@ function outline(a, around) {
         steps.push(/** @type {{ op: any, line: string, say: string }} */ (step));
     }
     // Judged against the course as it is, by the rules Apply goes by.
-    const { steps: plan } = planOutline(course.id, steps.map(s => s.op));
-    const bad = plan.findIndex((/** @type {any} */ p) => !p.ok);
+    const plan = /** @type {any[]} */ (planOutline(course.id, steps.map(s => s.op)).steps);
+    const bad = plan.findIndex(p => !p.ok);
     if (bad >= 0) return refused(`step ${bad + 1}: ${fillKey(plan[bad].reason, plan[bad].params)} Read the course with project_state, then prepare all the steps again`);
     // Taking out a topic they have worked on closes it: that is theirs to do.
-    const closes = plan.find((/** @type {any} */ p) => p.op === 'skip');
+    const closes = plan.find(p => p.op === 'skip');
     if (closes) return refused(`${named(closes.title)} holds their own progress, so taking it out would close it. That is for them to do, on the course's own page`);
     const said = steps.map((s, i) => (plan[i].node ? `${named(plan[i].title)} ${s.say}` : s.say));
     return block('outline', String(course.id), [['course', `${course.id}\n${steps.map(s => s.line).join('\n')}`]],

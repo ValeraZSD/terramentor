@@ -619,7 +619,7 @@ export function chatLookup(q, { exclude = null, zone = 'UTC' } = {}) {
     };
 }
 
-/** The lookup a turn holds (server/chatTurn.js), built per conversation. */
+/** The lookup a turn holds (server/chatTurn.js), built per conversation. @param {{ conversationId?: number | null, zone?: string }} [turn] */
 export function findInChatsTool({ conversationId = null, zone = 'UTC' } = {}) {
     return {
         name: 'find_in_chats',

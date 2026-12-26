@@ -2381,18 +2381,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // at its foot stays in sight until the reader touches the log.
     const [boxShown, setBoxShown] = useState(0);
     useEffect(() => {
-        const log = scroll.ref.current;
-        const content = scroll.contentRef.current;
-        if (!boxShown || !open || !log || !content) return;
+        if (!boxShown || !open) return;
         if (streaming) { setBoxShown(0); return; }
-        scroll.toBottom();
-        if (typeof ResizeObserver === 'undefined') return;
-        const watch = new ResizeObserver(() => scroll.toBottom());
-        watch.observe(content);
-        const touches = ['pointerdown', 'wheel', 'keydown'] as const;
-        const stop = () => { watch.disconnect(); for (const name of touches) log.removeEventListener(name, stop); };
-        for (const name of touches) log.addEventListener(name, stop, { passive: true });
-        return stop;
+        return scroll.holdBottom();
     }, [boxShown, open, streaming, scroll]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */

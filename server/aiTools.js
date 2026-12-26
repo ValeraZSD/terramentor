@@ -565,14 +565,11 @@ export const alreadyRan = (calls, c) => calls.some(d => !d.again && sameCall(d, 
  * library boundary covers. It may bring tools (`reveal`), which join `tools` for the rest of the
  * turn, and carry a `change`, kept on the row (server/settingActions.js).
  *
- * @param {{tool: string, arg: string}[]} wanted
- * @param {object[]} tools
- * @param {{tool, arg, state, summary?, count?}[]} calls
- * @param {{title, content, url?}[]} items
- * @param {string[]} context
- * @param {(frame: {actions: object[]}) => void} [emit]
- * @param {{reasoning: number, content: number}} [at]
- * @param {string[]} [own]
+ * @param {{
+ *   wanted: { tool: string, arg: string }[], tools: any[], calls: any[],
+ *   items: { title: string, content: string, url?: string }[], context: string[], own?: string[],
+ *   emit?: (frame: { actions: object[] }) => void, at?: { reasoning: number, content: number }, images?: any[],
+ * }} turn
  * @returns {Promise<{added: object[], stepped: boolean, perCall: {items: object[], context: string[], own: string[], failed: boolean, summary: string}[]}>}
  *   `stepped`: something here brought a tool or made a change, so another step may follow
  */
