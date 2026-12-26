@@ -64,9 +64,17 @@ const BESIDE = 1.5;
 const MAX_WAITING = 0.1;
 const SEPARATE_PASSES = 400;
 /** Seats tried inside a region, and directions tried on the globe. */
-const SEATS = 240;
-const SPOTS = fibonacciSphere(6000);
 const GOLDEN_ANGLE = 2.39996323;
+const SEATS = Array.from({ length: 240 }, (_, i) => {
+    const r = Math.sqrt((i + 0.5) / 240) * 0.95, a = i * GOLDEN_ANGLE;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+});
+/** The seats by where they lie, `SEAT_ROW` squares a side over -1..1: a topic is asked about the seats near it only. */
+const SEAT_ROW = 16;
+const SEATS_AT = Array.from({ length: SEAT_ROW * SEAT_ROW }, () => []);
+const seatSquare = (v) => Math.max(0, Math.min(SEAT_ROW - 1, Math.floor((v + 1) / 2 * SEAT_ROW)));
+SEATS.forEach(([x, y], i) => SEATS_AT[seatSquare(y) * SEAT_ROW + seatSquare(x)].push(i));
+const SPOTS = fibonacciSphere(6000);
 
 function centroidOf(members) {
     const dim = members[0].vec.length;
@@ -93,17 +101,49 @@ function nearestRegion(regions, vec) {
     return { region: best, sim };
 }
 
-/** Three most alike of `items`, each weighed so that the closest one decides. */
-function pullOf(items, simOf) {
-    const near = items.map(item => ({ item, s: simOf(item) })).sort((a, b) => b.s - a.s).slice(0, 3);
-    return near.map(n => ({ item: n.item, w: Math.max(0.02, n.s) ** 6 }));
+/** Keeps `near` the three most alike it was shown, the closest first. */
+function offer(near, item, s) {
+    if (near.length === 3 && s <= near[2].s) return;
+    let at = near.length;
+    while (at > 0 && s > near[at - 1].s) at--;
+    near.splice(at, 0, { item, s });
+    if (near.length > 3) near.pop();
 }
+/** Weighed so that the closest one decides. */
+const weigh = (near) => near.map(n => ({ item: n.item, w: Math.max(0.02, n.s) ** 6 }));
+/** Three most alike of `items`, weighed. */
+function pullOf(items, simOf) {
+    const near = [];
+    for (const item of items) offer(near, item, simOf(item));
+    return weigh(near);
+}
+
+/** The seat nearest to `x`, `y` in a region where `taken` have theirs: one that crowds a topic there costs more. */
+function freeSeat(x, y, taken, gap) {
+    const cost = SEATS.map(([sx, sy]) => Math.hypot(sx - x, sy - y));
+    for (const [ox, oy] of taken) {
+        const right = seatSquare(ox + gap), low = seatSquare(oy + gap);
+        for (let row = seatSquare(oy - gap); row <= low; row++) for (let col = seatSquare(ox - gap); col <= right; col++) {
+            for (const i of SEATS_AT[row * SEAT_ROW + col]) {
+                const dx = ox - SEATS[i][0], dy = oy - SEATS[i][1], d2 = dx * dx + dy * dy;
+                if (d2 < gap * gap) cost[i] += (gap - Math.sqrt(d2)) * 4;
+            }
+        }
+    }
+    let best = 0;
+    for (let i = 1; i < cost.length; i++) if (cost[i] < cost[best]) best = i;
+    return [...SEATS[best]];
+}
+
+/** The seats of a region that are taken, those kept for topics in the bin among them. */
+const seatsTaken = (region, seated) => [...seated.map(m => region.off.get(m.id)), ...region.away.map(p => [p.x, p.y])];
 
 /**
  * Put a topic inside a region, beside the members it is most like. Every seat of an
  * even net is tried; one that crowds a topic already there costs more. Offsets are in
  * radii of the region, so they hold whatever size it is drawn at. `pull`: its nearest, where
- * they are known.
+ * they are known; else the topics seated earlier hear of this one too (`region.near`), so that
+ * no pair is compared again when they are settled.
  */
 function seat(region, topic, loose = false, pull = null) {
     const seated = region.members.filter(m => region.off.has(m.id));
@@ -111,29 +151,25 @@ function seat(region, topic, loose = false, pull = null) {
     region.size++;
     region.gained = true;
     if (loose) region.loose.add(topic.id); else region.loose.delete(topic.id);
+    if (!pull) {
+        const own = [];
+        region.near ??= new Map();
+        for (const m of seated) {
+            const s = dot(m.vec, topic.vec), theirs = region.near.get(m.id);
+            offer(own, m, s);
+            if (theirs) offer(theirs, topic, s);
+        }
+        region.near.set(topic.id, own);
+        pull = weigh(own);
+    }
     if (seated.length === 0) { region.off.set(topic.id, [0, 0]); return; }
-    pull ??= pullOf(seated, m => dot(m.vec, topic.vec));
     let x = 0, y = 0, sum = 0;
     for (const { item, w } of pull) {
         const o = region.off.get(item.id);
         x += o[0] * w; y += o[1] * w; sum += w;
     }
     x /= sum; y /= sum;
-    const gap = 1 / Math.sqrt(region.members.length);
-    const taken = seated.map(m => region.off.get(m.id));
-    let best = [x, y], least = Infinity;
-    for (let i = 0; i < SEATS; i++) {
-        const r = Math.sqrt((i + 0.5) / SEATS) * 0.95, a = i * GOLDEN_ANGLE;
-        const px = Math.cos(a) * r, py = Math.sin(a) * r;
-        let cost = Math.hypot(px - x, py - y);
-        for (const o of taken) {
-            if (cost >= least) break;
-            const dx = o[0] - px, dy = o[1] - py, d2 = dx * dx + dy * dy;
-            if (d2 < gap * gap) cost += (gap - Math.sqrt(d2)) * 4;
-        }
-        if (cost < least) { least = cost; best = [px, py]; }
-    }
-    region.off.set(topic.id, best);
+    region.off.set(topic.id, freeSeat(x, y, seatsTaken(region, seated), 1 / Math.sqrt(region.size)));
 }
 
 function unseat(region, topic) {
@@ -153,7 +189,13 @@ async function settle(region, isNew) {
     if (fresh.length < 2 || fresh.length === region.members.length) return;
     // Who is near whom does not change, only where they sit.
     const pulls = new Map();
-    for (const m of fresh) { pulls.set(m, pullOf(region.members.filter(o => o !== m), o => dot(o.vec, m.vec))); await breathe(); }
+    for (const m of fresh) {
+        const near = region.near?.get(m.id);
+        // One of its nearest has left since: who comes in its place was not kept.
+        const known = near && near.length === Math.min(3, region.members.length - 1) && near.every(n => region.off.has(n.item.id));
+        pulls.set(m, known ? weigh(near) : pullOf(region.members.filter(o => o !== m), o => dot(o.vec, m.vec)));
+        await breathe();
+    }
     for (let pass = 0; pass < 2; pass++) for (const m of fresh) {
         const loose = region.loose.has(m.id);
         unseat(region, m);
@@ -226,28 +268,34 @@ function cutRegion(region, parts, isNew) {
     const [e1, e2] = tangents(region.u);
     const old = (ms) => ms.filter(m => !isNew(m)).length;
     if (old(parts[1]) > old(parts[0])) parts.reverse();
+    const middles = parts.map(members => [0, 1].map(k => members.reduce((s, m) => s + region.off.get(m.id)[k], 0) / members.length));
+    // One in the bin has no vector at hand: it goes with the half it lies nearer to.
+    const sideOf = (p) => (Math.hypot(p.x - middles[1][0], p.y - middles[1][1]) < Math.hypot(p.x - middles[0][0], p.y - middles[0][1]) ? 1 : 0);
     const made = parts.map((members, i) => {
         const at = members.map(m => region.off.get(m.id));
-        const mx = at.reduce((s, o) => s + o[0], 0) / at.length;
-        const my = at.reduce((s, o) => s + o[1], 0) / at.length;
+        const [mx, my] = middles[i];
         const reach = Math.max(0.2, ...at.map(o => Math.hypot(o[0] - mx, o[1] - my)));
-        const away = Math.hypot(mx, my);
-        const t = away > 1e-9
-            ? [0, 1, 2].map(k => (e1[k] * mx + e2[k] * my) / away)
+        const off = Math.hypot(mx, my);
+        const t = off > 1e-9
+            ? [0, 1, 2].map(k => (e1[k] * mx + e2[k] * my) / off)
             : spareTangent(region.u, i * Math.PI);
+        const away = region.away.filter(p => sideOf(p) === i).map(p => {
+            const x = (p.x - mx) / reach * 0.95, y = (p.y - my) / reach * 0.95, over = Math.max(1, Math.hypot(x, y) / 0.95);
+            return { ...p, x: x / over, y: y / over };
+        });
         return {
-            ...(i === 0 ? region : { id: null, key: null, labelId: null, labelSize: 0, away: [] }),
+            ...(i === 0 ? region : { id: null, key: null, labelId: null, labelSize: 0 }),
             members,
-            size: members.length,
+            away,
+            size: members.length + away.length,
             // The half that is new gives way, to its other half as to everyone else.
             old: region.old && i === 0,
             gained: true,
-            u: moveAlong(region.u, t, away * region.cap),
+            u: moveAlong(region.u, t, off * region.cap),
             off: new Map(members.map((m, k) => [m.id, [(at[k][0] - mx) / reach * 0.95, (at[k][1] - my) / reach * 0.95]])),
             loose: new Set(members.filter(m => region.loose.has(m.id)).map(m => m.id)),
         };
     });
-    made[0].size += region.away.length;
     for (const half of made) half.centroid = middleOf(half);
     return made;
 }
@@ -272,8 +320,14 @@ function joinNeighbours(regions) {
     regions.splice(regions.indexOf(small), 1);
     host.took = [...(host.took ?? []), small, ...(small.took ?? [])];
     for (const m of small.members) seat(host, m, small.loose.has(m.id));
-    host.away.push(...small.away);
-    host.size += small.away.length;
+    // One in the bin has no vector at hand: it follows the topic it lay nearest to.
+    for (const p of small.away) {
+        const from = (m) => { const o = small.off.get(m.id); return Math.hypot(o[0] - p.x, o[1] - p.y); };
+        const next = host.off.get(small.members.reduce((a, m) => (from(m) < from(a) ? m : a)).id);
+        host.size++;
+        const [x, y] = freeSeat(...next, seatsTaken(host, host.members), 1 / Math.sqrt(host.size));
+        host.away.push({ ...p, x, y });
+    }
     return { small, host };
 }
 

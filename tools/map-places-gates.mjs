@@ -349,7 +349,8 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
         return r;
     });
     const twelve = paired([4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], [0, 1]);
-    twelve[0].away = [{ node_id: 1, x: 0.5, y: 0, loose: 0, text_hash: null }]; twelve[0].size++;
+    const inBin = { node_id: 1, x: twelve[0].off.get(3)[0], y: 0, loose: 0, text_hash: null };
+    twelve[0].away = [inBin]; twelve[0].size++;
     const all = twelve.flatMap(r => r.members.map(m => m.id));
     const kept = await growMap(twelve, [{ id: 9999, vec: Float32Array.from(topicOf(kindOf(11))) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
     check('past the limit the smallest regions join the neighbour they are most like', kept.map(r => r.id).join() === '1,3,4,5,6,7,8,9,10,11'
@@ -357,12 +358,30 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     check('...and no topic is lost', JSON.stringify(kept.flatMap(r => r.members.map(m => m.id)).sort((x, y) => x - y)) === JSON.stringify([...all, 9999].sort((x, y) => x - y)));
     check('...each with a place inside its region', kept.every(r => r.members.every(m => Math.hypot(...r.off.get(m.id)) <= 1)));
     check('...nor one in the bin', kept.reduce((n, r) => n + r.away.length, 0) === 1 && kept.every(r => r.size === r.members.length + r.away.length));
+    {
+        const host = kept.find(r => r.id === 1), p = host.away[0], far = (id) => { const o = host.off.get(id); return Math.hypot(o[0] - p.x, o[1] - p.y); };
+        check('...which lies in the joined region beside the topic it lay beside, and on nobody', p !== inBin && far(3) < 2.5 / Math.sqrt(host.size) && host.members.every(m => far(m.id) > 0.05), `${far(3).toFixed(2)}, nearest ${Math.min(...host.members.map(m => far(m.id))).toFixed(2)} of ${host.size}`);
+    }
+    // A whole library at once: every pair of topics is compared once, and a topic asks the seats near it only.
+    {
+        let compared = 0, asked = 0;
+        const counted = (id) => { const vec = Float32Array.from(topicOf(S[13])); return { id, get vec() { compared++; return vec; } }; };
+        const home = { ...region(30, S[13], 0), members: Array.from({ length: 100 }, (_, k) => counted(3000 + k)), size: 100 };
+        home.off = new Map(home.members.map((m, k) => { const o = [Math.cos(k * 2.4) * Math.sqrt(k) / 10, Math.sin(k * 2.4) * Math.sqrt(k) / 10]; return [m.id, new Proxy(o, { get: (t, key) => { if (key === '0') asked++; return Reflect.get(t, key); } })]; }));
+        const come = Array.from({ length: 200 }, (_, k) => counted(3100 + k)), pairs = 200 * 100 + 200 * 199 / 2;
+        const [all200] = await growMap([home], come, { threshold: 0.6, limit: 1, arrange: () => new Map() });
+        check('200 topics into one region: no pair is compared twice', all200.members.length === 300 && compared < 2 * pairs + 3 * 300 * DIM, `${compared} readings for ${pairs} pairs`);
+        check('...and no seat asks about a topic far from it', asked < 100 * 600 * 2.5, `${asked} readings of 100 places in 600 seatings`);
+    }
     // One region holding two kinds that are alike enough to have been seated together.
     const [p, q] = [S[13], unit(S[13].map((x, d) => x + S[14][d] * 0.8))];
     const both = region(0, p, 20), more = region(1, q, 20);
-    both.members.push(...more.members); more.members.forEach((m, k) => both.off.set(m.id, [k / 20 - 0.5, 0.5])); both.size = 40; both.key = 'key both';
+    both.members.push(...more.members); more.members.forEach((m, k) => both.off.set(m.id, [k / 20 - 0.5, 0.5])); both.size = 42; both.key = 'key both';
+    // Two in the bin, each where a topic of its half lies.
+    both.away = [5, 105].map(id => ({ node_id: 9000 + id, x: both.off.get(id)[0], y: both.off.get(id)[1], loose: 0, text_hash: null }));
     const parted = await growMap([both, region(2, S[15], 6)], [{ id: 9999, vec: Float32Array.from(topicOf(p)) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
     check('a region grown past its share is cut along its two kinds', parted.length === 3 && parted.filter(r => r.members.some(m => m.id < 200)).every(r => new Set(r.members.filter(m => m.id < 200).map(m => m.id >= 100)).size === 1), parted.map(r => r.members.length).join(' '));
+    check('...and one in the bin goes with its half, to where it lay beside the others', [5, 105].every(id => { const r = parted.find(o => o.members.some(m => m.id === id)), p = r.away.find(o => o.node_id === 9000 + id); return p && Math.hypot(p.x - r.off.get(id)[0], p.y - r.off.get(id)[1]) < 1e-9 && r.size === r.members.length + 1; }), parted.map(r => r.away.map(p => `${p.node_id}: ${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')).join(' | '));
     // A new region wants to be beside the one it is most like, which lies as far north as it may.
     const north = region(3, p, 30); north.u = [Math.cos(1.1), 0, Math.sin(1.1)];
     const kin = Array.from({ length: 30 }, (_, k) => ({ id: 5000 + k, vec: Float32Array.from(topicOf(unit(S[13].map((x, d) => x + S[16][d] * 1.6)))) }));
