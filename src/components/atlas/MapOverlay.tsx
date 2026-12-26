@@ -81,6 +81,22 @@ export default function MapOverlay({ top, player, controls, onInset, clearDock =
         dock?.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
         return () => { watch.disconnect(); dock?.disconnect(); onInset(0); };
     }, [onInset, stack, hasPlayer, clearDock]);
+    // The dock stands in the middle of the page, and the map is not all of the page: over a map
+    // it stands in the middle of the map, under the player that is centred there.
+    useLayoutEffect(() => {
+        const stage = ref.current?.offsetParent;
+        if (!clearDock || !stage) return;
+        const root = document.documentElement;
+        const place = () => {
+            const box = stage.getBoundingClientRect();
+            root.style.setProperty('--task-dock-x', `${Math.round(box.left + box.width / 2 - root.clientWidth / 2)}px`);
+        };
+        place();
+        const watch = new ResizeObserver(place);
+        watch.observe(stage);
+        window.addEventListener('resize', place);
+        return () => { watch.disconnect(); window.removeEventListener('resize', place); root.style.removeProperty('--task-dock-x'); };
+    }, [clearDock]);
     return (
         <>
             {top && (

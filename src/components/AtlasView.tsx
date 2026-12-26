@@ -10,7 +10,7 @@ import BridgeList from './atlas/BridgeList';
 import CourseList from './atlas/CourseList';
 import TopicMark from './atlas/TopicMark';
 import TracePanel from './atlas/TracePanel';
-import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
+import { CourseTrace, listCourses, onOwnLand, traceCourse } from './atlas/coursePaths';
 import { newOnTheMap } from './atlas/homeView';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
@@ -388,16 +388,16 @@ export default function AtlasView() {
     const rootRef = useRef<HTMLDivElement | null>(null);
     const escapeState = useRef({ selectedId, traceId, fullscreen, sheetOpen, stop });
     escapeState.current = { selectedId, traceId, fullscreen, sheetOpen, stop };
-    const framing = useRef({ traceId, playing, data });
-    framing.current = { traceId, playing, data };
+    const framing = useRef({ traceId, arrivedId, playing, data });
+    framing.current = { traceId, arrivedId, playing, data };
     /** Go to the traced course two frames on, when the map has the size it is about to get, unless
      *  the reader has let the course go or started its replay by then. */
     const frameSoon = useCallback((id: number) => {
         requestAnimationFrame(() => requestAnimationFrame(() => {
-            const { traceId: traced, playing: replayed, data: now } = framing.current;
+            const { traceId: traced, arrivedId: arrived, playing: replayed, data: now } = framing.current;
             if (traced !== id || replayed || !now?.available) return;
             const next = traceCourse(now.regions, id);
-            if (next) stageRef.current?.frameOnCourse(next);
+            if (next) stageRef.current?.frameOnCourse(id === arrived ? onOwnLand(now.regions, next) : next);
         }));
     }, []);
     useEffect(() => {
