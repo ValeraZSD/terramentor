@@ -13,6 +13,8 @@
         "allowJs": true,
         "checkJs": true,
         "noEmit": true,
+        // `src/` modules both sides use are imported with their `.ts` name.
+        "allowImportingTsExtensions": true,
         "strict": true,
         // A caught value stays `any`, as a thrown one is everywhere else here:
         // the readers check `e.code` / `e.message` and fall back themselves.

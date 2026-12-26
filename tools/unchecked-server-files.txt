@@ -338,7 +338,6 @@ server/syncProtocol.js
 server/syncRestore.js
 server/syncTables.js
 server/syncWire.js
-server/talk/listening.js
 server/taskStore.js
 server/tasks.js
 server/timeLeft.js
