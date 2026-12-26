@@ -378,12 +378,14 @@ const LIST_ITEM = /^\s*(?:[-*+\u2022]|\d{1,3}[.)])\s+/;
  * Nothing behind the marker on its line but other markers, a remark in brackets, the end of bold
  * or a colon, and no full stop: a label ends so, a sentence seldom does.
  */
-const LINE_ENDS = /^(?:[ \t*_]|\[\[(?:(?!\]\])[^\n])*\]\]|\([^()\n]*\))*:?[ \t*_]*(?:\r?\n|$)/;
+const LINE_ENDS = /^(?:[ \t*_]|\[\[(?:(?!\]\])[^\n])*\]\]|\([^()\n]*\))*(?::[ \t*_]*)?(?:\r?\n|$)/;
 /** What a sentence of two words opens with, or cannot end on: "It contains" has a hole after it, "Boiling point" is a label. */
 const OPEN_SUBJECT = /^(?:it|they|this|these|he|she|we|you|het(?= (?:\p{Ll}+t|kan|zal|mag|wil|had|werd|kon|zou|ging|kwam)$)|dit|dat|deze|ze|zij|hij|er|sie|es|das(?= \p{Ll})|dies|il(?! \p{Ll}+o$)|elle|ils|elles|cela|esto|ella|ellos|esso|essa|ele|ela|isso|to(?! do$)|ono|ona|oni|\u043E\u043D|\u043E\u043D\u0430|\u043E\u043D\u043E|\u043E\u043D\u0438|\u044D\u0442\u043E|\u0432\u0456\u043D|\u0432\u043E\u043D\u0430|\u0432\u043E\u043D\u043E|\u0432\u043E\u043D\u0438|\u0446\u0435)(?!\p{L})/u;
 const OPEN_VERB = /(?<!\p{L})(?:is|are|was|were|means|zijn|waren|betekent|ist|sind|war|bedeutet|est|sont|signifie|es|son|significa|\u00E8|sono|\u00E9|s\u00E3o|jest|s\u0105|\u0454|\u044D\u0442\u043E|\u0446\u0435)$/iu;
-/** An item's last sentence with a small first letter: "Het doel" and "Das Ziel" open with an article, "IT security" with a name. */
-const opening = (line) => sentenceBefore(line.replace(LIST_ITEM, '')).replace(/^(?:\[[ xX]\] +)?[*_]*/, '').replace(/^\p{Lu}/u, c => c.toLowerCase());
+/** Words with a small first letter: "Het doel" and "Das Ziel" open with an article, "IT security" with a name. */
+const opening = (words) => words.replace(/^(?:\[[ xX]\] +)?[*_]*/, '').replace(/^\p{Lu}/u, c => c.toLowerCase());
+/** Does an item, or its last sentence, open with a pronoun? Both are read: a sentence can seem to start behind "e.g.". */
+const opensWithPronoun = (item) => [item, sentenceBefore(item)].some(words => OPEN_SUBJECT.test(opening(words)));
 /** How much of the text behind a marker is read: enough for the next marker and its words. */
 const AFTER = 1000;
 
@@ -408,7 +410,7 @@ function speaksThrough(before, gap, after, quote) {
     // The words are already said, and the marker only points at them.
     if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
     if (LEADS_ON.test(line)) return !(line.endsWith(':') && BLOCK_BELOW.test(after));
-    if (LIST_ITEM.test(line) && LINE_ENDS.test(after.length < AFTER ? after : `${after}.`) && !OPEN_SUBJECT.test(opening(line)) && !OPEN_VERB.test(line)) return false;
+    if (LIST_ITEM.test(line) && LINE_ENDS.test(after.length < AFTER ? after : `${after}.`) && !opensWithPronoun(line.replace(LIST_ITEM, '')) && !OPEN_VERB.test(line)) return false;
     return said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote);
 }
 

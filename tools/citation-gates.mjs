@@ -251,6 +251,8 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['- Das enth\u00E4lt [[src:1 "smooth and often ropey"]]', '- Das enth\u00E4lt \u201Csmooth and often ropey\u201D'],
         ['- Il contient [[src:1 "smooth and often ropey"]]', '- Il contient \u201Csmooth and often ropey\u201D'],
         ['- Il provoque [[src:1 "smooth and often ropey"]]', '- Il provoque \u201Csmooth and often ropey\u201D'],
+        ['- It contains e.g. sulfur [[src:1 "smooth and often ropey"]]', '- It contains e.g. sulfur \u201Csmooth and often ropey\u201D'],
+        ['- They cost approx. twice [[src:1 "smooth and often ropey"]]', '- They cost approx. twice \u201Csmooth and often ropey\u201D'],
         ['- Het kan [[src:1 "smooth and often ropey"]]', '- Het kan \u201Csmooth and often ropey\u201D'],
         ['- _It contains [[src:1 "smooth and often ropey"]]_', '- _It contains \u201Csmooth and often ropey\u201D_'],
         ['- Dose is low. It contains [[src:1 "smooth and often ropey"]] (see table)', '- Dose is low. It contains \u201Csmooth and often ropey\u201D (see table)'],
@@ -261,7 +263,7 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['The label says: [[src:1 "NAC acts as a precursor"]]\n\nIt is sold widely.', 'The label says: \u201CNAC acts as a precursor\u201D\n\nIt is sold widely.'],
     );
     for (const [md, want] of whole.slice(-17)) check(`a label or a lead-in keeps to itself: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
-    for (const [md, want] of holes.slice(-19)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
+    for (const [md, want] of holes.slice(-21)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
     // A chat answer has no lifting step: its markers are resolved with the words in them.
     const chat = (md) => resolveCitations(md, SAYS, TEXT).text.split('\n\n---\n')[0];
     for (const [md, want] of [...holes, ...whole]) check(`...and in a chat answer: ${want}`, chat(md) === want, chat(md));
@@ -276,6 +278,10 @@ check('...and they return to the sentence they stood after', back[0].quote === '
 
 // A long run of spaces inside a marker costs its length, not its square.
 {
+    const wide = `- It contains [[src:1 "alpha beta"]]${' '.repeat(1000)}x\n`.repeat(400);
+    const start = performance.now();
+    resolveCitations(wide, SOURCES);
+    check('...and so does one behind it', performance.now() - start < 600, `${Math.round(performance.now() - start)} ms`);
     const pad = ' '.repeat(40000);
     for (const text of [`One [[src${pad}`, `One [[src:1${pad}x`, `One [[1${pad}x`, `One [[1]${pad}x`, `One [[src:1]${pad}x`, `One [[src:1${pad}"alpha beta"]] two`]) {
         const from = performance.now();
