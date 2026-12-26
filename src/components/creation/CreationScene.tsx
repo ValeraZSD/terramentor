@@ -92,7 +92,7 @@ export interface SceneFrame {
     covers: boolean;
 }
 
-export default function CreationScene({ memory, openedAt, look, envKey, width, height, late, resumed, leaving, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
+export default function CreationScene({ memory, openedAt, look, envKey, width, height, late, resumed, replaces, leaving, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
     /** `performance.now()` at the scene's second 0; moved to its first frame. */
     openedAt: RefObject<number>;
@@ -107,6 +107,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     late: boolean;
     /** The plain list stood here before: the picture takes up where the run is. */
     resumed: boolean;
+    /** Another picture still stands over this one, and its going is this one's entrance. */
+    replaces: boolean;
     leaving: boolean;
     /** An island was pressed: a way in for the pointer, the Outline button is the one for everyone. */
     onPhase: (id: string) => void;
@@ -119,8 +121,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     onNoRoom: () => void;
 }) {
     const host = useRef<HTMLDivElement>(null);
-    const live = useRef({ look, late, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom });
-    live.current = { look, late, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom };
+    const live = useRef({ look, late, replaces, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom });
+    live.current = { look, late, replaces, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom };
     const leaveAt = useRef<number | null>(null);
     const made = useRef(resumed ? 1 : 0);
     const lost = useRef(0);
@@ -179,7 +181,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             empty = null;
             // Its second 0 is its first frame, not the press: making it took a moment.
             const first = made.current++ === 0;
-            const fades = first ? live.current.late : !standing.current.length;
+            const fades = first ? live.current.late : !standing.current.length && !live.current.replaces;
             if (first) openedAt.current = performance.now() - (fades ? ENTER_S * 1000 : 0);
             let shown: SceneMemory | null = null;
             let changedAt = 0;

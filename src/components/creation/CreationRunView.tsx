@@ -90,6 +90,10 @@ const RESIZE_MS = 150;
 /** Stands in a phrase for the name, which is drawn as an element of its own. */
 const NAME = '\uFFFC';
 
+/** The picture another one takes the place of. `goes`: that one is drawn, and this one goes. `under`: it
+ *  was the newer, and stays whole beneath the one that comes back over it. */
+type Before = { turn: number; globe: boolean; goes: boolean; under: boolean };
+
 const nothing = () => {};
 const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 
@@ -153,7 +157,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const m = memory.current!;
 
     // ---- which picture: the islands, or the learner's own globe
-    const picked = useStore(s => s.creationView);
+    // What is chosen here stays here, also when it could not be saved for the next time.
+    const [picked, setPicked] = useState(() => useStore.getState().creationView);
     const pick = useStore(s => s.setCreationView);
     const pageTint = useStore(s => s.pageTint);
     /** This computer gives topics their places by meaning; null while that is being asked. */
@@ -193,10 +198,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** The picture chosen now, by number, and the one it takes the place of: that one stands until the
      *  other is drawn, and then goes. Without it the page was empty in between. */
     const [turn, setTurn] = useState(0);
-    const [before, setBefore] = useState<{ turn: number; globe: boolean; goes: boolean } | null>(null);
-    const goes = !!before?.goes;
+    const [before, setBefore] = useState<Before | null>(null);
+    const goes = before?.goes ? before.turn : null;
     useEffect(() => {
-        if (!goes) return;
+        if (goes === null) return;
         const id = window.setTimeout(() => setBefore(null), SWITCH_MS);
         return () => window.clearTimeout(id);
     }, [goes]);
@@ -261,6 +266,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     // Only a picture that stands there can run out; before it, the page fades.
     const standing = useRef(false);
     if (!pictured) standing.current = false;
+    // Nor does one that is still changing places with another: both go with the page.
+    const two = useRef(false);
+    two.current = !!before;
     useEffect(() => {
         if (going === 'fading' || going === 'ebbing') {
             // The tide says when it is out. One that never does (the window has no
@@ -276,7 +284,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             if (going === 'pressed' && performance.now() - from >= PRESS_MS) {
                 setGoing('waiting');
                 ahead.current?.go();
-            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(standing.current ? 'ebbing' : 'fading');
+            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(standing.current && !two.current ? 'ebbing' : 'fading');
             else id = requestAnimationFrame(look);
         });
         return () => cancelAnimationFrame(id);
@@ -328,35 +336,59 @@ function RunScreen({ run }: { run: CreationRun }) {
         return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
     }, [accent]);
     // The page's tint is in the globe's colours, which are read off the document.
-    const next = useMemo(() => globe ? globeInk(dark) : seaInk(accentRgb, dark), [globe, accentRgb, dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
+    const inkOf = (ofGlobe: boolean) => ofGlobe ? globeInk(dark) : seaInk(accentRgb, dark);
+    const next = useMemo(() => inkOf(globe), [globe, accentRgb, dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
     // The words change colour with the picture they stand on, not before it.
     const [drawnInk, setDrawnInk] = useState(next);
     const sea = pictured ? drawnInk : next;
 
-    /** The picture that still stands is the chosen one again: the one that was to come had not come. */
-    const back = (to: { turn: number }) => { setTurn(to.turn); setBefore(null); standing.current = true; };
+    const turns = useRef(0);
+    /** The picture that is seen, and what each of them last said it shows: the page counts and is coloured
+     *  by the one that is seen, also while another is on its way. */
+    const seen = useRef(0);
+    const frames = useRef(new Map<number, SceneFrame>());
+    /** What was once shown as written stays written: the pictures count a topic at moments of their own. */
+    const follow = (of: number) => {
+        const now = frames.current.get(of);
+        if (now && of === seen.current) setFrame(was => ({ ...now, landed: Math.max(now.landed, Math.min(was.landed, memory.current!.done)) }));
+    };
     /** The other picture takes up where the run is, under this one until it is drawn. */
-    const show = (view: typeof picked) => {
+    const change = (toGlobe: boolean) => {
         listed.current = true;
-        pressed.current = true;
         setFlooded(true);
-        if (before && !before.goes && before.globe === (view === 'globe')) back(before);
-        else {
-            if (standing.current) setBefore({ turn, globe, goes: false });
-            standing.current = false;
-            setTurn(turns.current += 1);
+        if (before?.globe === toGlobe) {
+            // It is still there. Fading already, it comes back the way it went.
+            setBefore(before.goes ? { turn, globe, goes: true, under: !before.under } : null);
+            setTurn(before.turn);
+            standing.current = true;
+            seen.current = before.turn;
+            setDrawnInk(inkOf(toGlobe));
+            follow(before.turn);
+            return;
         }
+        turns.current += 1;
+        if (standing.current) setBefore({ turn, globe, goes: false, under: false });
+        else seen.current = turns.current;
+        standing.current = false;
+        setTurn(turns.current);
+    };
+    const show = (view: typeof picked) => {
+        if ((view === 'globe') === globe) return;
+        pressed.current = true;
+        setPicked(view);
+        change(view === 'globe');
         void pick(view);
     };
-    const turns = useRef(0);
     /** A picture for the page as it is now stands there. */
-    const stood = () => {
-        standing.current = true;
-        setDrawnInk(next);
-        setBefore(was => was && { ...was, goes: true });
+    const stood = (p: { turn: number; globe: boolean }) => {
+        if (p.turn === turn) {
+            standing.current = true;
+            seen.current = turn;
+            follow(turn);
+            setBefore(was => was && was.turn !== turn ? { ...was, goes: true } : was);
+        }
+        if (p.turn === seen.current) setDrawnInk(inkOf(p.globe));
     };
-    /** What was once shown as written stays written: the pictures count a topic at moments of their own. */
-    const follow = (now: SceneFrame) => setFrame(was => ({ ...now, landed: Math.max(now.landed, Math.min(was.landed, memory.current!.done)) }));
 
     const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> & { buttons: number } | null => {
         const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
@@ -483,18 +515,20 @@ function RunScreen({ run }: { run: CreationRun }) {
             {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1 transition-colors duration-300', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
             {pictured && (
                 <div className="absolute inset-0 isolate">
-                    {[{ turn, globe, goes: false }, ...(before ? [before] : [])].map(p => {
+                    {/* In the order they came: a picture that changed places in the page would lose its fade. */}
+                    {[{ turn, globe, goes: false, under: false }, ...(before ? [before] : [])].sort((a, b) => a.turn - b.turn).map(p => {
                         const now = p.turn === turn;
                         const its = {
                             memory, openedAt, look, envKey: envOf(p.globe), width, height, resumed: listed.current,
+                            replaces: now && !!before,
                             leaving: now && going === 'ebbing',
-                            onDrawn: now ? stood : nothing,
-                            onFrame: now ? follow : nothing,
+                            onDrawn: () => stood(p),
+                            onFrame: (says: SceneFrame) => { frames.current.set(p.turn, says); follow(p.turn); },
                             onLeft: closeCreationView,
                             onNoRoom: now ? () => setNoRoom(envKey) : nothing,
                         };
                         return (
-                            <div key={p.turn} className={cx('absolute inset-0 transition-opacity duration-300', !now && 'pointer-events-none z-10', p.goes && 'opacity-0')}>
+                            <div key={p.turn} className={cx('absolute inset-0 transition-opacity duration-300', !now && 'pointer-events-none', before && now === before.under && 'z-10', p.goes && !p.under && 'opacity-0')}>
                                 {p.globe ? (
                                     <Suspense fallback={null}>
                                         <CreationGlobe
@@ -502,10 +536,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                                             projectId={run.projectId ?? null}
                                             onNone={() => {
                                                 if (!now) return;
-                                                listed.current = true;
                                                 setMapped(false);
-                                                if (before && !before.goes) back(before);
-                                                else { standing.current = false; setTurn(turns.current += 1); }
+                                                change(false);
                                                 if (pressed.current) addToast('info', t("The globe cannot be drawn right now, so the islands are back."));
                                             }}
                                         />

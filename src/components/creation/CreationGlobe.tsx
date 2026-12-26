@@ -73,7 +73,7 @@ export interface GlobeLook {
 
 const NONE: AtlasRegion[] = [];
 
-export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
+export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
     /** `performance.now()` at the scene's second 0; moved to its first frame. */
     openedAt: RefObject<number>;
@@ -85,6 +85,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     height: number;
     /** Another picture stood here before: this one takes up where the run is. */
     resumed: boolean;
+    /** That picture still stands over this one, and its going is this one's entrance. */
+    replaces: boolean;
     leaving: boolean;
     onDrawn: () => void;
     onFrame: (frame: SceneFrame) => void;
@@ -95,8 +97,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 }) {
     const themeTint = useStore(s => s.pageTint);
     const accentColor = useStore(s => s.accentColor);
-    const live = useRef({ onDrawn, onFrame, onLeft, onNone, onNoRoom, look });
-    live.current = { onDrawn, onFrame, onLeft, onNone, onNoRoom, look };
+    const live = useRef({ replaces, onDrawn, onFrame, onLeft, onNone, onNoRoom, look });
+    live.current = { replaces, onDrawn, onFrame, onLeft, onNone, onNoRoom, look };
 
     const globe = useRef<GlobeMapHandle | null>(null);
     const host = useRef<HTMLDivElement>(null);
@@ -358,8 +360,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 readPlaces(false);
                 opening.current = places.current.size > 0;
                 setEntered(true);
+                const el = live.current.replaces ? null : host.current;
                 live.current.onDrawn();
-                const el = host.current;
                 if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
