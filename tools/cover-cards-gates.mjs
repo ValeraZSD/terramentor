@@ -979,6 +979,8 @@ section('the page: moving, stretching, listing');
         const fingers = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
         same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, fingers, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
         same('…but a cover over much more than the word is not its twin', page.coversOn([hand[2]], hand, [{ n: 2, kind: 'box', at: [0.02, 0.02, 0.5, 0.28], name: 'Whole hand' }], 4).map(s => [s.n, s.name]), [[4, 'PHALANGES']]);
+        same('…nor is one over two words of which one was read', page.coversOn([said('Left', 0.7, 0.7)], [said('Left', 0.1, 0.1), said('Left', 0.7, 0.7)], [{ n: 2, kind: 'box', at: [0.1, 0.1, 0.3, 0.14], name: 'Left atrium' }], 4).map(s => [s.n, s.name]), [[4, 'Left']]);
+        same('…while one drawn by a finger, higher than the word, is', page.coversOn([hand[2]], hand, [{ n: 2, kind: 'box', at: [0.09, 0.04, 0.21, 0.2], name: 'Finger bones' }], 4).map(s => s.n), [2]);
         same('…and a part covered again has the name the learner gave it, not the one read there', page.coversOn([hand[1], hand[2]], hand, [], 4, [[{ n: 1, kind: 'box', at: hand[1].at, name: 'Carpus' }], fingers]).map(s => s.name), ['Carpus', 'PHALANGES']);
         // A province in large letters, broken around the town between its halves.
         const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];

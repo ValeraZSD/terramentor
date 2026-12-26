@@ -91,10 +91,14 @@ const isWord = (l: FoundLabel) => !l.name || /\p{L}/u.test(l.name);
 const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5);
 /** The sure names of the found labels under a cover. */
 const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
-/** Is the cover about as large as the one word under it? Over a much larger place the learner covered more than was read there. */
+/**
+ * Is the cover about as wide as the one word under it? A wider one hides more than was read there: over
+ * "Left atrium", with only "Left" read, it is no twin of another "Left". Height says nothing: a finger
+ * draws a box higher than the word.
+ */
 const coversJust = (labels: FoundLabel[], s: Cover) => {
     const words = labelsUnder(labels, s).filter(isWord);
-    return words.length === 1 && shareUnder(s.at, words[0].at) > 0.3;
+    return words.length === 1 && s.at[2] - s.at[0] <= (words[0].at[2] - words[0].at[0]) * 1.5;
 };
 
 /** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */

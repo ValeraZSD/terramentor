@@ -374,13 +374,18 @@ section('one at a time, stopped, out of time, missing');
     LABEL_FINDER.limitMs = usual.limitMs;
     ok('…and the next one is answered', (await findLabels(plantPng)).labels.length === plant.labels.length);
     // Given up on, and out of time before the engine noticed: its late answer is not the next picture's.
-    forgetLabels();
-    LABEL_FINDER.limitMs = 1;
-    const both = new AbortController(), leaving = refusal(findLabels(plantPng, { signal: both.signal }));
+    // The engine is loaded and has the picture when it is given up on, so it does answer late.
+    await findLabels(dot(6));
+    LABEL_FINDER.limitMs = 40;
+    const word = createCanvas(900, 900), pen = word.getContext('2d');
+    pen.fillStyle = '#fff'; pen.fillRect(0, 0, 900, 900); pen.fillStyle = '#000'; pen.font = '32px sans-serif'; pen.fillText('Aorta', 100, 80);
+    const both = new AbortController(), leaving = refusal(findLabels(word.toBuffer('image/png'), { signal: both.signal }));
+    await new Promise(r => setTimeout(r, 20));
     both.abort();
     await leaving;
     LABEL_FINDER.limitMs = usual.limitMs;
-    same('…also when the late one was given up on', (await findLabels(dot(7))).labels, []);
+    forgetLabels();
+    same('…also when the late one was given up on', (await findLabels(plantPng)).labels.length, plant.labels.length);
 
     forgetLabels();
     LABEL_FINDER.idleMs = 50;

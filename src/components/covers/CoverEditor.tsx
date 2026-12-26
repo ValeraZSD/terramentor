@@ -238,13 +238,17 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const bare = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
     /** The labels to offer: not one whose cover was taken away. */
     const left = bare.filter(l => !declined.has(l));
+    /** As many of them as the picture has room for. */
+    const offered = Math.max(0, Math.min(left.length, MAX_COVERS - shapes.length));
     const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
     /** Undo gives a number free again, and a joined part drops one: the doubt about its old name goes with it. */
     const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
     /** Found labels covered, each with the name its part had before, or the one read there. One pressed label takes the others that say the same with it. */
     const coverLabels = (pressed: FoundLabel[], typing: boolean) => {
         const first = freeNumber();
-        const found = withTwins(pressed, bare.filter(l => !takenOff.has(l))).slice(0, Math.max(0, MAX_COVERS - shapes.length));
+        // Taken off with its twins, a name pressed again comes back with them.
+        const back = pressed.length === 1 && takenOff.has(pressed[0]);
+        const found = withTwins(pressed, back ? bare : bare.filter(l => !takenOff.has(l))).slice(0, Math.max(0, MAX_COVERS - shapes.length));
         if (!found.length) return;
         remember();
         const made = coversOn(found, labels ?? [], shapes, first, earlier());
@@ -393,9 +397,9 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             )}
             {picture && labels === null ? (
                 <p role="status" className="flex h-9 items-center gap-2 text-body text-secondary"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Looking for labels…")}</p>
-            ) : left.length > 0 && (
+            ) : offered > 0 && (
                 <Button block onClick={() => { coverLabels(left, false); dialogRef.current?.focus(); }}>
-                    {parts.length ? t("Cover the other {{count}} labels", { count: left.length }) : t("Cover all {{count}} labels", { count: left.length })}
+                    {parts.length ? t("Cover the other {{count}} labels", { count: offered }) : t("Cover all {{count}} labels", { count: offered })}
                 </Button>
             )}
             {namesRead && parts.length > 0 && (
