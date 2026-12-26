@@ -177,7 +177,7 @@ function sail(page, { course: c, env, openAt = 0, stopAt = Infinity, upTo = Infi
     let memory = null, live = [], k = 0, seconds = 0;
     const run = (status) => ({ name: 'A course', status, shape: c.shape, attempt: 0, startedAt: 0, tree: without && memory && seconds >= without[0] ? live.filter(p => p.key !== without[1]) : live, track: null });
     const frames = [];
-    const last = Math.min(upTo, Math.max(8, Math.min(c.end, stopAt) + 14 - openAt));
+    const last = Math.min(upTo, Math.max(8, Math.min(c.end, stopAt) + 22 - openAt)); // on a narrow page it may have to sail on to open water before it can come round
     let status = 'live', dirty = true, slow = 0, slowAt = 0;
     for (let i = 0; i / 60 <= last; i++) {
         const t = i / 60, now = t + openAt;

@@ -341,11 +341,11 @@ const BOAT =
     HEAD +
     CAM +
     MAPF +
-    `uniform vec4 Bo,Bw;uniform vec2 Sl;uniform float occ,tt;uniform int turns;uniform sampler2D K;uniform vec3 S,sail,wood,wall,roof,sand,sun,sky,lamp;uniform float dk,hv;
+    `uniform vec4 Bo,Bw;uniform vec2 Sl;uniform float occ,tt,slack;uniform int turns;uniform sampler2D K;uniform vec3 S,sail,wood,wall,roof,sand,sun,sky,lamp;uniform float dk,hv;
 float cap(vec3 p,vec3 a,vec3 b,float r){vec3 q=p-a,c=b-a;return length(q-c*clamp(dot(q,c)/dot(c,c),0.,1.))-r;}
 vec2 U(vec2 a,vec2 b){return a.x<b.x?a:b;}
 float side(vec2 p,vec2 a,vec2 b){vec2 d=normalize(b-a);return dot(p-a,vec2(d.y,-d.x));} // over nought right of the line from a to b
-float full(){return -Sl.y*inversesqrt(Sl.y*Sl.y+.05);} // the sails fill away from the wind, and empty as the boom goes over
+float full(){return -Sl.y*inversesqrt(Sl.y*Sl.y+.05)*(1.-slack*(.55+.16*sin(tt*1.3)));} // the sails fill away from the wind, and empty as the boom goes over
 vec3 boom(vec3 p){vec3 f=vec3(p.x-.07,p.y,p.z);f.xz=vec2(Sl.x*f.x+Sl.y*f.z,Sl.x*f.z-Sl.y*f.x);return f;}
 vec2 map(vec3 p){
  float y=p.y,x=p.x,bow=.400+.42*clamp(y+.04,0.,.22),t=max(x>0.?x/bow:-x/.47,1e-4),az=abs(p.z);

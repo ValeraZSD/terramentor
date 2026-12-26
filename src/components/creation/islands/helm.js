@@ -17,6 +17,7 @@ import { clamp, mix, ss, hyp } from './kit.js';
 const BINS = 24, // headings the way is looked for in, 15 degrees apart
     TAU = Math.PI * 2,
     TURNS = [0, 1, -1, 2, -2, 3, -3],
+    BENDS = [0, 0.12, 0.45, 2], // a wide curve before a tight one, wherever there is water for it
     MOST = 14000; // places looked at before the best so far will do
 export const nearer = (a) => a - TAU * Math.round(a / TAU);
 
@@ -207,7 +208,7 @@ export function chartRoute({ grid, ship, deep }) {
                     m = c * BINS + ((b + t + BINS) % BINS),
                     half = C[cell((q[0] + here[0]) / 2, (q[1] + here[1]) / 2)],
                     long = hyp(q[0] - here[0], (q[1] - here[1]) * deep) / size,
-                    d = cost[n] + long * (dear(c0) + 2 * dear(half) + dear(C[c])) * 0.25 + [0, 0.1, 0.25, 1.1][Math.abs(t)];
+                    d = cost[n] + long * (dear(c0) + 2 * dear(half) + dear(C[c])) * 0.25 + BENDS[Math.abs(t)];
                 if (done[m] || d >= cost[m]) continue;
                 cost[m] = d;
                 from[m] = n;
@@ -268,7 +269,7 @@ export function smooth(P, step, ring) {
 
 const RUDDER = 0.16, // seconds until it lies where it is put
     TIGHT = 1 / 0.64, // its smallest turning circle, one over boats
-    ROUND = 2.3, // and how fast it comes round at most: a sharp turn is sailed slowly
+    ROUND = 1.7, // and how fast it comes round at most: a sharp turn is sailed slowly
     FAST = 3, // boats a second
     NARROW = 1.9, // between two coasts
     CALM = 1.35;
@@ -348,7 +349,7 @@ export function createHelm({ ship, x, z, a, v = 0, t }) {
         const pullB = 26 * (boomFor() - b.boom) - 9.6 * b.swing;
         b.swing += pullB * h;
         b.boom += b.swing * h;
-        const lean = b.side * 0.075 * ss(0, 2.4, b.v) + 0.075 * (b.k / TIGHT) * Math.min(1, b.v / 1.6);
+        const lean = b.side * 0.1 * ss(0, 2.4, b.v) + 0.15 * (b.k / TIGHT) * Math.min(1, b.v / 1.4);
         b.lean += (lean - b.lean) * (1 - Math.exp(-h / 0.4));
         b.dip += (0.03 * b.push - b.dip) * (1 - Math.exp(-h / 0.3));
         if (b.run - b.wake[0][2] > 0.07) mark();

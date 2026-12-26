@@ -2152,17 +2152,18 @@ export function createIslands(canvas, env) {
     // before there is a plan it sails slow rounds on the side of the sea where nothing rises yet: the one island of a short course comes up in the middle, the first of several where reading begins
     const rounds = (() => {
         const r = Math.min(field.w * 0.36, field.h * 0.42),
-            wide = Math.min(tall ? r * 1.3 : r * 1.75, field.w / 2 - 0.5 * BS * U - 12),
+            wide = Math.min(tall ? r * 1.3 : r * 2.1, field.w / 2 - 0.5 * BS * U - 12),
             to = flip ? 1 : -1,
-            x = field.x + field.w / 2 + to * wide * 0.64,
-            y = field.y + field.h * 0.5,
-            rx = wide * 0.36,
-            ry = (r * 0.74 + (tall ? 40 : 34)) * 0.72,
+            x = field.x + field.w / 2 + to * wide * (tall ? 0.64 : 0.74),
+            y = field.y + field.h * (tall ? 0.86 : 0.5),
+            rx = wide * (tall ? 0.36 : 0.26),
+            ry = Math.min((r * 0.74 + (tall ? 40 : 34)) * 0.72, (floor - (tall ? 20 : 34) - y) / 2),
+            // it comes in where the water stays open whatever rises: between two rows of islands, on a narrow page off the last of them. It heads for the ground that rises first, turns down before it and goes round
             P = Array.from({ length: 24 }, (_, i) => {
-                const a = Math.PI / 2 - (i / 24) * 6.28318;
-                return ground(x + to * Math.cos(a) * rx, y + Math.sin(a) * ry);
+                const a = -Math.PI / 2 - (i / 24) * 6.28318;
+                return ground(x + to * Math.cos(a) * rx, y + ry + Math.sin(a) * ry);
             });
-        const from = ground(field.x + field.w / 2 - to * w * (tall ? 0.42 : 0.22), y + r * 0.74 + (tall ? 150 : 118));
+        const from = ground(field.x + field.w / 2 + to * w * 0.42, y + (tall ? 12 : 30));
         return { way: smooth(P, SHIP * 0.1, true), from, a: Math.atan2(from[1] - P[0][1], P[0][0] - from[0]) };
     })();
     // the sandbank of the wait lies where the one island of a short course will rise; it is made of five banks that come up one after another
@@ -2627,13 +2628,14 @@ export function createIslands(canvas, env) {
             boat = n0 < st.tree.length ? null : sail(st, ph, inWork, over),
             b = boat ?? { x: 0, z: 99, a: 0, boom: 0.6, lean: 0, dip: 0, mv: 0, vis: 0 },
             calm = 1 - ss(0, 0.8, now - stop),
-            bob = still ? 0 : 0.35 + 0.65 * calm,
+            bob = still ? 0 : 0.6 + 0.4 * calm,
+            idle = still ? 0 : 1 - b.mv, // a boat that lies still rocks, and its sails hang and stir
             lan = 1 - 0.62 * rest;
 
         const here = inWork,
             hereAt = here < 0 ? 0 : turned(st, here);
         const by = (0.01 * Math.sin(T * 1.25) - 0.006) * bob,
-            roll = 0.055 * Math.sin(T * 0.93 + 1) * bob + b.lean,
+            roll = (0.055 + 0.045 * idle) * Math.sin(T * 0.93 + 1) * bob + b.lean,
             pit = 0.035 * Math.sin(T * 1.13) * bob + b.dip;
         const dirX = Math.cos(b.a),
             dirZ = -Math.sin(b.a);
@@ -2827,7 +2829,9 @@ export function createIslands(canvas, env) {
             u('Bw', ls, roll, pit, lan * b.vis);
             u('hv', ss(0.04, 0.75, b.vis));
             {
-                u('Sl', Math.cos(b.boom), Math.sin(b.boom));
+                const boom = b.boom + idle * bob * (0.1 * Math.sin(T * 0.93 + 0.2) + 0.05 * Math.sin(T * 0.41));
+                u('Sl', Math.cos(boom), Math.sin(boom));
+                u('slack', 1 - b.mv);
                 u('tt', still ? 1 : T % 600);
                 let o = 0;
                 for (const f of ph) if (f.up > 0 && b.z < f.z - f.rz * 0.25 && Math.abs(b.x - f.x) < f.rx * 1.6) o = 1;
