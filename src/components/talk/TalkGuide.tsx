@@ -74,6 +74,8 @@ export default function TalkGuide() {
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const over = useTalk(s => s.over);
+    /** The line under the header says that a change waits: its buttons stand where this one would. */
+    const waits = useTalk(s => s.prepared !== null);
     const [text, setText] = useState('');
     const onShown = useRef(() => { });
     /** The pause or the end the learner has been told of, here or in the assistant. */
@@ -103,7 +105,7 @@ export default function TalkGuide() {
     useEffect(() => {
         const news = paused ? why : !runs && end ? over : null;
         if (panelOpen || !news) told.current = news;
-        if (panelOpen) { setText(''); return; }
+        if (panelOpen || waits) { setText(''); return; }
         if (news && news !== told.current) {
             setText(paused ? head : end);
             onShown.current = () => { told.current = news; };
@@ -112,7 +114,7 @@ export default function TalkGuide() {
             onShown.current = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode: said again next time */ } };
         } else setText('');
         // Said when it happens, not again when its words change.
-    }, [panelOpen, paused, runs, live, !!end]);
+    }, [panelOpen, paused, runs, live, waits, !!end]);
     useEffect(() => {
         if (!text) return;
         const timer = setTimeout(() => setText(''), HINT_MS);

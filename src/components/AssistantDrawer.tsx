@@ -2367,12 +2367,33 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const covered = useAssistantCovered();
     useEffect(() => {
         if (!open || covered || streaming || preparedIn === null) return;
-        if (preparedIn === conversationId) { if (!showList && !loadingHistory) clearPrepared(); }
+        if (preparedIn === conversationId) {
+            if (showList || loadingHistory) return;
+            clearPrepared();
+            if (!talking || followTalkRef.current) setBoxShown(n => n + 1);
+        }
         else if (bringPrepared && !talking && !loadingHistory) {
             useTalk.setState({ showPrepared: false });
             openConversation({ id: preparedIn });
         }
     }, [open, covered, streaming, preparedIn, bringPrepared, conversationId, showList, loadingHistory, talking]);
+    // Its box grows after it is drawn (a card says what its check found): the button
+    // at its foot stays in sight until the reader touches the log.
+    const [boxShown, setBoxShown] = useState(0);
+    useEffect(() => {
+        const log = scroll.ref.current;
+        const content = scroll.contentRef.current;
+        if (!boxShown || !open || !log || !content) return;
+        if (streaming) { setBoxShown(0); return; }
+        scroll.toBottom();
+        if (typeof ResizeObserver === 'undefined') return;
+        const watch = new ResizeObserver(() => scroll.toBottom());
+        watch.observe(content);
+        const touches = ['pointerdown', 'wheel', 'keydown'] as const;
+        const stop = () => { watch.disconnect(); for (const name of touches) log.removeEventListener(name, stop); };
+        for (const name of touches) log.addEventListener(name, stop, { passive: true });
+        return stop;
+    }, [boxShown, open, streaming, scroll]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
@@ -2701,7 +2722,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // then, and only the first, so the rest are lists and no
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
-                    const prepared = writes.cards.length + writes.reports.length
+                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
+                    const prepared = settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
                         + changesOf(m.actions).length > 0;
@@ -2710,7 +2732,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
                     const mark = marks.get(m.id);
-                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     return (
                     <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}

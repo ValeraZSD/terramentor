@@ -66,8 +66,9 @@ function Said() {
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const { head } = useTalkWords();
     const end = useTalkEnd();
-    const news = idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : t("The talk goes on.");
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? waits : news}</p>, document.body);
+    const goesOn = t("The talk goes on.");
+    const news = idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : goesOn;
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? `${waits}${news === goesOn ? '' : ` ${news}`}` : news}</p>, document.body);
 }
 
 /** Whatever and however many it prepared: the assistant names each. */

@@ -1797,6 +1797,8 @@ section('a change the tutor prepared, with the assistant closed');
     const p = page();
     const { useTalk, mountTalk } = p.w.__gate;
     const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const watched = new Map();
+    p.w.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { watched.set(this, [...(watched.get(this) ?? []), el]); } unobserve() { } disconnect() { watched.delete(this); } };
     const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
     const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
     const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
@@ -1813,6 +1815,9 @@ section('a change the tutor prepared, with the assistant closed');
     await set({ phase: 'live', conversationId: 7, begun: 1, prepared: 7, kept: 1 });
     check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
     check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());
+    await set({ phase: 'paused', why: 'quiet' });
+    check('...who also hears that the talk paused meanwhile', /Nothing changes until/.test(said()) && /nobody spoke/.test(said()), said());
+    await set({ phase: 'live', why: '' });
     // A card review lies over the assistant too: opening it would show nothing.
     const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
     let review = null;
@@ -1836,6 +1841,17 @@ section('a change the tutor prepared, with the assistant closed');
     await p.show(true); await read();
     check('Show opens the conversation that holds it', p.useStore.getState().assistantOpen && p.text().includes('It is on your screen.') && useTalk.getState().prepared === null, p.text().slice(-300));
 
+    // The box grows while its change is checked: the button under it stays in sight, until the reader takes over.
+    const log = p.w.document.querySelector('#root [role="log"]');
+    let height = 900;
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+    const grow = (to) => p.act(async () => { height = to; for (const [one, els] of [...watched]) if (els.some(el => log.contains(el))) one.f([]); await settle(); });
+    await grow(1000);
+    check('the box is kept whole in sight while it grows', log.scrollTop === 1000, log.scrollTop);
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('pointerdown', { bubbles: true })); await settle(); });
+    await grow(1300);
+    check('...and nothing moves once the reader has touched the log', log.scrollTop === 1000, log.scrollTop);
+
     await open(false);
     await set({ prepared: 7 });
     await p.fire(press('Dismiss'), 'click');
@@ -1846,6 +1862,16 @@ section('a change the tutor prepared, with the assistant closed');
     await set({ phase: 'live', conversationId: 7, turns: [{ key: 'k1', n: 1, id: 77, role: 'assistant', text: '' }] });
     check('an answer without words draws no empty paragraph', !p.w.document.querySelector('#root [data-talk-log] p'), p.w.document.querySelector('#root [data-talk-log]')?.outerHTML);
     await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('an answer that is only a setting to change');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Leaves')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'Bigger text.'), msg(42, 'assistant', '[[set:ui_scale:120]]')]));
+    check('it is not called an answer that was never given', /120%/.test(p.text()) && !/gave no answer/.test(p.text()), p.text().slice(-300));
+    p.close();
 }
 
 section('a line about the talk points at its button');
@@ -1887,7 +1913,9 @@ section('a line about the talk points at its button');
     await p.fire(hint().querySelector('button'), 'click');
     check('...and its press is the press of the button it points at', presses === 1 && !hint(), presses);
     is('data-assistant', '');
-    await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 } });
+    await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 }, prepared: 7 });
+    check('it does not lie over the line that says a change waits', !hint(), shown());
+    await set({ prepared: null });
     check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
     await open(true); await open(false);
     check('...and not again once the assistant was open', !hint(), shown());
