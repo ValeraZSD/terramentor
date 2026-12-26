@@ -222,6 +222,21 @@ function findSpot(regions, made) {
     return best;
 }
 
+/**
+ * A library of one course is one stretch of land. A whole layout spreads its regions over the
+ * globe, which tells several subjects apart; the first two sections of a first course would lie
+ * on opposite sides of an empty sea. The largest is set down first, the others beside it.
+ */
+function besideEachOther(regions) {
+    const total = regions.reduce((a, r) => a + r.members.length, 0), set = [];
+    for (const r of [...regions].sort((a, b) => b.members.length - a.members.length)) {
+        r.centroid = centroidOf(r.members);
+        r.cap = capRadius(r.members.length, total);
+        r.u = findSpot(set, r);
+        set.push(r);
+    }
+}
+
 /** Two tangents at `u`, the pair the client draws a region's offsets on. */
 function tangents(u) {
     const e1 = spareTangent(u, 0);
@@ -679,6 +694,8 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
             id, key: null, u: r.u, labelId: null, labelSize: 0, size: r.members.length,
             members: r.members, away: [], off: r.off, loose: new Set(),
         }));
+        const course = shaping[0]?.project_id;
+        if (course != null && shaping.every(t => t.project_id === course)) besideEachOther(regions);
         takeOverKeys(regions, stored);
         // On a map never stored a region's name is kept under the topics it has now, before
         // the archived ones join it.

@@ -762,6 +762,28 @@ console.log('\n--- a library that began with two topics ---');
     check('...and what was there stays where it was', begun2.ids.every(id => sameSeat(tiny, large, id)) && homeOf(tiny, begun2.ids[0]).id === homeOf(large, begun2.ids[0]).id);
 }
 
+console.log('\n--- a library of one course ---');
+{
+    /** The furthest any region lies from the one nearest to it, edge to edge, in degrees; and across all of them. */
+    const lie = (map) => {
+        const gaps = map.regions.map(a => Math.min(...map.regions.filter(b => b !== a).map(b => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG)));
+        return { most: Math.max(...gaps), across: Math.max(...map.regions.flatMap(a => map.regions.map(b => angleBetween(a.u, b.u) * DEG))) };
+    };
+    const said = (l) => `${l.most.toFixed(1)}° apart, ${l.across.toFixed(0)}° across`;
+    for (const n of [2, 3, 6]) {
+        wipe();
+        addCourse('Only', S.slice(0, n), 4);
+        const alone = await buildAtlas(), l = lie(alone);
+        check(`the ${n} lands of a first course lie side by side`, alone.regions.length === n && l.most < 8, said(l));
+        check('...and not one over another', l.most > 0 && alone.regions.every((a, i) => alone.regions.every((b, j) => i === j || angleBetween(a.u, b.u) >= a.cap + b.cap)));
+        const again = lie(await buildAtlas({ redraw: true }));
+        check('...also when the map is drawn again', again.most < 8, said(again));
+    }
+    addCourse('Second', S.slice(6, 9), 4);
+    const both = lie(await buildAtlas({ redraw: true }));
+    check('two courses drawn anew use the whole globe', both.across > 120, said(both));
+}
+
 console.log('\n--- one at a time ---');
 {
     wipe();
