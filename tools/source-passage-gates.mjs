@@ -606,6 +606,34 @@ const kinds = (bs) => bs.map(b => b.kind).join();
         check(`${name} without a fence are no table`, !kinds(tableOf(text, 'this')).includes('table'));
     const t0 = performance.now(); tableOf(`this\n${' '.repeat(100000)}y`, 'this');
     check('a long run of spaces is read at once', performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
+    {
+        const shape = (text, words) => { const bs = tableOf(text, words); return kinds(bs) + (bs[0].kind === 'table' ? ' ' + bs[0].rows.length : ''); };
+        check('a formula in a cell does not cut its table', shape('Formula | Meaning | Unit\nI | current | A\nF = ma | force | N\nU | voltage | V', 'force') === 'table 4', shape('Formula | Meaning | Unit\nI | current | A\nF = ma | force | N\nU | voltage | V', 'force'));
+        check('...nor in a Word table, nor a reaction, nor in two columns', shape('Formula | Meaning | Unit\n\nF = ma | force | N\n\n2H2 + O2 -> 2H2O | burning | kJ', 'force') === 'table 3' && shape('Law | Formula\nF = ma | the second\nU = IR | of Ohm', 'the second') === 'table 3');
+        const long = `Word | Meaning\nA | first\nB | ${'long '.repeat(60)}\nC | spare (one :(\nD | last`;
+        check('a long meaning or an open bracket does not cut a table of two columns', shape(long, 'last') === 'table 5', shape(long, 'last'));
+        check('a set and a chance are not cells', !shape('The set is\n{x | x > 0}\nand also\n{y | y < 0}', 'and also').includes('table') && !shape('E[X | Y] = 1\nE[X | Z] = 2', '= 2').includes('table'));
+        check('a range open at one end is a cell', shape('Range | Grade\n[0, 50) | fail\n[50, 100] | pass', 'fail') === 'table 3', shape('Range | Grade\n[0, 50) | fail\n[50, 100] | pass', 'fail'));
+        const under = tableOf('Name | Type\nid | number\n\nconst mask = READ | WRITE;\nconst all = mask | EXEC;', 'number');
+        check('code under a table stays code', under[0].rows?.length === 2 && kinds(under) === 'table,text' && !shape('return a | b;\nmask = x | y;', 'return').includes('table'), JSON.stringify(under));
+        const after = tableOf(`a | b\nc | d\ne | f\n\n${'A long paragraph. '.repeat(14)}Either | or.`, 'e');
+        check('a paragraph after a table is no row of it', after[0].rows?.length === 3 && after.length === 2, kinds(after));
+        check('...while a long meaning in a Word table is', shape(`Word | Meaning\n\nA | first\n\nB | ${'long '.repeat(60)}`, 'first') === 'table 3');
+        check('a formula joins under a group, and with its last cell empty',
+            shape('Formula | Meaning | Unit\nI | current | A\nMechanics\nF = ma | force | N', 'current') === 'table 4' && shape('Formula | Meaning | Unit\nF = ma | force |\nI | current | A', 'current') === 'table 3');
+        const word = 'Term | Meaning\n\nA | an event\n\nB | another\n\n';
+        check('a chance or a choice in a sentence after a table stays in its sentence',
+            ['The conditional probability P(A | B) is the chance of A.', 'Choose one (yes | no) before you go on.'].every(said => {
+                const bs = tableOf(word + said, 'another');
+                return bs[0].rows?.length === 3 && bs.length === 2;
+            }));
+        check('code given a name is no row, nor a table with a sentence over it',
+            ['const mask = READ | WRITE', 'mask = READ | WRITE; // both'].every(code => tableOf('Name | Type\nid | number\n' + code, 'number')[0].rows?.length === 2)
+            && !shape('Join the flags with a bar | like this.\n\nmask = READ | WRITE', 'like').includes('table'));
+        check('values left out are no rule of a next table', tableOf('a | b\n---|---\nc | d\n\ne | f\n-- | --\ng | h', 'c').length === 1);
+        const pair = tableOf('| a | b |\n|---|---|\n| c | d |\n\n| e | f |\n|---|---|\n| g | h |', 'g');
+        check('two markdown tables with a blank line between are two', kinds(pair) === 'table,table' && cellsIn(pair[1]) === 'e;f/*g*;h', JSON.stringify(pair));
+    }
     check('a short rule is a rule', cellsIn(tableOf('|a|b|\n|-|-|\n|c|d|', 'c')[0]) === 'a;b/*c*;d');
     const two = tableOf('a | b\n\nc | d\n\ne | f | g\n\nh | i | j', 'c | d');
     check('two tables of different widths stay two', kinds(two) === 'table,table', JSON.stringify(two));

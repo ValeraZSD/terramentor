@@ -64,10 +64,16 @@ const isLeftOut = (line: string, last?: Row) => /^\s*--(?: \| --)+\s*$/.test(lin
 /** Two commands joined by a bar: the second is a filter, or has an option. */
 const PIPED = /^[^|]*\s\|\s(?:(?:grep|awk|sed|xargs|wc|jq)\s|[a-z]+ --?[a-z])[^|]*$/;
 
-/** A line written `a | b`, or `| a | b |`, as its cells, each with its place in the line; null for any other line. */
-function cellsOf(line: string, ruled = false): Cell[] | null {
+/**
+ * A line written `a | b`, or `| a | b |`, as its cells, each with its place in the line; null for any other line.
+ * `above`: the rows it would join. Under a row as wide, a formula or a long note is a cell like any other.
+ */
+function cellsOf(line: string, ruled = false, above: Row[] = []): Cell[] | null {
+    const joins = (n: number) => above.some(r => r.cells.length === n);
     // Code: one choice of a list to a line (`  | 'a'`), a name given a value (`type A = B | C`), or commands.
-    if (/^(?:\t| {2})\s*\|\s/.test(line) || /^[^|]*\s(?:=|=>|->|:{1,2}=)\s/.test(line) || (!ruled && PIPED.test(line))) return null;
+    if (/^(?:\t| {2})\s*\|\s/.test(line) || (!ruled && PIPED.test(line))) return null;
+    const given = !ruled && /^[^|]*\s(?:=|=>|->|:{1,2}=)\s/.test(line);
+    if (given && /^\s*(?:const|let|var)\s|[;{]\s*(?:\/\/.*)?$/.test(line)) return null;
     const closed = isClosed(line);
     const bar = closed ? '|' : ' | ';
     // The text's own ends are trimmed, and with them the space beside an empty first or last cell.
@@ -83,11 +89,15 @@ function cellsOf(line: string, ruled = false): Cell[] | null {
         at += raw.length + bar.length;
         return cell;
     });
-    if (cells.length > COLUMNS_MAX) return null;
+    if (cells.length > COLUMNS_MAX || (given && !joins(cells.length))) return null;
     if (cells.length > 2 || closed) return cells;
-    // One bar alone may be a sentence's or a command's. `P(A | B)` is not two cells; `1) Wash` is one.
-    const cut = (t: string) => t.split('(').length > t.split(')').length;
-    return !/^(?:\t| {2,})\S/.test(line) && cells.every(c => c.text.length <= CELL_MAX && !cut(c.text)) ? cells : null;
+    // One bar alone may be a sentence's or a command's. `P(A | B)` and `{x | x > 0}` are not two cells; `1) Wash` is one.
+    // The brackets count together: `[0, 50)` is whole.
+    const cut = (t: string) => t.split(/[([{]/).length > t.split(/[)\]}]/).length;
+    if (/^(?:\t| {2,})\S/.test(line)) return null;
+    // A bracket opened before the bar and closed after it: the bar is the sentence's.
+    if (cut(cells[0].text) && !cut(line)) return null;
+    return (above.length > 1 && joins(2)) || cells.every(c => c.text.length <= CELL_MAX && !cut(c.text)) ? cells : null;
 }
 
 /** The tables of a text: two or more rows in a row, blank lines between them or not. */
@@ -126,11 +136,16 @@ function tablesOf(text: string): Row[][] {
             close();
             blank = false;
         } else {
+            // Another line of headings with a rule under it, after a blank one: the next table.
+            if (blank && rows.some(r => r.rule) && isRule(lines[i + 1] ?? '') && !isLeftOut(lines[i + 1])) close();
             const rule = rows.length < 2 && !last?.rule && isRule(line) && !isLeftOut(line, last);
-            let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule));
+            // Across a blank line it joins only rows that have blank lines between them too, or one row of headings.
+            const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : rows[rows.length - 1].from > rows[rows.length - 2].to + 1;
+            const above = blank && !apart ? [] : rows;
+            let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule), above);
             // A row with only its first cell filled names the rows under it.
             // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row, which has a blank line after it.
-            const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '') : null;
+            const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '', false, above) : null;
             const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.

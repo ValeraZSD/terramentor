@@ -40,28 +40,34 @@ function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; he
     // The table's own direction, whatever the app's: its columns are read in the order they were written.
     const words = rows.flat().map(runs => runs.map(r => r.text).join('')).join(' ');
     const dir = ownDirection(words) ?? textDirection(words) ?? 'ltr';
-    const line = (cells: PassageRun[][], i: number) => {
+    const line = (written: PassageRun[][], i: number) => {
+        // A sheet leaves out a row's empty last cells. One cell alone names the rows under it, across the table.
+        const cells = written.length > 1 ? [...written, ...Array<PassageRun[]>(Math.max(0, width - written.length)).fill([])] : written;
         const Cell = head && i === 0 ? 'th' : 'td';
         const inPart = lined && cells.some(runs => runs.some(r => r.marked));
         const said = cells.filter(runs => runs.length);
         const whole = !lined && said.length > 0 && said.every(runs => runs.every(r => r.marked));
         return (
             <tr key={i} className={inPart ? 'bg-accent/10' : undefined} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
-                {cells.map((runs, k) => (
+                {cells.map((runs, k) => {
+                    const own = runs.map(r => r.text).join('');
+                    return (
                     <Cell key={k} colSpan={k === cells.length - 1 && cells.length < width ? width - k : undefined} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
                         'break-words px-2 py-2 text-start sm:px-3 align-top',
                         i < rows.length - 1 && 'border-b border-line',
                         // A number keeps its unit beside it.
-                        /\d/.test(runs.map(r => r.text).join('')) && runs.reduce((n, r) => n + r.text.length, 0) <= 14 && 'whitespace-nowrap',
+                        /\d/.test(own) && own.length <= 14 && 'whitespace-nowrap',
                         Cell === 'th' && 'font-semibold text-strong',
                         // Drawn over the cell: a border here is half taken from every other row, heading included.
                         inPart && k === 0 && "relative before:absolute before:inset-y-0 before:start-0 before:border-s-4 before:border-accent before:content-['']",
                         // Filled to the edges, empty cells too, so a marked row reads as one.
                         whole && 'bg-marked',
                     )}>
-                        {lined ? runs.map(r => r.text).join('') : <Runs runs={runs} filled={whole} />}
+                        {/* A cell's own direction: the columns keep the table's. */}
+                        <bdi dir={ownDirection(own) ?? textDirection(own)}>{lined ? own : <Runs runs={runs} filled={whole} />}</bdi>
                     </Cell>
-                ))}
+                    );
+                })}
             </tr>
         );
     };
