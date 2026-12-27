@@ -33,7 +33,8 @@ const SEAT_GAP = 12;
 
 /**
  * How far a framed course has to move to stand in the free part of the sheet: `dx` to the middle
- * of the width, `dy` (never up) down from under the switch and the map's top edge.
+ * of the width, `dy` (never up) down from under the switch and the map's top edge, and the `room`
+ * that is then left under it.
  *
  * The camera cannot do it alone. Far out the sheet does not tip (`sheetPitch`), so a course in the
  * north stands as high on the frame as it does on the world, which on a phone is behind the
@@ -42,9 +43,9 @@ const SEAT_GAP = 12;
  * there is room under it; the main land is clear of the switch either way, unless it is taller
  * than the map and moving it would clear nothing.
  */
-export function seatOf(main: { x: number; y: number }[], rest: { x: number; y: number }[], w: number, bottom: number, sw: SwitchBox | null): { dx: number; dy: number } {
+export function seatOf(main: { x: number; y: number }[], rest: { x: number; y: number }[], w: number, bottom: number, sw: SwitchBox | null): { dx: number; dy: number; room: number } {
     const all = [...main, ...rest];
-    if (!all.length) return { dx: 0, dy: 0 };
+    if (!all.length) return { dx: 0, dy: 0, room: 0 };
     let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const wide = (of: { x: number }[]) => { x0 = Infinity; x1 = -Infinity; for (const p of of) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); } };
     wide(all);
@@ -62,8 +63,9 @@ export function seatOf(main: { x: number; y: number }[], rest: { x: number; y: n
         return need;
     };
     // Never by more than the switch's own row: a course as tall as the world has no place to go.
-    const most = (sw?.y1 ?? 0) + SEAT_GAP, first = down(main);
-    return { dx, dy: Math.min(most, Math.max(first <= most ? first : 0, Math.min(down(all), Math.max(0, bottom - SEAT_GAP - y1)))) };
+    const most = (sw?.y1 ?? 0) + SEAT_GAP, first = down(main), under = Math.max(0, bottom - SEAT_GAP - y1);
+    const dy = Math.min(most, Math.max(first <= most ? first : 0, Math.min(down(all), under)));
+    return { dx, dy, room: Math.max(0, under - dy) };
 }
 
 /** The planet's disc (or, on the Map, the sheet's middle): its centre and the

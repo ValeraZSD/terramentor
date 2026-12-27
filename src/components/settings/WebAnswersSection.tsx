@@ -13,6 +13,7 @@ import { StatusDot } from './SettingsParts';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
+import { announce } from '../../utils/a11y';
 
 // The hosted search backends. Their keys are write-only — Settings types a
 // replacement and never reads the stored value back.
@@ -184,7 +185,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await api.setSearchKey(p, value);
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: value };
             setSearchKeySaved(s => ({ ...s, [p]: true }));
-            addToast('success', tr("Search key saved"));
+            announce(tr("Search key saved"));
             // Saving is the moment the answer is wanted, and a key is typed
             // once — so the one request a test costs is spent here rather than
             // leaving a green-looking row that has never been asked anything.
@@ -217,8 +218,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: '' };
             setSearchKeyInputs(s => ({ ...s, [p]: '' }));
             setSearchKeySaved(s => ({ ...s, [p]: false }));
+            announce(tr("Search key removed"));
             setSearchKeyStatus(s => ({ ...s, [p]: { state: 'none' } }));
-            addToast('success', tr("Search key removed"));
         } catch (e: any) {
             addToast('error', tr("Failed to remove search key"), e?.message);
         }
@@ -237,7 +238,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         const sent = searxngUrl;
         try {
             await writeSearxng(sent);
-            addToast('success', tr("SearXNG URL saved"));
         } catch (e) {
             console.error('Autosave searxng_url failed:', e);
             addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
@@ -276,7 +276,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         setSearxngUrl(SEARXNG_DEFAULT_URL);
         try {
             await writeSearxng(SEARXNG_DEFAULT_URL);
-            addToast('success', tr("SearXNG URL set to default"));
         } catch (e) {
             console.error('Failed to set default searxng_url:', e);
             addToast('error', tr("Failed to set default SearXNG URL"), e instanceof Error ? e.message : undefined);
@@ -295,9 +294,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         try {
             await api.setSetting('ai_web_search', enabled ? 'on' : 'off');
             useStore.setState({ aiWebSearch: enabled });
-            addToast('success', tr("Saved"), enabled
-                ? tr("The assistant will look things up when it judges it is needed. Each answer says what it searched for.")
-                : tr("The assistant will answer without searching the web."));
         } catch (e: any) {
             setWebSearch(previous);
             addToast('error', tr("Failed to save"), e.message);
