@@ -4,35 +4,18 @@
 //
 // Run:  node tools/course-goal-gates.mjs [--server <dir>]
 //
-// The outline is written level by level: the phase plan, then each phase's
-// sections, then each section's topics (one batched call per phase, a call per
-// section where the batch is not tried or missed one). The learner's goal is
-// what keeps a narrow course narrow ("English grammar" must not grow
-// vocabulary, listening and speaking phases). A level that is shown only the
-// model's own ~40-word summary of the course, and not the goal, is free to
-// widen it: the summary of "I want to improve my English grammar" already
-// read "in both writing and speaking". This asserts, against the REAL routes
-// on a scratch library and a stub model on loopback (nothing billed, nothing
-// leaves the machine), that:
-//
-//   1. in a fresh creation, the learner's goal reaches the phase plan, every
-//      phase's sections call, every batched topics call and every per-section
-//      topics call, and each of those calls carries the rule that keeps the
-//      level inside the goal; a section the batched call missed gets its
-//      own call, which sees the goal too; the summary call is told to name
-//      nothing the goal did not ask for;
-//   2. a learner who typed no goal: every level sees the description the
-//      identity step wrote;
-//   3. the search for links: the calls that write queries and the call that
-//      picks links see the goal, in a creation and for one topic on demand; a
-//      query is told to keep the learner out, and no goal names none;
-//   4. a rewritten goal keeps the learner's own words beside the rewrite, in
-//      the project and in every outline call, and so does a wish typed as the
-//      name;
-//   5. a run stopped at ANY call after the project exists and then carried on
-//      asks every later call what the unbroken run asked it, to the letter.
-//      Only the batch of a half-written phase differs, and names what is there.
-//      A goal edited in between gets new notes.
+// Shown only the model's own short summary, a level is free to widen the course.
+// This asserts, against the REAL routes on a scratch library and a stub model on
+// loopback, that:
+//   1. the goal and the rule that keeps a level inside it reach every outline
+//      call of a fresh creation;
+//   2. with no goal typed, every level sees the identity step's description;
+//   3. the calls that write search queries and pick links see the goal, and a
+//      query is told to keep the learner out;
+//   4. a rewritten goal, or a wish typed as the name, keeps the learner's words;
+//   5. a run stopped at ANY call and carried on asks every later call what the
+//      unbroken run asked, to the letter (a half-written phase's batch names
+//      what is there); a goal edited in between gets new notes.
 //
 // The goal is found by its exact text, chosen so no prompt template could
 // contain it by accident; the stub's summary never repeats it, so a call that
@@ -95,6 +78,7 @@ let identityMode = 'keep';
 const NOTES = 'Zq-notes: tenses first, then clauses.';
 const EDITED_GOAL = 'Zq-edited: only the past tenses.';
 const NEW_NOTES = 'Zq-new-notes: the past tenses alone.';
+const NEW_SUMMARY = 'Zq-new-summary: the past tenses.';
 // Case 5 plans a 'full' course of two phases, which no count of phases says.
 let planSize = 'small';
 
@@ -115,7 +99,7 @@ function answer(st, user) {
     if (st === 'shape') return JSON.stringify({ shape: 'phased' });
     if (st === 'thinking') return user.includes(EDITED_GOAL) ? NEW_NOTES : NOTES;
     // A summary that widens the goal, as a real one did.
-    if (st === 'summary') return 'A course on English: reading, writing, speaking and listening.';
+    if (st === 'summary') return user.includes(EDITED_GOAL) ? NEW_SUMMARY : 'A course on English: reading, writing, speaking and listening.';
     if (st === 'categories') return JSON.stringify({ size: planSize, categories: [
         { title: 'Tenses', description: 'Verb tenses', sections: [1, 2] },
         { title: 'Clauses', description: 'Joining clauses', sections: [3] },
@@ -356,9 +340,8 @@ function stageBook() {
     const at = [];
     let content = '';
     pages.forEach((text, i) => {
-        content += `${i ? '\n' : ''}-- ${i + 1} of 3 --\n`;
         at.push(content.length);
-        content += `${text} ${'More about it. '.repeat(30)}`;
+        content += `\n${text} ${'More about it. '.repeat(30)}\n-- ${i + 1} of 3 --`;
     });
     const map = {
         title: 'The Grammar Book', titleFrom: 'info', method: 'bookmarks', pages: 3,
@@ -372,7 +355,7 @@ function stageBook() {
     return [id];
 }
 
-async function everyStop(label, body, { files = false, links = false, only = null } = {}) {
+async function everyStop(label, body, { files = false, links = false, only = null, reread = false } = {}) {
     setSetting.run('creation_find_resources', String(links));
     const make = () => stream('/api/ai/create-project', { content_language: 'en', ...body, ...(files ? { documentIds: stageBook() } : {}) });
     calls = [];
@@ -389,8 +372,11 @@ async function everyStop(label, body, { files = false, links = false, only = nul
         run = await make();
         const id = run.findLast(f => f.projectId)?.projectId;
         const cancelled = run.some(f => f.phase === 'cancelled');
+        // PDF recovery writes a file's text again, with the same pages.
+        if (reread) db.prepare("UPDATE documents SET content = replace(content, char(10) || '-- ', ' Zq-math.' || char(10) || '-- ') WHERE project_id = ?").run(id);
         calls = [];
         run = await stream('/api/ai/continue-creation', { projectId: id });
+        for (const c of calls) c.user = c.user.replace(/\s*Zq-math\./g, '');
         const later = calls.filter(isCreation);
         const wrong = [];
         for (const c of later) {
@@ -408,6 +394,7 @@ const inFortyDays = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0
 await everyStop('typed goal', { name: 'English 6', description: TYPED_GOAL });
 await everyStop('with a date', { name: 'English 6b', description: TYPED_GOAL, deadline: inFortyDays });
 await everyStop('from a file', { name: 'English 6c', description: TYPED_GOAL }, { files: true });
+await everyStop('from a file read again since', { name: 'English 6c2', description: TYPED_GOAL }, { files: true, reread: true, only: k => /^elements/.test(k) });
 await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, {
     links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k),
 });
@@ -431,16 +418,27 @@ const partial = calls.filter(c => c.st === 'sub_batch');
 ok('one batch, for the two empty sections', partial.length === 1 && /^1\. Present tenses/m.test(partial[0].user) && !/^\d\. Future tenses/m.test(partial[0].user), partial[0]?.user);
 ok('it names the section that is written, and its topic', /Future tenses: will and going to/.test(partial[0]?.user || ''), partial[0]?.user);
 
-console.log('\n=== a goal edited after the stop: the plan notes are written for the new one ===');
+console.log('\n=== a name or goal edited after the stop: the notes and the summary are written for the new one ===');
 calls = []; stopAt = (c) => c.st === 'categories';
 frames = await stream('/api/ai/create-project', { name: 'English 8', description: TYPED_GOAL, content_language: 'en' });
 const editedId = frames.findLast(f => f.projectId).projectId;
 db.prepare('UPDATE projects SET description = ? WHERE id = ?').run(EDITED_GOAL, editedId);
+// Stopped once more, between the new notes and the new summary.
+stopAt = (c) => c.st === 'summary';
+await stream('/api/ai/continue-creation', { projectId: editedId });
 calls = [];
 frames = await stream('/api/ai/continue-creation', { projectId: editedId });
 const plan8 = calls.find(c => c.st === 'categories')?.user || '';
-ok('the phase plan reads notes for the edited goal, never the old ones', plan8.includes(EDITED_GOAL) && plan8.includes(NEW_NOTES) && !plan8.includes(NOTES), plan8);
+ok('the phase plan reads the notes and summary of the edited goal', [EDITED_GOAL, NEW_NOTES, NEW_SUMMARY].every(t => plan8.includes(t)) && !plan8.includes(NOTES), plan8);
 ok('and the course completes', !!frames.find(f => f.phase === 'complete'), JSON.stringify(frames.at(-1)));
+unreadable = (st) => st === 'identity'; stopAt = (c) => c.st === 'summary';
+frames = await stream('/api/ai/create-project', { name: 'Zq-old name', description: '', content_language: 'en' });
+unreadable = () => false;
+const renamedId = frames.findLast(f => f.projectId).projectId;
+db.prepare("UPDATE projects SET name = 'Zq-new name' WHERE id = ?").run(renamedId);
+calls = [];
+await stream('/api/ai/continue-creation', { projectId: renamedId });
+ok('a renamed course with no goal: its old name is not read as one', calls.length > 3 && !calls.some(c => c.user.includes('Zq-old')), calls.find(c => c.user.includes('Zq-old'))?.user);
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));

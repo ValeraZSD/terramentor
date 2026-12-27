@@ -132,8 +132,9 @@ const plain = (text) => ` ${String(text || '').normalize('NFKC').toLowerCase().r
 /** Does `text` hold `part`, whole words of it (a script written without spaces has none to be whole)? */
 const holds = (text, part) => plain(text).includes(part.search(UNSPACED) >= 0 ? plain(part).trim() : plain(part));
 
-/** Is a typed name a wish? Counted in letters for a script written without spaces. */
-const isWish = (name) => words(name).length >= WISH_MIN_WORDS || (name.match(UNSPACED) || []).length >= 2 * WISH_MIN_WORDS;
+/** Is a typed name a wish? Words as each script divides them, also where none are spaced. */
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+const isWish = (name) => [...segmenter.segment(name)].filter(s => s.isWordLike).length >= WISH_MIN_WORDS;
 
 /**
  * The description of a course whose name or goal the model rewrote: the

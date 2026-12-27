@@ -408,6 +408,21 @@ export function buildSourceMap({ text = '', kind = 'text', meta = {}, filename =
 }
 
 /**
+ * A map made on an earlier text of the same document, with its offsets on this
+ * one (PDF recovery rewrites the text and keeps the pages): each section starts
+ * where its page does. Null when a section has no page to be found by.
+ */
+export function mapOnText(map, text) {
+    const startOf = new Map(pageSpans(text).map(sp => [sp.page, sp.start]));
+    if (map.sections.some(s => !startOf.has(s.from))) return null;
+    const moved = closeRanges(
+        map.sections.map(s => ({ depth: s.depth, page: s.from, start: startOf.get(s.from) })),
+        { lastPage: map.pages, textLength: String(text).length },
+    );
+    return { ...map, sections: map.sections.map((s, i) => ({ ...s, start: moved[i].start, end: moved[i].end })) };
+}
+
+/**
  * The text a section covers, without page marks, for an excerpt. `max` bounds
  * what is cut out before anything else happens to it.
  */

@@ -195,7 +195,7 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
     const wish = 'I want to learn guitar for my brothers wedding';
     check('a wish typed as the name is kept when the name is replaced', both({ typed: '', typedName: wish }) === `${rewrite}\n\n${wish}`);
     check('...once, when the goal says it too', both({ typed: `${wish}, chords first`, typedName: wish }) === `${rewrite}\n\n${wish}, chords first`);
-    check('a title that was replaced is not a wish', both({ typed: '', typedName: 'guitar stuff' }) === rewrite);
+    for (const title of ['guitar stuff', 'कंप्यूटर विज्ञान', 'コンピュータサイエンス', 'วิทยาศาสตร์คอมพิวเตอร์']) check(`a title that was replaced is not a wish: ${title}`, both({ typed: '', typedName: title }) === rewrite);
     check('a wish in a script without spaces', both({ typed: '', name: '吉他入门', typedName: '我想学吉他在哥哥的婚礼上弹' }).endsWith('\n\n我想学吉他在哥哥的婚礼上弹'));
     check('...and its words are found inside a rewrite', both({ rewrite: '一门关于吉他和弦的入门课程，适合初学者。', typed: '吉他和弦' }) === '一门关于吉他和弦的入门课程，适合初学者。');
 }

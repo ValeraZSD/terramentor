@@ -667,6 +667,17 @@ async function writeSummary({ send, signal, startCall, endCall, tracker }, proje
     }
 }
 
+/**
+ * Take away a summary written for another name or goal, so that a run stopped
+ * before the new one is written still finds it missing. With no goal the
+ * description was made from it, and is the name again until it is.
+ */
+function dropSummary(project, goal) {
+    project.summary = '';
+    if (!goal) project.description = project.name;
+    db.prepare('UPDATE projects SET summary = NULL, description = ? WHERE id = ?').run(project.description, project.id);
+}
+
 /** Name the model as the writer of these project fields. */
 function stampProvenance(projectId, fields) {
     try {
@@ -1198,7 +1209,8 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const project = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days FROM live_projects projects WHERE id = ?').get(projectId);
+    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days FROM live_projects projects WHERE id = ?');
+    let project = readProject.get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
     // A course with no phases (written in one call, a failed one-call,
@@ -1269,8 +1281,10 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // The files read again only for a run that has something to write,
         // and only the ones the outline was built from.
         const kept = readCreationContext(projectId);
+        // The course too: its name or goal may have been edited in the wait.
+        project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
-        const goal = learnerGoal(project);
+        const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '' });
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
@@ -1332,9 +1346,10 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             if (!thinkingText.trim()) {
                 announceThinking(send);
                 thinkingText = await writePlanningNotes(run, about);
+                if (changed) dropSummary(project, goal);
                 saveNotes(projectId, { name: project.name, goal, notes: thinkingText });
             }
-            if (changed || !project.summary) {
+            if (!project.summary) {
                 ctx.projectSummary = await writeSummary(run, projectId, { ...about, stored: project.description });
             }
             phases = await planPhases(ctx, { thinkingText });

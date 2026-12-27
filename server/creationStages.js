@@ -16,7 +16,7 @@ import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
 import { rangesWithin, sizeByDate } from './courseTime.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
-import { buildSourceMap } from './sourceMap.js';
+import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
 import {
     coverTopLevel, creationSources, hasSources, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
@@ -57,10 +57,12 @@ export const buildProjectDescription = (summary = '') => {
  * What the learner wants from a course, from its row. A course made with no
  * goal stores its name there, then the first words of its summary: neither is
  * something they asked for, so it reads as none, as it did to the first run.
+ * `oldName`: the name such a course had, when it was renamed since.
  */
-export function learnerGoal({ name = '', description = '', summary = '' } = {}) {
+export function learnerGoal({ name = '', description = '', summary = '', oldName = '' } = {}) {
     const text = String(description || '').trim();
-    if (!text || text.toLowerCase() === String(name || '').trim().toLowerCase()) return '';
+    const isName = (n) => text.toLowerCase() === String(n || '').trim().toLowerCase();
+    if (!text || isName(name) || isName(oldName)) return '';
     return summary && text === buildProjectDescription(summary) ? '' : text;
 }
 
@@ -292,7 +294,7 @@ export function outlineGapsError(gaps) {
  * `kept` is what the stopped run left (creationContext.js): the maps the files
  * had when they were dropped and the parts each node was given, so every §
  * number means what it meant to that run (`asBefore` in the answer). It holds
- * only while every file is there with the text it had.
+ * while every file is there with the text it had, or with the same pages.
  *
  * Else the map is rebuilt from the stored text (printed contents or headings,
  * never PDF bookmarks). A node's parts are read back from the page or character
@@ -351,15 +353,17 @@ export function projectSources(projectId, { beforeOutline = false, kept = null }
     return { src, documentIdOf, sectionsOf, asBefore: false };
 }
 
-/** The files exactly as the stopped run saw them, or null when it left no maps or a file is gone or changed. */
+/** The files as the stopped run saw them, or null when it left no maps, or a file is gone or changed past its pages. */
 function keptSources(projectId, kept) {
     if (!kept?.files.length) return null;
     const docOf = db.prepare('SELECT id, title, content, page_count FROM live_documents WHERE id = ? AND project_id = ? AND node_id IS NULL');
     const rows = [];
     for (const file of kept.files) {
         const d = docOf.get(file.documentId, projectId);
-        if (!d || String(d.content || '').length !== file.length || !Array.isArray(file.map?.sections)) return null;
-        rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map: file.map });
+        if (!d || !Array.isArray(file.map?.sections)) return null;
+        const map = String(d.content || '').length === file.length ? file.map : mapOnText(file.map, d.content);
+        if (!map) return null;
+        rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map });
     }
     const src = creationSources(rows);
     return {
