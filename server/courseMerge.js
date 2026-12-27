@@ -108,7 +108,7 @@ const LATER_FIELDS = new Set(['say', 'covers']);
  *   keyed `${kind}:${uuid}`; project fields `{ field: { hash, edited } }`.
  * @param {Record<string, 'file'|'mine'>} [args.choices]  per conflict key; absent = mine
  */
-export function planCourseUpdate({ upstream, local, base, choices = {} }) {
+export function planCourseUpdate({ upstream, local, base, choices = {}, uncarried = new Set() }) {
     const baseEntities = base?.entities instanceof Map ? base.entities : new Map();
     if (base?.exportedAt && upstream.exportedAt && String(upstream.exportedAt) < String(base.exportedAt)) {
         return { refused: 'older', installedAt: base.exportedAt, fileAt: upstream.exportedAt };
@@ -299,6 +299,14 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     /** The base a field is compared with. Covers of an item without any base are the learner's own drawing, not a field that came later. */
     const baseOf = (b, f) => b?.fields?.[f] ?? (LATER_FIELDS.has(f) && (b || f !== 'covers') ? { hash: fieldHash(null), edited: 0 } : undefined);
 
+    // A card the file names but could not bring (its picture is a whole side):
+    // left as it is, and compared again with the next file that brings it.
+    for (const l of local.entities) {
+        if (l.kind !== 'card' || !uncarried.has(l.uuid)) continue;
+        protectedLocal.add(l);
+        const b = baseEntities.get(key('card', l.uuid));
+        if (b) newBase.push({ kind: 'card', uuid: l.uuid, fields: b.fields });
+    }
     // Under a topic that could not be matched, nothing is known to be gone.
     const localNodes = new Map(local.entities.filter(e => e.kind === 'node').map(e => [e.uuid, e]));
     const protectedTopics = new Set([...protectedLocal].filter(l => l.kind === 'node').map(l => l.uuid));
