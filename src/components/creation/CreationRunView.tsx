@@ -212,6 +212,15 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = (globe || drawable) && !narrow && noRoom !== envKey;
+    /** The window and the buttons in it whose words together are wider than it: the Outline's goes, as on a narrow one. */
+    const [crowded, setCrowded] = useState('');
+    const head = useRef<HTMLDivElement>(null);
+    const buttons = [width, em, i18n.language, phone, mapped].join('|');
+    useLayoutEffect(() => {
+        const row = head.current;
+        if (row && row.scrollWidth > row.clientWidth) setCrowded(buttons);
+    }, [buttons, run.status]);
+    const wordless = narrow || crowded === buttons;
     /** The plain water of a late picture has come in: before, the page shows through it. */
     const [flooded, setFlooded] = useState(false);
     const listed = useRef(false);
@@ -606,13 +615,13 @@ function RunScreen({ run }: { run: CreationRun }) {
             >
                 {/* There before its words are: a status that arrives with them is often not read out. */}
                 <p role="status" className="sr-only">{ended ? told : run.status === 'complete' && !landing ? now : null}</p>
-                <div className="flex shrink-0 items-start justify-between gap-2">
-                    <div ref={starts} className={cx('flex gap-2', press)}>
-                        {narrow
+                <div ref={head} className={cx('flex shrink-0 items-start justify-between', wordless ? 'gap-1.5' : 'gap-2')}>
+                    <div ref={starts} className={cx('flex shrink-0', wordless ? 'gap-1.5' : 'gap-2', press)}>
+                        {wordless
                             ? <IconButton {...chip} label={t("Outline")} icon={<ListTree className="h-5 w-5" />} onClick={() => setDetails(true)} />
                             : <Button {...chip} icon={<ListTree className="h-5 w-5" aria-hidden="true" />} onClick={() => setDetails(true)}>{t("Outline")}</Button>}
                         {mapped && !narrow && (pictured || !drawable) && (
-                            <div className="flex rounded-lg" style={{ background: sea.chip, color: sea.ink }}>
+                            <div className="flex shrink-0 rounded-lg" style={{ background: sea.chip, color: sea.ink }}>
                                 <SegmentedControl
                                     track={false}
                                     label={t("How the course is shown")}
@@ -626,7 +635,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                             </div>
                         )}
                     </div>
-                    <div ref={ends} className={cx('flex gap-2', press)}>
+                    <div ref={ends} className={cx('flex shrink-0', wordless ? 'gap-1.5' : 'gap-2', press)}>
                         {live && !landing && (
                             <Button {...chip} aria-label={t("Stop creating")} onClick={stop}>{phone ? t("Stop") : t("Stop creating")}</Button>
                         )}
