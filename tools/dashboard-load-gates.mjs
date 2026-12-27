@@ -93,7 +93,7 @@ const outline = (id) => [
 
 // What the page shows, in one word.
 const kind = (text) =>
-    text.includes('No Data Available') ? 'empty'
+    text.includes('Course not found') ? 'gone'
         : /Couldn't load your study hub|Waiting for your study hub/.test(text) ? 'failed'
         : text.includes('Loading your study hub') ? 'spinner'
             : /Hero of course (\d)/.test(text) ? `hub${text.match(/Hero of course (\d)/)[1]}` : null;
@@ -136,6 +136,7 @@ function page() {
         open: async (id) => { await act(async () => { useStore.getState().loadProjectData(id); if (!r) r = mount(el, onCommit); await settle(); }); },
         mount: async () => { await act(async () => { r = mount(el, onCommit); await settle(); }); },
         text: () => w.document.body.textContent,
+        button: (name) => [...w.document.querySelectorAll('button')].find(b => b.textContent.trim() === name),
         close: () => { if (r) act(() => r.unmount()); w.close(); },
     };
 }
@@ -153,7 +154,7 @@ section('opening a course: the hub answers first, then the outline (the order fi
     check('the hub was asked for before the outline answered', await s.answer(HUB(1), hub(1)));
     check('the outline was asked for', await s.answer(NODES(1), outline(1)));
     await answerAllHubs(s, 1);
-    check('"No Data Available" never shows while the hub is on its way', !s.shown.includes('empty'), s.shown.join(' → '));
+    check('"Course not found" never shows while the hub is on its way', !s.shown.includes('gone'), s.shown.join(' → '));
     check('the page goes spinner → hub, once', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
     s.close();
 }
@@ -178,7 +179,7 @@ section('moving to another course never shows the first course\'s hub under it')
     const before = s.shown.length;
     await s.open(2);
     check('course 1\'s hub is gone the moment course 2 opens', !s.text().includes('Hero of course 1'), s.text().slice(0, 160));
-    check('…and a load is shown instead of "No Data Available"', s.text().includes('Loading your study hub') && !s.text().includes('No Data Available'), s.text().slice(0, 160));
+    check('…and a load is shown instead of an empty page', s.text().includes('Loading your study hub'), s.text().slice(0, 160));
     check('course 2\'s hub was asked for', await s.answer(HUB(2), hub(2)));
     await s.answer(NODES(2), outline(2));
     await answerAllHubs(s, 2);
@@ -222,7 +223,7 @@ section('two requests out: one failing, or answering out of order, changes nothi
     await s.open(1);
     await s.answer(NODES(1), outline(1));
     check('the first hub request fails', await quiet(() => s.answer(HUB(1), { error: 'boom' }, { status: 500 })));
-    check('…and the page still says loading, not "No Data Available"', !s.shown.includes('empty'), s.shown.join(' → '));
+    check('…and the page still says loading, not "Course not found"', !s.shown.includes('gone'), s.shown.join(' → '));
     await answerAllHubs(s, 1);
     check('the second request draws the hub: spinner → hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
     s.close();
@@ -245,23 +246,63 @@ section('a mount that finds no hub and no load under way waits for its own reque
     const s = page();
     s.useStore.setState({ currentProjectId: 1, dashboardData: null, dashboardLoading: false });
     await s.mount();
-    check('its first commit is the spinner, not "No Data Available"', s.shown[0] === 'spinner', s.shown.join(' → '));
+    check('its first commit is the spinner', s.shown[0] === 'spinner', s.shown.join(' → '));
     await answerAllHubs(s, 1);
     check('…then the hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
     s.close();
 }
 
-section('a hub that cannot load says so, never "No Data Available"');
+section('a hub that cannot load says so');
 {
     const s = page();
     await s.open(1);
     await s.answer(NODES(1), outline(1));
     await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
-    // Not "No Data Available": the course has data, it did not come. The page
-    // says so with the server's reason and Try again (`LoadFailed`).
+    // The course has data, it did not come. The page says so with the server's reason and Try again (`LoadFailed`).
     check('with every request failed, the hub says it could not load, with the reason and Try again',
-        s.text().includes("Couldn't load your study hub") && s.text().includes('boom') && s.text().includes('Try again') && !s.text().includes('No Data Available'),
+        s.text().includes("Couldn't load your study hub") && s.text().includes('boom') && s.text().includes('Try again'),
         s.text().slice(0, 160));
+    s.close();
+}
+
+section('a course that is not in the library says so, with the way to another one');
+{
+    // An old link, or a course deleted on another device.
+    const s = page();
+    const went = [];
+    s.useStore.setState({ projectsLoaded: true, _navigate: (to) => went.push(to) });
+    await s.open(9);
+    await s.answer(NODES(9), []);
+    check('nothing is said before the server has answered', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
+    await quiet(async () => { while (await s.answer(HUB(9), { error: 'Course not found' }, { status: 404 })) { /* every copy */ } });
+    check('it is not a failed load to try again', s.shown.at(-1) === 'gone' && !s.text().includes('Try again'), s.text().slice(0, 200));
+    const go = s.button('Go to Courses');
+    if (go) await s.act(async () => { go.click(); });
+    check('Go to Courses opens the course list', went.includes('/projects'), JSON.stringify(went));
+    s.close();
+}
+{
+    // The page is opened by its address: the hub answers before the course list.
+    const s = page();
+    s.useStore.setState({ projects: [], projectsLoaded: false });
+    await s.open(1);
+    await s.answer(NODES(1), outline(1));
+    await answerAllHubs(s, 1);
+    check('a hub that lands before the course list waits for it', s.text().includes('Loading your study hub'), s.shown.join(' → ') || s.text().slice(0, 160));
+    await s.act(async () => { s.useStore.setState({ projects, projectsLoaded: true }); });
+    check('…then the hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
+    s.close();
+}
+{
+    const s = page();
+    s.useStore.setState({ projects: [], projectsLoaded: false });
+    await s.open(1);
+    await answerAllHubs(s, 1);
+    await s.act(async () => { s.useStore.setState({ projectsLoadError: new Error('boom') }); });
+    check('a course list that failed says it could not load, with Try again', s.text().includes("Couldn't load your study hub") && s.text().includes('Try again'), s.text().slice(0, 160));
+    const again = s.button('Try again');
+    if (again) await s.act(async () => { again.click(); });
+    check('…which asks for the list again', s.waiting(/\/api\/projects$/) === 1, String(s.waiting(/\/api\/projects$/)));
     s.close();
 }
 

@@ -3,7 +3,7 @@ import { useStore } from '../store';
 import CardsPanel from './deck/CardsPanel';
 import {
     CheckCircle2, Zap, Loader2,
-    MessageSquare, BarChart3, Play,
+    MessageSquare, SearchX, Play,
     Layers, FileText, LayoutGrid, Wrench, ShieldCheck, Compass, History, Timer, Images
 } from 'lucide-react';
 import { useCoursePhotos } from '../hooks/usePhotoPractice';
@@ -39,6 +39,9 @@ export default function StudyDashboard() {
     const paceData = useStore(s => s.paceData);
     const currentProjectId = useStore(s => s.currentProjectId);
     const projects = useStore(s => s.projects);
+    const projectsLoaded = useStore(s => s.projectsLoaded);
+    const projectsLoadError = useStore(s => s.projectsLoadError);
+    const setView = useStore(s => s.setView);
     const studyProject = useStore(s => s.studyProject);
     const setWorkspaceView = useStore(s => s.setWorkspaceView);
     const addToast = useStore(s => s.addToast);
@@ -59,10 +62,10 @@ export default function StudyDashboard() {
 
     // The course whose hub this mount has had an answer for. The first render comes
     // before the effect asks, so until the answer is in, an empty store means "coming",
-    // not "No Data Available" (it flashed for a frame on every open).
+    // not "nothing here" (which flashed for a frame on every open).
     const [answeredFor, setAnsweredFor] = useState<number | null>(null);
     // Why the first load came back empty-handed: the hub then says so and offers
-    // Try again, never "No Data Available" for a course that has data.
+    // Try again, never "Course not found" for a course that is there.
     const [loadError, setLoadError] = useState<unknown>(null);
     const [attempt, setAttempt] = useState(0);
     const [asking, setAsking] = useState(false);
@@ -82,10 +85,18 @@ export default function StudyDashboard() {
         });
         return () => { live = false; };
     }, [currentProjectId, attempt]);
-    const unloaded = !dashboard && loadError != null;
+    // The page needs the hub and the course's own row. Opened by its address, the
+    // hub can answer before the list of courses, or the list can fail alone.
+    const listError = project || projectsLoaded ? null : projectsLoadError;
+    const failure = dashboard ? listError : loadError ?? listError;
+    const unloaded = failure != null;
+    const loadAgain = () => {
+        if (listError != null) void useStore.getState().loadProjects({ silent: true });
+        setAttempt(n => n + 1);
+    };
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadOnReturn(unloaded, () => setAttempt(n => n + 1), asking);
+    useReloadOnReturn(unloaded, loadAgain, asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;
@@ -97,13 +108,34 @@ export default function StudyDashboard() {
         }
     };
 
+    // No course: the page is on its way in or out, and says nothing meanwhile.
+    if (currentProjectId == null) return <div className="flex-1 page-canvas" />;
+
     // Full-page spinner only on initial load; background refreshes preserve stale data
-    if (!dashboard && (dashboardLoading || (currentProjectId != null && answeredFor !== currentProjectId))) {
+    const loading = (
+        <div className="flex-1 flex items-center justify-center page-canvas">
+            <div className="text-center">
+                <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
+                <p className="text-secondary font-medium">{tr("Loading your study hub…")}</p>
+            </div>
+        </div>
+    );
+    if (!dashboard && (dashboardLoading || answeredFor !== currentProjectId)) return loading;
+
+    // An old link, or a course deleted on another device: the list is here and
+    // the course is not in it. Trying again would not bring it.
+    if (!project && projectsLoaded) {
         return (
             <div className="flex-1 flex items-center justify-center page-canvas">
-                <div className="text-center">
-                    <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" />
-                    <p className="text-secondary font-medium">{tr("Loading your study hub…")}</p>
+                <div role="status" className="w-full max-w-sm mx-auto px-6 text-center">
+                    <SearchX className="w-12 h-12 mx-auto mb-4 text-faint" aria-hidden="true" />
+                    <h2 className="text-heading font-semibold text-strong">{tr("Course not found")}</h2>
+                    <p className="mt-1 text-body text-balance text-secondary">
+                        {tr("It may have been deleted. Choose another course, or bring this one back from Recently deleted in Settings.")}
+                    </p>
+                    <div className="mt-5 flex justify-center">
+                        <Button variant="primary" onClick={() => setView('projects')}>{tr("Go to Courses")}</Button>
+                    </div>
                 </div>
             </div>
         );
@@ -111,20 +143,11 @@ export default function StudyDashboard() {
 
     if (unloaded) {
         return (
-            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={loadError} onRetry={() => setAttempt(n => n + 1)} />
+            <LoadFailedPage className="flex-1" title={tr("Couldn't load your study hub")} waiting={tr("Waiting for your study hub")} error={failure} onRetry={loadAgain} />
         );
     }
 
-    if (!dashboard || !project) {
-        return (
-            <div className="flex-1 flex items-center justify-center page-canvas">
-                <div className="text-center text-muted">
-                    <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                    <p className="text-lg font-medium">{tr("No Data Available")}</p>
-                </div>
-            </div>
-        );
-    }
+    if (!dashboard || !project) return loading;
 
     const { heroTask, milestones, quizSummary, stats } = dashboard;
     const hasCards = (project.card_count ?? 0) > 0 || dashboard.flashcardSummary.totalCards > 0;

@@ -845,7 +845,7 @@ let projectLoadSeq = 0;
  *  loadProjectData once the outline arrives). Each call takes a number; an
  *  answer older than the one on screen is not drawn over it, and the hub stays
  *  "loading" while any call for that course is still out, so one call failing
- *  while another is on its way does not flash "No Data Available". */
+ *  while another is on its way does not flash the failure page. */
 let dashboardSeq = 0;
 let dashboardShownSeq = 0;
 const dashboardPending = new Map<number, number>(); // seq -> projectId
@@ -3189,7 +3189,7 @@ export const useStore = create<AppState>((set, get) => ({
         // this load painted over that selection with nobody left to redo it.
         // The study hub goes with it, and is marked as coming: the dashboard's first
         // render lands before its effect asks for it, and without the mark it read
-        // "nothing loading, nothing loaded" as "No Data Available" for a frame.
+        // "nothing loading, nothing loaded" as an empty page for a frame.
         set(get().currentProjectId === id
             ? { loading: true }
             : { loading: true, currentProjectId: id, nodes: [], tree: [], dashboardData: null, dashboardLoading: true, paceData: null });
