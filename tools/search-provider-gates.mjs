@@ -25,7 +25,7 @@ const B = new URL('../server/', import.meta.url).href;
 const {
     validateManifest, validateUrlTemplate, buildProviderUrl,
     syncBuiltinProviders, listProviders, saveProvider, deleteProvider, setProviderEnabled,
-    BUILTIN_PROVIDERS, PROVIDER_ICONS,
+    BUILTIN_PROVIDERS, RETIRED_BUILTIN_IDS, PROVIDER_ICONS,
 } = await import(B + 'searchProviders.js');
 const db = (await import(B + 'database.js')).default;
 
@@ -131,6 +131,10 @@ const clientIcons = new Set(
 );
 for (const name of PROVIDER_ICONS) check(`client renders "${name}"`, clientIcons.has(name), true);
 
+// arXiv's /abs/ takes an article's number, never words, and Wolfram|Alpha a sum: MathWorld took its place.
+const byId = Object.fromEntries(BUILTIN_PROVIDERS.map(b => [b.manifest.id, b.manifest.urlTemplate]));
+check('arXiv and MathWorld are asked at their search pages', [byId.arxiv, byId.mathworld].join(' '), 'https://arxiv.org/search/?searchtype=all&query={query} https://mathworld.wolfram.com/search/?query={query}');
+check('Wolfram|Alpha is retired, and nothing retired is shipped', RETIRED_BUILTIN_IDS.includes('wolframalpha') && !RETIRED_BUILTIN_IDS.some(id => id in byId), true);
 console.log('\n--- storage lifecycle ---');
 syncBuiltinProviders();
 const all = listProviders();

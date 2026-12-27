@@ -12,7 +12,7 @@ import db from './database.js';
 
 // A course can be finished by another copy of the library and arrive whole:
 // nothing continues it here, so what was kept for that goes at the next start.
-db.exec('DELETE FROM creation_context WHERE project_id IN (SELECT id FROM projects WHERE creation_finished = 1)');
+db.exec('DELETE FROM creation_context WHERE project_id IN (SELECT id FROM projects /* with deleted */ WHERE creation_finished = 1)');
 
 const savePartsStmt = db.prepare("UPDATE creation_context SET parts = json_set(COALESCE(parts, '{}'), ?, json(?)) WHERE project_id = ?");
 

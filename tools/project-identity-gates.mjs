@@ -179,7 +179,6 @@ check('bullets and headings are flattened', P.cleanProposedDescription('# Кур
 check('a Dutch description that reads as English is refused in a Dutch project',
     P.cleanProposedDescription('This is a course about the basics of physics and how it works in the world', nl) === null);
 
-/* ── 4b. the learner's own words beside a rewrite ───────────────────────── */
 console.log('\n--- a rewrite keeps the learner\'s words ---');
 {
     const rewrite = 'A beginner course on guitar chords and strumming.';
@@ -195,6 +194,7 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
     const wish = 'I want to learn guitar for my brothers wedding';
     check('a wish typed as the name is kept when the name is replaced', both({ typed: '', typedName: wish }) === `${rewrite}\n\n${wish}`);
     check('...after the goal, when a reader of the goal would cut one of them', both({ typed: long, typedName: wish }) === `${long}\n${wish}`);
+    check('...but before a goal that is cut either way', both({ typed: long + long, typedName: wish }).startsWith(`${wish}\n`));
     check('...once, when the goal says it too', both({ typed: `${wish}, chords first`, typedName: wish }) === `${rewrite}\n\n${wish}, chords first`);
     for (const title of ['guitar stuff', 'कंप्यूटर विज्ञान', 'コンピュータサイエンス', 'วิทยาศาสตร์คอมพิวเตอร์']) check(`a title that was replaced is not a wish: ${title}`, both({ typed: '', typedName: title }) === rewrite);
     check('a wish in a script without spaces', both({ typed: '', name: '吉他入门', typedName: '我想学吉他在哥哥的婚礼上弹' }).endsWith('\n\n我想学吉他在哥哥的婚礼上弹'));

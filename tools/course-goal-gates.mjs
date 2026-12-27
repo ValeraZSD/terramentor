@@ -182,9 +182,7 @@ globalThis.fetch = (input, init) => {
     const { hostname } = new URL(typeof input === 'string' ? input : input.url ?? String(input));
     return hostname === '127.0.0.1' ? realFetch(input, init) : Promise.reject(new Error('gate: outside host refused'));
 };
-
-// DuckDuckGo is asked 3 to 6 random seconds apart (ai.js ddgSearch), and here it
-// is never reached: the only wait that is no whole number of milliseconds.
+// DuckDuckGo's random 3 to 6 s wait (ai.js ddgSearch) is the only one that is no whole number of milliseconds.
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms >= 3000 && ms <= 6000 && !Number.isInteger(ms) ? 0 : ms, ...args);
 
@@ -389,13 +387,13 @@ await everyStop('from a file', { name: 'English 6c', description: TYPED_GOAL }, 
 await everyStop('from a file read again since', { name: 'English 6c2', description: TYPED_GOAL }, { files: true, meanwhile: readAgain, only: inElements });
 await everyStop('from a file, parts known only by their ranges', { name: 'English 6c5', description: TYPED_GOAL }, { files: true, meanwhile: partsLost, only: k => k === 'elements|Clauses' });
 await everyStop('a summary that repeats the goal', { name: 'English 6e', description: ECHOED_GOAL }, { only: k => /^(categories|elements)/.test(k) });
+calls = []; await fetch(`${base}/api/ai/nodes/${db.prepare("SELECT MAX(n.id) AS id FROM nodes n JOIN projects p ON p.id = n.project_id WHERE p.name = 'English 6e'").get().id}/find-resources`, { method: 'POST' });
+ok('...and links on demand are still shown it', ['queries_topic', 'links'].every(st => calls.find(c => c.st === st)?.user.includes(ECHOED_GOAL)), JSON.stringify(calls));
 await everyStop('from numbered headings read again since', { name: 'English 6c3', description: TYPED_GOAL }, { files: 'numbered', meanwhile: readAgain, only: inElements });
 await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, { links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k) });
 await everyStop('no goal typed', { name: 'English grammar', description: '' });
-unreadable = (st) => st === 'identity';
-await everyStop('no goal at all', { name: 'English grammar', description: '' });
+unreadable = (st) => st === 'identity'; await everyStop('no goal at all', { name: 'English grammar', description: '' });
 unreadable = () => false;
-
 console.log('\n=== a phase half written: the batch for the rest names what the phase has ===');
 // Three sections, the first with its topic: the other two are asked together.
 calls = []; stopAt = (c) => c.st === 'categories';
@@ -435,7 +433,6 @@ await stream('/api/ai/continue-creation', { projectId: renamedId });
 stopAt = null;
 ok('a description typed while the notes are written stays', descriptionOf(renamedId) === 'Zq-typed', descriptionOf(renamedId));
 ok('a renamed course with no goal: its old name is not read as one', calls.length > 3 && !calls.some(c => c.user.includes('Zq-old')), calls.find(c => c.user.includes('Zq-old'))?.user);
-
 // Finished by another copy of the library: the row goes at the next start, an unfinished course's stays.
 for (const id of [freshId, half]) db.prepare("INSERT INTO creation_context (project_id, name, goal, notes) VALUES (?, 'x', 'x', 'x')").run(id);
 db.prepare('UPDATE projects SET creation_finished = 0 WHERE id = ?').run(half);

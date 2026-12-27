@@ -839,7 +839,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
     if (!node) return res.status(404).json(keyed('Node not found'));
 
-    const project = db.prepare('SELECT name, description, summary FROM live_projects projects WHERE id = ?').get(node.project_id);
+    const project = db.prepare('SELECT name, description, summary, generated_by FROM live_projects projects WHERE id = ?').get(node.project_id);
 
     // Ancestor titles disambiguate a generic leaf title for the curator.
     const ancestors = [];

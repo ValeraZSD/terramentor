@@ -59,14 +59,18 @@ export const buildProjectDescription = (summary = '') => {
  * goal stores its name there, then the first words of its summary: neither is
  * something they asked for, so it reads as none, as it did to the first run.
  * `oldName`: the name such a course had, when it was renamed since. `saved`:
- * the goal its first run read, which stays one when the summary repeats it.
+ * the goal its first run read, which stays one when the summary repeats it, as
+ * does a description that `generated_by` does not name as the model's.
  */
-export function learnerGoal({ name = '', description = '', summary = '', oldName = '', saved = '' } = {}) {
+export function learnerGoal({ name = '', description = '', summary = '', oldName = '', saved = '', generated_by = null } = {}) {
     const text = String(description || '').trim();
     if (text && text === saved) return text;
     const isName = (n) => text.toLowerCase() === String(n || '').trim().toLowerCase();
     if (!text || isName(name) || isName(oldName)) return '';
-    return summary && text === buildProjectDescription(summary) ? '' : text;
+    if (!summary || text !== buildProjectDescription(summary)) return text;
+    let written;
+    try { written = JSON.parse(generated_by ?? 'null')?.fields; } catch { /* no stamp to read */ }
+    return Array.isArray(written) && !written.includes('description') ? text : '';
 }
 
 export function cleanSummary(text) {

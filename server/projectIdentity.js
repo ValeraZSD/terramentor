@@ -146,13 +146,13 @@ const isWish = (name) => [...segmenter.segment(name)].filter(s => s.isWordLike).
  * counts as their words when it was replaced and was a wish, not a title.
  * Words the rewrite or the name already holds are not said twice. Readers of a
  * goal cut it at DESCRIPTION_MAX_CHARS, so when both do not fit the learner's
- * stand alone, and when a wish and a goal do not fit either, the goal is first.
+ * stand alone, and when a wish hides the end of a goal that fits alone, the goal is first.
  */
 export function withLearnerWords({ rewrite = '', typed = '', typedName = '', name = '' } = {}) {
     const goal = typed.trim();
     const wish = typedName.trim() !== name && isWish(typedName) && !holds(goal, typedName) ? typedName.trim() : '';
     const own = [wish, wish && holds(wish, goal) ? '' : goal].filter(Boolean);
-    if (own.join('\n').length > DESCRIPTION_MAX_CHARS) own.reverse();
+    if (goal.length <= DESCRIPTION_MAX_CHARS && own.join('\n').length > DESCRIPTION_MAX_CHARS) own.reverse();
     if (!rewrite) return own.join('\n');
     const missing = own.filter(text => !holds(rewrite, text) && plain(text) !== plain(name));
     if (!missing.length) return rewrite;
