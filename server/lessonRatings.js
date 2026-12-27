@@ -20,6 +20,7 @@ export const LESSON_RATINGS = Object.freeze(['good', 'not_good']);
  * A rating taken back keeps its row with no rating, so the learner's other
  * copies hear of it as a change. Answers `{ rating }`, or null when the text
  * is no longer kept or its topic was deleted.
+ * @param {number} lessonId @param {'good' | 'not_good' | null} rating
  */
 export function rateLesson(lessonId, rating) {
     const lesson = stmt(`
@@ -41,12 +42,13 @@ export function rateLesson(lessonId, rating) {
     return { rating };
 }
 
-/** The rating a lesson text has now, or null. */
+/** The rating a lesson text has now, or null. @param {number} lessonId */
 export const ratingOf = (lessonId) => stmt('SELECT r.rating FROM lesson_ratings r JOIN lessons l ON l.uuid = r.uuid WHERE l.id = ?').get(lessonId)?.rating ?? null;
 
 /**
  * A text that went and is back under its own uuid (another copy sent it again,
  * an undo) takes its rating again: the rating let go of the row, not the name.
+ * @param {number} nodeId
  */
 export const relinkRatings = (nodeId) => stmt(`UPDATE lesson_ratings SET lesson_id = (SELECT l.id FROM lessons l WHERE l.uuid = lesson_ratings.uuid)
     WHERE node_id = ? AND lesson_id IS NULL AND uuid IN (SELECT uuid FROM lessons WHERE node_id = ?)`).run(nodeId, nodeId);
@@ -56,6 +58,7 @@ export const relinkRatings = (nodeId) => stmt(`UPDATE lesson_ratings SET lesson_
  * its record, and that text's rating. Found by the text and not by the place:
  * after a sync the place may hold a text another copy wrote. Empty when the
  * text has no record.
+ * @param {number} nodeId @param {number} partIndex @param {string} content
  */
 export function ratingFields(nodeId, partIndex, content) {
     const row = stmt(`SELECT id FROM lessons WHERE node_id = ? AND part_index = ? AND content = ?
@@ -63,5 +66,5 @@ export function ratingFields(nodeId, partIndex, content) {
     return row ? { lessonId: row.id, rating: ratingOf(row.id) } : {};
 }
 
-/** Whether a part of this topic has a rating that stands. */
+/** Whether a part of this topic has a rating that stands. @param {number} nodeId */
 export const hasLessonRating = (nodeId) => !!stmt('SELECT 1 FROM lesson_ratings WHERE node_id = ? AND rating IS NOT NULL LIMIT 1').get(nodeId);

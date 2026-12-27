@@ -743,6 +743,12 @@ function claimMarkHere(ctx, v) {
     return { ...v, evidence_mark: prev ?? 0 };
 }
 
+/** A rating given on a lesson text removed here names no text, as the row's own link lets go of it. */
+function ratingHere(ctx, v) {
+    const l = v.lesson_id;
+    return isUuid(l) && !ctx.prep('SELECT 1 FROM lessons WHERE uuid = ?').get(l) && headOf(ctx, 'lessons', l)?.gone ? { ...v, lesson_id: null } : v;
+}
+
 /**
  * One line, judged and written. Returns its answer; null when it names a row
  * this push may still bring (`final` false), to be tried again.
@@ -809,7 +815,7 @@ function judge(ctx, device, line, now, final) {
         if (g !== NEW_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'no such row here');
     }
     let before = null;
-    let v = t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : line.v;
+    let v = t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : t === 'lesson_ratings' ? ratingHere(ctx, line.v) : line.v;
     if (t === 'study_time') {
         v = studyTimeToWrite(ctx, device, line, exists ? encodeByKey(ctx, t, k)?.v ?? null : null, rival, at);
     } else if (exists && rival) {

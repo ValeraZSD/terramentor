@@ -537,7 +537,7 @@ section('a rating of a lesson part: the last tap stands, and a refused one goes 
     const reply = async (how, value) => { await act(async () => { calls.at(-1)[how](value); }); await flush(); };
     await click(thumb('Yes')); await click(thumb('No')); await click(thumb('No')); await click(thumb('No'));
     check('four quick taps: shown at once, one request on its way', chosen() === 'No' && calls.length === 1, `${chosen()} ${calls.length}`);
-    check('nothing waits on it: the way on is there', !!button(m.el, 'Got it, continue'));
+    check('nothing waits on it: the way on is there', button(m.el, 'Got it, continue')?.disabled === false);
     await reply('resolve', {});
     check('...then the last tap alone is sent', calls.map(c => c.rating).join() === 'good,not_good', JSON.stringify(calls.map(c => c.rating)));
     // The stream reloaded while the tap was on its way: the server had the earlier rating.

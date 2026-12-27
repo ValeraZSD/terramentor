@@ -299,6 +299,18 @@ console.log('--- two copies change the same thing ---');
     w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', part));
     await w.settle();
     check('a rating changed before its text went elsewhere, sent after: it stands, naming no text', everywhere(), Array(3).fill([[0, 'good']]));
+    // Rated here first and sent; the text goes on the master; the other copy's own first tap is later still.
+    d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 2, ?, ?)', idOf(d1, 'nodes', X), 'The second text', d1.iso()));
+    await w.settle();
+    const second = uuidOf(d1, 'lessons', 'part_index = 2');
+    const firstTap = (c, rating) => c.stamp(() => c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, 2, ?, ?)', idOf(c, 'lessons', second), idOf(c, 'nodes', X), rating, c.iso()));
+    w.later(); firstTap(d1, 'good');
+    await w.sync(d1);
+    w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', second));
+    w.later(); firstTap(d2, 'not_good');
+    await w.settle();
+    check('a first tap on a text gone from the master, later than the rating it holds: the later one stands',
+        [w.master, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', second).map(r => [r.named, r.rating])), Array(3).fill([[0, 'not_good']]));
     w.close();
 }
 
