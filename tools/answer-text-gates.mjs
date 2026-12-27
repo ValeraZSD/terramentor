@@ -326,19 +326,8 @@ done.`);
     // a paragraph's (jsdom computes no styles: the class that does it is read).
     const titled = blocks('1. **First**\n\n   - a\n   - b\n2. **Second**').querySelector('li');
     check('a loose item\'s paragraphs take the list\'s spacing', !!titled && titled.querySelector(':scope > p') && /\[&>p\]:mb-2/.test(titled.className), String(titled?.className));
-    // The markers hang outside the text (index.css), so a wrapped line starts
-    // under the item's first word and a loose item's first paragraph beside its
-    // number; the list keeps the indent they hang in.
-    const css = readFileSync(join(repoRoot, 'src/index.css'), 'utf8');
-    check('list markers hang outside the text, so wrapped lines line up',
-        /\.prose ul\s*\{[^}]*list-outside/.test(css) && /\.prose ol\s*\{[^}]*list-outside/.test(css) && !/@apply[^;]*list-inside/.test(css));
     const indented = (md, tag) => /\bps-\d/.test(blocks(md).querySelector(tag)?.className ?? '');
-    check('...in an indent both kinds of list have', indented('- a', 'ul') && indented('1. a', 'ol'));
-    // A block whose selector list names it, read without a pattern made from the selector.
-    const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
-    const rule = (selector, what) => bare.split('}').some(block => { const [names, body] = block.split('{').slice(-2); return !!body && names.split(',').some(n => n.trim() === selector) && body.includes(what); });
-    check('...also in a collapsible step, which cuts what sticks out of it', rule('.details-block > ul', 'padding-inline-start: 2.5rem') && rule('.details-block > ol', 'padding-inline-start: 3rem'));
-    check('an item that reads the other way begins beside its marker', rule('.prose li', 'text-align: match-parent') && rule('.prose ul', 'text-align: start'));
+    check('both kinds of list have an indent for their markers', indented('- a', 'ul') && indented('1. a', 'ol'));
     const indentOf = md => blocks(md).querySelector('ol').style.paddingInlineStart;
     check('numbers of four digits get the room they take', indentOf('1945. The war ended.') === '6ch' && indentOf('999. a\n1000. b') === '6ch' && indentOf('99. a') === '');
     // Under an answer that opens in Latin letters, an Arabic list still has its

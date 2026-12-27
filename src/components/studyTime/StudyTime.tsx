@@ -374,7 +374,7 @@ export function ProjectStudyTimeSection({ projectId, reloadKey }: { projectId: n
  * dash and zeros. A day with things done but no time leads with `done`.
  */
 export function DayStudyTime({ time, day, onPickDay, projectFilter, onOpenTopic, done, lead }: {
-    time: import('../../types').TodayActivity['time'];
+    time: NonNullable<import('../../types').TodayActivity['time']>;
     day: string;
     onPickDay: (day: string) => void;
     projectFilter: number | null;

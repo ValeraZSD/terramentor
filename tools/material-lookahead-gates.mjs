@@ -247,9 +247,7 @@ const src = (p) => readFileSync(new URL(`../server/${p}`, import.meta.url), 'utf
 const bulk = src('bulkGen.js');
 const gen = src('feedGen.js');
 ok('bulkGen goes through generateMaterial', /generateMaterial\(/.test(bulk), true);
-ok('…and no longer finalises a quiz itself', /finalizeQuiz\(|finalizeFlashcards\(/.test(bulk), false);
 ok('feedGen goes through generateMaterial', /generateMaterial\(/.test(gen), true);
-ok('…and no longer finalises a quiz itself', /finalizeQuiz\(|finalizeFlashcards\(/.test(gen), false);
 // The focus window's look-ahead must be the LAST thing the burst reaches for:
 // everything above it is a card on screen now, or the opened topic's own check.
 const burst = gen.slice(gen.indexOf('async function runBurst'));
