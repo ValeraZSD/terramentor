@@ -512,7 +512,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const retryFirst = retryMayHelp(run.failure);
     // Stop, Continue and Try again go when they are pressed, and the switch where there is no map after all.
     // Under the Outline the keyboard is the Outline's.
-    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, mapped]);
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, mapped, pictured, narrow]);
     // Its key keeps it the same button when Go to Course comes up beside it.
     const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.

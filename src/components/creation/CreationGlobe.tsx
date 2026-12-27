@@ -277,11 +277,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             if (course == null) return;
             const has = (id: string) => places.current.has(id);
-            let asked = NOT_ASKED, atEnd = 0;
+            let asked = NOT_ASKED, atEnd = 0, gaveUp = false;
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
                 const missing = wanted.filter(id => !has(id)), end = m && m.end !== null ? `${m.end}|${m.endedAt}|${wanted.length}` : '';
+                // Continued, what was given up at the end is asked for again, also with nothing new in it.
+                if (gaveUp && !end) { gaveUp = false; asked = NOT_ASKED; }
                 if (askDue(wanted, has, end, asked)) {
                     // The globe that stands stays, with the places it has: what is written since gets its own when the model is back.
                     let got: AtlasArrivals | null = null;
@@ -300,7 +302,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         if (gone) return;
                         if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
                         atEnd = end ? atEnd + 1 : 0;
-                        if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; }
+                        if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; gaveUp = true; }
                         await later();
                         continue;
                     }

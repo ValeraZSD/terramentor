@@ -283,7 +283,7 @@ require('esbuild').buildSync({
     entryPoints: [join(here, 'entry.tsx')],
     outfile: join(here, 'bundle.cjs'),
     bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.url': '"file:///land/"' }, logLevel: 'error',
 });
 require('./bundle.cjs');
 
@@ -2639,6 +2639,33 @@ for (const flat of [false, true]) {
         `${half} half there at the end of the drag, then ${byItself.join(' ')}`);
     globalThis.__act(() => g.root.unmount());
     el6.remove();
+}
+
+console.log('\n--- land that was traced ahead ---');
+// A page whose land changes under the reader's eyes has it traced beside the page (`landBuild.ts`).
+// The map has to take that land and not trace its own: here it is empty, so taken it draws none.
+{
+    const known = globalThis.Worker, el7 = document.createElement('div');
+    document.body.appendChild(el7);
+    globalThis.Worker = class {
+        postMessage() { setTimeout(() => this.onmessage({ data: { land: { territories: [], borders: [], coasts: [], waterlines: [], landShare: 0 } } })); }
+        terminate() { }
+    };
+    const some = atlas.regions.slice(0, 5), others = atlas.regions.slice(0, 4);
+    const landOf = (regions) => {
+        reset();
+        const g = globalThis.__mountAtlas(el7, { ...sheetProps, regions });
+        // Not `settle()`, which draws the page's other map again.
+        flush(60);
+        const n = snapshot().fills.filter(f => f.rule === 'evenodd' && f.n > 8).length;
+        globalThis.__act(() => g.root.unmount());
+        return n;
+    };
+    await globalThis.__prepareLand(some);
+    globalThis.Worker = known;
+    const taken = landOf(some), own = landOf(others);
+    check('the map takes the land that was traced for its places, and traces any other itself', taken === 0 && own > 0, `${taken} pieces of land, then ${own}`);
+    el7.remove();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

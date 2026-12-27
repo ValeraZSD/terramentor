@@ -467,6 +467,7 @@ console.log('\n--- the globe on the page ---');
     await require('esbuild').build({
         stdin: { contents: "export { default as CreationGlobe } from './src/components/creation/CreationGlobe';\nexport { foldScene } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: join(dir, 'globe.cjs'), jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        define: { 'import.meta.url': '"file:///land/"' },
         plugins: [{ name: 'globe-stubs', setup(b) {
             b.onResolve({ filter: /^\.\.?\/.*(\/api|\/store|themeSurfaces|GlobeMap)$/ }, (a) => (a.importer.endsWith('CreationGlobe.tsx') ? { path: a.path.split('/').pop(), namespace: 'stub' } : undefined));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: root }));
@@ -554,6 +555,13 @@ console.log('\n--- the globe on the page ---');
     p.says(['created', 'created', 'generating']);
     await elapse(40_000);
     check('...and a run that is continued has it asked again', p.said.asked.length === tried + 1 && onMap(4), p.said.asked.length - tried);
+    p = await open(['created', 'pending'], { over: { status: 'cancelled' }, arrivals: async () => ({ ...with_(2), ready: false }) });
+    await elapse(100_000);
+    const stopped = p.said.asked.length;
+    G.arrivals = () => { p.said.asked.push(clock); return Promise.resolve(with_(3)); };
+    p.says(['created', 'pending']);
+    await elapse(40_000);
+    check('...also with the same outline as before it was stopped', stopped === 3 && p.said.asked.length === stopped + 1 && onMap(3), `${stopped}, then ${p.said.asked.length}`);
     p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), atlas: { regions: land([99]) }, ready: false }) });
     await elapse(5000);
     const waited = p.said.none.length;
@@ -654,6 +662,42 @@ console.log('\n--- the globe on the page ---');
     const had = !!still();
     await p.show({ projectId: 8 });
     check('a picture that is given up takes its still with it', had && still() === null && G.props.stage.veiled() === false);
+
+    // The land is traced beside the page before the planet gets it, the first and any later one.
+    {
+        const known = globalThis.Worker, asked = [];
+        globalThis.Worker = class {
+            postMessage(seeds) { asked.push({ ids: seeds.map(s => s.id).join(), answer: () => this.onmessage({ data: { land: {} } }) }); }
+            terminate() { }
+        };
+        const traced = (id, m) => ({ ...m, regions: m.regions.map(r => ({ ...r, id, u: [1, 0, 0], cap: 0.3 })) });
+        planet = 2;
+        const parts = () => { const m = with_(planet); return { ...m, atlas: traced(planet, m.atlas) }; };
+        p = await open(['generating', 'pending'], { arrivals: async () => parts(), atlas: async () => traced(1, { regions: land([99]) }) });
+        await elapse(1000);
+        const bare = !doc.querySelector('[data-planet]') && p.said.drawn === 0 && asked.length === 1;
+        asked[0]?.answer();
+        await elapse(1000);
+        check('the first land is traced beside the page, and the planet comes when it is there', bare && p.said.drawn === 1, JSON.stringify([asked.map(a => a.ids), p.said.drawn]));
+        const waits2 = asked.length === 2 && !onMap(2);
+        asked[1]?.answer();
+        await elapse(3000);
+        planet = 4;
+        p.says(['created', 'created', 'generating']);
+        for (let i = 0; i < 400 && asked.length < 3; i++) await elapse(16);
+        await elapse(2000);
+        const held = !onMap(4) && still() === null;
+        asked[2]?.answer();
+        await elapse(3000);
+        check('...so is what comes later, and the planet turns as it was meanwhile', waits2 && held && onMap(4) && asked.map(a => a.ids).join('|') === '1|2|4', JSON.stringify([waits2, held, asked.map(a => a.ids)]));
+        planet = 5;
+        p.says(['created', 'created', 'created', 'generating']);
+        for (let i = 0; i < 400 && asked.length < 4; i++) await elapse(16);
+        await elapse(8000);
+        check('...and a worker that never answers is not waited for long', asked.length === 4 && onMap(5), asked.length);
+        await close();
+        globalThis.Worker = known;
+    }
 
     // Leaving.
     p = await open(['pending'], { arrivals: async () => with_(1), atlas: () => new Promise(() => { }) });
