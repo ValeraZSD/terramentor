@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { useStore } from '../store';
+import { refreshCourse, useStore } from '../store';
 import { api } from '../api';
 import { Quiz, Flashcard } from '../types';
 import FlashcardView from './FlashcardView';
 import FlashcardEditor from './FlashcardEditor';
+import NewCard from './flashcards/NewCard';
 import Modal from './Modal';
 import MathText from './MathText';
 import { parseCardMedia } from './CardMedia';
@@ -14,7 +15,8 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { fromDevice } from '../offline/fromDevice';
 import { Field, TextInput, Select } from './ui/Field';
-import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
+import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
+import { ChevronDown, Layers, Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
@@ -43,7 +45,8 @@ const ownQuestions = (quiz: Quiz) => quiz.questions.filter(q => !q.isGhost);
  * its back instead of an empty first line.
  */
 function CardRowText({ card }: { card: Flashcard }) {
-    const picture = card.front.trim() ? undefined : parseCardMedia(card.media).front.find(m => m.kind === 'image');
+    const media = parseCardMedia(card.media);
+    const picture = card.front.trim() ? undefined : media.front.find(m => m.kind === 'image');
     if (picture) {
         // A topic's photo cards share one answer, the topic, so the row is named
         // by its first supporting line (the example's name) when it has one.
@@ -55,7 +58,7 @@ function CardRowText({ card }: { card: Flashcard }) {
                     className="h-12 w-16 shrink-0 rounded-lg object-cover bg-slate-200 dark:bg-slate-800" />
                 <div className="min-w-0">
                     <p className="font-medium text-slate-700 dark:text-slate-200 text-sm line-clamp-2 break-words">
-                        <MathText content={name || card.back} />
+                        <MathText content={name || card.back.trim() || media.back[0]?.name || ''} />
                     </p>
                     {name && (
                         <p className="text-slate-500 dark:text-slate-400 text-sm mt-1 line-clamp-1 break-words">
@@ -69,10 +72,11 @@ function CardRowText({ card }: { card: Flashcard }) {
     return (
         <>
             <p className="font-medium text-slate-700 dark:text-slate-200 text-sm line-clamp-2 break-words">
-                <MathText content={card.front} />
+                {/* A side that is only a picture or a sound goes by its file's name. */}
+                <MathText content={card.front.trim() || media.front[0]?.name || ''} />
             </p>
             <p className="text-slate-500 dark:text-slate-400 text-sm mt-1 line-clamp-2 break-words">
-                <MathText content={card.back} />
+                <MathText content={card.back.trim() || media.back[0]?.name || ''} />
             </p>
         </>
     );
@@ -117,6 +121,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
 
     // A set's questions with their key
     const [viewingQuiz, setViewingQuiz] = useState<Quiz | null>(null);
+
+    // Cards written by hand, and the menu of the other ways to get some.
+    const [writing, setWriting] = useState(false);
+    const wrote = useRef(false);
+    const [cardMenu, setCardMenu] = useState(false);
+    const cardMenuRef = useRef<HTMLButtonElement>(null);
 
     // Flashcard edit modal
     const [editingFlashcard, setEditingFlashcard] = useState<Flashcard | null>(null);
@@ -538,16 +548,27 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                 {t("Practise all")}
                             </Button>
                         )}
-                        <Button
-                            size="sm"
-                            variant="neutral"
-                            busy={generating === 'cards'}
-                            disabled={generating === 'questions'}
-                            onClick={handleGenerateFlashcards}
-                            icon={<Plus className="w-4 h-4" />}
-                        >
-                            {t("More cards")}
-                        </Button>
+                        <span className="flex items-center gap-1">
+                            <Button size="sm" variant="neutral" onClick={() => setWriting(true)} icon={<Plus className="w-4 h-4" />}>
+                                {t("New card")}
+                            </Button>
+                            <IconButton
+                                ref={cardMenuRef}
+                                size="sm"
+                                variant="neutral"
+                                label={t("More cards")}
+                                busy={generating === 'cards'}
+                                disabled={generating !== null}
+                                onClick={() => setCardMenu(o => !o)}
+                                onKeyDown={menuTriggerKeys(() => setCardMenu(true))}
+                                aria-haspopup="menu"
+                                aria-expanded={cardMenu}
+                                icon={<ChevronDown className="w-4 h-4" />}
+                            />
+                        </span>
+                        <MenuPopover open={cardMenu} onClose={() => setCardMenu(false)} anchorRef={cardMenuRef} label={t("More cards")} align="end">
+                            <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); void handleGenerateFlashcards(); }}>{t("Generate cards about this topic")}</MenuItem>
+                        </MenuPopover>
                     </>
                 ), runnable.length > 0
                     ? t("Study shows each card on the day it is due. Practise all goes through every one now.")
@@ -645,6 +666,25 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 </div>
             </Modal>
 
+            {writing && (
+                <NewCard
+                    places={[{ id: nodeId, title: topicTitle }]}
+                    draftKey={`topic.${nodeId}`}
+                    note={topicTitle}
+                    onAdded={card => {
+                        noteWrite('cards');
+                        setFlashcards(prev => [...prev.filter(f => f.id !== card.id), card]);
+                        wrote.current = true;
+                    }}
+                    onRemoved={forgetFlashcard}
+                    onClose={() => {
+                        setWriting(false);
+                        // The course's own counts, beside this panel on a wide screen.
+                        if (wrote.current) refreshCourse().catch(() => { /* the next load of the page has them */ });
+                        wrote.current = false;
+                    }}
+                />
+            )}
             {editingFlashcard && (
                 <FlashcardEditor
                     card={editingFlashcard}
