@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { motionReduced } from '../../utils/accessibility';
 
-/** Between a problem brought into view and the row, or the window's edge. */
-const SAID_GAP = 24;
+/** Between a problem brought into view and the row, or the window's edge: clear of the arrow's strip. */
+const SAID_GAP = 40;
 
 /**
  * Why a press did nothing, brought into view: a step says it in its own text,
@@ -36,8 +38,10 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * the card runs on under it, and rests at the card's foot where the card fits,
  * as it did before (a phone with a home bar adds its inset there too).
  *
- * The line on its top edge says that more text runs under it, also where the
- * cut falls in an empty gap. The empty element after the row stays at the
+ * The strip with an arrow on its top edge says that more text runs under it.
+ * A fade or a bare line was missed: at large text the cut often falls in an
+ * empty gap, and the page looked finished. A press on it scrolls on; it is for
+ * a pointer only, a keyboard reaches what is below by itself. The empty element after the row stays at the
  * card's foot, one card padding above its edge: out of sight, the row is held
  * over text; in sight, over the gap above it at most.
  *
@@ -64,10 +68,20 @@ export default function StepBar({ children }: { children: ReactNode }) {
         <>
             <div
                 data-step-bar=""
-                className={`sticky bottom-0 z-10 -mx-5 !-mb-5 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface px-5 pt-2 safe-pb-5 sm:-mx-8 sm:!-mb-8 sm:px-8 sm:safe-pb-8 [@media(max-height:30rem)]:relative ${lifted
-                    ? 'before:absolute before:inset-x-0 before:bottom-full before:h-1 before:border-t before:border-line before:bg-surface [@media(max-height:30rem)]:before:hidden'
-                    : ''}`}
+                className="sticky bottom-0 z-10 -mx-5 !-mb-5 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface px-5 pt-2 safe-pb-5 sm:-mx-8 sm:!-mb-8 sm:px-8 sm:safe-pb-8 [@media(max-height:30rem)]:relative"
             >
+                {lifted && (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={() => window.scrollBy({ top: window.innerHeight / 2, behavior: motionReduced() ? 'auto' : 'smooth' })}
+                        className="absolute inset-x-0 bottom-full flex h-5 items-center justify-center border-t border-control bg-surface text-secondary [@media(max-height:30rem)]:hidden"
+                    >
+                        <ChevronDown className="h-4 w-4" />
+                    </button>
+                )}
                 {children}
             </div>
             <div ref={foot} aria-hidden="true" className="!mt-0" />
