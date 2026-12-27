@@ -348,6 +348,20 @@ for (const [what, reread, shown] of [
     s.close();
 }
 {
+    // The re-read fails while a newer load of the list is out: the newer one decides.
+    const s = page();
+    s.useStore.setState({ projects: [projects[1]], projectsLoaded: true });
+    await s.open(1);
+    await s.answer(NODES(1), outline(1));
+    await answerAllHubs(s, 1);
+    await s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); });
+    await quiet(async () => { while (s.waiting(LIST) > 1) await s.answer(LIST, { error: 'boom' }, { status: 500 }); });
+    check('a list read that fails while a newer one is out says nothing', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
+    await answerList(s, projects);
+    check('…and the newer list opens the hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
+    s.close();
+}
+{
     const s = page();
     s.useStore.setState({ projects: [], projectsLoaded: false });
     await s.open(1);
