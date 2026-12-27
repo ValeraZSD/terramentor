@@ -670,7 +670,8 @@ function askedKeys(entries) {
  * or none (null). Never-asked questions come before any asked one, even where
  * that leaves the spread uneven; within each tier topics take turns, so none
  * takes more than one more than another. The order on screen is mixed, two of
- * one topic in a row only when the set leaves no other way. Fewer
+ * one topic in a row only when the set leaves no other way or has just two
+ * topics (topicOrder.js). Fewer
  * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
@@ -709,9 +710,9 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         }
     }
     if (!picked.length) throw new MockExamError(409, 'This course has no questions ready for a mock exam yet');
-    // Mixed anew, so the order says nothing of what was picked first, with two
-    // of one topic side by side only when this set leaves no other way. Written
-    // to the paper, so a mock opened again asks in the same order.
+    // Mixed anew, so the order says nothing of what was picked first, topics
+    // kept apart by spreadTopics. Written to the paper, so a mock opened again
+    // asks in the same order.
     const byTopic = new Map();
     for (const b of shuffle(picked)) {
         if (!byTopic.has(b.nodeId)) byTopic.set(b.nodeId, []);

@@ -16,7 +16,8 @@
  *      closed since then (3 days after the last one at the earliest);
  *   3. the look back: 10 questions with no clock, flagged as a look back,
  *      spread across topics (the ones practised longest ago first), two of one
- *      topic in a row only when its questions leave no other way, one
+ *      topic in a row only when its questions leave no other way (or it has
+ *      just two topics, where strict turns would give each next one away), one
  *      sitting at a time (an open one is offered as Continue);
  *   4. what it writes: practice evidence per topic, never completes or reopens
  *      a topic; a topic answered wrong comes back in the recall round from the
@@ -241,22 +242,31 @@ try {
         const orderOf = (sid) => db.prepare(`SELECT p.node_id AS n FROM exam_paper_parts p JOIN mock_sittings s ON s.paper_id = p.paper_id
             WHERE s.id = ? ORDER BY p.position`).all(sid).map(r => r.n);
         const pairs = (order) => order.filter((n, i) => i > 0 && order[i - 1] === n).length;
-        const pairsOver = (pid, lookBack) => new Set(Array.from({ length: 40 }, () => {
+        const longestRun = (order) => { let most = 0, run = 0; order.forEach((n, i) => { run = i > 0 && order[i - 1] === n ? run + 1 : 1; most = Math.max(most, run); }); return most; };
+        const drawn = (pid, lookBack) => Array.from({ length: 40 }, () => {
             const { sitting: s } = mock.drawCourseMock(pid, { size: 10, now: at(20), lookBack });
-            const n = pairs(orderOf(s.id));
+            const order = orderOf(s.id);
             mock.discardSitting(s.id);
-            return n;
-        }));
+            return order;
+        });
         const pool = (name, sizes) => { const pid = project(name); sizes.forEach((n, i) => { const id = node(pid, `${name} ${i}`); bank(id, n); studied(id, at(0)); }); return pid; };
-        for (const [what, pid, least] of [
-            ['four topics of three', bio, 0],
-            ['one topic with 6 of the 10 questions', pool('Lopsided', [9, 1, 1, 1, 1]), 1],
-            ['one topic with 7 of the 10', pool('Heavy', [9, 1, 1, 1]), 3],
+        const half = pool('Two topics', [5, 5]);
+        for (const [what, pid, least, longest] of [
+            ['four topics of three', bio, 0, 1],
+            ['one topic with 6 of the 10 questions', pool('Lopsided', [9, 1, 1, 1, 1]), 1, 2],
+            ['one topic with 7 of the 10', pool('Heavy', [9, 1, 1, 1]), 3, 2],
         ]) {
             for (const lookBack of [true, false]) {
-                const got = [...pairsOver(pid, lookBack)];
-                check(`${lookBack ? 'look back' : 'mock'}, ${what}: ${least} neighbours from one topic, on every draw`, got.length === 1 && got[0] === least, JSON.stringify(got));
+                const orders = drawn(pid, lookBack);
+                const got = [...new Set(orders.map(o => `${pairs(o)} neighbours, longest run ${longestRun(o)}`))];
+                check(`${lookBack ? 'look back' : 'mock'}, ${what}: ${least} neighbours from one topic and at most ${longest} in a row, on every draw`, got.length === 1 && got[0] === `${least} neighbours, longest run ${longest}`, JSON.stringify(got));
             }
+        }
+        // Two topics in strict turns would tell every next one from the first.
+        for (const lookBack of [true, false]) {
+            const orders = drawn(half, lookBack);
+            check(`${lookBack ? 'look back' : 'mock'}, two topics of five: never three in a row, and not in strict turns`,
+                orders.every(o => o.length === 10 && longestRun(o) <= 2) && orders.some(o => pairs(o) > 0), JSON.stringify(orders.map(longestRun)));
         }
 
         const open = offerOf(bio, at(20, 1));

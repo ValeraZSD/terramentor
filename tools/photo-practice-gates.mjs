@@ -273,7 +273,12 @@ const skew = await round(COURSES.skewed, 50);
 const skewCounts = sightTopics(COURSES.skewed).map(t => skew.filter(i => truthOf(i.photo)?.topic === t).length);
 ok('five photos of one topic and one of another: all six asked, as few neighbours as possible', skew.length === 6
     && sameTopicNeighbours(skew) === fewestPossible(skewCounts), skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
-// The rule itself, over every pool of up to nine photos in up to four topics.
+// The rule itself, over every pool of up to nine photos in up to four topics:
+// the fewest neighbours, except that two topics may stand two in a row (strict
+// turns would give every next one away), and never a longer run than needed.
+const longestRun = (order) => order.reduce(([most, run], t, i) => { const r = i > 0 && order[i - 1] === t ? run + 1 : 1; return [Math.max(most, r), r]; }, [0, 0])[0];
+const shortestRun = (counts) => { const n = counts.reduce((a, b) => a + b, 0), most = Math.max(...counts); return n ? Math.ceil(most / (n - most + 1)) : 0; };
+const isTwo = (counts) => counts.filter(c => c).length === 2;
 let worst = null;
 if (spreadTopics) {
     const rec = (counts) => {
@@ -283,24 +288,28 @@ if (spreadTopics) {
             const n = counts.reduce((a, b) => a + b, 0);
             const neighbours = out.reduce((m, x, i) => m + (i > 0 && out[i - 1].t === x.t ? 1 : 0), 0);
             const perTopicOrder = counts.every((c, t) => out.filter(x => x.t === t).every((x, k) => x.k === k));
-            if (out.length !== n || neighbours !== fewestPossible(counts) || !perTopicOrder) worst ??= { counts, out: out.map(x => x.t) };
+            const run = longestRun(out.map(x => x.t));
+            const kept = isTwo(counts) ? run <= Math.max(2, shortestRun(counts)) : neighbours === fewestPossible(counts) && run === shortestRun(counts);
+            if (out.length !== n || !kept || !perTopicOrder) worst ??= { counts, out: out.map(x => x.t) };
             return;
         }
         for (let c = 0; c <= 9; c++) rec([...counts, c]);
     };
     rec([]);
 }
-ok('the order rule gives the fewest neighbours possible for every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
+ok('the order rule holds for every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
     !!spreadTopics && worst === null, JSON.stringify(worst));
-// Still random: of every order there is, exactly the ones with the fewest
-// neighbours come up, each of them.
+// Still random: of every order there is, exactly the ones the rule allows come
+// up, each of them.
 const everyOrder = (counts) => (counts.some(c => c) ? counts.flatMap((c, t) => (c ? everyOrder(counts.map((x, i) => x - (i === t ? 1 : 0))).map(o => t + o) : [])) : ['']);
 const pairsIn = (order) => [...order].filter((t, i) => i > 0 && order[i - 1] === t).length;
-const uneven = [[3, 2, 2], [4, 1, 1], [5, 1], [2, 2], [3]].filter((counts) => {
+const uneven = [[3, 2, 2], [4, 1, 1], [5, 1, 1], [5, 1], [3, 3], [2, 2], [3]].filter((counts) => {
     const all = everyOrder(counts);
-    const best = Math.min(...all.map(pairsIn));
+    const best = isTwo(counts) ? Infinity : Math.min(...all.map(pairsIn));
+    const few = all.filter(o => pairsIn(o) <= best);
+    const run = Math.max(isTwo(counts) ? 2 : 1, Math.min(...few.map(o => longestRun([...o]))));
     const seen = new Set(Array.from({ length: 3000 }, () => spreadTopics?.(counts.map((c, t) => Array(c).fill(t))).join('')));
-    return [...seen].sort().join() !== all.filter(o => pairsIn(o) === best).sort().join();
+    return [...seen].sort().join() !== few.filter(o => longestRun([...o]) <= run).sort().join();
 });
 ok('...and every such order can come up, so none can be learned', uneven.length === 0, JSON.stringify(uneven));
 
