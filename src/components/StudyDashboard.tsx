@@ -70,7 +70,7 @@ export default function StudyDashboard() {
     const [attempt, setAttempt] = useState(0);
     const [asking, setAsking] = useState(false);
     useEffect(() => {
-        if (!currentProjectId) return;
+        if (currentProjectId == null) return;
         let live = true;
         setAsking(true);
         // The verdict stands beside the share, so it is read again with it: a
@@ -79,11 +79,12 @@ export default function StudyDashboard() {
         if (courses.find(p => p.id === currentProjectId)?.deadline) void loadPaceData(currentProjectId);
         void useStore.getState().loadDashboard(currentProjectId).then(async result => {
             // The list on screen can be older than the course: added or deleted on
-            // another device since. When the two disagree the list is read again
+            // another device since. A course it does not have, whatever the hub
+            // answered, or one the server no longer has: the list is read again
             // before the page says anything.
             const { projects: listed, projectsLoaded: listHere, loadProjects } = useStore.getState();
             const gone = (result.cause as { status?: number } | undefined)?.status === 404;
-            if (live && listHere && (result.success || gone) && listed.some(p => p.id === currentProjectId) === gone) {
+            if (live && listHere && (gone || !listed.some(p => p.id === currentProjectId))) {
                 await loadProjects({ silent: true });
             }
             if (!live) return;

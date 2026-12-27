@@ -2715,6 +2715,11 @@ export const useStore = create<AppState>((set, get) => ({
             }
         } catch (e: any) {
             set({ loading: false });
+            // As above: a newer load owns the list, and this caller waits for it.
+            if (projectsRequest !== request) {
+                await projectsRequest?.catch(() => undefined);
+                return;
+            }
             // A backgrounded phone (PWA switched away, screen off) drops in-flight
             // fetches; the 3s poll then piles up failures that all surface at once
             // on resume. Nothing is wrong and nothing is actionable — the next tick
@@ -2722,7 +2727,7 @@ export const useStore = create<AppState>((set, get) => ({
             // actually triggered (app start, manual refresh) reports.
             // A newer load (one started while this one's probe was out) owns
             // the list and says its own failure.
-            if (projectsRequest === request) set({ projectsLoadError: e ?? new Error('') });
+            set({ projectsLoadError: e ?? new Error('') });
             if (silent || await lostWithServer(e) || projectsRequest !== request) return;
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.

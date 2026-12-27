@@ -279,6 +279,7 @@ section('a course that is not in the library says so, with the way to another on
     await s.answer(NODES(9), []);
     check('nothing is said before the server has answered', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
     await answerNoHub(s, 9);
+    await answerList(s, projects);
     check('it is not a failed load to try again', s.shown.at(-1) === 'gone' && !s.text().includes('Try again'), s.text().slice(0, 200));
     const go = s.button('Go to Courses');
     if (go) await s.act(async () => { go.click(); });
@@ -329,6 +330,21 @@ section('a course that is not in the library says so, with the way to another on
     await answerAllHubs(s, 1);
     check('a course the list does not have yet: the list is read again', await answerList(s, projects));
     check('…and its hub opens, never "Course not found"', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
+    s.close();
+}
+for (const [what, reread, shown] of [
+    ['and the list read again has it', s => answerList(s, projects), 'spinner → failed'],
+    ['and the list cannot be read either', async s => { while (await s.answer(LIST, { error: 'boom' }, { status: 500 })) { /* every copy fails */ } }, 'spinner → failed'],
+    ['and the list read again does not have it', s => answerList(s, [projects[1]]), 'spinner → gone'],
+]) {
+    // The hub fails for a course this list does not have: the hub's failure is no proof it is gone.
+    const s = page();
+    s.useStore.setState({ projects: [projects[1]], projectsLoaded: true });
+    await s.open(1);
+    await s.answer(NODES(1), outline(1));
+    await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
+    await quiet(() => reread(s));
+    check(`a hub that fails for an unlisted course, ${what}: ${shown}`, s.shown.join(' → ') === shown, s.shown.join(' → '));
     s.close();
 }
 {
