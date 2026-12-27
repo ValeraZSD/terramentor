@@ -159,16 +159,14 @@ function tablesOf(text: string): Row[][] {
             const joined = !blank || apart;
             const above = joined ? rows.length : 0;
             const wide = joined ? widths : NONE;
-            let cells = rule ? [] : cellsOf(line, isRuled() && joined, above, wide);
+            let cells = rule ? [] : cellsOf(line, isRuled(), above, wide);
             // A row with only its first cell filled names the rows under it.
             // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row, which has a blank line after it.
             const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '', false, above, wide) : null;
             const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
-            // A sheet leaves out a row's empty last cells; across a blank line a different width is another table,
-            // and after rows with none between them, a sentence with a bar in it is a sentence, unless the rows hold sentences.
-            const ended = rows.length > 1 && !gapped && cells?.length === 2 && /[.!?]\s*$/.test(line) && !/[.!?]$/.test(last?.cells[1]?.text ?? '');
-            if (!cells || (blank && last && !last.rule && !rule && !group && (ended || last.cells.length !== cells.length))) close();
+            // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
+            if (!cells || (blank && last && !last.rule && !rule && !group && last.cells.length !== cells.length)) close();
             if (cells && rows.length && blank) gapped = true;
             if (cells) {
                 rows.push({ cells, from, to, rule, closed: isClosed(line) });
