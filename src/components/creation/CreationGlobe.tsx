@@ -189,7 +189,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const key = named(path), was = places.current.get(key);
             // A guest on another course's land may get its own yet: it is shown there only when the run is over.
             if (!was && waits && running) continue;
-            shown.current.add(id);
+            // Only a topic has a light: ground without one would be a patch nobody can read.
+            if (/t\d+$/.test(key)) shown.current.add(id);
             if (!was) places.current.set(key, { u, from: u, movedAt: -1, at: fresh ? t : 0 });
             else if (was.u[0] === u[0] && was.u[1] === u[1] && was.u[2] === u[2]) continue;
             else places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
