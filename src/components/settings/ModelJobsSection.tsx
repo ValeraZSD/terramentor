@@ -646,7 +646,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                         // With the model gone every file is skipped and none
                                                         // fails, so only asking it again says why nothing moves.
                                                         void loadEmbStatus({ force: true, only: 'probe' }).then(probe => {
-                                                            if (probe && !probe.ok) announce(tr("No embedding model reachable — using keyword search only."));
+                                                            if (probe && !probe.ok) announce(tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above."));
                                                         });
                                                     } catch (e: any) {
                                                         addToast('error', tr("Search wasn't updated"), e?.message);
