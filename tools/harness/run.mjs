@@ -2032,6 +2032,8 @@ console.log('\n--- a country the open course only visits ---');
     const without = see(new Map(trace.points)), visited = see(new Map([...trace.points, [one, point]]));
     check('a country with one topic of the course is faded like one with none', strong(without) > 0 && strong(visited) === strong(without), `${strong(without)} countries at full strength, then ${strong(visited)}`);
     check('...and that topic has its own ground at full strength', cities(visited) === cities(without) + 1, `${cities(without)} cities, then ${cities(visited)}`);
+    const nameOf = (snap) => Math.max(0, ...snap.texts.filter(t => t.weight >= 700 && far.label.includes(t.t)).map(t => t.a));
+    check('...and its name can be read, behind the course\'s own', nameOf(without) < 0.35 && nameOf(visited) > 0.6 && nameOf(visited) < 0.8, `${nameOf(without)}, then ${nameOf(visited)}`);
     const alone = see(new Map([[one, point]]));
     check('a course that is nowhere at home has the countries it visits', strong(alone) === 1, `${strong(alone)} at full strength`);
     renderWith({ trace: null, journeyStep: null }); home();

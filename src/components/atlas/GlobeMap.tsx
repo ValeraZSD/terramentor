@@ -17,7 +17,7 @@ import {
 } from './mapLabels';
 import {
     CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH, JOURNEY_STOP_RADIUS, JOURNEY_STOP_HALO,
-    JOURNEY_HALO_ALPHA, ARROW_MIN_LENGTH, ARROW_SIZE, TRACE_REGION_DIM, LOOK_AHEAD, FIT_AHEAD,
+    JOURNEY_HALO_ALPHA, ARROW_MIN_LENGTH, ARROW_SIZE, TRACE_REGION_DIM, TRACE_VISIT_NAME, LOOK_AHEAD, FIT_AHEAD,
     ZOOM_DEAD_OUT, ZOOM_DEAD_IN, ZOOM_OUT_OMEGA, ZOOM_IN_OMEGA, END_OMEGA, END_ZOOM_OMEGA,
     IDLE_GAP_MS, paintHead,
 } from './journeyStyle';
@@ -298,6 +298,8 @@ const NAMED_AT_PX = 160;
 /** …and steps aside for its circles as they are when its cities are this
  *  half-wide on screen, px: out, and their names not yet. */
 const CIRCLES_AT_CITY_PX = 14;
+/** What one of the open course's circles under the name of a country it visits costs that place. */
+const VISIT_COST = 4;
 /** What finding places may take of one frame, ms: the rest wait for the next. */
 const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
@@ -1394,6 +1396,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             }
             return known;
         };
+        /** The ground of a topic as in a country of its own course alone: that course's colour, as far as the topic is. */
+        const ownPaint = (topic: AtlasTopic): string => {
+            const share = shareOf(topic), key = `own${topic.projectId}:${share.toFixed(2)}`;
+            let known = groundPaints.get(key);
+            if (!known) groundPaints.set(key, known = groundOf([{ id: topic.id, projectId: topic.projectId, share }],
+                [{ id: topic.projectId, count: 1 }], paint, courseHue, accent, dark));
+            return known.country;
+        };
         const focus = hoverRef.current || pinnedRef.current;
         const carded = pinnedRef.current || focus;
 
@@ -1810,8 +1820,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const its = cities.get(land.id);
                 if (!its) continue;
                 const { open, lines } = its;
-                // Open for its circles alone: its cities are too small to draw.
-                if (open.borders <= 0.01 && open.ground <= 0.01) continue;
+                const visiting = visits.has(land.id);
+                // Open for its circles alone: its cities are too small to draw, but for those the picked
+                // course has in a country it only visits. Nothing else there says that they are its.
+                if (open.borders <= 0.01 && open.ground <= 0.01 && !visiting) continue;
                 const country = cityMap.get(land.id);
                 const p = byRegion.get(land.id);
                 if (!country || !p || !land.loops.some(facesUs)) continue;
@@ -1829,12 +1841,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const off = !!traceAt && !traceAt.has(c.id), visiting = visits.has(land.id);
-                    // A country it only visits is faded as a whole, and its own city is painted on that.
+                    const off = !!traceAt && !traceAt.has(c.id);
+                    // A country it only visits is faded as a whole, and its own city stands on that in its own colour.
                     if (visiting && off) continue;
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
-                    const fill = off ? palette.ground : ground.cities.get(c.id) ?? ground.country;
+                    const fill = off ? palette.ground : visiting ? ownPaint(topic) : ground.cities.get(c.id) ?? ground.country;
                     if ((fill === ground.country && !visiting) || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
@@ -1849,7 +1861,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    ctx.globalAlpha = open.ground * (visiting && regionMatches(p.region) ? 1 : here) * (off ? 0.75 : 1);
+                    ctx.globalAlpha = visiting ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
                 }
@@ -2302,8 +2314,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
-            undimmed: regionMatches(p.region) && (!namedFirst || namedFirst.has(p.region.id)),
-            size: p.region.size,
+            undimmed: regionMatches(p.region) && (!namedFirst || (namedFirst.has(p.region.id) && !visits.has(p.region.id))),
+            // One the course visits comes after its own, and before all it has nothing in.
+            size: p.region.size + (visits.has(p.region.id) ? 1e6 : 0),
         });
         const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)) || a.p.region.id - b.p.region.id);
         // Off means the measure-and-wrap pass does not happen, not that it
@@ -2319,14 +2332,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const lookedFor: { x: number; y: number }[] = [];
         const walked = tracing ? new Set(tracing.journey) : null;
         if (matched || walked) for (const { p } of visible) for (const t of p.topics) {
-            if (!matched?.has(t.topic.id) && !walked?.has(t.topic.id)) continue;
+            if (!matched?.has(t.topic.id) && !walked?.has(t.topic.id) && !(visits.has(p.region.id) && traceAt?.has(t.topic.id))) continue;
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
         // An open course's own land, and whether a box on the screen is anywhere near it. On the sheet
         // that is asked by angle: a pixel there is never more than 1/R of arc (`flatScale` is 1 or more
         // both ways), also over the sheet's cut and along its top, where one box on the screen misses.
-        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops);
+        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => !aside(t.id)).flatMap(t => t.loops);
         const courseBoxes = flat ? [] : courseLoops.map(l => {
             const c = capOnScreen(turn(l.centre), Math.min(l.reach, Math.PI / 2), cx, cy, R, flat), reach = Math.max(c.rx, c.ry) * 1.2;
             return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach, y1: c.y + reach };
@@ -2343,7 +2356,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
             for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
                 const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
-                if (at && tracedIn!.has(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
+                if (!at) continue;
+                const owner = terrain.ownerNear(at, NAME_GROUND_PX / R);
+                if (tracedIn!.has(owner) && !visits.has(owner)) return true;
             }
             return false;
         });
@@ -2354,14 +2369,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
-            const of = [p.region.label, p.topics, scale, terrain];
+            const visited = visits.has(id), of = [p.region.label, p.topics, scale, terrain, visited && traceAt];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
             if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
             else if (stale) {
                 const close = CIRCLES_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
                 const spot = nameSpot({
-                    id, u: p.u, cap: p.cap, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close, scale: NAMED_AT_PX,
+                    id, u: p.u, cap: p.cap, scale: NAMED_AT_PX,
+                    // Only the course's own circles are on a country it visits, and at every zoom.
+                    ...(visited ? { circles: p.topics.filter(t => traceAt?.has(t.topic.id)).map(t => t.u), circle: circleR / R, close: R, covered: VISIT_COST }
+                        : { circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close }),
                     layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
                         .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
                     ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN,
@@ -2400,7 +2418,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // A faded country's name stays off the land of the course that faded it. One that comes
                 // in is looked at both ways: the wider look has other points, and can miss what the next
                 // frame's finds, and the name would come and go for ever.
-                && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
+                && (!aside(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
@@ -2416,7 +2434,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // course's own regions stay bright, which is what makes the route
             // legible as a route.
             const alpha = name.at * (regionMatches(p.region) ? 1 : 0.3)
-                * (aside(id) ? TRACE_REGION_DIM : 1);
+                * (visited ? TRACE_VISIT_NAME : aside(id) ? TRACE_REGION_DIM : 1);
             // One on its way out has given its ground up already.
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
             if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
