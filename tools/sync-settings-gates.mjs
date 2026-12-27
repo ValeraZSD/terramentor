@@ -1730,6 +1730,12 @@ if (bundle) {
             check(`the sync state known ${name}: ${there ? 'shown' : 'not shown'}`, slow.text().includes(TITLE) === there, slow.text());
             slow.close();
         }
+        const waited = await card(read, { ...base, phase: 'waiting', handover: { host: HOST, page: `${MASTER}/connect?x=1` } });
+        const later = waited.w.performance.now() + 5000;
+        waited.w.performance.now = () => later;
+        await waited.now({ ...base });
+        check('a sign-in that ran out while Today is read brings no card', !waited.text().includes(TITLE), waited.text());
+        waited.close();
         const failing = await open('account-card', { ...base }, { 'GET /api/settings': read, [PUT]: { status: 500, body: { error: 'boom' } } });
         await failing.press(failing.button('Not now'));
         check('a cross that could not be saved brings it back', failing.text().includes(TITLE), failing.text());

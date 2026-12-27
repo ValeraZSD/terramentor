@@ -28,10 +28,12 @@ export default function AccountCard() {
     const sync = useSyncState();
     const [show, setShow] = useState(false);
     const [opened] = useState(() => performance.now());
-    // Whether this computer can sign in was known in time too: the two answers come apart.
+    const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !sync.connection && (sync.phase ?? 'off') === 'off'
+        // What is said of the account is true of ours, not of a server someone else runs.
+        && hostOf(sync.defaultMaster ?? '') === OUR_HOST;
+    // In time as well: that answer comes apart from the settings, and changes when a sign-in runs out.
     const [inTime, setInTime] = useState(false);
-    const known = !!sync;
-    useEffect(() => { if (known && performance.now() - opened < LATE_MS) setInTime(true); }, [known, opened]);
+    useEffect(() => { if (canSignIn && performance.now() - opened < LATE_MS) setInTime(true); }, [canSignIn, opened]);
 
     useEffect(() => {
         let live = true;
@@ -53,9 +55,6 @@ export default function AccountCard() {
         card.current?.focus({ preventScroll: true });
     }, [show]);
 
-    const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !sync.connection && (sync.phase ?? 'off') === 'off'
-        // What is said of the account is true of ours, not of a server someone else runs.
-        && hostOf(sync.defaultMaster ?? '') === OUR_HOST;
     if (!show || !inTime || !canSignIn) return null;
 
     const put = async (dismissed: boolean) => {
