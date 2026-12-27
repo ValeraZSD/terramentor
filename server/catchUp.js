@@ -9,6 +9,7 @@
 // The plan is one library setting (`CatchUpPlan`, server/daysOffModel.js),
 // started by itself on the first look at a day after an absence. New cards wait
 // until it is done.
+import { askableSql } from './cardFiles.js';
 import db, { NOW_ISO } from './database.js';
 import { daysOffOn, daysOffRanges } from './daysOff.js';
 import {
@@ -238,7 +239,7 @@ const quoted = (text) => String(text).split("'").join("''");
  * The pile is shared among active courses: one that is not keeps all it is owed.
  */
 export function dueSql(alias) {
-    const due = `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO}`;
+    const due = `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO} AND ${askableSql(alias)}`;
     const { off, cut, day } = reviewGate();
     if (off) return `(${due} AND 0)`;
     if (!cut) return `(${due})`;

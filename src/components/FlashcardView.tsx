@@ -14,6 +14,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
 import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
+import { askedNow, useCardsLeftBehind } from '../offline/cardsAsked';
 import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { ContentLang } from '../utils/contentLang';
@@ -130,6 +131,14 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         undoSteps.current = undoSteps.current.filter(s => !cards.includes(s.index));
         queue.drop(...cards);
     };
+    // Not done and not deleted: its day is what it was.
+    useCardsLeftBehind(gone => {
+        const left = [...queue.dropUnseen(i => gone(flashcards[i]))];
+        if (!left.length) return;
+        undoSteps.current = undoSteps.current.filter(s => !left.includes(s.index));
+        setRemoved(prev => [...prev, ...left]);
+        setUncounted(prev => [...prev, ...left.map(i => flashcards[i].id)]);
+    });
     useRefusedMeanwhile(saving || undoing || editing || listing, ({ cardId, name, gone }) => {
         const index = flashcards.findIndex(c => c.id === cardId);
         if (gone && index >= 0) return dropCard(index);
@@ -275,9 +284,9 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         const reviewed = flashcards.length - uncounted.length;
         const list = answeredCards(answers, removed);
         const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
-        const missed = list.filter(c => c.ratings.includes('again'));
+        const missed = list.filter(c => c.ratings.includes('again') && askedNow(flashcards[c.index]));
         // A deleted card stays out of it: the caller's list may still hold it.
-        const next = missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id));
+        const next = missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id) && askedNow(c));
         /** Another run of these cards, as they were saved: one rated in this run is not due again yet. */
         const again = (cards: Flashcard[]) => {
             undoSteps.current = [];

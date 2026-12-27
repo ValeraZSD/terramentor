@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
 import { cardRows } from '../utils/covers';
+import { useAskedNow } from '../offline/cardsAsked';
 import { cardsAsRated } from '../offline/ratings';
 import { uiLocale } from '../utils/locale';
 import { cx, FOCUS_RING } from './ui/vocabulary';
@@ -453,7 +454,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // moment "More cards" wrote new ones.
     // A reported card is parked until it is fixed: Study does not show it and
     // a rating on it is refused, so the run leaves it out too.
-    const runnable = useMemo(() => flashcards.filter(c => !isReportedCard(c)), [flashcards]);
+    const askedNow = useAskedNow();
+    const runnable = flashcards.filter(c => !isReportedCard(c) && askedNow(c));
     useEffect(() => {
         if (runnable.length === 0) setPractising(false);
     }, [runnable.length]);

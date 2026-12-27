@@ -18,6 +18,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
+import { useCardsLeftBehind } from '../offline/cardsAsked';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
@@ -351,16 +352,21 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setFromCopy(fromDevice(due));
         setStillDue(new Set(due.map(c => c.id)));
     };
-    useEffect(() => {
-        if (!stillDue || saving || undoing) return;
-        setStillDue(null);
-        const gone = queue.dropUnseen(i => !stillDue.has(cards[i].id));
+    const leaveOut = (those: (index: number) => boolean) => {
+        const gone = queue.dropUnseen(those);
         // Not a step back to one of them either: only a skip leaves such a step.
         const left = undoSteps.current.filter(s => !gone.has(s.index));
         const skips = undoSteps.current.length - left.length;
         undoSteps.current = left;
         setSkipped(n => n - skips);
         setPassed(prev => [...prev, ...gone]);
+    };
+    useCardsLeftBehind(gone => leaveOut(i => gone(cards[i])));
+    useEffect(() => {
+        if (!stillDue || saving || undoing) return;
+        setStillDue(null);
+        leaveOut(i => !stillDue.has(cards[i].id));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `leaveOut` is made of the same
     }, [stillDue, saving, undoing, queue, cards]);
     // With no card on screen there is none to keep: the computer may have some.
     useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null || cards.length === 0 ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);

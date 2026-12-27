@@ -958,6 +958,31 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     }
 }
 {
+    // Pictures are not in a download: a run under way asks no more of those cards once the computer is gone.
+    const HERE = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1 }]) };
+    const shown = { front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] };
+    const run = [FC, { ...FC, id: 31, front: '', back: 'a bone', media: JSON.stringify(shown) }, { ...FC, id: 32, front: 'de trein', back: 'the train' }];
+    for (const [name, storage, wants] of [['of a course kept here', HERE, ['de fiets', 'de trein']], ['with no course kept here', {}, ['de fiets', '', 'de trein']]]) {
+        for (const [where, view] of [['topic', 'FlashcardView'], ['day', 'GlobalFlashcardReview']]) {
+            const p = page({ storage, routes: Object.fromEntries(run.map(c => [`/api/ai/flashcards/${c.id}`, () => json(c)])) });
+            const m = p.mount(p.h(p.g.M[view], { flashcards: run, fetchCards: async () => run, onClose() { }, onDelete() { } }));
+            await p.wait(300);
+            await p.goAway();
+            await p.wait(200);
+            const body = p.w.document.body, asked = [];
+            for (let i = 0; i < 6 && !/Session complete|All caught up|reviewed/i.test(body.textContent); i++) {
+                asked.push(run.find(c => c.front && body.textContent.includes(c.front))?.front ?? '');
+                await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+                await p.wait();
+                await p.click(ratingButtons(body)[2]);
+                await p.wait(200);
+            }
+            check(`the computer goes in a run of a ${where}, ${name}: ${wants.length} cards are asked`, asked.join('|') === wants.join('|'), `${asked.join('|')}; ${m.host.textContent.slice(0, 160)}`);
+            p.close();
+        }
+    }
+}
+{
     // The end of the stream of every course: a device with some of them does not say that there is nothing left.
     const LEFT = "That's everything for now — come back later or open a course to go deeper.";
     const HERE = "That's everything for now from the courses on this device. Your other courses are on your computer.";

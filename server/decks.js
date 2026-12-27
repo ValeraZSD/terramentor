@@ -3,6 +3,7 @@
 // Reviews (owed) and new cards (rationed by a daily limit) are counted
 // separately. A never-seen card is not backlog.
 
+import { isAskable } from './cardFiles.js';
 import db from './database.js';
 import { askedOn, dueSql, gateOf, isActiveCourse, newCardsWait, offFrom, passesGate } from './catchUp.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
@@ -178,7 +179,8 @@ export function retentionForecast(projectId, { now = new Date() } = {}) {
 export const reviewDue = (alias = 'f') => dueSql(alias);
 
 const CARD_COLUMNS = `
-    f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses, f.stability
+    f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses, f.stability,
+    f.photo_uuid, f.covers, SUBSTR(TRIM(f.front), 1, 1) AS front
 `;
 
 /**
@@ -198,7 +200,7 @@ function loadCards(projectId) {
     `).all(projectId);
 }
 
-const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review <= nowIso && (!gate || passesGate(card, gate));
+const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review <= nowIso && isAskable(card) && (!gate || passesGate(card, gate));
 
 /**
  * The daily counters Anki draws at the top of a deck. `introducedToday` comes
@@ -209,13 +211,14 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     const gate = gateOf(projectId, { now });
     const cards = loadCards(projectId);
     const totals = { cards: cards.length, new: 0, learning: 0, young: 0, mature: 0 };
-    let dueReviews = 0;
+    let dueReviews = 0, newHere = 0;
     let reviewed = 0, lapsed = 0;
 
     for (const c of cards) {
         const state = cardState(c);
         totals[state]++;
         if (state !== 'new' && isDueNow(c, nowIso, gate)) dueReviews++;
+        if (state === 'new' && isAskable(c)) newHere++;
         if (c.review_count > 0) {
             reviewed++;
             if ((Number(c.lapses) || 0) > 0) lapsed++;
@@ -248,7 +251,7 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     return {
         totals,
         dueReviews,
-        newAvailable: Math.min(totals.new, newRemaining),
+        newAvailable: Math.min(newHere, newRemaining),
         newRemaining,
         newPerDay: perDay,
         introducedToday,
@@ -472,7 +475,7 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
     const reviews = [];
     const fresh = [];
     for (const r of rows) {
-        if (!photoCards && (r.photo_uuid || r.covers)) continue;
+        if (!isAskable(r) || (!photoCards && (r.photo_uuid || r.covers))) continue;
         if (cardState(r) === 'new') fresh.push(r);
         else if (isDueNow(r, horizonIso, gate)) reviews.push(r);
     }

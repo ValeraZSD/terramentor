@@ -864,6 +864,37 @@ section('8. some of the courses');
         await p.close();
     }
 
+    // A card that asks with a picture or a sound: that is a file, and files are not in a download.
+    {
+        const shown = begun('Shown', { done: 1, open: 1 }), [node_id] = shown.topics;
+        const on = (kind, more = {}) => JSON.stringify({ front: [{ hash: 'c'.repeat(64), kind, ...more }], back: [] });
+        const ofKind = {
+            words: { front: 'In words' }, illustrated: { front: 'With a picture beside it', media: on('image') },
+            photo: { front: '', media: on('image', { prompt: true }), photo_uuid: randomUUID() }, covered: { front: 'The bicycle', media: on('image'), covers: JSON.stringify({ v: 1, ask: 1, hide: 'all', shapes: [] }), cover_set: 's' }, sound: { front: '', media: on('sound') },
+        };
+        const met = { state: 2, stability: 3, difficulty: 5, review_count: 2, last_reviewed: isoAgo(4 * DAY), next_review: isoAgo(DAY) };
+        const due = Object.values(ofKind).map(c => insert('flashcards', { node_id, back: 'back', ...c, ...met })), unseen = Object.values(ofKind).map(c => insert('flashcards', { node_id, back: 'back', ...c, ...(c.photo_uuid && { photo_uuid: randomUUID() }) }));
+        const p = await holding(shown);
+        /** The cards each place asks, and the number each place says. */
+        const asks = async (ask) => {
+            const get = async (path) => (await ask('GET', path)).body;
+            const [all, own, queue, deck, dashboard, courses, stream] = await Promise.all(['/api/flashcards/due', `/api/projects/${shown.id}/flashcards/due`, `/api/projects/${shown.id}/deck/queue`, `/api/projects/${shown.id}/deck`, `/api/projects/${shown.id}/study-dashboard`, '/api/projects', `/api/feed?projectId=${shown.id}&limit=50`].map(get));
+            const ids = (cards) => cards.map(c => c.id).sort((a, b) => a - b).join();
+            return {
+                sessions: [all, own, queue.cards].map(ids), stream: ids(stream.items.filter(i => i.card).map(i => i.card)),
+                due: [deck.dueReviews, dashboard.flashcardSummary?.dueCount, courses.find(c => c.id === shown.id).due_flashcard_count], fresh: deck.newAvailable, cards: deck.totals.cards,
+            };
+        };
+        const [there, here] = [await asks(onServer), await asks(p.ask)];
+        const inWords = [...due.slice(0, 2), ...unseen.slice(0, 2)].join();
+        check('the computer asks every card, with its picture or sound', there.sessions.every(s => s === [...due, ...unseen].join()) && there.due.every(n => n === 5) && there.fresh === 5, JSON.stringify(there));
+        check('a phone asks those with words on their front, in a session and in the stream', here.sessions.every(s => s === inWords) && here.stream === inWords, JSON.stringify([here, inWords]));
+        check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2, JSON.stringify(here));
+        check('...of a course with as many cards as ever', here.cards === 10 && there.cards === 10, JSON.stringify([here.cards, there.cards]));
+        await p.close();
+        db.prepare('DELETE FROM projects WHERE id = ?').run(shown.id);
+    }
+
     // ========================================================================
     section('9. a library that syncs');
     // Two devices' time on one topic, in one hour and at one thing, is two rows there.
