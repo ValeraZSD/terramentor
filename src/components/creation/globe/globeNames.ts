@@ -29,7 +29,7 @@ export function nameLands(lands: Land[], projectId: number | null, nodes: { id: 
     }).sort((a, b) => b.n - a.n);
     for (const { l, titles } of waiting) {
         // A short course has no phases to be called by: the map's own name stands.
-        const name = tree[0]?.plain ? l.label : titles.find(t => !used.has(t));
+        const name = (tree[0]?.plain ? [l.label] : titles).find(t => !used.has(t));
         if (!name) continue;
         used.add(name);
         names.set(l.signature, name);

@@ -89,6 +89,8 @@ export interface GlobeLook {
 }
 
 const NONE: AtlasRegion[] = [];
+/** What the lands of each course were called: the same when the picture is changed or the screen opened again. */
+const CALLED = new Map<number, Map<string, string>>();
 
 export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
@@ -127,7 +129,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const [regions, setRegions] = useState<AtlasRegion[] | null>(null);
     const [drift, setDrift] = useState(true);
     /** What its lands are called, by the land's own key. */
-    const called = useRef(new Map<string, string>());
+    const called = useRef((projectId !== null && CALLED.get(projectId)) || new Map<string, string>());
+    const callLands = (land: AtlasRegion[], of: AtlasArrivals['nodes']) => {
+        const was = (projectId !== null && CALLED.get(projectId)) || called.current;
+        called.current = nameLands(land, projectId, of, memory.current?.tree ?? [], was);
+        if (projectId !== null) CALLED.set(projectId, called.current);
+    };
+    const callNow = useRef(callLands);
+    callNow.current = callLands;
     /** Something of the course is on the planet: from here on it is faced, not turned past. */
     const [aimed, setAimed] = useState(false);
     /** The still of the old land is up: a planet that moved under it would be seen twice. */
@@ -228,7 +237,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             veiled.current = !!veil;
             nodes.current = next.nodes;
-            called.current = nameLands(land, projectId, next.nodes, memory.current?.tree ?? [], called.current);
+            callNow.current(land, next.nodes);
             setRegions(land);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
             // nothing under it is still coming. The names lie over both, each in the place it had.
@@ -265,7 +274,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     await traced(first.atlas.regions ?? NONE);
                     if (gone) return;
                     nodes.current = first.nodes;
-                    called.current = nameLands(first.atlas.regions ?? NONE, course, first.nodes, memory.current.tree, called.current);
+                    callNow.current(first.atlas.regions ?? NONE, first.nodes);
                     setRegions(regionsRef.current = first.atlas.regions ?? NONE);
                 }
             }
@@ -313,6 +322,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         const placed = new Set(got?.atlas.regions?.flatMap(r => r.topics.map(t => t.id)));
                         if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)))) await show(got);
                         if (gone) return;
+                        // Nothing of the course has a place yet: the planet turns on until it is asked again.
+                        if (!places.current.size && !taken.current) setDrift(true);
                         if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
                         atEnd = end ? atEnd + 1 : 0;
                         if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; gaveUp = true; }
