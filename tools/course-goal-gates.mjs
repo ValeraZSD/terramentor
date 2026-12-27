@@ -4,28 +4,20 @@
 //
 // Run:  node tools/course-goal-gates.mjs [--server <dir>]
 //
-// Shown only the model's own short summary, a level is free to widen the course.
-// This asserts, against the REAL routes on a scratch library and a stub model on
-// loopback, that:
-//   1. the goal and the rule that keeps a level inside it reach every outline
-//      call of a fresh creation;
+// The REAL routes on a scratch library, a stub model on loopback:
+//   1. the goal and the rule that keeps a level inside it reach every outline call;
 //   2. with no goal typed, every level sees the identity step's description;
-//   3. the calls that write search queries and pick links see the goal, and a
-//      query is told to keep the learner out;
+//   3. the calls that write search queries and pick links see the goal, and a query keeps the learner out;
 //   4. a rewritten goal, or a wish typed as the name, keeps the learner's words;
-//   5. a run stopped at ANY call and carried on asks every later call what the
-//      unbroken run asked, to the letter (a half-written phase's batch names
-//      what is there); a goal edited in between gets new notes.
+//   5. a run stopped at ANY call and carried on asks every later call what the unbroken run
+//      asked, to the letter; a goal edited in between gets new notes.
 //
 // The goal is found by its exact text, chosen so no prompt template could
 // contain it by accident; the stub's summary never repeats it, so a call that
 // only sees the summary fails.
 //
-// `--server <dir>` runs the same cases against another copy of server/ (the
-// pre-change code, e.g. `git archive origin/main server src | tar -x -C temp/head`,
-// then `--server temp/head/server`). On that code the goal already reached the
-// phase plan and the topics calls, so those "is shown the goal" checks pass
-// there too and only guard against a regression.
+// `--server <dir>` runs the same cases against another copy of server/ (`git
+// archive origin/main server src | tar -x -C temp/head`, `--server temp/head/server`).
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +36,9 @@ process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
 
+// It starts at noon, so the day a dated course is planned from cannot turn meanwhile.
+const RealDate = Date, shift = new Date().setUTCHours(12, 0, 0, 0) - Date.now(), noon = () => RealDate.now() + shift;
+globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [noon()])); } static now() { return noon(); } };
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); }
@@ -74,14 +69,13 @@ const REWRITE = 'Zq-rewrite: a course on English tenses and clauses for an exam.
 const SHORT_NAME = 'English Grammar';
 // 'keep', 'rewrite' (the description), 'wish' (the name too), or a rewrite's own text.
 let identityMode = 'keep';
-
 const NOTES = 'Zq-notes: tenses first, then clauses.';
+const ECHOED_GOAL = 'Zq-echo: English tenses and clauses.';
 const EDITED_GOAL = 'Zq-edited: only the past tenses.';
 const NEW_NOTES = 'Zq-new-notes: the past tenses alone.';
 const NEW_SUMMARY = 'Zq-new-summary: the past tenses.';
 // Case 5 plans a 'full' course of two phases, which no count of phases says.
 let planSize = 'small';
-
 // The phase "Clauses" has ONE section, so its topics come from the
 // per-section call (a batch is not tried for one); "Tenses" has two and is
 // batched.
@@ -98,6 +92,7 @@ function answer(st, user) {
     }
     if (st === 'shape') return JSON.stringify({ shape: 'phased' });
     if (st === 'thinking') return user.includes(EDITED_GOAL) ? NEW_NOTES : NOTES;
+    if (st === 'summary' && user.includes(ECHOED_GOAL)) return ECHOED_GOAL;
     if (st === 'summary') return user.includes(EDITED_GOAL) ? NEW_SUMMARY : 'A course on English: reading, writing, speaking and listening.';
     if (st === 'categories') return JSON.stringify({ size: planSize, categories: [
         { title: 'Tenses', description: 'Verb tenses', sections: [1, 2] },
@@ -123,10 +118,7 @@ function answer(st, user) {
             { title: `${topic}: use`, description: 'Use' },
         ] });
     }
-    if (st === 'queries_section') {
-        const listed = [...user.matchAll(/^\d+\. (.+?)(?: — .*)?$/gm)].map(m => m[1]);
-        return JSON.stringify(listed.map(title => [`${title} explained`]));
-    }
+    if (st === 'queries_section') return JSON.stringify([...user.matchAll(/^\d+\. (.+?)(?: — .*)?$/gm)].map(m => [`${m[1]} explained`]));
     if (st === 'queries_topic') return JSON.stringify(['grammar explained']);
     if (st === 'links') return JSON.stringify([...user.matchAll(/^URL: (.+)$/gm)].slice(0, 1).map(m => ({ title: 'A page', url: m[1], type: 'article' })));
     return null;
@@ -290,7 +282,6 @@ const linkish = calls.filter(c => LINK_CALLS.includes(c.st));
 ok('a course with no goal: its link calls name none', linkish.length > 0 && !linkish.some(c => /goal|learner wants/i.test(c.user)),
     linkish.find(c => /goal|learner wants/i.test(c.user))?.user);
 setSetting.run('creation_find_resources', 'false');
-
 // ---- 4. the learner's own words ---------------------------------------------------
 console.log('\n=== a rewritten goal keeps the learner\'s own words ===');
 const OWN = 'Zq-own: i wanna finally get tenses + clauses, exam in june!!';
@@ -309,7 +300,6 @@ ok('a wish typed as the name stays in the course when the name is rewritten',
     db.prepare('SELECT name FROM projects WHERE id = ?').get(id5)?.name === SHORT_NAME && descriptionOf(id5) === `${REWRITE}\n\n${WISH}`, descriptionOf(id5));
 checkCalls('wish as the name', calls, WISH, OUTLINE);
 identityMode = 'keep';
-
 // ---- 5. stopped anywhere, then carried on ------------------------------------------
 console.log('\n=== a run stopped at any call asks the same of every later call ===');
 planSize = 'full';
@@ -328,7 +318,6 @@ const firstDiff = (a, b) => {
     return `…${a.slice(Math.max(0, i - 40), i + 120)} ≠ …${b.slice(Math.max(0, i - 40), i + 120)}`;
 };
 const keptOf = (id) => { try { return db.prepare('SELECT * FROM creation_context WHERE project_id = ?').get(id); } catch { return null; } };
-
 /** A file as the dialog staged it, its contents from bookmarks the stored text cannot give back. */
 let books = 0;
 function stageBook(numbered) {
@@ -341,6 +330,7 @@ function stageBook(numbered) {
         at.push(content.length);
         content += `\n${text}${' More about it.'.repeat(numbered ? 2 : 30)}\n-- ${i + 1} of 3 --`;
     });
+    content += `\n${' '.repeat(60)}`;
     const map = numbered ? buildSourceMap({ text: content, kind: 'pdf' }) : {
         title: 'The Grammar Book', titleFrom: 'info', method: 'bookmarks', pages: 3,
         sections: ['Bookmark one', 'Bookmark two', 'Bookmark three'].map((title, i) => ({
@@ -354,7 +344,7 @@ function stageBook(numbered) {
     return [`${id}-scan`, id];
 }
 
-async function everyStop(label, body, { files = false, links = false, only = null, reread = false } = {}) {
+async function everyStop(label, body, { files = false, links = false, only = null, meanwhile = null } = {}) {
     setSetting.run('creation_find_resources', String(links));
     const make = () => stream('/api/ai/create-project', { content_language: 'en', ...body, ...(files ? { documentIds: stageBook(files === 'numbered') } : {}) });
     calls = [];
@@ -371,8 +361,7 @@ async function everyStop(label, body, { files = false, links = false, only = nul
         run = await make();
         const id = run.findLast(f => f.projectId)?.projectId;
         const cancelled = run.some(f => f.phase === 'cancelled');
-        // PDF recovery writes a file's text again, with the same pages.
-        if (reread) db.prepare("UPDATE documents SET content = replace(content, char(10) || '-- ', ' Zq-math.' || char(10) || '-- ') WHERE project_id = ?").run(id);
+        meanwhile?.(id);
         calls = [];
         run = await stream('/api/ai/continue-creation', { projectId: id });
         for (const c of calls) c.user = c.user.replace(/\s*Zq-math\./g, '');
@@ -389,15 +378,19 @@ async function everyStop(label, body, { files = false, links = false, only = nul
     }
     setSetting.run('creation_find_resources', 'false');
 }
+// PDF recovery writes a file's text again, with the same pages; here it is as long as it was.
+const readAgain = (id) => db.prepare("UPDATE documents SET content = substr(replace(content, char(10) || '-- ', ' Zq-math.' || char(10) || '-- '), 1, length(content)) WHERE project_id = ?").run(id);
+const partsLost = (id) => db.prepare('UPDATE creation_context SET parts = NULL WHERE project_id = ?').run(id);
+const inElements = (k) => /^elements/.test(k);
 const inFortyDays = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
 await everyStop('typed goal', { name: 'English 6', description: TYPED_GOAL });
 await everyStop('with a date', { name: 'English 6b', description: TYPED_GOAL, deadline: inFortyDays });
 await everyStop('from a file', { name: 'English 6c', description: TYPED_GOAL }, { files: true });
-await everyStop('from a file read again since', { name: 'English 6c2', description: TYPED_GOAL }, { files: true, reread: true, only: k => /^elements/.test(k) });
-await everyStop('from numbered headings read again since', { name: 'English 6c3', description: TYPED_GOAL }, { files: 'numbered', reread: true, only: k => /^elements/.test(k) });
-await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, {
-    links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k),
-});
+await everyStop('from a file read again since', { name: 'English 6c2', description: TYPED_GOAL }, { files: true, meanwhile: readAgain, only: inElements });
+await everyStop('from a file, parts known only by their ranges', { name: 'English 6c5', description: TYPED_GOAL }, { files: true, meanwhile: partsLost, only: k => k === 'elements|Clauses' });
+await everyStop('a summary that repeats the goal', { name: 'English 6e', description: ECHOED_GOAL }, { only: k => /^(categories|elements)/.test(k) });
+await everyStop('from numbered headings read again since', { name: 'English 6c3', description: TYPED_GOAL }, { files: 'numbered', meanwhile: readAgain, only: inElements });
+await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, { links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k) });
 await everyStop('no goal typed', { name: 'English grammar', description: '' });
 unreadable = (st) => st === 'identity';
 await everyStop('no goal at all', { name: 'English grammar', description: '' });
@@ -442,6 +435,12 @@ await stream('/api/ai/continue-creation', { projectId: renamedId });
 stopAt = null;
 ok('a description typed while the notes are written stays', descriptionOf(renamedId) === 'Zq-typed', descriptionOf(renamedId));
 ok('a renamed course with no goal: its old name is not read as one', calls.length > 3 && !calls.some(c => c.user.includes('Zq-old')), calls.find(c => c.user.includes('Zq-old'))?.user);
+
+// Finished by another copy of the library: the row goes at the next start, an unfinished course's stays.
+for (const id of [freshId, half]) db.prepare("INSERT INTO creation_context (project_id, name, goal, notes) VALUES (?, 'x', 'x', 'x')").run(id);
+db.prepare('UPDATE projects SET creation_finished = 0 WHERE id = ?').run(half);
+await import(`${B}creationContext.js?next-start`);
+ok('what was kept for a course finished elsewhere is gone at the next start', !keptOf(freshId) && !!keptOf(half));
 
 await new Promise(r => server.close(r));
 await new Promise(r => stub.close(r));

@@ -12,6 +12,7 @@ import { AI_PROMPTS, aiProvenance } from './ai.js';
 import { parseCreationJson } from './agentic.js';
 import { learnerError } from './clientError.js';
 import { structureCall } from './creationCalls.js';
+import { textMark } from './creationContext.js';
 import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
 import { rangesWithin, sizeByDate } from './courseTime.js';
@@ -57,10 +58,12 @@ export const buildProjectDescription = (summary = '') => {
  * What the learner wants from a course, from its row. A course made with no
  * goal stores its name there, then the first words of its summary: neither is
  * something they asked for, so it reads as none, as it did to the first run.
- * `oldName`: the name such a course had, when it was renamed since.
+ * `oldName`: the name such a course had, when it was renamed since. `saved`:
+ * the goal its first run read, which stays one when the summary repeats it.
  */
-export function learnerGoal({ name = '', description = '', summary = '', oldName = '' } = {}) {
+export function learnerGoal({ name = '', description = '', summary = '', oldName = '', saved = '' } = {}) {
     const text = String(description || '').trim();
+    if (text && text === saved) return text;
     const isName = (n) => text.toLowerCase() === String(n || '').trim().toLowerCase();
     if (!text || isName(name) || isName(oldName)) return '';
     return summary && text === buildProjectDescription(summary) ? '' : text;
@@ -330,27 +333,30 @@ export function projectSources(projectId, { beforeOutline = false, kept = null }
         const doc = src.docs[n - 1];
         return doc ? Number(doc.stagedId.slice(4)) : null;
     };
-    const rangesOf = db.prepare('SELECT document_id, page_from, page_to, char_from, char_to FROM node_sources WHERE node_id = ?');
-    const sectionsOf = (nodeId) => {
-        if (!hasSources(src)) return [];
-        const hits = new Set();
-        for (const r of rangesOf.all(nodeId)) {
-            const n = docN.get(r.document_id);
-            if (!n) continue;
-            for (const id of src.docs[n - 1].sectionIds) {
-                const s = src.byId.get(id);
-                const inPages = r.page_from != null && s.from != null && s.from >= r.page_from && s.from <= (r.page_to ?? r.page_from);
-                const inChars = r.char_from != null && s.start != null && s.start >= r.char_from && s.start < (r.char_to ?? r.char_from + 1);
-                if (inPages || inChars) hits.add(id);
-            }
+    return { src, documentIdOf, sectionsOf: (nodeId) => partsInRanges(src, docN, nodeId), asBefore: false };
+}
+
+const rangesOfStmt = db.prepare('SELECT document_id, page_from, page_to, char_from, char_to FROM node_sources WHERE node_id = ?');
+
+/** The parts of `src` a node's stored ranges start in; `docN`: a document's number in `src`. */
+function partsInRanges(src, docN, nodeId) {
+    if (!hasSources(src)) return [];
+    const hits = new Set();
+    for (const r of rangesOfStmt.all(nodeId)) {
+        const n = docN.get(r.document_id);
+        if (!n) continue;
+        for (const id of src.docs[n - 1].sectionIds) {
+            const s = src.byId.get(id);
+            const inPages = r.page_from != null && s.from != null && s.from >= r.page_from && s.from <= (r.page_to ?? r.page_from);
+            const inChars = r.char_from != null && s.start != null && s.start >= r.char_from && s.start < (r.char_to ?? r.char_from + 1);
+            if (inPages || inChars) hits.add(id);
         }
-        const out = [];
-        for (const id of [...hits].sort((a, b) => a - b)) {
-            if (!out.some(top => subtree(src, top).includes(id))) out.push(id);
-        }
-        return out;
-    };
-    return { src, documentIdOf, sectionsOf, asBefore: false };
+    }
+    const out = [];
+    for (const id of [...hits].sort((a, b) => a - b)) {
+        if (!out.some(top => subtree(src, top).includes(id))) out.push(id);
+    }
+    return out;
 }
 
 /** The files as the stopped run saw them, or null when it left no maps, or a file is gone or changed past its pages. */
@@ -360,18 +366,20 @@ function keptSources(projectId, kept) {
     const rows = [];
     for (const file of kept.files) {
         // No text then, so no number then: text recovered since would move the others.
-        if (!file.length) continue;
+        if (!file.mark) continue;
         const d = docOf.get(file.documentId, projectId);
         if (!d || !Array.isArray(file.map?.sections)) return null;
-        const map = String(d.content || '').length === file.length ? file.map : mapOnText(file.map, d.content, file.kind);
+        const map = textMark(d.content) === file.mark ? file.map : mapOnText(file.map, d.content, file.kind);
         if (!map) return null;
         rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map });
     }
     const src = creationSources(rows);
+    const docN = new Map(src.docs.map(doc => [Number(doc.stagedId), doc.n]));
     return {
         src,
         documentIdOf: (n) => (src.docs[n - 1] ? Number(src.docs[n - 1].stagedId) : null),
-        sectionsOf: (nodeId) => (kept.parts[nodeId] || []).filter(id => src.byId.has(id)),
+        // A node with no kept parts was written by a run that could not use these maps, or on another copy.
+        sectionsOf: (nodeId) => kept.parts[nodeId]?.filter(id => src.byId.has(id)) ?? partsInRanges(src, docN, nodeId),
         asBefore: true,
     };
 }

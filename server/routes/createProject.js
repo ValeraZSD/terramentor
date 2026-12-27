@@ -23,7 +23,7 @@ import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
 import {
-    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, saveSize,
+    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, saveSize, textMark,
 } from '../creationContext.js';
 import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
@@ -963,7 +963,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 goal: learnerGoal({ name, description }),
                 notes: thinkingText,
                 files: asSourceRows(stagedRows).map(row => ({
-                    documentId: claimedDocs.get(row.id), kind: row.file_type, length: hasText(row) ? row.content.length : 0, map: row.map,
+                    documentId: claimedDocs.get(row.id), kind: row.file_type, mark: hasText(row) ? textMark(row.content) : null, map: row.map,
                 })),
             });
             return { projectId: id, claimedDocs };
@@ -1287,7 +1287,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // The course too: its name or goal may have been edited in the wait.
         project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
-        const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '' });
+        const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,

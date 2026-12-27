@@ -194,6 +194,7 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
     check('when both are too long for a reader of the goal, the learner\'s words stand alone', both({ typed: long }) === long && `${rewrite}\n\n${long}`.length > P.DESCRIPTION_MAX_CHARS);
     const wish = 'I want to learn guitar for my brothers wedding';
     check('a wish typed as the name is kept when the name is replaced', both({ typed: '', typedName: wish }) === `${rewrite}\n\n${wish}`);
+    check('...after the goal, when a reader of the goal would cut one of them', both({ typed: long, typedName: wish }) === `${long}\n${wish}`);
     check('...once, when the goal says it too', both({ typed: `${wish}, chords first`, typedName: wish }) === `${rewrite}\n\n${wish}, chords first`);
     for (const title of ['guitar stuff', 'कंप्यूटर विज्ञान', 'コンピュータサイエンス', 'วิทยาศาสตร์คอมพิวเตอร์']) check(`a title that was replaced is not a wish: ${title}`, both({ typed: '', typedName: title }) === rewrite);
     check('a wish in a script without spaces', both({ typed: '', name: '吉他入门', typedName: '我想学吉他在哥哥的婚礼上弹' }).endsWith('\n\n我想学吉他在哥哥的婚礼上弹'));

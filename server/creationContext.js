@@ -7,7 +7,17 @@
 // Never synced or exported: it is about one run on this computer. A course
 // stopped before the table existed has no row, and is continued from its
 // project and its outline alone.
+import { createHash } from 'node:crypto';
 import db from './database.js';
+
+// A course can be finished by another copy of the library and arrive whole:
+// nothing continues it here, so what was kept for that goes at the next start.
+db.exec('DELETE FROM creation_context WHERE project_id IN (SELECT id FROM projects WHERE creation_finished = 1)');
+
+const savePartsStmt = db.prepare("UPDATE creation_context SET parts = json_set(COALESCE(parts, '{}'), ?, json(?)) WHERE project_id = ?");
+
+/** Tells a file's text from any other: a map's offsets hold for one text only. @param {unknown} text */
+export const textMark = (text) => createHash('sha256').update(String(text || '')).digest('hex');
 
 /** The planning notes the phase plan reads, as `planPhases` cuts them. */
 export const NOTES_MAX_CHARS = 2000;
@@ -22,9 +32,9 @@ const parse = (json, fallback) => {
 
 /**
  * Start a project's row: the name and goal the notes were written for, and
- * each file's map by its document.
+ * each file's map by its document, `mark` its text (null: it had none).
  * @param {number} projectId
- * @param {{ name: string, goal: string, notes: string, files: { documentId: number, kind: string, length: number, map: object }[] }} context
+ * @param {{ name: string, goal: string, notes: string, files: { documentId: number, kind: string, mark: string|null, map: object }[] }} context
  */
 export function saveCreationContext(projectId, { name, goal, notes, files }) {
     db.prepare(`
@@ -63,15 +73,14 @@ export function saveSize(projectId, size, phases) {
  * @param {number[]} ids
  */
 export function saveParts(projectId, nodeId, ids) {
-    db.prepare("UPDATE creation_context SET parts = json_set(COALESCE(parts, '{}'), ?, json(?)) WHERE project_id = ?")
-        .run(`$."${Number(nodeId)}"`, JSON.stringify(ids), projectId);
+    savePartsStmt.run(`$."${Number(nodeId)}"`, JSON.stringify(ids), projectId);
 }
 
 /**
  * What a stopped run left, or null.
  * @param {number} projectId
  * @returns {{ name: string, goal: string, notes: string, size: string|null, phases: number|null,
- *     files: { documentId: number, kind: string, length: number, map: object }[], parts: Record<string, number[]> } | null}
+ *     files: { documentId: number, kind: string, mark: string|null, map: object }[], parts: Record<string, number[]> } | null}
  */
 export function readCreationContext(projectId) {
     const row = /** @type {any} */ (db.prepare('SELECT name, goal, notes, size, phases, files, parts FROM creation_context WHERE project_id = ?').get(projectId));
