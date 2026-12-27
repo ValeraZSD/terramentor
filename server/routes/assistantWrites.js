@@ -25,7 +25,7 @@ app.post('/api/assistant/cards', async (req, res) => {
     try {
         if (front && back && !byLearner) {
             const [check] = await checkCards([{ nodeId, front: String(front), back: String(back) }]);
-            if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: check.reason }), check });
+            if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: String(check.reason ?? '').replace(/[.]$/, '') }), check });
         }
         res.json(addAssistantCard({ nodeId, front, back, extra, byLearner }));
     } catch (e) {

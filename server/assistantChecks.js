@@ -304,7 +304,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null || !String(a.answer).trim() ? '' : asLines(a.answer)));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
-        return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})` }));
+        return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})`, ...(err?.noModel === true ? { noModel: true } : {}) }));
     }
     if (!cold || cold.size === 0) return group.map(() => ({ verdict: 'unchecked', reason: 'the checking model gave no usable answer' }));
 
