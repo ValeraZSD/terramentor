@@ -385,6 +385,41 @@ console.log('\n--- the lights ---');
 }
 
 // ---- the globe on the page --------------------------------------------------
+console.log('\n--- the land is traced beside the page ---');
+{
+    const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
+    await createRequire(import.meta.url)('esbuild').build({
+        stdin: { contents: "export * from './src/components/atlas/landBuild'; export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
+        bundle: true, format: 'esm', outfile: join(dir, 'land.mjs'), logLevel: 'silent',
+    });
+    const { prepareLand, tracedLand, buildTerrain, unit3 } = await import(pathToFileURL(join(dir, 'land.mjs')).href);
+    rmSync(dir, { recursive: true, force: true });
+    const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap }));
+    const seeds = land.map(r => ({ ...r, u: unit3(r.u) }));
+    const known = globalThis.Worker;
+    let how = 'works', left = 0;
+    globalThis.Worker = class {
+        constructor() { if (how === 'refused') throw new Error('no worker'); left++; }
+        terminate() { left--; }
+        postMessage(s) {
+            const { ownerAt, ownerNear, ...lines } = buildTerrain(structuredClone(s));
+            setTimeout(() => (how === 'fails' ? this.onerror(new Error('x')) : this.onmessage({ data: structuredClone({ land: lines }) })), s.length === 2 ? 60 : 0);
+        }
+    };
+    for (how of ['refused', 'fails']) await prepareLand(land);
+    check('a worker that is refused or fails is over at once, and the map traces its land itself', tracedLand(seeds) === undefined && left === 0, left);
+    how = 'works';
+    // Two at once: the one asked for last is the one that is kept, though it is there first.
+    await Promise.all([prepareLand(land.slice(0, 2)), prepareLand(land)]);
+    const ahead = tracedLand(seeds), own = buildTerrain(seeds), given = buildTerrain(seeds, undefined, ahead);
+    check('what was traced ahead is kept for the places it was traced for', !!ahead && tracedLand(seeds.slice(0, 2)) === undefined && left === 0);
+    const lines = ({ territories, borders, coasts, waterlines, landShare }) => JSON.stringify([territories, borders, coasts, waterlines, landShare]);
+    const asks = Array.from({ length: 300 }, (_, i) => unit3([Math.sin(i), Math.cos(i * 1.7), Math.sin(i * 0.3 + 1)]));
+    check('...is line for line the land the map would trace', given.territories[0].loops.length > 0 && lines(given) === lines(own));
+    check('...and says the same about every place on it', asks.every(u => given.ownerAt(u) === own.ownerAt(u) && given.ownerNear(u, 0.01) === own.ownerNear(u, 0.01)) && new Set(asks.map(own.ownerAt)).size > 2);
+    globalThis.Worker = known;
+}
+
 console.log('\n--- the globe on the page ---');
 {
     // The real component on a clock the cases move. The planet is a stand-in that says where it is told to look.

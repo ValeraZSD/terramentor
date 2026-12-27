@@ -40,6 +40,7 @@ import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePl
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { flatHomeYaw, keepHome, landView, lastHome } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
+import { tracedLand } from './landBuild';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { motionReduced } from '../../utils/accessibility';
@@ -661,9 +662,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }), [regions]);
 
     /** The land: every region's territory, the borders between them and the
-     *  coastline — built once per atlas (~0.1 s on a 126-region library). */
+     *  coastline — built once per atlas (~0.1 s on a 126-region library), or
+     *  traced ahead by a page whose land changes under the reader's eyes. */
     const terrain = useMemo<Terrain>(
-        () => buildTerrain(placed0.map(p => ({ id: p.region.id, u: p.u, cap: p.cap }))),
+        () => {
+            const seeds = placed0.map(p => ({ id: p.region.id, u: p.u, cap: p.cap }));
+            return buildTerrain(seeds, undefined, tracedLand(seeds));
+        },
         [placed0]);
 
     /**

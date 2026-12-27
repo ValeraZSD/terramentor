@@ -21,6 +21,7 @@ import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle } from '../atlas/GlobeMap';
+import { prepareLand } from '../atlas/landBuild';
 import type { SceneFrame } from './CreationScene';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
@@ -43,6 +44,8 @@ const NEAR_PX = 48;
 const STOP_OMEGA = 3.2;
 /** The cities are waited for, never longer than this. */
 const CITIES_MS = 4000;
+/** New land is traced beside the page, and waited for this long at most: on the page's own thread it held up a phone for a second. */
+const TRACE_MS = 4000;
 /** A part that has no place yet is asked for again after this. */
 const AGAIN_MS = 1500;
 /** After an answer that failed the wait grows: a model that starts needs seconds, one that is away minutes. */
@@ -188,9 +191,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         // The frame after it: a page nobody sees asks for nothing.
         const pause = (ms: number) => new Promise<void>(done => { window.setTimeout(done, ms); }).then(() => until(() => true, 0));
 
+        const traced = (land: AtlasRegion[]) => Promise.race([prepareLand(land), new Promise<void>(done => { window.setTimeout(done, TRACE_MS); })]);
+
         /** New land comes in through a still of the old one. */
         const show = async (next: AtlasArrivals) => {
-            const mine = ++shows;
+            const mine = ++shows, land = next.atlas.regions ?? NONE;
+            await traced(land);
+            if (gone) return;
             const known = new Set(nodes.current.map(n => n.id));
             const canvas = globe.current?.canvas();
             const first = began.current === null || !canvas;
@@ -215,7 +222,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             veiled.current = !!veil;
             nodes.current = next.nodes;
-            setRegions(next.atlas.regions ?? NONE);
+            setRegions(land);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
             // nothing under it is still coming. The names lie over both, each in the place it had.
             let frames = 0;
@@ -245,13 +252,20 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     new Promise<null>(done => { window.setTimeout(done, PATIENCE_MS, null); }),
                 ]);
                 if (gone) return;
-                if (first) { nodes.current = first.nodes; setRegions(regionsRef.current = first.atlas.regions ?? NONE); }
+                if (first) {
+                    await traced(first.atlas.regions ?? NONE);
+                    if (gone) return;
+                    nodes.current = first.nodes;
+                    setRegions(regionsRef.current = first.atlas.regions ?? NONE);
+                }
             }
             while (regionsRef.current === null) {
                 try {
                     const atlas = await api.getAtlas({ names: false }); // The writer has the model.
                     if (gone) return;
                     if (atlas.off) { live.current.onNone(true); return; }
+                    await traced(atlas.regions ?? NONE);
+                    if (gone) return;
                     setRegions(regionsRef.current = atlas.regions ?? NONE);
                     failed = 0;
                 } catch {
