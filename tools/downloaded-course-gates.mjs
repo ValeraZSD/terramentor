@@ -3100,6 +3100,8 @@ const fromHome = () => {
     Object.defineProperty(navigator, 'standalone', { value: true });
     if (!is('justOpened')) { const now = performance.now.bind(performance); performance.now = () => now() + 4_000; }
     if (is('saveData')) Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
+    if (is('firefox')) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0' });
+    StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies' && is('full')) throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
 };
@@ -3159,6 +3161,23 @@ async function homePhone(c, name) {
     return p;
 }
 const statusOf = (d, status) => db.prepare('UPDATE projects SET status = ? WHERE id = ?').run(status, d.id);
+
+scenario('a course that comes by itself puts no question to the learner', async (c) => {
+    const one = bigCourse(), two = bigCourse();
+    statusOf(two, 'completed');
+    const p = await homePhone(c, 'question');
+    const asked = () => p.tab.run(() => globalThis.askedToLast ?? 0);
+    await p.set('justOpened');
+    await p.set('firefox');
+    await p.home();
+    await p.go('/projects', true);
+    c.check('Firefox would ask whether the site may keep its data: the course is here, and it was not made to ask', await p.has(one) && (await asked()) === 0, [await p.held(), await asked()]);
+    await p.set('firefox', false);
+    statusOf(two, 'active');
+    await p.go('/projects', true);
+    c.check('a browser that settles it by itself is asked, once', await p.has(one, two) && (await asked()) === 1, [await p.held(), await asked()]);
+    p.noErrors();
+});
 
 scenario('the app on the Home Screen has the courses by itself', async (c) => {
     const one = bigCourse(), recent = bigCourse(), done = bigCourse(), made = bigCourse();

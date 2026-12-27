@@ -279,7 +279,8 @@ async function clearFiles(): Promise<void> {
 }
 
 /** How a screen follows a download: called once it is this one's turn, and then with how much is here, 0 to 1. */
-export interface Following { signal?: AbortSignal; onShare?: (share: number) => void }
+/** `quiet`: has nobody asked for it, as it stands when it is asked. */
+export interface Following { signal?: AbortSignal; onShare?: (share: number) => void; quiet?: () => boolean }
 
 /** What a first download shows for the app and the engine, which are more than most courses. */
 const FILES_SHARE = 0.5;
@@ -427,6 +428,8 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
 }
 class Gone extends Error { }
 let lasting: Promise<boolean> | undefined;
+/** Firefox puts the question below to the learner; the other browsers settle it themselves. */
+const asksTheLearner = () => /\bFirefox\//.test(navigator.userAgent);
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
 
@@ -434,7 +437,7 @@ const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).
  * Keep a course on this device, or keep it as it is now. Rejects with what stood in the way; then nothing was changed.
  * One at a time: `onShare` is first called when the turn is this one's.
  */
-export function downloadCourse(id: number, { signal, onShare }: Following = {}): Promise<HeldCourse> {
+export function downloadCourse(id: number, { signal, onShare, quiet }: Following = {}): Promise<HeldCourse> {
     return alone(async () => {
         const wasHere = heldCourses().some(c => c.id === id);
         try {
@@ -452,8 +455,9 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             // Stopped with all of it here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
-            // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page.
-            lasting ??= navigator.storage?.persist?.().catch(() => false);
+            // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page,
+            // and never over a course that came by itself.
+            if (!(quiet?.() && asksTheLearner())) lasting ??= navigator.storage?.persist?.().catch(() => false);
             return course;
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });
