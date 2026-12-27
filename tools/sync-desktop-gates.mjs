@@ -749,7 +749,8 @@ console.log('--- a file the other side lost, or has not got yet ---');
     const late = add(A, picture(5), 'late.jpg');
     await round(A);
     globalThis.__room = null;
-    await round(Bd);
+    // Rounds for other reasons meanwhile do not put the next try off.
+    for (let i = 0; i < 6; i++) await round(Bd);
     check('a row here before its file is counted as waiting', [Bd.stores.media.exists(late), Bd.status().files.waiting], [false, 1]);
     await round(A);
     check('...then the file is on the master', mediaStorage.exists(late), true);

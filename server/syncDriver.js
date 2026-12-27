@@ -132,9 +132,10 @@ export function createSyncDriver(deps) {
         // Lines or files the account had no room for: tried again on this
         // clock, since no edit or news may come to start a round when room is made.
         heldRetryAt: null,
-        // The next round for files alone: one still waiting for its bytes, else the daily recheck.
+        // The next round that only the files ask for: one still to come, else the
+        // daily recheck. `filesTries` counts those rounds since a new file was waited for.
         filesAt: null,
-        filesWaited: 0,
+        filesWaited: new Set(),
         filesTries: 0,
         lastAttemptAt: null,
         lastRound: null,
@@ -277,12 +278,11 @@ export function createSyncDriver(deps) {
         } else if (step === 'up' && !s.notices.has('library_full')) setFirstCopy(db, 'up-files');
         const heldBefore = overPlan(s.files);
         const stopped = () => s.stopping;
-        const files = await fileRound(db, stores, master, { now: now(), stopped, recheck: recheckDue(db, now()) });
+        const files = await fileRound(db, stores, master, { now: now(), stopped, recheck: recheckDue(db, now()) && 'settled' });
         s.files = await fileState(db, stores, { stopped });
-        const waiting = filesToCome(s.files);
-        s.filesTries = waiting && waiting === s.filesWaited ? s.filesTries + 1 : 0;
-        s.filesWaited = waiting;
-        s.filesAt = now() + (waiting ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS);
+        if (s.files.toCome.some(k => !s.filesWaited.has(k))) s.filesTries = 0;
+        s.filesWaited = new Set(s.files.toCome);
+        s.filesAt = now() + (s.files.toCome.length ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS);
         // A file the plan just refused: the storage bar is asked again now, or
         // it shows room beside "waits for room" until the 5-minute refresh.
         const planRefused = overPlan(s.files) > heldBefore;
@@ -317,8 +317,6 @@ export function createSyncDriver(deps) {
         } catch (err) { log(`[sync] could not free files: ${err.message}`); }
     }
 
-    /** Files named here that may still come: those whose bytes were refused are not asked for. */
-    const filesToCome = (files) => Math.max(0, files.waiting - files.refused.length);
     const overPlan = (files) => (files ? files.local.filter(f => f.reason === 'over_plan').length : 0);
 
     /** The counts a person reads, without the master's id. */
@@ -720,7 +718,7 @@ export function createSyncDriver(deps) {
         }
         Object.assign(s, {
             connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, filesAt: null, filesWaited: new Set(), filesTries: 0, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
@@ -752,7 +750,8 @@ export function createSyncDriver(deps) {
             return;
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
-        if (s.filesAt && t >= s.filesAt) { s.filesAt = null; kick('files'); return; }
+        // Further off than a day: the clock was set back since.
+        if (s.filesAt && (t >= s.filesAt || s.filesAt - t > RECHECK_EVERY_MS)) { s.filesAt = null; s.filesTries++; kick('files'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             ask(checkNews);
@@ -889,7 +888,7 @@ export function createSyncDriver(deps) {
             keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
-                named: s.files.named, here: s.files.here, waiting: filesToCome(s.files),
+                named: s.files.named, here: s.files.here, waiting: s.files.toCome.length,
                 local: s.files.local.length, localReasons: countBy(s.files.local.map(f => f.reason)),
             } : null,
             clockWarning: s.clockWarning,
