@@ -173,8 +173,8 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
         const taken = result.status === 'duplicate' || gone;
         // Marked already by another answer, gone, or nothing on the photo to
         // read: sending the same photo again changes none of these. No model,
-        // or one that failed, may.
-        if (taken || result.status === 'unreadable') answerIs('refused');
+        // or one that failed or gave no reading (`again`), may.
+        if (taken || (result.status === 'unreadable' && !result.again)) answerIs('refused');
         res.json(taken ? storedPaperResult(feedItemId) : result);
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));

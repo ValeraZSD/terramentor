@@ -313,13 +313,14 @@ function normalizeGrade(raw, exercise) {
     const rubric = exercise.rubric || [];
     const byId = new Map(
         (Array.isArray(raw.rubric_results) ? raw.rubric_results : [])
-            .filter(r => r && r.id != null)
+            // An entry with no ruling in it leaves its point out, whatever it says.
+            .filter(r => r && r.id != null && String(r.met ?? '').trim())
             .map(r => [String(r.id), r])
     );
     // Rulings that name none of the points are not a mark: ask again.
     if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
     // Points listed as hidden count only with the place that hides them named.
-    const place = typeof raw.unclear === 'string' ? restoreProseNewlines(raw.unclear).trim() : '';
+    const place = [raw.unclear].flat().filter(p => typeof p === 'string' && p.trim()).map(p => restoreProseNewlines(p).trim()).join('; ');
     const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
     // Asked about the open points only (paperReading.js openPart), an answer that
     // names any other numbered them its own way: which is which is a guess.
@@ -370,7 +371,7 @@ function fillIn(first, second) {
     if (!second.readable) return first;
     const results = first.results.map((r, i) => (r.skipped ? second.results[i] : r));
     // The words that go with the rulings: the second answer's only when it agrees with all of them.
-    const { feedback, nextAction } = results.every((r, i) => r.met === second.results[i].met) ? second : first;
+    const { feedback, nextAction } = results.every((r, i) => r.met === second.results[i].met && !r.unread === !second.results[i].unread) ? second : first;
     return { ...first, results, ...totals(results), feedback, nextAction };
 }
 
@@ -462,7 +463,8 @@ export const paperSubject = (feedItemId) => `practice|fi-${feedItemId}|`;
  *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
  *   wrong answer, and recording it would poison the mastery estimate. With
  *   `unread`, only those points could not be read: the rest is kept for the
- *   next photo (paperReading.js)
+ *   next photo (paperReading.js). With `again`, the model gave no reading of
+ *   the photo, so the same one may be sent again
  *   'no_vision'  no trustworthy vision model; the card self-marks
  */
 export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
@@ -493,12 +495,13 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // Read again: another photo may have settled points while this one was with the model.
     const nothing = (text, feedback = '') => {
         // No answer, or a model that saw no image, is not a look: the photo may be sent again.
-        if (text.trim() && !looksLikeNoImage(text)) noteLook(feedItemId, { hash, model });
+        const again = !text.trim() || looksLikeNoImage(text);
+        if (!again) noteLook(feedItemId, { hash, model });
         const now = readingOf(feedItemId);
         // With points settled a close-up will do, and the marker's feedback may say how those were marked.
-        if (now) return { ...partly(now), transcription: text };
+        if (now) return { ...partly(now), transcription: text, again };
         return {
-            status: 'unreadable', imageHash: hash, transcription: text,
+            status: 'unreadable', imageHash: hash, transcription: text, again,
             ...(feedback ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
         };
     };

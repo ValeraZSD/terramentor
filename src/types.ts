@@ -1404,7 +1404,7 @@ export interface PaperGrade {
 /** Result of POST /api/paper/:id/grade — see gradePaperAttempt in server/paper.js. */
 export type PaperGradeResponse =
     | { status: 'graded'; attemptId: number; imageHash: string; transcription: string; grade: PaperGrade; mastery: unknown; unproven?: true }
-    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string; messageKey?: string; unread?: PaperUnreadPoint[] }
+    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string; messageKey?: string; unread?: PaperUnreadPoint[]; again?: boolean }
     | { status: 'no_vision'; reason: string }
     | { status: 'error'; imageHash?: string; transcription?: string; error: string };
 

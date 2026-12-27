@@ -91,7 +91,7 @@ const stub = createServer((req, res) => {
                 readable: pageReadable,
                 // Numbered from r1 in the order asked, as a marker does whatever ids it was given.
                 rubric_results: Object.keys(POINTS).filter(p => body.includes(`: ${POINTS[p]}`))
-                    .map((p, i) => { const met = pageMet[p] ?? true; return { id: `r${i + 1}`, comment: `about ${p}`, ...(met.none ? { met: met.none, comment: '' } : { met }) }; })
+                    .map((p, i) => { const met = pageMet[p] ?? true; return { id: `r${i + 1}`, comment: `about ${p}`, ...('none' in Object(met) ? { met: met.none, comment: met.says ?? '' } : { met }) }; })
                     .filter(r => r.met !== 'left out').concat(pageStray),
                 feedback: 'Every step is shown.',
                 next_action: 'Try one with fractions.',
@@ -466,18 +466,18 @@ const lit = await send(none.row, {});
 check('with every point unreadable nothing is kept, and the next photo is marked', dark.status === 'unreadable' && !dark.unread && lit.grade?.score === 5, JSON.stringify([dark, lit.grade]));
 
 const skipped = await paperTopic('PF');
-const first = await send(skipped.row, { r2: 'left out' });
-check('a point the marker passed over is not a miss', ids(first) === 'r2' && proof(skipped.node) === 0, JSON.stringify(first));
+const first = await send(skipped.row, { r2: { none: null, says: 'you divided by 4' } });
+check('a point the marker passed over is not a miss', ids(first) === 'r2' && !first.unread[0].comment && proof(skipped.node) === 0, JSON.stringify(first));
 let asks = 0;
 const once = await paperTopic('PJ');
 const askedTwice = await send(once.row, { get r1() { return asks > 0; }, get r2() { return asks++ ? false : 'left out'; } });
 check('...and is asked about once more before another photo is wanted, the points already ruled on standing', askedTwice.grade?.score === 2 && asks === 2, JSON.stringify(askedTwice));
 asks = 0; const terse = await paperTopic('PK');
-const bare = await send(terse.row, { get r2() { return asks++ ? false : 'left out'; }, get r3() { return asks > 1 ? false : { none: 'unreadable' }; }, r4: 'illegible' });
+const bare = await send(terse.row, { get r2() { return asks++ ? false : 'left out'; }, get r3() { return asks > 1 ? false : { none: 'unreadable' }; }, r4: 'cannot tell' });
 check('...but never about a point it said it could not read, in whatever word', ids(bare) === 'r3,r4' && asks === 2, JSON.stringify(bare));
 const words = pageTranscription; pageTranscription = '';
 const mute = [await send(terse.row, {}, 'no answer'), pageTranscription = words, await send(terse.row, { r3: true, r4: 'left out' }, 'no answer')];
-check('a photo the marker gave no reading of may be sent again, and a place once named stays named', ids(mute[0]) === 'r3,r4' && ids(mute[2]) === 'r4' && mute[2].unread[0].comment === 'about r4', JSON.stringify(mute));
+check('a photo the marker gave no reading of may be sent again, and a place once named stays named', ids(mute[0]) === 'r3,r4' && mute[0].again && ids(mute[2]) === 'r4' && mute[2].unread[0].comment === 'about r4', JSON.stringify(mute));
 const noHelp = await send(skipped.row, { r2: 'unreadable' }, 'no clearer');
 const askedOnce = markCalls;
 const again = await send(skipped.row, {}, 'no clearer');
@@ -494,10 +494,10 @@ check('a second look numbered from r1 again lands on the points it was asked abo
     moved.grade?.results.map(r => `${r.id} ${r.met} ${r.comment}`).join() === 'r1 true about r1,r2 false about r2,r3 true about r3,r4 true about r4', JSON.stringify(moved));
 
 const drawing = await paperTopic('PG');
-pageHidden = { unclear: 'the top of the page is blurred', hidden: ['r1', 'r3'] };
-const top = await send(drawing.row, { r1: false, r2: false, r3: 'unreadable' });
+pageHidden = { unclear: ['the top of the page is blurred'], hidden: ['r1', 'r3', 'r4'] };
+const top = await send(drawing.row, { r1: false, r2: false, r3: 'unreadable', r4: 'left out' });
 pageHidden = {};
-check('a miss the marker lists as hidden is held, one it does not list is not; its own place for a point is kept', ids(top) === 'r1,r3' && top.unread[0].comment === 'the top of the page is blurred' && top.unread[1].comment === 'about r3', JSON.stringify(top));
+check('a miss the marker lists as hidden is held, one it does not list is not; its own place for a point is kept', ids(top) === 'r1,r3,r4' && top.unread[0].comment === 'the top of the page is blurred' && top.unread[1].comment === 'about r3', JSON.stringify(top));
 const sharp = await send(drawing.row, { r1: false });
 check('...and the next look settles it as the miss it is', sharp.grade?.results.filter(r => !r.met).map(r => r.id).join() === 'r1,r2', JSON.stringify(sharp));
 

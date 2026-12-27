@@ -22,9 +22,9 @@ import { parseJsonOrNull } from './jsonRepair.js';
  */
 
 /** The marker's word on one point (AI_PROMPTS.paper_grade_visual): true, false or "unreadable". @param {{ met?: unknown } | undefined} hit */
-export const isMet = (hit) => hit?.met === true;
-/** Also with no ruling in it, or in the marker's own word for it. @param {{ met?: unknown } | undefined} hit */
-export const isUnread = (hit) => /^$|unread|illegib|unclear|not (readable|legible)/i.test(String(hit?.met ?? '').trim());
+export const isMet = (hit) => /^true$/i.test(String(hit?.met).trim());
+/** Any word that is neither a yes nor a no: "illegible", "cannot tell". @param {{ met?: unknown } | undefined} hit */
+export const isUnread = (hit) => !isMet(hit) && !/^(false|no|not met|partial|partially|partly|missing|wrong|incorrect|incomplete)$/i.test(String(hit?.met).trim());
 
 /** The points a look could not rule on: where each is on the page, never what the others were marked. @param {{ results: Ruling[] }} grade @returns {Unread[]} */
 export const unreadOf = (grade) => grade.results.filter(r => r.unread).map(r => ({ id: r.id, comment: r.comment }));

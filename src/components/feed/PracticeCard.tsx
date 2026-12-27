@@ -248,9 +248,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 const why = serverText({ error: result.reason, messageKey: result.messageKey }) ?? result.reason;
                 setUnread(result.unread ?? []);
                 keepUnread(card.key, result.unread ?? []);
-                setPhotoWhy(why);
-                setRefused(quad);
-                announce(why);
+                // The marker gave no reading of it: this same photo may be sent again.
+                if (result.again) setProblem(why);
+                else { setPhotoWhy(why); setRefused(quad); announce(why); }
             } else {
                 setProblem(serverText(result) ?? null);
             }
@@ -540,7 +540,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 {t("Scan & submit")}
                             </Button>
                             {!refused && retake}
-                            <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); }}>
+                            <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); setProblem(null); }}>
                                 {t("Cancel")}
                             </Button>
                         </div>
