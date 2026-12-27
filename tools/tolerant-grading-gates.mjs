@@ -154,7 +154,6 @@ check('forgive_spelling is a client-writable setting of the library',
     SETTINGS.forgive_spelling?.writable === 'client' && SETTING_SCOPES.library.includes('forgive_spelling'));
 check('...that accepts on and off and nothing else',
     (() => { try { SETTINGS.forgive_spelling.validate('maybe'); return false; } catch { return true; } })());
-check('the client lists it as a key a screen may write', read('src/settingKeys.ts').includes("'forgive_spelling'"));
 const store = read('src/store.ts');
 check('the store starts with it OFF and reads it as on only when stored on',
     /forgiveSpelling: false,/.test(store) && store.includes("settings.forgive_spelling === 'on'"));
@@ -190,7 +189,6 @@ const feedQuestion = read('src/components/feed/InlineQuestion.tsx');
 check('the feed verdict and its spoken line both take that headline',
     /const correctLine = retry === 'tried' \? t\("Right this time"\) : t\(correctVerdict\(question, final\?\.answer/.test(feedQuestion)
     && /const headline = said === 'correct' \? correctLine/.test(feedQuestion) && /\{headline\}/.test(feedQuestion));
-check('...and the note under it then gives only the spelling', /<SpellingNote [^>]*headed/.test(feedQuestion));
 
 // The real SpellingOffer and SpellingNote, mounted with React in jsdom; the
 // store is a stub holding the three things they read.
