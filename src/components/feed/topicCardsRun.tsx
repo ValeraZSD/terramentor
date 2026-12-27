@@ -37,7 +37,10 @@ export function useTopicCardsRun(cards: TopicCards | null): { offer: TopicCardsR
                 // As the offer counts them (`topicCardsLeft`, server/feed.js): a topic photo's card is asked with its photo.
                 .filter(c => !isReportedCard(c) && !c.photo_uuid && askedNow(c));
             const list = pick(all);
-            if (list.length && page() === asked) setRun(list);
+            if (page() !== asked) return;
+            if (list.length) setRun(list);
+            // Offered before the computer went: what is offered now.
+            else void loadFeed(useStore.getState().feedScope);
         } catch (e: any) {
             if (!(await lostWithServer(e))) addToast('error', t("Couldn't load these cards"), e?.message);
         } finally {

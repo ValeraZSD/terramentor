@@ -18,7 +18,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
-import { useCardsLeftBehind } from '../offline/cardsAsked';
+import { askedNow, useCardsLeftBehind, useFilesAway } from '../offline/cardsAsked';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
@@ -361,6 +361,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setSkipped(n => n - skips);
         setPassed(prev => [...prev, ...gone]);
     };
+    const filesAway = useFilesAway();
     useCardsLeftBehind(gone => leaveOut(i => gone(cards[i])));
     useEffect(() => {
         if (!stillDue || saving || undoing) return;
@@ -473,6 +474,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         if (!gone.length) return;
         for (const i of gone) dropped.current.add(cards[i].id);
         setRemoved(prev => [...prev, ...gone]);
+        setPassed(prev => prev.filter(i => !gone.includes(i)));
         undoSteps.current = undoSteps.current.filter(s => !gone.includes(s.index));
         queue.drop(...gone);
     }, [queue, cards]);
@@ -707,7 +709,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
         const reported = flagged.filter(reportedAt);
         const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
-        const missed = answered.filter(c => c.ratings.includes('again')).map(c => cards[c.index]);
+        const missed = answered.filter(c => c.ratings.includes('again')).map(c => cards[c.index]).filter(askedNow);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -747,11 +749,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
                     <div>
                         <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                            {nothingDue ? t("No cards due") : stoppedShort ? t("Session paused") : t("Session complete")}
+                            {nothingDue ? (filesAway ? t("No more cards here for now") : t("No cards due")) : stoppedShort ? t("Session paused") : t("Session complete")}
                         </h2>
                         {(nothingDue || reviewedLine) && (
                             <p className="text-muted mt-2">
-                                {nothingDue ? t("All flashcards are up to date. Check back later!") : reviewedLine}
+                                {nothingDue ? (filesAway ? t("Cards that ask with a picture or a sound wait for your computer.") : t("All flashcards are up to date. Check back later!")) : reviewedLine}
                             </p>
                         )}
                         {/* Its own line: two counts are two sentences. */}

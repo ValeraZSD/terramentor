@@ -124,7 +124,7 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
     }, [citation, attempt]);
     // Back again: the text it could not open.
     const unread = !!current && !passage;
-    useEffect(() => { if (!down && unread) setAttempt(n => n + 1); }, [down]); // eslint-disable-line react-hooks/exhaustive-deps -- only as the computer comes back
+    useEffect(() => { if (!down && unread) { setLoaded(null); setAttempt(n => n + 1); } }, [down]); // eslint-disable-line react-hooks/exhaustive-deps -- only as the computer comes back
 
     // Opened at the words, before the first paint shows the top of the text.
     // The text takes the focus, so the arrow keys move it from there.

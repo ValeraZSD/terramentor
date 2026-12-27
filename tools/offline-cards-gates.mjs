@@ -983,6 +983,61 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     }
 }
 {
+    const storage = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1 }]) };
+    const picture = (id) => ({ ...FC, id, front: '', back: `bone ${id}`, media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) });
+    const NEED = /wait for your computer/;
+    {
+        const p = page({ storage, routes: { '/api/ai/flashcards/9': () => json(FC) } });
+        const cards = [picture(41), FC].map(card => ({ key: `fc-${card.id}`, kind: 'flashcard', isNew: false, card }));
+        p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats: STATS, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6' }] });
+        const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } })), plates = () => f.host.querySelectorAll('[data-card-plate]').length;
+        await p.wait();
+        const seen = [plates()];
+        await p.goAway();
+        seen.push(plates());
+        await p.comeBack();
+        seen.push(plates());
+        check('a feed page that holds a picture card: it is not asked while the computer is gone', seen.join() === '2,1,2', seen.join());
+        p.close();
+    }
+    {
+        // The whole topic asks with pictures: the run under way stays, with its own end.
+        const cards = [picture(51), picture(52)];
+        const p = page({ storage, routes: { '/api/ai/flashcards/5': () => json(cards), '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/51': () => json(cards[0]) } });
+        const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Bones' }));
+        await p.wait(300);
+        await p.click(p.buttons(m.host, 'Study')[0] ?? [...m.host.querySelectorAll('button')].find(b => /^(Study|Practise)/.test(b.textContent.trim())));
+        await p.wait();
+        const body = p.w.document.body;
+        await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+        await p.wait();
+        const before = ratingButtons(body).length;
+        await p.goAway();
+        const after = ratingButtons(body).length;
+        await p.click(ratingButtons(body)[2]);
+        await p.wait(200);
+        check('the computer goes in a run of pictures alone: the card on the screen is rated, and the run ends', before === 4 && after === 4 && /Session complete/.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    for (const [what, fetched, wants] of [['of nothing', [], 0], ['with one picture card missed', [picture(61)], 1]]) {
+        const p = page({ storage, routes: { '/api/ai/flashcards/61': () => json(picture(61)) } });
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => fetched, onClose() { } }));
+        await p.wait(300);
+        const body = p.w.document.body;
+        for (let i = 0; i < 6 && ratingButtons(body).length + p.buttons(body, 'Reveal answer').length; i++) {
+            await p.click(p.buttons(body, 'Reveal answer')[0]);
+            await p.wait();
+            await p.click(ratingButtons(body)[i ? 2 : 0]);
+            await p.wait(200);
+        }
+        const offered = () => [...body.querySelectorAll('button')].filter(b => /you missed/.test(b.textContent)).length;
+        const online = offered();
+        await p.goAway();
+        check(`a session ${what}: without the computer nothing says that all is up to date, nor offers a picture`, online === wants && offered() === 0 && !/up to date/.test(body.textContent) && (wants > 0 || NEED.test(body.textContent)), `${online} ${offered()}; ${body.textContent.slice(0, 260)}`);
+        p.close();
+    }
+}
+{
     // The end of the stream of every course: a device with some of them does not say that there is nothing left.
     const LEFT = "That's everything for now — come back later or open a course to go deeper.";
     const HERE = "That's everything for now from the courses on this device. Your other courses are on your computer.";

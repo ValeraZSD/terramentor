@@ -126,7 +126,8 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
             onDelete(flashcards[i].id);
         }
         const ids = cards.map(i => flashcards[i].id);
-        setRemoved(prev => [...prev, ...cards]);
+        // One that had left the run already is deleted now.
+        setRemoved(prev => [...prev.filter(i => !cards.includes(i)), ...cards]);
         setUncounted(prev => [...prev.filter(id => !ids.includes(id)), ...ids]);
         undoSteps.current = undoSteps.current.filter(s => !cards.includes(s.index));
         queue.drop(...cards);

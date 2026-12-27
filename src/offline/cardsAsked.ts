@@ -13,16 +13,19 @@ import { useCoursesOpen } from './downloads';
 /** Can this card be asked now? */
 export const askedNow = (card: Flashcard): boolean => !(serverDown() && coursesOpen() && asksWithFile(card));
 
-/** The same, live. */
-export function useAskedNow(): (card: Flashcard) => boolean {
+/** Studied from the courses on this device, without their pictures and sounds? */
+export function useFilesAway(): boolean {
     const down = useServerDown(), open = useCoursesOpen();
-    return down && open ? card => !asksWithFile(card) : everyCard;
+    return down && open;
 }
 const everyCard = () => true;
+const inWords = (card: Flashcard) => !asksWithFile(card);
+/** `askedNow`, live. The same function for as long as the answer is. */
+export const useAskedNow = (): (card: Flashcard) => boolean => (useFilesAway() ? inWords : everyCard);
 
 /** Tells a run under way that the computer has gone: what it still has to ask with a picture or a sound leaves it. */
 export function useCardsLeftBehind(leave: (gone: (card: Flashcard) => boolean) => void): void {
-    const down = useServerDown(), open = useCoursesOpen();
+    const away = useFilesAway();
     const tell = useEffectEvent(() => leave(asksWithFile));
-    useEffect(() => { if (down && open) tell(); }, [down, open]);
+    useEffect(() => { if (away) tell(); }, [away]);
 }
