@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useStore } from '../store';
 import CardsPanel from './deck/CardsPanel';
 import {
@@ -85,36 +85,50 @@ export default function StudyDashboard() {
             // The hub opened, or the course is gone, and the list on screen says
             // otherwise: added or deleted on another device since. It is read
             // again; an unlisted course waits for that before the page speaks.
-            const { projects: listed, projectsLoaded: listHere, loadProjects } = useStore.getState();
-            const inList = listed.some(p => p.id === currentProjectId);
-            if (live && listHere && (result.success ? !inList : inList && isMissing(result.cause))) {
+            const { projectsLoaded: listHere, loadProjects } = useStore.getState();
+            const inList = () => useStore.getState().projects.some(p => p.id === currentProjectId);
+            let failed: unknown = result.success ? null : result.cause ?? new Error('');
+            if (live && listHere && (result.success ? !inList() : inList() && isMissing(result.cause))) {
                 const read = loadProjects({ silent: true });
-                if (result.success) await read;
+                if (result.success) {
+                    await read;
+                    // Still not in it: the list failed, or this device answered
+                    // with the courses it keeps. No proof the course is gone.
+                    if (!inList()) failed = useStore.getState().projectsLoadError ?? new Error('');
+                }
             }
             if (!live) return;
             setAsking(false);
             setAnsweredFor(currentProjectId);
-            setLoadError(result.success ? null : result.cause ?? new Error(''));
+            setLoadError(failed);
         });
         return () => { live = false; };
     }, [currentProjectId, attempt]);
     // The page needs the hub and the course's own row. Opened by its address, the
     // hub can answer before the list of courses, or the list can fail alone.
     const hubError = answeredFor === currentProjectId ? loadError : null;
-    const listError = project ? null : projectsLoadError;
-    // Only the computer's word: it refused this course, or it opened the hub and
-    // its list has since lost the course (deleted while the page was open). A hub
-    // that got no answer proves nothing: offline, the list has only the courses
-    // kept on this device.
-    const missing = answeredFor === currentProjectId
-        && (hubError == null ? !project && projectsLoaded && listError == null : isMissing(hubError));
-    const failure = dashboard && project ? null : hubError ?? listError;
+    // Only the computer's word for this course. The list proves nothing: offline,
+    // it has only the courses kept on this device.
+    const missing = isMissing(hubError);
+    const failure = dashboard && project ? null : hubError ?? (project ? null : projectsLoadError);
     const unloaded = failure != null && !missing;
     const loadAgain = () => {
         setAttempt(n => n + 1);
+        // A list that is here is read again by the load itself, if it has to be.
         // Handed back, so Try again shows it is trying.
-        if (listError != null) return useStore.getState().loadProjects({ silent: true });
+        if (!projectsLoaded) return useStore.getState().loadProjects({ silent: true });
     };
+    // The list came to disagree with the last answer: the course was deleted under
+    // its open page, or brought back while the page said it was gone. Ask again.
+    // Before the paint, so the old answer is not drawn for a frame.
+    const listed = project != null;
+    useLayoutEffect(() => {
+        if (!projectsLoaded || answeredFor !== currentProjectId || listed !== isMissing(loadError)) return;
+        setLoadError(null);
+        setAttempt(n => n + 1);
+        // Only a change of the list asks: the answer's own disagreement is settled by the load.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [listed, projectsLoaded]);
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
     useReloadWithAnswers(unloaded, fromDevice(dashboard) && !missing, loadAgain, asking);

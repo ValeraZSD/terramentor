@@ -924,6 +924,13 @@ export function setFeedReaderFront(read: (() => string | null) | null) {
  *  again, so a cold open sends one list request. loadProjects never reuses it:
  *  a refresh after a write must not be answered by a request sent before it. */
 let projectsRequest: Promise<Project[]> | null = null;
+/** Waits for the loads of the list that replaced `mine`, until none has replaced the last. */
+const newerProjects = async (mine: Promise<Project[]>) => {
+    for (let last = mine; projectsRequest && projectsRequest !== last;) {
+        last = projectsRequest;
+        await last.catch(() => undefined);
+    }
+};
 /** The words of a caught value: an error's message (from any realm), else the value itself. */
 const messageOf = (e: unknown): string => {
     const message = (e as { message?: unknown } | null)?.message;
@@ -2737,7 +2744,7 @@ export const useStore = create<AppState>((set, get) => ({
             // own; this caller waits for it, so it still reads a list at least
             // as new as the one it asked for.
             if (projectsRequest !== request) {
-                if (projectsRequest) await projectsRequest.catch(() => undefined);
+                await newerProjects(request);
                 return;
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
@@ -2761,7 +2768,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ loading: false });
             // As above: a newer load owns the list, and this caller waits for it.
             if (projectsRequest !== request) {
-                await projectsRequest?.catch(() => undefined);
+                await newerProjects(request);
                 return;
             }
             // A backgrounded phone (PWA switched away, screen off) drops in-flight
@@ -2769,9 +2776,9 @@ export const useStore = create<AppState>((set, get) => ({
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
+            set({ projectsLoadError: e ?? new Error('') });
             // A newer load (one started while this one's probe was out) owns
             // the list and says its own failure.
-            set({ projectsLoadError: e ?? new Error('') });
             if (silent || await lostWithServer(e) || projectsRequest !== request) return;
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.
