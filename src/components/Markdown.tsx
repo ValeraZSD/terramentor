@@ -1,4 +1,4 @@
-import { createContext, isValidElement, memo, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, isValidElement, memo, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -36,9 +36,13 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
+import { CITE_TAG, cardCitations, placeCiteMarks, sideCitations } from '../utils/citeMarks';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
 import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
+import CiteNumber, { CiteContext } from './CiteNumber';
+import SourcePassageDialog from './SourcePassageDialog';
+import type { Citation } from '../types';
 
 /** Fence languages held back / labelled while streaming: visuals, the drill
  *  tier, and the assistant's side-by-side card. */
@@ -136,6 +140,12 @@ interface MarkdownProps {
      */
     surface?: string;
     messageId?: number;
+    /**
+     * The sentences of this text that came from a source (server/passageLinks.js).
+     * Each gets its source's number, which opens the words it rests on. Without
+     * them the Sources line is as it was: names that open the files.
+     */
+    citations?: Citation[] | null;
 }
 
 /** Highlighted code with no box of its own: the box is the caller's. */
@@ -251,6 +261,8 @@ const VisualOriginContext = createContext<{ surface?: string; messageId?: number
 
 /** True inside a side of a side-by-side card: a card is never drawn inside one. */
 const InCompareContext = createContext(false);
+/** True inside a quote: a side-by-side pair there is an example, drawn as words. */
+const InQuoteContext = createContext(false);
 
 /**
  * One side of a side-by-side card, or its note: markdown, drawn by the same
@@ -258,13 +270,15 @@ const InCompareContext = createContext(false);
  * repair layers off it, so they run here, on the side alone.
  */
 const SideMarkdown = memo(function SideMarkdown({ content }: { content: string }) {
+    const cites = useContext(CiteContext);
+    const numbered = cites ? placeCiteMarks(content, sideCitations(content, cites.list)) : content;
     return (
         // An inline `code` in a side is inline: the card sits inside the
         // answer's <pre> context, and would hand it on.
         <BlockContext.Provider value={false}>
             <InCompareContext.Provider value={true}>
                 <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]} rehypePlugins={markdownRehypePlugins} components={components}>
-                    {expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(content)), { streaming: false })}
+                    {expandDetailsTags(expandTimelineTags(fixMarkdownMathTypography(numbered)), { streaming: false })}
                 </ReactMarkdown>
             </InCompareContext.Provider>
         </BlockContext.Provider>
@@ -285,6 +299,13 @@ function parseCompareOnce(source: string) {
     return parsedCompares.get(source)!;
 }
 
+/** A card's own citations, for the numbers on its sides. */
+function CardCites({ card, children }: { card: string; children: ReactNode }) {
+    const cites = useContext(CiteContext);
+    const own = useMemo(() => cites && { ...cites, list: cardCitations(cites.list, cites.text, card) }, [cites, card]);
+    return <CiteContext.Provider value={own}>{children}</CiteContext.Provider>;
+}
+
 const renderSideText = (markdown: string) => <SideMarkdown content={markdown} />;
 // On the card's own background, lined up with the side's name: the side is
 // the code's box, so a second tint inside it would be a box in a box.
@@ -293,6 +314,7 @@ const renderSideCode = (language: string, code: string) => (
         <CodeHighlight language={language} value={code} padding="0" />
     </div>
 );
+const renderSideLink = (address: string) => <MarkdownLink href={address}>{address}</MarkdownLink>;
 
 /**
  * Renderers for element names that are not HTML, so `Components` (keyed by the
@@ -307,6 +329,8 @@ const customElements = {
     'timeline-event': ({ children, time, title }: { children?: React.ReactNode; time?: string; title?: string }) => (
         <TimelineEvent time={time} title={title}>{children}</TimelineEvent>
     ),
+    // The number after a sentence from a source (utils/citeMarks.ts).
+    [CITE_TAG]: ({ index }: { index?: string }) => <CiteNumber index={Number(index)} />,
 };
 
 const htmlComponents: Components = {
@@ -325,16 +349,17 @@ const htmlComponents: Components = {
         const nodeId = useContext(NodeIdContext);
         const origin = useContext(VisualOriginContext);
         const inCompare = useContext(InCompareContext);
+        const inQuote = useContext(InQuoteContext);
         const match = /language-([\w-]+)/.exec(className || '');
         const value = String(children).replace(/\n$/, '');
 
         // The assistant's side-by-side card (utils/compareBlocks.ts): only its
         // answers are prepared for it, so elsewhere the fence stays code.
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
-            const block = parseCompareOnce(value);
-            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
-            // One the preparation did not reach (inside a quote) and that is
-            // no card: its words, never the fence's source.
+            const block = inQuote ? null : parseCompareOnce(value);
+            if (block) return <CardCites card={value}><CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} renderLink={renderSideLink} /></CardCites>;
+            // Quoted, or no card where the preparation did not reach (a list
+            // item): its words, never the fence's source.
             return renderSideText(compareAsProse(value));
         }
 
@@ -427,7 +452,7 @@ const htmlComponents: Components = {
 
     blockquote: ({ children }) => (
         <blockquote className="border-s-4 border-accent bg-slate-50 dark:bg-slate-900/40 ps-4 py-1 my-4 italic text-slate-700 dark:text-slate-300">
-            {children}
+            <InQuoteContext.Provider value={true}>{children}</InQuoteContext.Provider>
         </blockquote>
     ),
 
@@ -516,7 +541,7 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
 
 const components = { ...htmlComponents, ...customElements } as Components;
 
-const Markdown = memo(({ content, className = '', streaming = false, autoRepair = false, autoBuild = autoRepair, onRepaired, nodeId, surface, messageId }: MarkdownProps) => {
+const Markdown = memo(({ content, className = '', streaming = false, autoRepair = false, autoBuild = autoRepair, onRepaired, nodeId, surface, messageId, citations }: MarkdownProps) => {
     // The course's language when this is course text (`ContentLang`); the
     // assistant answers in the learner's language, whatever course is open.
     const courseLang = useContentLang();
@@ -539,13 +564,20 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     // drawn by the lesson card itself; anywhere else the line is dropped, never
     // shown as text.
     const { body: readable, sources } = useMemo(() => splitSourcesTail(stripPhotoMarkers(safeContent)), [safeContent]);
+    // A number is only drawn on finished text: the citations belong to the stored one.
+    const cited = streaming ? null : citations;
+    const numbered = useMemo(() => placeCiteMarks(readable, cited), [readable, cited]);
+    const [shownCite, setShownCite] = useState<number | null>(null);
+    const openCite = useCallback((index: number) => setShownCite(index), []);
+    const cites = useMemo(() => (cited?.length ? { text: readable, list: cited, open: openCite } : null), [readable, cited, openCite]);
+    const shown = shownCite == null ? null : cited?.[shownCite] ?? null;
     // Repair layers, in order: unwrap a visual fence the model nested inside
     // another, find the assistant's side-by-side cards (before the layers
     // below, so a side's code is never read as prose by them), fix math
     // typography, then the two content tags. `streaming` is passed to the
     // collapsible expander so an unclosed <details> never hides the tokens
     // still arriving under it (see utils/details.ts).
-    const unwrapped = unwrapWrappedVisualFences(readable);
+    const unwrapped = unwrapWrappedVisualFences(numbered);
     const compared = surface === 'assistant' ? prepareCompareFences(unwrapped, streaming) : { body: unwrapped, pending: null };
     const { body, pending: pendingVisual } = splitPendingVisual(
         expandDetailsTags(
@@ -565,6 +597,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                     <RepairContext.Provider value={onRepaired}>
                       <NodeIdContext.Provider value={nodeId}>
                        <VisualOriginContext.Provider value={{ surface, messageId }}>
+                        <CiteContext.Provider value={cites}>
                         <div lang={lang} dir="auto" data-own-direction className={`prose prose-sm dark:prose-invert max-w-none break-words ${className}`}>
                             <ReactMarkdown
                                 remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
@@ -577,8 +610,10 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                                 {body}
                             </ReactMarkdown>
                             {pending && <PendingVisual kind={pending.kind} language={pending.language} />}
-                            {sources.length > 0 && <SourceList sources={sources} />}
+                            {sources.length > 0 && <SourceList sources={sources} citations={cited} onOpenCite={openCite} />}
                         </div>
+                        {cites && <SourcePassageDialog citation={shown} title={shown ? sources[shown.entry]?.label ?? '' : ''} number={shown ? shown.entry + 1 : 0} said={shown?.said ? <Markdown content={shown.said} /> : null} onClose={() => setShownCite(null)} />}
+                        </CiteContext.Provider>
                        </VisualOriginContext.Provider>
                       </NodeIdContext.Provider>
                     </RepairContext.Provider>

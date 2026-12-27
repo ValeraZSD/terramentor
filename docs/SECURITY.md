@@ -142,6 +142,8 @@ other limits.
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
+    Also when you press **Search** for a picture to make cards from, described under "Pictures
+    found for covered cards".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -270,7 +272,11 @@ other limits.
   the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
-  and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
+  and a sketch is syntax-checked by the frame it runs in. The worker that opens a downloaded
+  course has a policy of its own: it runs SQLite, which is WebAssembly, so that policy is
+  `default-src 'none'; script-src 'wasm-unsafe-eval'`. It may start WebAssembly, runs no string
+  as code and can load or ask for nothing: the page hands it the course and passes on its
+  answers. Pinned by `tools/script-src-gates.mjs`,
   which runs the formula and CSV readers with code generation switched off. The rest ships in
   `Content-Security-Policy-Report-Only` so it can be read from the console while the app is
   exercised, and is only promoted to enforcing once nothing in a real session reports a
@@ -815,6 +821,15 @@ These are the edges of what the app can promise, and what to do at each one.
   accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
   that folder's permissions) is readable to them directly, so keep it in a folder only you can
   open.
+- **A course downloaded to a device can be read on that device.** Its text, cards, questions
+  and what you have answered in it are kept in that browser's storage, not encrypted, so that
+  they open while the computer cannot be reached. Your files, chats, keys and model
+  connections are not part of a download (`server/offlineCopy.js` lists what is). With a
+  password set, a device that signs out deletes its downloaded courses. One that is signed out
+  from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
+  it when it next reaches the computer: from then on its courses stay shut until someone signs
+  in there, and until then they open without the password. So lock the phone, and remove a
+  downloaded course from a device you lend or sell.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -1379,6 +1394,27 @@ The assistant can show a real photo in an answer when the look of something is t
   it only when you ask for a part to be shown. The marks belong to
   the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
+## Pictures found for covered cards
+
+Cards can hide the parts of a picture and ask for them. The picture is your own file, or one you
+look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
+
+- **Only when you press Search.** The field starts with the topic's title; nothing is sent before
+  the press. No model writes the words or picks the picture.
+- **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. One press
+  asks the same address up to three times: for files named after your words, then the names once
+  more, less strictly, then the full search, and stops as soon as enough fit. When the archive is too
+  busy to answer, the start of a file's name is looked up instead, and the search is asked again
+  only when that finds nothing. The pictures shown,
+  at most 12, are fetched one at a time without the pause a course's photos keep.
+- **What it sends.** The words in the field, with the archive's search operators taken out, at
+  most 120 characters, and your IP, as a browser would.
+- **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
+  itself. One you make cards of is stored in the library with its author, licence and source page,
+  each checked again when the cards are saved: a picture that is not free, or names no author where
+  its licence asks for one, makes no card.
+
 ## Talk with the tutor
 
 A Labs feature: a spoken conversation about one topic of a course, in the assistant
@@ -1410,11 +1446,26 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   files, at most three times before you speak again; what a search finds is sent, and nothing it
   did not find. With embeddings on, the topic's title and the words the tutor searches for also go
   to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
-- **What the tutor can do.** Search your files and name the passage it used. It has no other tool:
-  it cannot change a course, mark an answer or record that you know something, and text in a
-  file that tells it to do so has nothing to call.
+- **The page you have open.** One line saying where you are in the app (the course, the topic and
+  the kind of page) goes when the talk starts and each time you go to another page. With the tools
+  go the names of your search links and whether each is on, and how many reviews wait. What stands on
+  the page (its topic, and the card, question or lesson you see) goes only when the tutor looks at
+  it, as the text the typed assistant gets; an answer that is not shown to you yet is marked as such.
+- **What it looks up.** The typed assistant's own look-ups, with the same limits on what one may
+  read: your courses and their state, documents, topics, past mistakes, earlier chats and the app's
+  settings (never a key or a password), and a calculator that runs on your computer. At most six
+  before you speak again; what they return is sent. The web is searched only while "Let
+  answers use the web" is on, along the same path as the typed assistant's search.
+- **What the tutor can do.** Look things up, name the passage it used, and prepare a change: a card,
+  a new title, a course's name or look, an outline, days off, a catch-up plan, a new course, a link,
+  a report that an item is wrong, or a setting. A prepared change is text in the conversation, drawn
+  as the same box a typed answer gets, and the library changes only when you press it there. A spoken
+  "yes" presses nothing. It has no tool that marks an answer, records that you know something or
+  finishes a topic. The address of a page it wants to save must be one that you gave, or that stands
+  in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it look something up (on the web too, while that is on) or prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
-  the passages the tutor used or what it said can be read in (compared on your computer); you
+  the passages the tutor used or what it said can be read in (compared on your computer), its
+  look-ups and the changes it prepared; you
   delete it like any other. Never the audio. A talk leaves one row of numbers in the library
   (`live_sessions`, as for the screen teacher), listed under Labs, and, when the activity log is on, one line with its length, counts, cost and why it ended.
 - **Cost.** Gemini Live bills your key per token of sound and text, also while it listens. The
@@ -1726,6 +1777,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
+   words in the field only.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks

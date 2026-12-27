@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 import Modal from './Modal';
 import CardText from './CardText';
 import CardMedia, { parseCardMedia } from './CardMedia';
 import { api } from '../api';
 import { useStore } from '../store';
+import CoverEditor from './covers/CoverEditor';
+import { parseCovers } from '../utils/covers';
 import { Flashcard } from '../types';
 import { hasRichCardText } from '../utils/cardText';
+import { changedOf } from '../utils/changedOf';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
@@ -16,11 +19,23 @@ interface Props {
     onClose: () => void;
     /** The saved card, so the session can show the edit without a reload. */
     onSaved: (card: Flashcard) => void;
-    onDeleted: (id: number) => void;
+    onDeleted: (ids: number[]) => void;
 }
 
 /**
- * Fix a card where you met it.
+ * Fix a card where you met it: its words, or, for a card that asks for a
+ * covered part of a picture, the picture with all its parts. That saves every
+ * card of the picture, so `onSaved` is called for each.
+ */
+export default function FlashcardEditor(props: Props) {
+    const { card, onClose, onSaved, onDeleted } = props;
+    return card.cover_set && parseCovers(card.covers)
+        ? <CoverEditor card={card} onClose={onClose} onSaved={cards => cards.forEach(onSaved)} onDeleted={onDeleted} />
+        : <WordsEditor {...props} />;
+}
+
+/**
+ * A card of words.
  *
  * A review session is the only place a bad card is ever noticed — a typo, an
  * answer that is wrong, an imported card whose sides came across the wrong way
@@ -37,7 +52,7 @@ interface Props {
  * one line and content on the next, so an editor that showed only the raw
  * string would be asking the learner to compile it in their head.
  */
-export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: Props) {
+function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
@@ -47,7 +62,10 @@ export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: P
     const [extraFront, setExtraFront] = useState(card.extra_front ?? '');
     const [busy, setBusy] = useState(false);
 
+    /** The card as it was when its text came into the fields. */
+    const from = useRef(card);
     useEffect(() => {
+        from.current = card;
         setFront(card.front ?? '');
         setBack(card.back ?? '');
         setExtra(card.extra ?? '');
@@ -69,10 +87,10 @@ export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: P
         try {
             // Text only — no `last_reviewed`, so editing a card never counts as
             // a review and never moves its schedule.
-            const saved = await api.updateFlashcard(card.id, {
+            const saved = await api.updateFlashcard(card.id, changedOf(from.current, {
                 front: front.trim(), back: back.trim(), extra: extra.trim(),
                 extra_front: extraFront.trim() || null,
-            });
+            }));
             onSaved({ ...card, ...saved });
             addToast('success', t("Card updated"));
             onClose();
@@ -94,7 +112,7 @@ export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: P
         setBusy(true);
         try {
             await api.deleteFlashcard(card.id);
-            onDeleted(card.id);
+            onDeleted([card.id]);
             addToast('success', t("Card deleted"));
             onClose();
         } catch (e: any) {

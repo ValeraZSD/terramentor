@@ -126,12 +126,12 @@
   "dark": 7
  },
  "src/components/FlashcardView.tsx": {
-  "raw": 14,
-  "dark": 8
+  "raw": 12,
+  "dark": 7
  },
  "src/components/GlobalFlashcardReview.tsx": {
   "raw": 55,
-  "dark": 36,
+  "dark": 34,
   "hex": 1,
   "tiny": 4
  },
@@ -257,10 +257,6 @@
   "dark": 22,
   "hex": 1,
   "tiny": 1
- },
- "src/components/SourceList.tsx": {
-  "raw": 4,
-  "dark": 2
  },
  "src/components/StatusBadge.tsx": {
   "raw": 7,

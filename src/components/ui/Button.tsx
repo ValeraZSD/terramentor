@@ -1,6 +1,6 @@
 import { forwardRef, ButtonHTMLAttributes, AnchorHTMLAttributes, ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
-import { CONTROL_BASE, CONTROL_SIZE, CONTROL_SIZE_ICON, CONTROL_VARIANT, ControlSize, ControlVariant, cx } from './vocabulary';
+import { CONTROL_BASE, CONTROL_SIZE, CONTROL_SIZE_ICON, CONTROL_VARIANT, EDGE_START, ControlSize, ControlVariant, cx } from './vocabulary';
 
 interface Common {
     variant?: ControlVariant;
@@ -20,6 +20,9 @@ interface Common {
      *  icon there is nothing to stay beside, and the label is centred: read
      *  from the left in a full-width button it looked misplaced. */
     wrap?: boolean;
+    /** A `quiet` one that starts a row under text: what is seen of it, not its
+     *  invisible padding, stands on the column's edge (`EDGE_START`). */
+    edge?: boolean;
     className?: string;
     children?: ReactNode;
 }
@@ -29,6 +32,8 @@ type LinkProps = Common & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'childre
 
 /** A wrapping button's height floor and the room around its lines, per size. */
 const WRAP_SIZE: Record<ControlSize, string> = { sm: 'min-h-8 py-1', md: 'min-h-10 py-2', lg: 'min-h-11 py-2' };
+
+const atEdge = ({ size = 'md', edge, icon }: Common) => edge && EDGE_START[size][icon ? 'icon' : 'words'];
 
 const shape = ({ variant = 'neutral', size = 'md', block, wrap, icon, trailing }: Common) => wrap
     ? cx(
@@ -50,7 +55,7 @@ const shape = ({ variant = 'neutral', size = 'md', block, wrap, icon, trailing }
  * is the only thing that says what is loading.
  */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-    { variant, size, icon, trailing, busy, block, wrap, className, children, disabled, type = 'button', ...rest }, ref,
+    { variant, size, icon, trailing, busy, block, wrap, edge, className, children, disabled, type = 'button', ...rest }, ref,
 ) {
     return (
         <button
@@ -58,7 +63,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
             type={type}
             disabled={disabled || busy}
             aria-busy={busy || undefined}
-            className={cx(shape({ variant, size, block, wrap, icon, trailing }), className)}
+            className={cx(shape({ variant, size, block, wrap, icon, trailing }), atEdge({ size, edge, icon }), className)}
             {...rest}
         >
             {busy ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" /> : icon}
@@ -72,16 +77,16 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 export const ButtonLink = forwardRef<HTMLAnchorElement, LinkProps>(function ButtonLink(
     // `busy` is a <button>'s state (it disables); a link has none, and an
     // unread prop would reach the DOM as an attribute.
-    { variant, size, icon, trailing, block, wrap, busy: _busy, className, children, ...rest }, ref,
+    { variant, size, icon, trailing, block, wrap, edge, busy: _busy, className, children, ...rest }, ref,
 ) {
     return (
-        <a ref={ref} className={cx(shape({ variant, size, block, wrap, icon, trailing }), 'no-underline', className)} {...rest}>
+        <a ref={ref} className={cx(shape({ variant, size, block, wrap, icon, trailing }), 'no-underline', atEdge({ size, edge, icon }), className)} {...rest}>
             {icon}{children}{trailing}
         </a>
     );
 });
 
-interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'block' | 'wrap' | 'children'> {
+interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'block' | 'wrap' | 'edge' | 'children'> {
     /** Required: an icon-only control is invisible to a screen reader without it. */
     label: string;
     icon: ReactNode;

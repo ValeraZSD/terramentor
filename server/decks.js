@@ -426,9 +426,10 @@ export function buildDeckData(projectId, { forecastDays = 14, now = new Date() }
  * The ONLY producer of a card session, for every project and door (project
  * screen, cross-project session, home feed card pool).
  */
-// `photoCards: false` leaves out the cards made from a topic's photos
-// (server/photoCards.js) BEFORE the new-card allowance is taken, for a
-// surface that names each card's topic beside it.
+// `photoCards: false` leaves out the cards that ask with a picture (a topic's
+// photos, server/photoCards.js; a covered part, server/coverCards.js) BEFORE
+// the new-card allowance is taken, for a surface that shows no pictures and
+// names each card's topic beside it.
 export function studyQueue(projectId, { now = new Date(), newLimit = null, stageId = null, aheadDays = 0, photoCards = true } = {}) {
     const nowIso = now.toISOString();
     const counts = deckCounts(projectId, { now });
@@ -471,7 +472,7 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
     const reviews = [];
     const fresh = [];
     for (const r of rows) {
-        if (!photoCards && r.photo_uuid) continue;
+        if (!photoCards && (r.photo_uuid || r.covers)) continue;
         if (cardState(r) === 'new') fresh.push(r);
         else if (isDueNow(r, horizonIso, gate)) reviews.push(r);
     }

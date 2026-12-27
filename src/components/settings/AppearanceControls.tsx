@@ -156,10 +156,10 @@ export function LanguageRow({ id = 'ui-language' }: { id?: string }) {
     );
 }
 
-/** "Same as the browser (Deutsch)": Automatic says which language it chose,
+/** "Automatic (Deutsch)": it says which language it chose,
  *  so a reader can tell the setting from a language picked by hand. */
 export function autoLanguageLabel(tr: TFunction): string {
     const picked = resolveLanguagePreference('auto');
     const name = LANGUAGES.find(l => l.code === picked)?.name ?? picked;
-    return tr("Same as the browser ({{language}})", { language: name });
+    return tr("Automatic ({{language}})", { language: name });
 }

@@ -61,6 +61,7 @@ const record = (name) => async (...a) => { h().calls.push([name, ...a]); return 
 export const newAttemptId = () => 'attempt-' + Math.random().toString(36).slice(2);
 export const setAuthRequiredHandler = () => {};
 export const goToSiteSignIn = () => {};
+export const setSignedOutHandler = () => {};
 export const EVIDENCE_CHANGED = 'evidence-changed';
 export const api = new Proxy({
     getCheckpointFacts: async (id) => { if (!h().facts) throw new Error('not asked'); return h().facts(id); },
@@ -736,7 +737,7 @@ try {
     const view = readFileSync(path.join(ROOT, 'src/components/feed/FeedView.tsx'), 'utf8');
     check('"Keep studying this course" is outlined while an end card fills a button',
         /const endCardOpen = useStore\(s => s\.feedCards\.some\(c => c\.kind === 'checkpoint' && s\.endCardFilled\[c\.key\]\)\);/.test(view)
-        && /variant=\{endCardOpen \? 'neutral' : 'primary'\}[^\n]*studyProjectFeed\(currentProjectId\)\}>\s*\{tr\("Keep studying this course"\)\}/.test(view));
+        && /variant=\{endCardOpen(?: \|\| waiting)? \? 'neutral' : 'primary'\}[^\n]*studyProjectFeed\(currentProjectId\)\}>\s*\{tr\("Keep studying this course"\)\}/.test(view));
 } finally {
     for (const k of GLOBALS) {
         if (saved[k]) Object.defineProperty(g, k, saved[k]); else delete g[k];

@@ -26,8 +26,11 @@
 //      (`includeGhosts` false): those were for a sitting to credit, and in
 //      this list they would read as the topic's own.
 //
+//   7. The panel can stay open for hours: a card rated or edited elsewhere is
+//      read again, a run stopped half way is counted by the dashboard beside it.
+//
 // Static reads for 1-2, the REAL StudyTools mounted in jsdom (api and store
-// stubbed) for 3-6.
+// stubbed) for 3-7.
 
 import { mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -125,6 +128,7 @@ export const isDarkTheme = (t) => t === 'dark';`,
             }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
+export const EVIDENCE_CHANGED = 'evidence-changed';
 export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');`,
                 loader: 'js',
             }));
@@ -168,13 +172,14 @@ const reads = { questions: 0, cards: 0 };
 let finishCards = null;
 let holdQuestions = null;
 // A failing list, and card reads held open to land later and in any order.
-let questionsFail = false;
+let questionsFail = false, cardsFail = false;
 let holdCards = false;
 const heldCards = [];
 globalThis.__api = {
     getQuizzes: async () => { reads.questions++; if (questionsFail) throw new Error('offline'); return quizzes; },
     getFlashcards: async () => {
         reads.cards++;
+        if (cardsFail) throw new Error('offline');
         const answer = cards.slice();
         return holdCards ? new Promise(r => heldCards.push(() => r(answer))) : answer;
     },
@@ -454,6 +459,47 @@ console.log('--- the two lists are read on their own ---');
     m.unmount();
 }
 
+console.log('--- the panel stays open while its cards change elsewhere ---');
+{
+    quizzes = [];
+    cards = [card(1, '2026-11-01T00:00:00.000Z')];
+    let counted = 0;
+    Object.assign(globalThis.__store, { currentProjectId: 1, projects: [], dashboardData: {}, loadDashboard: async () => { counted++; } });
+    const m = globalThis.__mount({ nodeId: 15, topicTitle: 'Left open' });
+    await flush(); await flush();
+    const list = () => m.el.querySelector('[data-section="cards"]')?.textContent ?? '';
+    const settled = () => act(async () => { await new Promise(r => setTimeout(r, 350)); });
+    const tiles = async () => {
+        await click(button(m.el, 'Practise all'));
+        await click(m.el.querySelector('[data-card-plate]'));
+        const said = [...m.el.querySelectorAll('[data-rating]')].map(b => b.textContent).join(' | ');
+        await click(button(m.el, 'Exit') ?? button(m.el, 'Back'));
+        await flush();
+        return said;
+    };
+    const due = await tiles();
+    check('a run stopped half way: the dashboard beside the panel counts the cards again', counted > 0 && !!button(m.el, 'Practise all'), String(counted));
+    // Rated in a session over the panel: the api says so (EVIDENCE_CHANGED).
+    cards = [{ ...card(1, later), front: 'Front 1 as rated' }];
+    await act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
+    await settled();
+    check('a card rated elsewhere is listed as it is now', /Front 1 as rated/.test(list()), list().slice(0, 200));
+    const kept = await tiles();
+    check('...and Practise all rates it from there: not due, so to know it writes nothing', !/Knew it/.test(due) && /Knew it/.test(kept), JSON.stringify([due, kept]));
+    cards = [{ ...cards[0], front: 'Front 1 from the phone' }];
+    await act(async () => { window.dispatchEvent(new window.Event('focus')); });
+    await settled();
+    check('back in this window, the panel has what was done on another device', /from the phone/.test(list()), list().slice(0, 200));
+    cardsFail = true;
+    const before = reads.cards;
+    await act(async () => { window.dispatchEvent(new window.Event('focus')); });
+    await settled();
+    check('...and when that read fails it keeps the list it has', reads.cards > before && /from the phone/.test(list()) && !/Couldn't load/.test(list()), `${reads.cards - before} reads; ${list().slice(0, 200)}`);
+    cardsFail = false;
+    m.unmount();
+    Object.assign(globalThis.__store, { currentProjectId: null, projects: [], dashboardData: null });
+}
+
 console.log('--- two sets that read the same ---');
 {
     // Two sets of 5 titled after the topic read the same; a set of 3 does not.
@@ -527,6 +573,7 @@ console.log('--- two sets that read the same ---');
     console.log('--- one writer at a time ---');
     await click(button(m.el, 'More questions'));
     await click(button(m.el, 'More cards'));
+    await click([...dom.window.document.querySelectorAll('[role=menuitem]')].find(b => b.textContent.trim() === 'Write cards about this topic'));
     const go2 = button(m.el, 'Generate 5 questions');
     // Pressing it would detach the card stream: this tab would lose its progress and refresh.
     check('while cards are being written, Generate questions cannot be pressed', !!finishCards && !!go2 && go2.disabled,

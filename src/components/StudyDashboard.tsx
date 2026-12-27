@@ -27,7 +27,8 @@ import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
 import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
-import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
+import { LoadFailedPage, useReloadWithAnswers } from './LoadFailed';
+import { fromDevice } from '../offline/fromDevice';
 
 /**
  * A course's page: the one thing to do next, how it is going under it, then
@@ -85,7 +86,7 @@ export default function StudyDashboard() {
     const unloaded = !dashboard && loadError != null;
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadOnReturn(unloaded, () => setAttempt(n => n + 1), asking);
+    useReloadWithAnswers(unloaded, fromDevice(dashboard), () => setAttempt(n => n + 1), asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;
@@ -323,7 +324,9 @@ export default function StudyDashboard() {
 
     return (
         <div className="flex-1 overflow-auto page-canvas [--lane:36rem]">
-            <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+            {/* The task bar floats over the foot of the page: the last tools scroll
+                clear of it (0px when it is not up, and on a phone). */}
+            <div className="max-w-6xl mx-auto p-4 pb-[calc(1rem+var(--task-dock-h,0px))] sm:p-6 sm:pb-[calc(1.5rem+var(--task-dock-h,0px))] space-y-6">
 
                 {/* A creation that stopped before it finished this course (the
                     app closed mid-run, a failure) is carried on from here. It
