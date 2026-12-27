@@ -381,6 +381,7 @@ const FIGURES = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:signifi[c
 const PLACES = [
     [/nearest\s+(?:whole|integer|unit)|whole\s+number|heel\s+getal|gehelen|ganze\s+zahl|(?:à l'|au\s+nombre\s+)entier|número\s+entero|до\s+цел|до\s+ціл/iu, 0],
     [/nearest\s+tenth|tienden/iu, 1], [/nearest\s+(?:hundredth|cent)\b|honderdsten/iu, 2], [/nearest\s+thousandth|duizendsten/iu, 3],
+    [/nearest\s+ten[\s-]+thousandth/iu, 4], [/nearest\s+hundred[\s-]+thousandth/iu, 5], [/nearest\s+millionth/iu, 6],
     [/nearest\s+ten[\s-]+thousand\b/iu, -4], [/nearest\s+hundred[\s-]+thousand\b/iu, -5], [/nearest\s+million\b/iu, -6],
     [/nearest\s+ten\b(?![\s-]+(?:thousand|million))|tientallen/iu, -1], [/nearest\s+hundred\b(?![\s-]+(?:thousand|million))|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
 ];
@@ -483,9 +484,10 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
     if (BOUNDS.test(question.question ?? '')) return false;
     if (asked && !asked.some) {
         // Figures count from the smaller of the two: 99.6 rounds to 100 in two, 96 does not.
-        const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.min(Math.abs(key), Math.abs(v.value)) || 1));
-        const unit = 10 ** -places;
-        if (Math.abs(Math.round(key / unit) * unit - key) > 1e-12 * Math.abs(key)) return false;
+        const unitAt = (/** @type {number} */ size) => 10 ** -(asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(size || 1)));
+        const own = unitAt(Math.abs(key));
+        if (Math.abs(Math.round(key / own) * own - key) > 1e-12 * Math.abs(key)) return false;
+        const unit = unitAt(Math.min(Math.abs(key), Math.abs(v.value)));
         // Half-way goes up: 13.5 is 14 as a whole number, not 13.
         const off = Math.abs(v.value - key);
         if (!widened && Math.abs(off - 0.5 * unit) <= 1e-9 * unit && Math.abs(key) < Math.abs(v.value)) return false;
@@ -555,7 +557,8 @@ export function sameQuantity(answer, key, { stem = '', options = null, language 
     // "24/7 ≈ 3.43" is no agreement with 3.43 where the exact value is asked.
     if (EXACT.test(stem) && said.values.some(v => !near(v.value, k.value))) return null;
     // "3.43 ≈ 3" rounds to 3, not to 3.43.
-    if (askedRounding(stem) && !equal(units)) return null;
+    const rounding = askedRounding(stem);
+    if (rounding && !rounding.some && !equal(units)) return null;
     if (Array.isArray(options)) {
         const fits = options.filter(o => {
             const other = oneReading(o, comma)?.values.at(-1);
