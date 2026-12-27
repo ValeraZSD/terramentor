@@ -367,9 +367,11 @@ const passedOver = (grade) => grade.readable && grade.results.some(r => r.skippe
 function fillIn(first, second) {
     if (!second.readable) return first;
     const results = first.results.map((r, i) => (r.skipped ? second.results[i] : r));
-    // The words that go with the rulings: the second answer's only when it agrees with all of them.
-    const { feedback, nextAction } = results.every((r, i) => r.met === second.results[i].met && !r.unread === !second.results[i].unread) ? second : first;
-    return { ...first, transcription: first.transcription || second.transcription, results, ...totals(results), feedback, nextAction };
+    // The words that go with the rulings, and what was read of the page, are the
+    // second answer's only when it agrees with every ruling.
+    const agrees = results.every((r, i) => r.met === second.results[i].met && !r.unread === !second.results[i].unread);
+    const { feedback, nextAction } = agrees ? second : first;
+    return { ...first, transcription: first.transcription || (agrees ? second.transcription : ''), results, ...totals(results), feedback, nextAction };
 }
 
 /**
