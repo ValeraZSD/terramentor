@@ -299,7 +299,7 @@ if (spreadTopics) {
     };
     rec([]);
 }
-ok('the order rule holds for every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
+ok('the order rule holds for a draw from every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
     !!spreadTopics && worst === null, JSON.stringify(worst));
 // Still random: of every order there is, exactly the ones the rule allows come
 // up, each of them.

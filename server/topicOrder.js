@@ -10,6 +10,12 @@
 // row may come up. The same goes when the others are too few to break up the
 // turns of the two largest: fewer than half the second one.
 //
+// Two choices made on purpose. A topic too large to keep apart may run one longer
+// than the set needs (8 and 2: four, where three would do), because the shortest
+// runs alone leave a handful of orders with a fixed beat. And with three topics or
+// more the fewest neighbours win even where that leaves the largest topic every
+// other place (5, 2 and 2): which of the others comes between stays open.
+//
 // Used by the look back and a mock drawn from the course (mockExams.js) and by
 // photo rounds (photoPractice.js). Never by a mastery check, nor by a real past
 // paper, which keeps its own order.
