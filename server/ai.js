@@ -4550,6 +4550,25 @@ const EXPLAIN_WHERE_UNANSWERED = {
 };
 const EXPLAIN_UNANSWERED_RULE = '9. They have not answered yet. Say only what the selected words mean; never say, hint at or rule out what the answer is, never solve any part of the question, and never work an example that would answer it.';
 
+// Paper marking: three answers per rubric point. "Could not read it" must never
+// cost a mark (a bad photo is not a wrong answer) nor stand in for work that is
+// read and wrong. Neither pays: nothing is marked until every point is read
+// (paperReading.js).
+const PAPER_UNREADABLE_RULE = 'met=false when you can read the page there and the point is missing, wrong, incomplete or only crossed out: "probably meant it" is false. met="unreadable" ONLY when something IS written or drawn where this point would be and the photograph does not let you make it out: blurred, too dark, washed out, covered, or running out of the frame. Never use it for work that is missing, wrong or untidy but legible, and never when readable working already settles the point either way. Its comment says only WHERE on the page that is ("the last two lines of part b"), never what you guess it says or whether it looks right.';
+
+/** What an earlier photo of the same page settled, for the marker of a clearer one; '' for a first photo. */
+function paperEarlierPhoto(earlier) {
+    if (!earlier) return '';
+    const settled = Object.entries(earlier.settled).map(([id, r]) => `${id}: ${r.met ? 'met' : 'not met'}. ${r.comment || ''}`.trim());
+    return `
+
+THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo. A part this photo leaves out is not missing from the page: its point stays "unreadable", never false.
+WHAT THE FIRST PHOTO SHOWED (to find your place on the page, never as evidence for the points above):
+${earlier.transcription || '(nothing)'}
+ALREADY MARKED (final; leave them out of rubric_results, but the feedback and next_action are about the whole work, these included):
+${settled.join('\n') || '(none)'}`;
+}
+
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
     //
@@ -5696,14 +5715,17 @@ Rules:
     // `transcription` is still produced, and FIRST, for three reasons: it is the
     // stored record of the attempt, it makes the model read the page before
     // judging it rather than after, and it is what `isUnreadable` tests.
-    paper_grade_visual: (exercise, isDrawing, { lang = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
+    //
+    // `earlier` is what a first photo of the same page settled (paperReading.js):
+    // `exercise.rubric` is then only the points it could not show.
+    paper_grade_visual: (exercise, isDrawing, { lang = null, earlier = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
 CRITICAL: Output ONLY a JSON object, with the fields in this order:
 {"transcription": "...", "readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
-1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out is [illegible]; crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
+1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out, or that runs out of the frame, is [illegible], one for each place it happens, never a guess; crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
 2. ${isDrawing ? 'The page is hand-made work — a drawing, construction or diagram.' : 'A page of working usually also carries a sketch.'} Never reduce a drawing to "[diagram]" or a one-line summary. Describe it in the transcription completely enough that someone who cannot see it could redraw it: what is drawn, how many of each feature, where each sits relative to the others, which lines are straight, parallel or closed, what is shaded, and EVERY letter, number and mark on or beside it with the thing each one labels. This is the stored record of what they handed in.
 3. readable — false if the photograph shows a blank or near-blank page, or no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met. Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
+4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. ${PAPER_UNREADABLE_RULE} Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
 5. Mark what is ON THE PAGE, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 6. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 7. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
@@ -5719,15 +5741,15 @@ RUBRIC:
 ${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}
 
 REFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):
-${exercise.reference_solution || '(none provided)'}`,
+${exercise.reference_solution || '(none provided)'}${paperEarlierPhoto(earlier)}`,
 
-    paper_grade: (exercise, transcription, isDrawing, { lang = null } = {}) => ({
+    paper_grade: (exercise, transcription, isDrawing, { lang = null, earlier = null } = {}) => ({
         system: `You mark a learner's handwritten work against a rubric. You are reading a TRANSCRIPTION of a photo of their paper${isDrawing ? ' — for this task, a description of what the drawing shows' : ''}, produced by another model. You never saw the paper yourself.
 CRITICAL: Output ONLY a JSON object:
 {"readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
 1. readable — false if the transcription is empty, is only a description of a blank or near-blank page, or shows no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met.
+2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. ${PAPER_UNREADABLE_RULE} In the transcription such a place is written [illegible].
 3. Mark what is ON THE PAPER, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 4. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 5. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
@@ -5737,7 +5759,7 @@ Rules:
 9. next_action — one short sentence: the specific thing to do next. "Redo part b, watching the sign when you move the term across" beats "practise more".
 10. Never invent working the transcription does not contain, never award a point to be kind, and never apologise for the grade.
 11. ${lang ? `${languageDirectiveForResponse(lang)} Every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the transcription of their paper is not.` : 'Write in the same language the exercise brief is written in.'}`,
-        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}`
+        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}${paperEarlierPhoto(earlier)}`
     }),
 
     // `sources` (server/sourceMaterial.js) is the learner's files, when the
