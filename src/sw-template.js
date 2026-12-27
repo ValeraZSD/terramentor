@@ -42,8 +42,10 @@ const STARTUP = __STARTUP__;
 // before it has the one it is shown in. A worker cannot ask which that is; what
 // the builds before it have kept says so.
 const LANGUAGES = __LANGUAGES__;
+/** `/assets/nl` of a language's file, whatever its build; `zh` and `zh-Hant` are two. */
+const languageOf = (path) => path.match(/^(.*\/[a-z]+(?:-[A-Z][a-z]{3}(?=-))?)-/)?.[1];
 /** This build's file of each language that one of these paths, of any build, is the file of. */
-const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => path.startsWith(url.slice(0, url.indexOf('-') + 1))));
+const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => languageOf(path) === languageOf(url)));
 async function languagesHere() {
     const kept = [];
     for (const name of await caches.keys()) {

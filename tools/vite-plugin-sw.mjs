@@ -104,7 +104,7 @@ function shellFiles(bundle) {
 
 /** The file of each interface language (`src/i18n/index.ts`). English is in the app itself. */
 const languageFiles = (bundle) => Object.entries(bundle)
-    .filter(([, c]) => c.type === 'chunk' && /[\\/]src[\\/]locales[\\/]\w+\.json$/.test(c.facadeModuleId ?? ''))
+    .filter(([, c]) => c.type === 'chunk' && /[\\/]src[\\/]locales[\\/][\w-]+\.json$/.test(c.facadeModuleId ?? ''))
     .map(([fileName]) => '/' + fileName).sort();
 
 export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root, 'public', f)) } = {}) {
