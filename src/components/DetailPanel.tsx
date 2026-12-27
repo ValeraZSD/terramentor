@@ -30,6 +30,7 @@ import { useTyping } from './PhoneNavBar';
 import TalkWay, { useTalkAway } from './talk/TalkWay';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
+import { fromDevice } from '../offline/fromDevice';
 
 type Tab = 'details' | 'questions';
 
@@ -128,6 +129,9 @@ export default function DetailPanel() {
         setTextFor(selectedNodeId);
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
+    // Text from a downloaded course is to be read: saved over the computer's, an
+    // edit of it would undo what was written there since.
+    const textLocked = fromDevice(text);
     // A kept copy shown because the read failed is read again when the server is back.
     useReloadOnReturn(!!textError || textStale, reloadText, textLoading);
     // A read that takes a moment says so; one that answers at once flashes nothing.
@@ -441,6 +445,7 @@ export default function DetailPanel() {
                                     value={description}
                                     onChange={setDescription}
                                     onSave={handleDescriptionSave}
+                                    locked={textLocked}
                                     label={isNote ? t("Material") : t("Overview")}
                                     icon={isNote ? FileText : BookOpen}
                                     badge="public"
@@ -604,6 +609,7 @@ export default function DetailPanel() {
                                     value={notes}
                                     onChange={handleNotesChange}
                                     onSave={handleNotesSave}
+                                    locked={textLocked}
                                     label={t("My notes")}
                                     icon={PenLine}
                                     badge="private"

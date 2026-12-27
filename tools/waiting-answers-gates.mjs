@@ -23,13 +23,14 @@
  * VAULT_ROOT are set here, before any server module is imported.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer, request } from 'node:http';
+import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium, gateway as gatewayTo, listen, until } from './lib/gateway.mjs';
 import { startTabs } from './lib/headlessTabs.mjs';
 
 const args = process.argv.slice(2);
@@ -48,11 +49,7 @@ const fromNoon = 12 - new Date().getUTCHours();
 const ZONE = fromNoon ? `Etc/GMT${fromNoon > 0 ? '-' : '+'}${Math.abs(fromNoon)}` : 'Etc/UTC';
 process.env.TZ = ZONE;
 
-const exe = argOf('--browser') || process.env.BROWSER_PATH || (process.platform === 'win32'
-    ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe']
-    : process.platform === 'darwin'
-        ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
-        : ['/usr/bin/google-chrome', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/chromium-browser']).find((p) => existsSync(p));
+const exe = chromium(argOf('--browser'));
 if (!exe) {
     rmSync(scratch, { recursive: true, force: true });
     if (process.env.CI) { console.log('FAIL  no Chromium-based browser on this runner'); process.exit(1); }
@@ -67,7 +64,6 @@ const { softDelete, restore } = await import(B + 'softDelete.js');
 const { computeSrsUpdate } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
 db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 
-const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
 const app = createServer(createApp());
 const appPort = await listen(app);
 
@@ -88,7 +84,7 @@ const script = (await build({
             export { api } from './src/api';
             import { createElement } from 'react';
             import { createRoot } from 'react-dom/client';
-            import { onAnswerSettled, onAnswersStuck, onAnswerUnkept } from './src/offline/answerSender';
+            import { answersToSend, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent } from './src/offline/answerSender';
             import { isCardGone } from './src/utils/srs';
             import { useStudyClock, useStudyTimeToday } from './src/hooks/useStudyClock';
             /** A screen that teaches this topic and shows today's study time, in milliseconds. */
@@ -100,6 +96,9 @@ const script = (await build({
             onAnswersStuck(() => stuck.push(Date.now()));
             export const unkept = [];
             onAnswerUnkept((a) => unkept.push(a.id));
+            /** Each time what waited was said to be over: did anything still wait? */
+            export const over = [];
+            onWaitingSent(() => over.push(answersToSend()));
             export const settled = [];
             onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message, gone: isCardGone(s.error) }));`,
         resolveDir: ROOT, loader: 'ts',
@@ -190,74 +189,13 @@ const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(
 
 // ---- the gateway ---------------------------------------------------------------
 
-/**
- * One device's way to the server. `rule` is asked about every /api request
- * ({method, path, id: the answer's, name: its whole header}) and says what
- * happens to it:
- *
- *   'pass'         as it is
- *   'cut'          the connection breaks before the server has it
- *   'lose'         the server has it, the connection breaks before the reply
- *   'half'         the reply's head and the first byte arrive, the rest does not
- *   'wordless'     the reply arrives without the word on what became of the answer
- *   {hold}         reaches the server once that promise resolves
- *   {reply}        the server has it, and its reply arrives once that promise resolves
- *   {status, type, body, headers?, after?}   something else answers, after so many ms or once that promise resolves
- *
- * While the rule says nothing about the page itself, the page always loads.
- */
-async function gateway() {
-    const g = { rule: () => 'pass', log: [], url: '', close: null };
-    const server = createServer((req, res) => {
-        const path = new URL(req.url, 'http://x').pathname;
-        if (path === '/page.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(script); }
-        if (path === '/blank') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>blank</title>'); }
-        if (!path.startsWith('/api/')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(HTML); }
-        const raw = req.headers['x-answer'];
-        const name = raw ? JSON.parse(raw) : null;
-        const chunks = [];
-        req.on('data', (c) => chunks.push(c));
-        req.on('error', () => { });
-        req.on('end', async () => {
-            const seen = { method: req.method, path, id: name?.id ?? null, name, zone: req.headers['x-time-zone'], reached: false };
-            let how = g.rule(seen);
-            g.log.push(seen);
-            if (how?.hold) { await how.hold; how = 'pass'; }
-            if (how === 'cut') return req.socket.destroy();
-            if (how?.status) {
-                if (how.after) await (typeof how.after === 'number' ? sleep(how.after) : how.after);
-                res.writeHead(how.status, { 'content-type': how.type ?? 'application/json', ...how.headers });
-                return res.end(how.body ?? '{"error":"not now"}');
-            }
-            seen.reached = true;
-            const on = request({ host: '127.0.0.1', port: appPort, method: req.method, path: req.url, headers: req.headers }, (reply) => {
-                const parts = [];
-                reply.on('data', (c) => parts.push(c));
-                reply.on('end', async () => {
-                    const body = Buffer.concat(parts);
-                    seen.outcome = reply.headers['x-answer-outcome'] ?? null;
-                    if (how?.reply) await how.reply;
-                    if (how === 'lose') return req.socket.destroy();
-                    const headers = { ...reply.headers };
-                    delete headers['transfer-encoding'];
-                    headers['content-length'] = body.length;
-                    if (how === 'wordless') delete headers['x-answer-outcome'];
-                    res.writeHead(reply.statusCode, headers);
-                    if (how !== 'half') return res.end(body);
-                    res.write(body.subarray(0, 1));
-                    setTimeout(() => req.socket.destroy(), 60);
-                });
-            });
-            on.on('error', () => req.socket.destroy());
-            on.end(Buffer.concat(chunks));
-        });
-    });
-    g.url = `http://127.0.0.1:${await listen(server)}`;
-    g.close = () => { server.closeAllConnections(); server.close(); };
-    /** Every send of one answer. */
-    g.sendsOf = (id) => g.log.filter((r) => r.id === id);
-    return g;
-}
+/** One device's way to the server (lib/gateway.mjs). The page itself always loads. */
+const gateway = () => gatewayTo(appPort, (path, res) => {
+    if (path.startsWith('/api/')) return false;
+    res.writeHead(200, { 'content-type': path === '/page.js' ? 'text/javascript' : 'text/html' });
+    res.end(path === '/page.js' ? script : path === '/blank' ? '<!doctype html><title>blank</title>' : HTML);
+    return true;
+});
 const GONE = () => 'cut';
 const UP = () => 'pass';
 /** `how` for the answers, and the server there for everything else. */
@@ -353,15 +291,6 @@ const inPage = {
     },
 };
 
-const until = async (what, ms = 45_000) => {
-    const end = Date.now() + ms;
-    for (;;) {
-        const got = await what();
-        if (got) return got;
-        if (Date.now() > end) return got;
-        await sleep(60);
-    }
-};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // The first request of each kind prepares what the server needs for it, which takes seconds on a busy machine.
@@ -570,6 +499,47 @@ scenario('a server that fails on one answer', async (c) => {
     c.check('…and it is sent like any other', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
 });
 
+scenario('whoever counts answers is told when those that waited are over', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), other = await c.open(g);
+    const over = (at = tab) => at.run(() => t.over);
+    const none = (at = tab) => until(async () => (await at.run(inPage.all)).length === 0);
+    const [one, two, three, four, five, six] = Array.from({ length: 6 }, () => feed());
+    const [first, second] = [minutes(), minutes()];
+    c.expect(one, two, three, four, five, six, first, second);
+    c.check('fixture: one given with a connection', (await c.give(tab, one)).saved === true);
+    c.check('…is no news', same(await over(), []), await over());
+    g.rule = GONE;
+    for (const a of [two, three, first]) await c.give(tab, a);
+    c.check('without one, nobody is told either', same(await over(), []), await over());
+    c.check('fixture: the other tab has read what waits', await until(async () => (await other.run(inPage.all)).length === 3, 10_000), await other.run(inPage.all));
+    await c.back(g, tab);
+    c.check('back: told once, with nothing left to send', await none() && await until(async () => same(await over(), [false]), 5_000), await over());
+    c.check('…and so is the other tab', await until(async () => same(await over(other), [false]), 5_000), await over(other));
+    g.rule = GONE;
+    await c.give(tab, second);
+    await c.back(g, tab);
+    c.check('minutes studied are in no such number', await none() && same(await over(), [false]), await over());
+    // The computer is there, and fails on one of the two.
+    g.rule = GONE;
+    for (const a of [four, five]) await c.give(tab, a);
+    await c.back(g, tab, (r) => (r.id === four.id ? { status: 500 } : 'pass'));
+    c.check('one of two could not go: told all the same, after the other went', await until(async () => five.held() === 1 && (await over()).length === 2, 10_000) && same(await over(), [false, true]), [await over(), five.held()]);
+    g.rule = UP;
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…and again once it has', await none() && await until(async () => same(await over(), [false, true, false]), 5_000), await over());
+    // The other tab is the first to see that the computer is back.
+    g.rule = GONE;
+    await c.give(tab, six);
+    await tab.run(() => { const own = fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); window.see = () => { window.fetch = own; dispatchEvent(new Event('online')); }; });
+    c.check('fixture: this tab knows that it is gone', await until(() => tab.run(() => t.serverDown()), 10_000));
+    c.check('fixture: the other has read what waits', await until(async () => (await other.run(inPage.all)).includes(six.id), 10_000), await other.run(inPage.all));
+    await c.back(g, other);
+    c.check('fixture: the other sends what waits', await until(async () => six.held() === 1 && await none(), 10_000) && await tab.run(() => t.serverDown()) && (await over()).length === 3, await over());
+    await tab.run(() => see());
+    c.check('…and this one is told as soon as it sees it too', await until(async () => same(await over(), [false, true, false, false]), 2_000), await over());
+});
+
 scenario('a server that fails on what the learner is not told of', async (c) => {
     for (const [what, query, a] of [
         ['minutes studied', '', minutes()],
@@ -696,6 +666,26 @@ for (const [title, query] of [
     if (query !== 'locks=none') c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
 });
 
+scenario('another tab may send once what was sent is off the disk', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=slow');
+    g.rule = GONE;
+    const all = [feed(), rating(newCard())];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk.length === 2);
+    await tab.run(() => {
+        window.order = [];
+        const own = IDBObjectStore.prototype.delete;
+        IDBObjectStore.prototype.delete = function (...a) { this.transaction.addEventListener('complete', () => window.order.push('off')); return own.apply(this, a); };
+        const ask = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = (name, how, work) => ask(name, how, async (...a) => { const got = await work(...a); if (name === 'terramentor-answers' && window.order.length < 3) window.order.push('let go'); return got; });
+    });
+    await c.back(g, tab);
+    await until(() => tab.run(() => window.order.length >= 3));
+    c.check('both are off it before the lock is let go', same(await tab.run(() => window.order.slice(0, 3)), ['off', 'off', 'let go']), await tab.run(() => window.order));
+});
+
 scenario('two tabs giving answers in the same moment', async (c) => {
     const g = await c.device();
     const tabs = [await c.open(g), await c.open(g)];
@@ -708,6 +698,45 @@ scenario('two tabs giving answers in the same moment', async (c) => {
     await tabs[0].close();
     await c.back(g, tabs[1]);
     c.check('the tab that is left sends them all', await until(async () => (await tabs[1].run(inPage.all)).length === 0));
+});
+
+scenario('an answer given in another tab, which is closed before it could go', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), left = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    // Not by its last try either, which can get through while it is being closed.
+    await tab.run(() => { window.fetch = () => new Promise(() => { }); });
+    await tab.close();
+    g.rule = UP;
+    c.check('fixture: the tab that is left has read it, and has seen no sign of a connection lost or found', await until(async () => (await left.run(inPage.all)).includes(a.id)) && await left.run(() => !t.serverDown()));
+    c.check('it is sent from there all the same', await until(() => a.held() === 1, 15_000) && await until(async () => (await left.run(inPage.all)).length === 0), [a.held(), await left.run(inPage.all)]);
+});
+
+scenario('the same, with the tab that is left in a long pause between its own tries', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), left = await c.open(g);
+    const own = feed(), a = feed();
+    c.expect(own, a);
+    const fails = (r) => (r.id === own.id ? { status: 500 } : 'pass');
+    g.rule = fails;
+    await c.give(left, own);
+    const tries = () => g.sendsOf(own.id).length;
+    for (let n = tries(); n < 7; n = tries()) {
+        await left.run(() => { dispatchEvent(new Event('online')); });
+        await until(() => tries() > n);
+    }
+    g.rule = GONE;
+    c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    // Not by its last try either, as above.
+    await tab.run(() => { window.fetch = () => new Promise(() => { }); });
+    await tab.close();
+    g.rule = fails;
+    c.check('it is sent from there, and does not wait for that pause to end', await until(() => a.held() === 1, 15_000), [a.held(), await left.run(inPage.all)]);
+    g.rule = UP;
+    await left.run(() => { dispatchEvent(new Event('online')); });
 });
 
 scenario('the page is left in the moment of the answer', async (c) => {
@@ -726,9 +755,10 @@ scenario('the page is left in the moment of the answer', async (c) => {
     await sleep(500);
     c.check('its page is gone before the browser has a connection for it', g.sendsOf(now.id).length === 0);
     await other.close();
-    c.check('with a connection the server has it, though the page never comes back', await until(() => now.held() === 1, 10_000));
+    const arrived = await until(() => now.held() === 1, 10_000), sends = g.sendsOf(now.id).length;
     // Its disk has not written the answer by the time it goes.
     const kept = await c.open(g, 'disk=slow-writes');
+    c.check('with a connection the server has it, though the page never comes back', arrived, { sends, held: now.held(), stored: await kept.run(inPage.all) });
     g.rule = GONE;
     const offline = feed();
     c.expect(offline);

@@ -130,6 +130,8 @@ export function answeredByServer(res: Pick<Response, 'status' | 'headers'>): boo
 const PROBE_URL = '/api/build';
 /** A probe that has not been answered in this long counts as no answer. */
 const PROBE_TIMEOUT_MS = 8_000;
+/** While the line is up, one that has been silent this long is not waited for. */
+const SILENT_PROBE_MS = 2_000;
 /** Seconds between probes while the server is unreachable: quick at first, for
  *  a laptop lid opened again, then a calm steady pace. */
 const RETRY_MS = [2_000, 4_000, 8_000, 15_000];
@@ -143,6 +145,9 @@ let watching = false;
 let answers = 0;
 /** `answers` when the probe now out was sent. */
 let answersAtProbe = 0;
+/** When the probe now out was sent, and what ends it. */
+let probeSentAt = 0;
+let dropProbe = () => { };
 /** Bumped by `resetServerReach`: a probe sent before it publishes nothing after it. */
 let epoch = 0;
 const listeners = new Set<() => void>();
@@ -178,6 +183,17 @@ export function noteNoAnswer(err?: unknown, background = false): void {
 }
 
 /**
+ * Neither a request nor the probe has been answered in the time a screen
+ * waits, and a course kept on this device answers from here
+ * (src/offline/deviceReplies.ts): the line goes up, and the asking goes on.
+ */
+export function noteSilence(): void {
+    if (down) return;
+    publish(true);
+    scheduleRetry();
+}
+
+/**
  * Ask the server directly whether it is there. Resolves true when it is NOT
  * (and the line goes up), false when it answered. Calls made while a probe is
  * out share that probe, unless a request was answered after it was sent: its
@@ -192,16 +208,41 @@ export function confirmUnreachable(): Promise<boolean> {
         const epochJoined = epoch;
         return probing.then((gone) => (gone || answers !== joined || epoch !== epochJoined ? gone : confirmUnreachable()));
     }
+    return sendProbe();
+}
+
+/**
+ * Is it back? A probe that has been silent as long as a screen waits went out
+ * on a connection that is gone, so its answer may never come: a new one is
+ * sent in its place.
+ */
+function askAgain(): void {
+    if (!down) return;
+    if (!probing) { void sendProbe(); return; }
+    const left = SILENT_PROBE_MS - (Date.now() - probeSentAt);
+    if (left > 0) { askIn(left); return; }
+    const drop = dropProbe;
+    void sendProbe();
+    drop();
+}
+
+function sendProbe(): Promise<boolean> {
     watch();
     const answersBefore = answers;
     answersAtProbe = answers;
     const epochBefore = epoch;
-    const mine: Promise<boolean> = probe().then((answered) => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    dropProbe = () => controller?.abort();
+    probeSentAt = Date.now();
+    const mine: Promise<boolean> = probe(controller).then((answered) => {
         if (epoch !== epochBefore) return !answered;
-        probing = null;
+        const newest = probing === mine;
+        if (newest) probing = null;
         if (answered) { noteAnswered(); return false; }
         // Another request was answered while this probe waited: the server is there.
         if (answers !== answersBefore) return false;
+        // Dropped for a newer one, which says how it is.
+        if (!newest) return probing ?? down;
         publish(true);
         scheduleRetry();
         return true;
@@ -210,8 +251,7 @@ export function confirmUnreachable(): Promise<boolean> {
     return mine;
 }
 
-async function probe(): Promise<boolean> {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+async function probe(controller: AbortController | null): Promise<boolean> {
     const timer = setTimeout(() => controller?.abort(), PROBE_TIMEOUT_MS);
     try {
         const res = await fetch(PROBE_URL, { cache: 'no-store', credentials: 'include', signal: controller?.signal });
@@ -224,19 +264,22 @@ async function probe(): Promise<boolean> {
 }
 
 function scheduleRetry() {
-    if (retryTimer) clearTimeout(retryTimer);
     const wait = RETRY_MS[Math.min(retries, RETRY_MS.length - 1)];
     retries++;
-    retryTimer = setTimeout(() => { retryTimer = null; if (down) void confirmUnreachable(); }, wait);
+    askIn(wait);
+}
+
+function askIn(ms: number) {
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { retryTimer = null; askAgain(); }, ms);
 }
 
 /** Probe at once when the device says it is back online or the page is shown again. */
 function watch() {
     if (watching || typeof window === 'undefined') return;
     watching = true;
-    const again = () => { if (down) void confirmUnreachable(); };
-    window.addEventListener('online', again);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') again(); });
+    window.addEventListener('online', askAgain);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') askAgain(); });
 }
 
 /** Subscribe to changes of `serverDown()`; returns the unsubscribe. */

@@ -102,7 +102,7 @@ for (const [group, members] of Object.entries(GROUPS)) {
 const BROWSER_PLACES = {
     'browser-scroll': ['tools/page-scroll-gates.mjs'],
     'browser-layout': ['tools/larger-ui-gates.mjs', 'tools/panel-fit-gates.mjs'],
-    'browser-other': ['tools/assistant-scroll-gates.mjs', 'tools/perf-budget-gates.mjs', 'tools/plan-views-gates.mjs', 'tools/scene3d-gates.mjs', 'tools/waiting-answers-gates.mjs'],
+    'browser-other': ['tools/assistant-scroll-gates.mjs', 'tools/downloaded-course-gates.mjs', 'tools/perf-budget-gates.mjs', 'tools/plan-views-gates.mjs', 'tools/scene3d-gates.mjs', 'tools/waiting-answers-gates.mjs'],
 };
 for (const [shard, want] of Object.entries(BROWSER_PLACES)) {
     check(`${shard} holds exactly ${want.map((s) => s.slice(6)).join(', ')}`, JSON.stringify([...byShard[shard]].sort()) === JSON.stringify(want), byShard[shard].join('\n'));

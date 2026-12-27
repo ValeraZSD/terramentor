@@ -3,6 +3,7 @@ import { AlertCircle, Hourglass, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { useServerDown } from '../hooks/useServerDown';
+import { answersToSend, onWaitingSent } from '../offline/answerSender';
 import { confirmUnreachable, isUnreached } from '../utils/serverReach';
 import { failureText } from '../utils/failureText';
 
@@ -181,4 +182,19 @@ export function useReloadOnReturn(waiting: boolean, reload: () => unknown, busy 
         wasDown.current = false;
         if (waiting) void latest.current();
     }, [down, waiting, busy]);
+}
+
+/**
+ * The same for a screen that counts answers (a course's progress, its cards).
+ * Those that waited here have to be with the computer first, or its numbers
+ * would lose them: shown as a downloaded course has them (`fromHere`) they
+ * stay until then. And what the computer said is read again once they are
+ * there: the screen may have been opened a moment before.
+ */
+export function useReloadWithAnswers(failed: boolean, fromHere: boolean, reload: () => unknown, busy = false): void {
+    useReloadOnReturn(failed || fromHere, () => { if (failed || !answersToSend()) return reload(); }, busy);
+    const over = () => { if (!fromHere || !answersToSend()) void reload(); };
+    const latest = useRef(over);
+    latest.current = over;
+    useEffect(() => onWaitingSent(() => latest.current()), []);
 }

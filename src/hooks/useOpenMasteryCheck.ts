@@ -15,7 +15,7 @@ export function useOpenMasteryCheck() {
         // The server's own default is enforced: a read that fails must not
         // offer a way past the check that the learner's setting may forbid.
         let advisory = false;
-        try { advisory = (await api.getSettings()).mastery_gate_mode !== 'enforced'; } catch { /* enforced is the default */ }
+        try { advisory = (await api.getSettings({ here: true })).mastery_gate_mode !== 'enforced'; } catch { /* enforced is the default */ }
         openMasteryGate(nodeId, nodeTitle, advisory, projectId ?? null);
     }, [openMasteryGate]);
 }

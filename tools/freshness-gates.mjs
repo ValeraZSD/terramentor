@@ -152,6 +152,10 @@ console.log('\n--- the service worker is a build artefact ----------------------
         (template.match(/__PRECACHE__/g) || []).length, 1);
     check('__STARTUP__ appears exactly once in the template',
         (template.match(/__STARTUP__/g) || []).length, 1);
+    check('__ENGINE__ appears exactly once in the template',
+        (template.match(/__ENGINE__/g) || []).length, 1);
+    check('__LANGUAGES__ appears exactly once in the template',
+        (template.match(/__LANGUAGES__/g) || []).length, 1);
 
     ok('no static public/sw.js shadows the emitted one',
         !existsSync(join(repoRoot, 'public', 'sw.js')),
@@ -176,7 +180,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     const first = emit(bundleOf('assets/index-1.js'));
     check('it is emitted as sw.js', first.fileName, 'sw.js');
     ok('no placeholder survives into the emitted worker',
-        !first.source.includes('__BUILD__') && !first.source.includes('__PRECACHE__') && !first.source.includes('__STARTUP__'));
+        !/__(BUILD|PRECACHE|STARTUP|ENGINE|LANGUAGES)__/.test(first.source));
     ok('the cache is named after the build',
         /const CACHE = `terramentor-\$\{BUILD\}`/.test(first.source) && /const BUILD = '[0-9a-f]{8,}'/.test(first.source));
 
@@ -192,7 +196,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // worker's install is what brings them to a device that goes offline.
     {
         const src = (f) => readFileSync(join(repoRoot, 'src', 'components', f), 'utf8');
+        // The other screens, which the app fetches in its first idle moment.
+        const app = src('../App.tsx');
+        const screens = [...app.match(/const preload = \(\) => \{[\s\S]*?\n        \};/)[0].matchAll(/preloadRouteChunk\(k\("[^"]+"\), (\w+)\)/g)]
+            .map(m => app.match(new RegExp(`const ${m[1]} = \\(\\) => import\\('\\./components/([\\w/]+)'\\)`))[1]);
+        ok('(the idle preload names the screens a course is opened on)', screens.includes('Workspace') && screens.includes('ProjectsGrid'), screens.join(' '));
         const imported = [
+            ...screens,
+            ...[...src('ScheduleModalHost.tsx').matchAll(/=> import\('\.\/([\w/]+)'\)/g)].map(m => m[1]),
             ...[...src('feed/feedCards.tsx').matchAll(/await import\('\.\/([\w/]+)'\)/g)].map(m => `feed/${m[1]}`),
             ...[...src('overlays.tsx').matchAll(/=> withFonts\(import\('\.\/([\w/]+)'\)\)/g)].map(m => m[1]),
         ].sort();
@@ -203,6 +214,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
             'assets/index-9.js': { type: 'chunk', isEntry: true, imports: [], moduleIds: ['Z:/app/src/main.tsx'], viteMetadata: css() },
             'assets/vendor-katex-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/node_modules/katex/k.js'], viteMetadata: css('assets/vendor-katex-9.css') },
             'assets/lazy-route-9.js': { type: 'chunk', isEntry: false, imports: [], moduleIds: ['Z:/app/src/views/X.tsx'], viteMetadata: css() },
+            'assets/nl-9-x.js': { type: 'chunk', isEntry: false, imports: [], facadeModuleId: 'Z:\\app\\src\\locales\\nl.json', moduleIds: ['Z:/app/src/locales/nl.json'], viteMetadata: css() },
             'assets/KaTeX_Main-Regular-9.ttf': { type: 'asset' },
         };
         for (const font of readdirSync(join(repoRoot, 'node_modules/katex/dist/fonts')).filter(n => n.endsWith('.woff2'))) real[`assets/${font.replace('.woff2', '-9.woff2')}`] = { type: 'asset' };
@@ -213,6 +225,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
             real[`assets/od-${i}.js`] = { type: 'chunk', isEntry: false, imports: ['assets/vendor-katex-9.js'], facadeModuleId: `Z:\\app\\${f.replaceAll('/', '\\')}`, moduleIds: [], viteMetadata: css(`assets/od-${i}.css`) };
         });
         const listed = JSON.parse(emit(real).source.match(/const PRECACHE = (\[.*?\]);/s)[1]);
+        check('the worker knows the file of each interface language', JSON.parse(emit(real).source.match(/const LANGUAGES = (\[.*?\]);/)[1]), ['/assets/nl-9-x.js']);
+        ok('...and does not precache it', !listed.includes('/assets/nl-9-x.js'));
         ok('the on-demand code is precached with its stylesheet', ON_DEMAND.every((_, i) => listed.includes(`/assets/od-${i}.js`) && listed.includes(`/assets/od-${i}.css`)));
         ok('...and what it imports, KaTeX with its stylesheet', listed.includes('/assets/vendor-katex-9.js') && listed.includes('/assets/vendor-katex-9.css'));
         check('...and the faces a page waits for, as woff2 only', listed.filter(f => f.includes('KaTeX_')).sort(), waited.sort());
@@ -244,11 +258,13 @@ console.log('\n--- the service worker is a build artefact ----------------------
     ok('the water of a reload is precached, and an edit to it alone emits a different worker', withWater('a').includes('"/reload-water.js"') && withWater('a') !== withWater('b'));
 
     const { runInNewContext } = await import('node:vm');
-    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
+    /** The document of a build whose entry script is this one. */
+    const pageOf = (entry) => `<!DOCTYPE html>\n<html lang="en">\n\n<head>\n<script src="/boot-guard.js"></script><script type="module" crossorigin src="/assets/${entry}"></script><link rel="stylesheet" crossorigin href="/assets/index-1.css"></head><body></body></html>`;
+    const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' }, html = pageOf('index-1.js') } = {}) => {
         const puts = [];
         const listeners = {};
         const cache = { put: async (key) => { puts.push(key); }, match: async () => undefined, add: async () => { } };
-        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', headers: new Headers(headers), clone() { return this; } };
+        const res = { ok: status >= 200 && status < 300, status, redirected, type: 'basic', headers: new Headers(headers), clone() { return this; }, text: async () => html };
         runInNewContext(first.source, {
             self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
             caches: { open: async () => cache, keys: async () => [], delete: async () => true },
@@ -258,7 +274,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         let answered;
         listeners.fetch({ request: { method: 'GET', mode: 'navigate', url: 'http://app.test/projects' }, respondWith: (p) => { answered = p; } });
         const got = await answered;
-        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 5));
         return { puts, got, res };
     };
     {
@@ -268,6 +284,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const bad = await navigate({ status: 502 });
         check('a proxy\'s 502 is NOT kept as the offline shell', bad.puts, []);
         ok('...but the page still sees the answer the network gave', bad.got === bad.res);
+        // A worker about to be replaced is asked for the new build's page too.
+        check('nor another build\'s page, whose files are not beside it', (await navigate({ html: pageOf('index-2.js') })).puts, []);
+        check('nor a page that is not the app at all', (await navigate({ html: '<html><head></head>closed for the night</html>' })).puts, []);
         check('nor is a page reached by a redirect', (await navigate({ redirected: true })).puts, []);
         check('nor a page that says it is not the app\'s own', (await navigate({ headers: { 'content-type': 'text/html', 'X-Not-App-Shell': '1' } })).puts, []);
         // A file opened as a page is not the shell: kept under '/', it would be
@@ -293,11 +312,11 @@ console.log('\n--- the service worker is a build artefact ----------------------
             const cache = {
                 put: async (key) => { puts.push(key); },
                 add: async (url) => { if (!answer(url).ok) throw new TypeError('bad status'); puts.push(url); },
-                match: async () => undefined,
+                match: async () => undefined, keys: async () => [],
             };
             runInNewContext(first.source, {
                 self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' } },
-                caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+                caches: { has: async () => false, open: async () => cache, keys: async () => [], delete: async () => true },
                 fetch: async (url) => answer(url),
                 AbortController, URL, setTimeout, clearTimeout,
             });
@@ -306,13 +325,154 @@ console.log('\n--- the service worker is a build artefact ----------------------
             await installing;
             return puts;
         };
-        const puts = await install({ ok: true, status: 200, redirected: true, ...typed('text/html') });
+        const page = (type, { redirected = false, entry = '/assets/index-1.js' } = {}) => ({
+            ok: true, status: 200, redirected, ...typed(type), clone() { return this; }, text: async () => `<script type="module" src="${entry}"></script>`,
+        });
+        const puts = await install(page('text/html', { redirected: true }));
         ok('install keeps the entry script', puts.includes('/assets/index-1.js'));
         ok('install does NOT keep a redirected \'/\' as the shell', !puts.includes('/'));
         ok('...nor a precache url that failed', !puts.includes('/theme-boot.js'));
         ok('...nor a page that answered for a script', !puts.includes('/lang-boot.js'), puts.join(', '));
-        ok('...nor a \'/\' that is not a page', !(await install({ ok: true, status: 200, redirected: false, ...typed('application/json') })).includes('/'));
-        ok('install keeps a \'/\' that is the page', (await install({ ok: true, status: 200, redirected: false, ...typed('text/html; charset=utf-8') })).includes('/'));
+        ok('...nor a \'/\' that is not a page', !(await install(page('application/json'))).includes('/'));
+        ok('...nor a \'/\' of another build, whose files this one does not have', !(await install(page('text/html', { entry: '/assets/index-2.js' }))).includes('/'));
+        ok('install keeps a \'/\' that is the page', (await install(page('text/html; charset=utf-8'))).includes('/'));
+    }
+
+    // The study engine (tools/vite-plugin-engine.mjs) is only for a device that
+    // keeps a course, and that device must never be without the one its page asks for.
+    {
+        const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
+        const locale = (name) => ({ type: 'chunk', isEntry: false, imports: [], facadeModuleId: `Z:/app/src/locales/${name}.json`, viteMetadata: { importedCss: new Set() } });
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja') });
+        const CACHE = `terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`;
+        check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
+        ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
+
+        const pathOf = (key) => new URL(typeof key === 'string' ? key : key.url, 'http://app.test').pathname;
+        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body });
+        /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it; `windows` it has open, and the `others` of its workers. */
+        const device = (names, network, { windows = 1, others = {} } = {}) => {
+            const held = new Map(Object.entries(names).map(([name, paths]) => [name, new Map(paths.map((p) => [p, answer(`kept ${p}`)]))]));
+            const asked = [], listeners = {};
+            const cacheOf = (files) => ({
+                match: async (key) => files.get(pathOf(key)), put: async (key, res) => { files.set(pathOf(key), res); },
+                delete: async (key) => files.delete(pathOf(key)), keys: async () => [...files.keys()].map((p) => ({ url: `http://app.test${p}` })),
+            });
+            runInNewContext(source, {
+                self: { addEventListener: (type, fn) => { listeners[type] = fn; }, location: { origin: 'http://app.test' }, registration: { installing: null, waiting: null, ...others }, clients: { claim: async () => { }, matchAll: async () => Array(windows).fill({}) } },
+                caches: {
+                    has: async (name) => held.has(name), keys: async () => [...held.keys()], delete: async (name) => held.delete(name),
+                    open: async (name) => { if (!held.has(name)) held.set(name, new Map()); return cacheOf(held.get(name)); },
+                    match: async (key, { cacheName }) => held.get(cacheName)?.get(pathOf(key)),
+                },
+                fetch: async (key) => { asked.push(pathOf(key)); return network(pathOf(key)); },
+                AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
+            });
+            return {
+                asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
+                run: async (type) => { let work; listeners[type]({ waitUntil: (p) => { work = p; } }); await work; },
+                /** What it says to a page that has loaded `urls`, and the shell `shell`, and opens its courses with `engine`: each word, with what it had asked for by then. */
+                words: async (urls, shell = ['/assets/index-1.js'], engine) => {
+                    const said = []; let work;
+                    listeners.message({ data: { type: 'KEEP', urls, shell, engine }, ports: [{ postMessage: (a) => { said.push([a, asked.length]); } }], waitUntil: (p) => { work = p; } });
+                    await work; return said;
+                },
+                async keep(...of) { return (await this.words(...of)).at(-1)[0]; },
+                get: async (path) => {
+                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
+                    const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
+                },
+            };
+        };
+        const pageOf = (entry) => answer(`<script type="module" crossorigin src="${entry}"></script>`, { type: 'text/html' });
+        const fine = (path) => (path === '/' ? pageOf('/assets/index-1.js') : answer(`sent ${path}`));
+        const gone = () => { throw new TypeError('Failed to fetch'); };
+        const OFFLINE = 'terramentor-offline';
+
+        const without = device({}, fine);
+        await without.run('install');
+        ok('a device with no course does not load the engine', !without.asked.some((p) => p.includes('study-')), without.asked.join(' '));
+        check('...and one asked for goes to the network', (await without.get(code)).body, `sent ${code}`);
+        ok('...without that making the cache that says "a course is kept here"', !without.has(OFFLINE));
+        check('...or filling the build\'s own', without.files(CACHE).filter((p) => p.includes('study-')), []);
+
+        const old = ['/assets/study-engine-0z.js', '/assets/study-sqlite-1a.wasm'];
+        const keeps = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, fine);
+        await keeps.run('install');
+        check('a device that keeps a course gets the new build\'s engine at install', keeps.files(OFFLINE), [old[0], code, wasm].sort());
+        check('...only what it had not', keeps.asked.filter((p) => p.includes('study-')), [code]);
+        await keeps.run('activate');
+        ok('the courses\' cache outlives the old build\'s', keeps.has(OFFLINE) && !keeps.has('terramentor-old'));
+        check('...and the old engine leaves it', keeps.files(OFFLINE), [code, wasm]);
+
+        // A name that never changes says nothing of what is in the file.
+        const twice = device({ [CACHE]: ['/', '/theme-boot.js', '/assets/index-1.js'] }, fine);
+        await twice.run('install');
+        check('an install asks again for a file whose name never changes, and not for one named after its content',
+            ['/theme-boot.js', '/assets/index-1.js'].map((p) => twice.asked.includes(p)), [true, false]);
+
+        const later = device({ [OFFLINE]: [code, wasm] }, gone);
+        check('with no connection the engine comes from there', (await later.get(code)).body, `kept ${code}`);
+
+        // The app does not paint before it has the language it is shown in.
+        const dutch = device({ 'terramentor-old': ['/', '/assets/nl-0z.js'] }, fine);
+        await dutch.run('install');
+        check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
+
+        // What a first visit loaded before there was a worker, and what an install left out.
+        const first = '/assets/index-1.js';
+        const visited = device({ [CACHE]: ['/'] }, fine);
+        check('a page can have the app kept, with what it has loaded of it', await visited.keep(['/assets/nl-1a.js', code, '/api/settings', 'https://elsewhere.test/x.js']), true);
+        ok('...all of the shell, and that file', [first, '/theme-boot.js', '/assets/nl-1a.js'].every((p) => visited.files(CACHE).includes(p)), visited.files(CACHE).join(' '));
+        ok('...not what is not the app\'s, or has a place of its own', !visited.files(CACHE).some((p) => /study-|api|x\.js/.test(p)) && !visited.asked.some((p) => /study-|api|x\.js/.test(p)), visited.asked.join(' '));
+        ok('...and the page it was opened with stays the one it has', !visited.asked.includes('/'), visited.asked.join(' '));
+        check('...and it is told when some of it could not be', await device({ [CACHE]: ['/'] }, (path) => (path === first ? gone() : fine(path))).keep([]), false);
+
+        const [atWork, done] = await device({ [CACHE]: ['/'] }, fine).words([]);
+        check('it says at once that it is at work, before it asks for anything', atWork, ['coming', 0]);
+        ok('...and then whether all is there', done[0] === true && done[1] > 0, String(done));
+
+        // The computer may have moved on to a newer build since this worker came.
+        const behind = device({ [CACHE]: [] }, (path) => (path === '/' ? pageOf('/assets/index-2.js') : fine(path)));
+        check('a newer build\'s page is not kept as this one\'s: the app is not whole', await behind.keep([]), false);
+        ok('...and what opens without a connection is not a page whose files are missing', !behind.files(CACHE).includes('/'), behind.files(CACHE).join(' '));
+        const elder = device({ [CACHE]: ['/'] }, fine);
+        check('a page of another build can have this one kept too', await elder.keep(['/assets/nl-0z.js', '/assets/Lesson-0z.js'], ['/assets/index-0.js']), true);
+        ok('...in the language it is shown in, this build\'s file of it', elder.files(CACHE).includes('/assets/nl-1a.js') && !elder.files(CACHE).includes('/assets/ja-1a.js'), elder.files(CACHE).join(' '));
+        ok('...and none of the other build\'s files are asked for', !elder.asked.some((p) => p.includes('-0z')), elder.asked.join(' '));
+
+        // A course kept while an update waits: that worker installed when there was no course.
+        const waited = device({ [CACHE]: ['/'], [OFFLINE]: old }, fine);
+        check('a worker that came before the first course is asked for its engine as well', await waited.keep([]), true);
+        check('...and has it from then on, the other build\'s gone', waited.files(OFFLINE), [code, wasm]);
+        check('...and says no when it could not get it', await device({ [CACHE]: ['/'], [OFFLINE]: old }, (path) => (path === code ? gone() : fine(path))).keep([]), false);
+        for (const [what, open] of [['another window is open, which may be the other build\'s', { windows: 2 }], ['a newer worker waits, whose engine it is', { others: { waiting: {} } }], ['a newer worker is on its way in', { others: { installing: {} } }]]) {
+            const kept = device({ [CACHE]: ['/'], [OFFLINE]: old }, fine, open);
+            check(`the other engine stays while ${what}`, [await kept.keep([]), kept.files(OFFLINE)], [true, [old[0], code, wasm].sort()]);
+            await kept.run('activate');
+            check('...and through a handover', kept.files(OFFLINE), [old[0], code, wasm].sort());
+        }
+        // A page can be of another build than its worker: the new build's when its
+        // worker could not come in, or the one from before, left open alone.
+        const apart = device({ [CACHE]: ['/'], [OFFLINE]: [old[0], '/assets/study-engine-9y.js'] }, fine);
+        check('a page of another build asks, alone: what it opens its courses with stays, a third build\'s goes',
+            [await apart.keep([], ['/assets/index-0.js'], old), apart.files(OFFLINE)], [true, [old[0], code, wasm].sort()]);
+        check('a window of another build gets the engine it asks for from there', (await device({ [OFFLINE]: old }, gone).get(old[0])).body, `kept ${old[0]}`);
+
+        for (const [what, reply] of [['has a script that does not arrive', gone]]) {
+            const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
+            ok(`a build that ${what} does not take over a device that keeps a course`, await cut.run('install').then(() => false, () => true));
+            check('...and leaves nothing of itself behind', [cut.has(CACHE), cut.has('terramentor-old')], [false, true]);
+            const second = device({ [CACHE]: ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
+            await second.run('install').catch(() => { });
+            ok('...but not without what it had already, which may be the one in charge', second.files(CACHE).includes('/'));
+            ok('...and does take over any other, as before', await device({ 'terramentor-old': ['/'] }, (path) => (path === first ? reply() : fine(path))).run('install').then(() => true, () => false));
+        }
+        for (const [what, reply] of [['is not there', () => answer('', { status: 404 })], ['is answered by a page', () => answer('', { type: 'text/html' })], ['does not arrive', gone]]) {
+            const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, (path) => (path === code ? reply() : fine(path)));
+            const failed = await cut.run('install').then(() => false, () => true);
+            ok(`a build whose engine ${what} does not take over a device that keeps a course`, failed && cut.files(OFFLINE).join() === old.slice().sort().join(), cut.files(OFFLINE).join(' '));
+        }
     }
 
     // The boot guard (public/boot-guard.js) is part of the shell: precached,
@@ -341,6 +501,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
     // change (boot scripts, icons) are network-first; hashed assets stay
     // cache-first.
     {
+        /** What a worker makes itself: the kept page, and "no answer". */
+        const Answered = class { constructor(body, { headers }) { this.body = body; this.headers = headers; } static error() { return { type: 'error' }; } };
         const runWorker = ({ open, fetchImpl }) => {
             const listeners = {};
             runInNewContext(first.source, {
@@ -350,7 +512,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 AbortController, URL,
                 // A clock ten times fast: a bounded wait of seconds is a few hundred ms here.
                 setTimeout: (fn, ms, ...a) => setTimeout(fn, ms / 10, ...a), clearTimeout,
-                Response: { error: () => ({ type: 'error' }) },
+                Headers, Response: Answered,
             });
             return (path, mode = 'no-cors') => {
                 let answered = Promise.resolve('NOT HANDLED');
@@ -358,7 +520,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 return answered;
             };
         };
-        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; } });
+        const answer = (body) => ({ ok: true, status: 200, redirected: false, type: 'basic', headers: new Headers(), body, clone() { return this; }, text: async () => `<head>${body}` });
         const network = (body) => async (req) => ({ ...answer(body), headers: new Headers({ 'content-type': req?.mode === 'navigate' ? 'text/html; charset=utf-8' : 'text/javascript' }) });
         const offline = async () => { throw new TypeError('Failed to fetch'); };
         const within = (p, ms) => Promise.race([Promise.resolve(p).catch((e) => `REJECTED ${e?.message}`), new Promise((r) => setTimeout(() => r('HUNG'), ms))]);
@@ -366,13 +528,16 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const kept = { match: async () => answer('kept'), put: async () => { } };
 
         const opened = { hanging: 0, failing: 0 };
-        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: network('fresh') });
+        const page = async (req) => ({ ...(await network('fresh')(req)), text: async () => pageOf('index-1.js') });
+        const hanging = runWorker({ open: () => { opened.hanging++; return never(); }, fetchImpl: page });
         check('a navigation answers from the network while cache storage hangs',
             (await within(hanging('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        await new Promise((r) => setTimeout(r, 5));
         ok('...having gone to keep it as the shell', opened.hanging > 0, String(opened.hanging));
-        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: network('fresh') });
+        const failing = runWorker({ open: async () => { opened.failing++; throw new Error('cache storage is broken'); }, fetchImpl: page });
         check('...and while cache storage fails',
             (await within(failing('/', 'navigate'), 1500))?.body ?? 'no answer', 'fresh');
+        await new Promise((r) => setTimeout(r, 5));
         ok('...having gone to keep it there too', opened.failing > 0, String(opened.failing));
         check('an asset answers from the network, within the bound, while cache storage hangs',
             (await within(hanging('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'fresh');
@@ -399,13 +564,14 @@ console.log('\n--- the service worker is a build artefact ----------------------
             (await within(empty('/update-moment.js'), 1500))?.type ?? 'HUNG', 'error');
         check('a hashed asset is still served from the cache first',
             (await within(online('/assets/index-1.js'), 1500))?.body ?? 'no answer', 'kept');
-        check('offline, a navigation still gets the kept shell',
-            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+        // The app then does not wait for the computer to not answer once more.
+        check('offline, a navigation still gets the kept shell, which says that it is the copy',
+            (await within(cut('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
         // Reloaded by hand in the middle of an update, behind such a proxy: the
         // app's own page, which goes on waiting, never the proxy's error page.
         const answers = (code, cache) => runWorker({ open: async () => cache, fetchImpl: async () => ({ ...answer('proxy'), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) }) });
         check('a navigation a proxy answers 502 for gets the kept shell',
-            (await within(answers(502, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', 'kept');
+            (await within(answers(502, kept)('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
         check('...the 502 itself when there is no copy',
             (await within(answers(502, { match: async () => undefined, put: async () => { } })('/', 'navigate'), 1500))?.body ?? 'no answer', 'proxy');
         check('...and the server\'s own 404 stands',
@@ -423,10 +589,75 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const status = (code, body) => async () => ({ ...answer(body), ok: false, status: code, headers: new Headers({ 'content-type': 'text/html' }) });
         check('a boot script a proxy answers 502 for comes from the cache',
             (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('...and so does the app\'s page',
+            (await within(runWorker({ open: async () => kept, fetchImpl: status(502, 'proxy') })('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
         check('...the 502 itself when there is no copy',
             (await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: status(502, 'proxy') })('/boot-guard.js'), 1500))?.body ?? 'no answer', 'proxy');
         check('...and a 404 from the server is not covered up by an old copy',
             (await within(runWorker({ open: async () => kept, fetchImpl: status(404, 'gone') })('/theme-boot.js'), 1500))?.body ?? 'no answer', 'gone');
+
+        // A computer that takes the connection and is silent. Asked again for
+        // every file whose name never changes, each start of the app would wait
+        // out the time limit once more, and the scripts of a page come in turn.
+        {
+            const asked = [];
+            const silent = runWorker({ open: async () => kept, fetchImpl: (req, { signal }) => { asked.push(new URL(req.url).pathname); return new Promise((_, bad) => signal.addEventListener('abort', () => bad(new Error('aborted')))); } });
+            check('a computer that is silent: the page comes from the copy', (await within(silent('/', 'navigate'), 1500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+            check('...and so do its boot scripts, without asking for each',
+                [(await within(silent('/boot-guard.js'), 1500))?.body, (await within(silent('/theme-boot.js'), 1500))?.body, asked], ['kept', 'kept', ['/']]);
+            let there = false;
+            const woken = [];
+            const back = runWorker({ open: async () => kept, fetchImpl: async (req) => { woken.push(new URL(req.url).pathname); if (!there) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });
+            await within(back('/', 'navigate'), 1500);
+            there = true;
+            await within(back('/', 'navigate'), 1500);
+            check('...and once it answers, they come from it again', (await within(back('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+
+            // A page opened before the computer went asks for files only, no page.
+            const files = [];
+            let up = false;
+            const some = { match: async (key) => (/lazy/.test(key.url ?? key) ? undefined : answer('kept')), put: async () => { } };
+            const open = runWorker({ open: async () => some, fetchImpl: async (req) => { files.push(new URL(req.url).pathname); if (!up) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });
+            await within(open('/boot-guard.js'), 1500);
+            await within(open('/theme-boot.js'), 1500);
+            check('a file that got no answer spares the next one the wait as well', files, ['/boot-guard.js']);
+            up = true;
+            await within(open('/assets/lazy-1.js'), 1500);
+            check('...and one that got an answer ends that', (await within(open('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+        }
+        {
+            // Stored as it came, compressed; read as text, it is neither that nor that long.
+            const packed = { match: async () => ({ ...answer('kept'), headers: new Headers({ 'content-type': 'text/html', 'content-encoding': 'br', 'content-length': '12' }) }), put: async () => { } };
+            const page = await within(runWorker({ open: async () => packed, fetchImpl: offline })('/', 'navigate'), 1500);
+            check('the kept page does not say that it is compressed, nor how long it was', [...(page?.headers?.keys?.() ?? ['no answer'])], ['content-type']);
+        }
+
+        // A phone that has just woken can need seconds to open its cache. With
+        // the computer gone too the copy is all there is: given up on, it left
+        // the browser's own error page in place of an app that was there.
+        {
+            const slow = { open: () => new Promise((ok) => setTimeout(() => ok(kept), 500)) };
+            const silence = (_req, { signal } = {}) => new Promise((_ok, no) => { signal?.addEventListener('abort', () => no(new Error('aborted'))); });
+            for (const [what, fetchImpl] of [['is gone', offline], ['is silent', silence]]) {
+                const woken = runWorker({ ...slow, fetchImpl });
+                check(`the computer ${what} and the cache needs five seconds: the app's page comes`,
+                    (await within(woken('/', 'navigate'), 2500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+                check('...and so do its scripts',
+                    [(await within(woken('/assets/index-1.js'), 2500))?.body, (await within(woken('/boot-guard.js'), 2500))?.body], ['kept', 'kept']);
+            }
+            check('...and a script asked for first of all, by a page that was open',
+                (await within(runWorker({ ...slow, fetchImpl: offline })('/boot-guard.js'), 2500))?.body ?? 'no answer', 'kept');
+            check('a proxy that answers for it: the page as well',
+                (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/', 'navigate'), 2500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+            check('...and a script, though no copy of it was there in the first two seconds',
+                (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/assets/index-1.js'), 2500))?.body ?? 'no answer', 'kept');
+            const stuck = runWorker({ open: never, fetchImpl: offline });
+            check('a cache that never opens: the wait has an end, for the page and for a script',
+                [(await within(stuck('/', 'navigate'), 2500))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 2500))?.type ?? 'HUNG'], ['error', 'error']);
+            const from = Date.now();
+            const none = await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: offline })('/assets/index-9.js'), 2500);
+            ok('...and a file that was never kept is given up on at once', none?.type === 'error' && Date.now() - from < 150, `${none?.type ?? 'HUNG'} after ${Date.now() - from} ms`);
+        }
 
         // A missing file answered with the app's page (a 200): kept under the
         // file's name, every later start would run it as a script.
@@ -582,8 +813,9 @@ console.log('\n--- installing a new build (the handover) -----------------------
     // re-imported with a fresh query per "page load", which is what a reload is.
     const entry = join(scratch, 'update-entry.ts');
     writeFileSync(entry, [
-        `export { registerSW, onUpdateReady, documentShell } from ${JSON.stringify(join(repoRoot, 'src/sw-register.ts'))};`,
-        `export { watchFreshness, noteServerReconnected } from ${JSON.stringify(join(repoRoot, 'src/utils/freshness.ts'))};`,
+        `export { registerSW, onUpdateReady, documentShell, keepApp } from ${JSON.stringify(join(repoRoot, 'src/sw-register.ts'))};`,
+        `export { noteSilence, noteAnswered } from ${JSON.stringify(join(repoRoot, 'src/utils/serverReach.ts'))};`,
+        `export { watchFreshness, noteServerReconnected, reloadOntoNewBuild } from ${JSON.stringify(join(repoRoot, 'src/utils/freshness.ts'))};`,
         `export { installNewBuild, shouldInstallNow, HANDOVER_GRACE_MS } from ${JSON.stringify(join(repoRoot, 'src/utils/installUpdate.ts'))};`,
     ].join('\n'));
     const outfile = join(scratch, 'update-bundle.mjs');
@@ -597,6 +829,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const listeners = new Map();
         return {
             addEventListener: (type, fn) => { (listeners.get(type) ?? listeners.set(type, []).get(type)).push(fn); },
+            removeEventListener: (type, fn) => { listeners.set(type, (listeners.get(type) ?? []).filter((l) => l !== fn)); },
             fire: (type, ev = {}) => (listeners.get(type) ?? []).forEach((fn) => fn(ev)),
         };
     };
@@ -604,7 +837,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
     /** A tab: one persistent registration and one sessionStorage across reloads. */
     function openTab({ handoverWorks }) {
         const store = new Map();
-        const tab = { reloads: 0, handoversAsked: 0, updateChecks: 0, buildId: 'one-build', caches: new Set(['terramentor-old']) };
+        const tab = { reloads: 0, handoversAsked: 0, updateChecks: 0, buildId: 'one-build', caches: new Set(['terramentor-old', 'terramentor-offline']) };
         const registration = { installing: null, waiting: null, active: null, ...emitter() };
 
         // `reg.update()`: the browser re-fetches /sw.js on demand. A worker that
@@ -630,10 +863,16 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const worker = (state, entry = '/assets/index-new.js', answers = true) => {
             const w = { state, entry, ...emitter() };
             w.postMessage = (msg, transfer) => {
+                if (msg?.type === 'KEEP') { (tab.toKeep ??= []).push(msg.urls); w.asked = msg; w.onKeep?.((word) => transfer[0].postMessage(word)); return; }
                 if (msg?.type === 'HOLDS') {
                     tab.holdsAsked = (tab.holdsAsked ?? 0) + 1;
                     const yes = Array.isArray(msg.urls) && msg.urls.includes(entry);
                     if (answers) setTimeout(() => transfer?.[0]?.postMessage(yes), 0);
+                    return;
+                }
+                if (msg?.type === 'CLAIM') {
+                    tab.claims = (tab.claims ?? 0) + 1;
+                    setTimeout(() => { container.controller = w; container.fire('controllerchange'); }, 0);
                     return;
                 }
                 if (msg?.type !== 'SKIP_WAITING') return;
@@ -666,7 +905,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             const win = emitter();
             globalThis.window = Object.assign(win, {
                 isSecureContext: true,
-                location: { reload: () => { tab.reloads++; } },
+                location: { origin: 'http://localhost', reload: () => { tab.reloads++; } },
                 setInterval: () => 0,
                 setTimeout: (fn, ms) => setTimeout(fn, ms),
                 clearTimeout: (id) => clearTimeout(id),
@@ -676,6 +915,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 // Vite's entry tag: the one script this build's document loads.
                 baseURI: 'http://localhost/',
                 querySelectorAll: (sel) => (/script/.test(sel) ? [{ getAttribute: () => tab.pageEntry }] : []),
+                querySelector: (sel) => (/study-engine/.test(sel) ? { content: '/assets/study-engine-0z.js /assets/study-sqlite-0z.wasm' } : null),
             });
             Object.defineProperty(globalThis, 'navigator', { value: { serviceWorker: container }, configurable: true, writable: true });
             globalThis.sessionStorage = {
@@ -683,7 +923,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 setItem: (k, v) => store.set(k, String(v)),
                 removeItem: (k) => store.delete(k),
             };
-            globalThis.caches = { keys: async () => [...tab.caches], delete: async (k) => tab.caches.delete(k) };
+            globalThis.caches = { keys: async () => [...tab.caches], has: async (k) => tab.caches.has(k), delete: async (k) => tab.caches.delete(k) };
             globalThis.fetch = async () => ({ ok: true, json: async () => ({ buildId: tab.buildId }) });
 
             const mod = await import(`${bundleUrl}?load=${Math.random()}`);
@@ -698,6 +938,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             window.fire('load');
             await new Promise((r) => setTimeout(r, 20));
             tab.grace = mod.HANDOVER_GRACE_MS;
+            tab.app = mod;
             tab.reconnect = mod.noteServerReconnected;
         };
 
@@ -719,6 +960,45 @@ console.log('\n--- installing a new build (the handover) -----------------------
 
         tab.settle = () => new Promise((r) => setTimeout(r, tab.grace + 200));
         return tab;
+    }
+
+    // A first visit: the page was loaded before there was a worker, so no worker
+    // saw its requests, the interface language among them.
+    {
+        const tab = openTab({ handoverWorks: true });
+        const own = tab.container.controller;
+        tab.container.controller = null;
+        tab.registration.active = null;
+        performance.getEntriesByType = () => ['http://localhost/assets/nl-1a.js', 'http://localhost/api/settings', 'https://elsewhere.test/assets/x.js'].map((name) => ({ name }));
+        await tab.load();
+        check('no worker yet: nobody is asked to keep anything', tab.toKeep ?? [], []);
+        tab.registration.active = tab.container.controller = own;
+        tab.container.fire('controllerchange');
+        await new Promise((r) => setTimeout(r, 20));
+        check('the first worker is given what the page had loaded of the app', tab.toKeep, [['/assets/nl-1a.js']]);
+        check('...and the page stays as it is', tab.reloads, 0);
+        tab.container.fire('controllerchange');
+        await new Promise((r) => setTimeout(r, 20));
+        check('...once: a later one has seen the requests itself', tab.toKeep.length, 1);
+        check('...and nobody was asked to take the page over', tab.claims ?? 0, 0);
+        delete performance.getEntriesByType;
+    }
+
+    // The worker took over while this page was on its way (a reload during the first install): the browser gave it to the
+    // pages that were open and gives it to those that ask from now on.
+    {
+        const tab = openTab({ handoverWorks: true });
+        const own = tab.container.controller;
+        tab.container.controller = null;
+        performance.getEntriesByType = () => [{ name: 'http://localhost/assets/nl-1a.js' }];
+        await tab.load();
+        check('a page the active worker has not got asks it to take over', [tab.claims, tab.container.controller === own], [1, true]);
+        check('...and what it had loaded is kept as well', tab.toKeep, [['/assets/nl-1a.js']]);
+        check('...without a reload', tab.reloads, 0);
+        delete performance.getEntriesByType;
+        const usual = openTab({ handoverWorks: true });
+        await usual.load();
+        check('a page it has already asks for nothing', usual.claims ?? 0, 0);
     }
 
     {
@@ -821,6 +1101,114 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('...with its one reload', tab.reloads, 1);
     }
 
+    // Reloading onto a new build throws the old one's files away first, except
+    // where they are all that the app can be opened from.
+    for (const [what, kept, silent, left] of [
+        ['a device with no course and the computer there', ['terramentor-old'], false, []],
+        ['a device that keeps a course', ['terramentor-old', 'terramentor-offline'], false, ['terramentor-old', 'terramentor-offline']],
+        ['the computer gone', ['terramentor-old'], true, ['terramentor-old']],
+    ]) {
+        const tab = openTab({ handoverWorks: true });
+        tab.caches = new Set(kept);
+        await tab.load();
+        globalThis.window.caches = globalThis.caches;
+        if (silent) tab.app.noteSilence();
+        await tab.app.reloadOntoNewBuild();
+        check(`a reload onto a new build, ${what}: what is left of the kept files`, [...tab.caches], left);
+        check('...and it does reload', tab.reloads, 1);
+        tab.app.noteAnswered();
+    }
+
+    // "Is all of the app kept?", asked when a course is. Every worker there is
+    // must say yes: which one the next start gets is not known.
+    {
+        const real = globalThis.setTimeout;
+        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none; `there`: the browser knows of a registration all the same; `closed`: it does not even say. */
+        const ask = async (workers, { register = null, there = false, closed = false } = {}) => {
+            const tab = openTab({ handoverWorks: true });
+            await tab.load();
+            const all = Object.fromEntries(Object.entries(workers).map(([slot, onKeep]) => {
+                const w = tab.worker(slot === 'active' ? 'activated' : slot === 'waiting' ? 'installed' : 'installing');
+                w.onKeep = (say) => onKeep(say, w);
+                return [slot, w];
+            }));
+            Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
+            let registered = 0;
+            if (register) tab.container.getRegistration = async () => (there ? { installing: null, waiting: null, active: null } : undefined);
+            if (closed) tab.container.getRegistration = async () => { throw new DOMException('no', 'NotSupportedError'); };
+            tab.container.register = async () => { registered++; await register?.(all); return tab.registration; };
+            const waits = [];
+            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
+            try {
+                return { said: await tab.app.keepApp().catch((e) => e.name), registered, waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
+            } finally { globalThis.setTimeout = real; }
+        };
+        const yes = (say) => { say('coming'); say(true); };
+        const no = (say) => { say('coming'); say(false); };
+        const replaced = (_say, w) => { w.state = 'redundant'; w.fire('statechange'); };
+
+        const one = await ask({ active: yes });
+        check('the app is kept when its worker says so', one.said, true);
+        check('...which is told what page is asking', one.shell, ['/assets/index-old.js']);
+        check('...and what that page opens its courses with', one.engine, ['/assets/study-engine-0z.js', '/assets/study-sqlite-0z.wasm']);
+        const two = await ask({ active: yes, waiting: yes, installing: yes });
+        check('an update that waits or is coming in is asked too', [two.said, two.asked], [true, ['active', 'waiting', 'installing']]);
+        check('...and the app is not kept when that one lacks something', (await ask({ active: yes, waiting: no })).said, false);
+        check('...nor when the one in charge does', (await ask({ active: no, waiting: yes })).said, false);
+        check('one replaced meanwhile opens nothing any more, and is not counted', (await ask({ active: replaced, waiting: yes })).said, true);
+        const mute = await ask({ active: () => { } });
+        check('a worker from before the question is no', mute.said, false);
+        check('...after the wait for a first word, not the minute for the files', mute.waits, [5_000]);
+        const slow = await ask({ active: (say) => { say('coming'); real(() => say(true), 60); } });
+        check('one at work gets the time the files take', [slow.said, slow.waits], [true, [5_000, 60_000]]);
+        check('there is one: none is registered', one.registered, 0);
+        const none = await ask({ active: yes }, { register: () => { } });
+        check('with no worker one is registered, and asked', [none.said, none.registered], [true, 1]);
+        // As long as its file has not come, the registration holds no worker.
+        const onItsWay = await ask({ active: yes }, { register: () => { }, there: true });
+        check('...as where the browser is still fetching it', [onItsWay.said, onItsWay.registered], [true, 1]);
+        const never = await ask({}, { register: () => new Promise(() => { }) });
+        check('...and one that never comes is not waited for without end', [never.said, never.waits], ['TimeoutError', [60_000]]);
+        // Asked before it has fetched the app, it would fetch it twice.
+        let there = false;
+        const coming = await ask({ installing: (say) => { say('coming'); say(there); } }, { register: ({ installing }) => { real(() => { there = true; installing.state = 'installed'; installing.fire('statechange'); }, 40); } });
+        check('...once it has the app', coming.said, true);
+        const failed = await ask({ installing: yes }, { register: ({ installing }) => { real(() => { installing.state = 'redundant'; installing.fire('statechange'); }, 5); } });
+        check('...and where it could not be installed the app is not kept', failed.said, false);
+        /** The browser refuses the worker, and /sw.js is answered like this. */
+        const refused = async (name, answer) => {
+            const asked = [];
+            const said = (await ask({}, { register: () => {
+                globalThis.fetch = async (path, how) => { asked.push([path, how?.redirect, how?.cache]); return answer(); };
+                throw new DOMException('no', name);
+            } })).said;
+            return { said, asked };
+        };
+        const script = () => new Response('', { headers: { 'Content-Type': 'application/javascript; charset=UTF-8' } });
+        const forbidden = await refused('SecurityError', script);
+        check('a browser that refuses one opens the app from nothing, and it says so', forbidden.said, null);
+        check('...once it is sure that the worker is what was refused', forbidden.asked, [['/sw.js', 'manual', 'no-store']]);
+        check('...as one does where the learner has forbidden it', (await refused('NotSupportedError', script)).said, null);
+        check('...or has closed the site off from all of them', (await ask({}, { closed: true })).said, null);
+        // A sign-in page in front of the computer: refused with the same word, and gone once the learner has signed in.
+        check('...a page that came instead of the worker is another matter', (await refused('SecurityError', () => new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }))).said, 'SecurityError');
+        check('...as is being sent elsewhere', (await refused('SecurityError', () => ({ ok: false, status: 0, type: 'opaqueredirect', headers: new Headers() }))).said, 'SecurityError');
+        check('...or a proxy that answers for the computer', (await refused('SecurityError', () => new Response('', { status: 502, headers: { 'Content-Type': 'application/javascript' } }))).said, 'SecurityError');
+        check('...or no answer to that', (await refused('SecurityError', () => { throw new TypeError('Failed to fetch'); })).said, 'TypeError');
+        check('...a computer that did not answer is another matter', (await ask({}, { register: () => { throw new TypeError('Failed to fetch'); } })).said, 'TypeError');
+
+        // The boot guard dropped the worker and the saved pages under a page it leaves running (public/boot-guard.js).
+        const tab = openTab({ handoverWorks: true });
+        await tab.load();
+        const again = tab.worker('activated');
+        let count = 0;
+        tab.container.getRegistration = async () => undefined;
+        tab.container.register = async () => { count++; tab.registration.active = again; return tab.registration; };
+        window.fire('terramentor:repaired');
+        for (let i = 0; i < 200 && !again.asked; i++) await new Promise((r) => real(r, 10));
+        check('a page whose worker was dropped registers it again, and has the app kept', [count, again.asked?.type], [1, 'KEEP']);
+    }
+
     {
         // The two real halves of the question, not the harness's stand-in: the
         // EMITTED worker's message handler, asked with what the page's own
@@ -840,8 +1228,9 @@ console.log('\n--- installing a new build (the handover) -----------------------
         let emitted = null;
         serviceWorkerPlugin().generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundle);
         const handlers = {};
+        let claims = 0;
         vm.runInNewContext(emitted.source, {
-            self: { addEventListener: (type, fn) => { handlers[type] = fn; }, skipWaiting() { }, clients: { claim: async () => { } }, location: { origin: 'http://localhost' } },
+            self: { addEventListener: (type, fn) => { handlers[type] = fn; }, skipWaiting() { }, clients: { claim: async () => { claims++; } }, location: { origin: 'http://localhost' } },
             caches: {}, fetch: async () => ({}), setTimeout, clearTimeout, URL, AbortController, console,
         });
         const ask = (data) => {
@@ -860,6 +1249,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('the page reads its scripts and stylesheet as paths, nothing else', JSON.stringify(same),
             JSON.stringify(['/assets/index-A1.js', '/assets/vendor-react-A1.js', '/assets/index-A1.css']));
         ok('(the worker stores the on-demand code too)', ['on-demand-A1.js', 'on-demand-A1.css', 'KaTeX_Main-Regular-A1.woff2'].every((f) => emitted.source.includes(`/assets/${f}`)));
+        handlers.message({ data: { type: 'CLAIM' }, ports: [], waitUntil: () => { } });
+        check('the emitted worker takes over the pages that are open when it is asked to', claims, 1);
         ok('the emitted worker says yes to the page of its own build', ask({ type: 'HOLDS', urls: same }) === true);
         // By the time a slow connection has the new worker installed, the app
         // has started and Vite has added preloads for the parts it opened.

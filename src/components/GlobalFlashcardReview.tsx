@@ -17,6 +17,7 @@ import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
+import { fromDevice } from '../offline/fromDevice';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
@@ -271,13 +272,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [skipped, setSkipped] = useState(0);
     /** The cards deleted on the way, by their place in the queue. */
     const [removed, setRemoved] = useState<number[]>([]);
-    /** Reported cards moved past: out of the session, but not reviewed. */
+    /** Reported cards moved past, and cards reviewed elsewhere meanwhile: out of the session, but not reviewed in it. */
     const [passed, setPassed] = useState<number[]>([]);
     /** Cards the server refused a rating of, once it was reached: not reviewed, unless another answer of theirs counts. */
     const [refused, setRefused] = useState<number[]>([]);
     /** Cards reported while they were on screen: not counted while the report holds. */
     const [flagged, setFlagged] = useState<number[]>([]);
     const reports = useItemReports(s => s.byRef);
+    /** The cards are those of a downloaded course. */
+    const [fromCopy, setFromCopy] = useState(false);
     const [editing, setEditing] = useState(false);
     const [endedEarly, setEndedEarly] = useState(false);
     /**
@@ -313,17 +316,19 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId]);
 
+    /** The due cards, without those rated here whose rating is still on its way. */
+    const readDue = () => cardsAsRated((): Promise<EnrichedFlashcard[]> => fetchCards
+        ? fetchCards()
+        : projectId != null
+            ? api.getDueFlashcards(projectId)
+            : api.getAllDueFlashcards(), { due: true });
     const loadDueCards = async () => {
         setLoading(true);
         setLoadError(null);
         try {
-            const load = (): Promise<EnrichedFlashcard[]> => fetchCards
-                ? fetchCards()
-                : projectId != null
-                    ? api.getDueFlashcards(projectId)
-                    : api.getAllDueFlashcards();
-            // Without the cards rated here whose rating is still on its way.
-            setCards(await cardsAsRated(load, { due: true }));
+            const due = await readDue();
+            setCards(due);
+            setFromCopy(fromDevice(due));
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
             // empty, and an empty session reads as "No cards due".
@@ -332,7 +337,30 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             setLoading(false);
         }
     };
-    useReloadOnReturn(loadError !== null, loadDueCards);
+    /**
+     * A downloaded course does not know what was reviewed elsewhere since. Once
+     * the computer is back it is asked, and the cards still to come that it no
+     * longer lists leave the session: rated again, they would be reviewed twice.
+     */
+    const [stillDue, setStillDue] = useState<ReadonlySet<number> | null>(null);
+    const askAgain = async () => {
+        const due = await readDue();
+        setFromCopy(fromDevice(due));
+        setStillDue(new Set(due.map(c => c.id)));
+    };
+    useEffect(() => {
+        if (!stillDue || saving || undoing) return;
+        setStillDue(null);
+        const gone = queue.dropUnseen(i => !stillDue.has(cards[i].id));
+        // Not a step back to one of them either: only a skip leaves such a step.
+        const left = undoSteps.current.filter(s => !gone.has(s.index));
+        const skips = undoSteps.current.length - left.length;
+        undoSteps.current = left;
+        setSkipped(n => n - skips);
+        setPassed(prev => [...prev, ...gone]);
+    }, [stillDue, saving, undoing, queue, cards]);
+    // With no card on screen there is none to keep: the computer may have some.
+    useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null || cards.length === 0 ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.
@@ -497,7 +525,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             } else if (step.kind === 'skip') {
                 setSkipped(n => Math.max(0, n - 1));
             } else if (step.kind === 'pass') {
-                setPassed(prev => prev.slice(0, -1));
+                setPassed(prev => prev.filter(i => i !== step.index));
             }
             undoSteps.current.pop();
             queue.back();

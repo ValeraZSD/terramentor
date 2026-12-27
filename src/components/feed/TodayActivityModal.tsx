@@ -86,7 +86,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     // week is the one up to TODAY and stays put while its days are opened —
     // a strip that re-centred on every press would move the bar just pressed.
     const [day, setDay] = useState(date);
-    const [week, setWeek] = useState<TodayActivity['time']['week'] | null>(null);
+    const [week, setWeek] = useState<NonNullable<TodayActivity['time']>['week'] | null>(null);
     // The dialog stays until the new feed is in, so the press is seen to work.
     // With no cards on screen the feed's own loading page takes over at once.
     const loadFeed = useStore(s => s.loadFeed);
@@ -178,15 +178,17 @@ export default function TodayActivityModal({ date, onClose }: Props) {
                 // second). Until then it is faded, or Friday's title stood
                 // over Tuesday's minutes.
                 <div aria-busy={loading} className={`transition-opacity ${loading ? 'opacity-40' : ''}`}>
-                    <DayStudyTime
-                        time={{ ...data.time, week: week ?? data.time.week }}
-                        day={day}
-                        onPickDay={setDay}
-                        projectFilter={projectFilter}
-                        onOpenTopic={(projectId, nodeId) => { openProjectNode(projectId, nodeId); onClose(); }}
-                        done={done}
-                        lead={lead}
-                    />
+                    {data.time ? (
+                        <DayStudyTime
+                            time={{ ...data.time, week: week ?? data.time.week }}
+                            day={day}
+                            onPickDay={setDay}
+                            projectFilter={projectFilter}
+                            onOpenTopic={(projectId, nodeId) => { openProjectNode(projectId, nodeId); onClose(); }}
+                            done={done}
+                            lead={lead}
+                        />
+                    ) : lead || done}
 
                     {/* Gated on the DAY's events, not the filtered list: a
                         course with nothing left in it hid its own chips, and

@@ -58,11 +58,16 @@ const bundle = (await esbuild.build({
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
             import * as reach from './src/utils/serverReach';
+            import { useItemReports } from './src/utils/itemReportStore';
+            import CardsPanel from './src/components/deck/CardsPanel';
+            import FlashcardEditor from './src/components/FlashcardEditor';
+            import ResourceList from './src/components/ResourceList';
+            ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, reach, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, setDeviceReplies, reach, useItemReports, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
-                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
+                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -179,10 +184,10 @@ export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {
 }
 
 // Our own words for the states.
-export const KEPT = /kept on this device/i;
+export const KEPT = /saved on this device/i;
 // A computer that is there and does not save is not to be switched on: the note says so of one that is gone alone.
-export const MAY_CLOSE_GONE = /kept on this device\. you can close this page\. it's sent once your computer is on and this page is open/i;
-export const MAY_CLOSE = /kept on this device\. you can close this page\. it's sent once your computer can save it and this page is open/i;
+export const MAY_CLOSE_GONE = /saved on this device\. it's sent when the app is open and your computer is on/i;
+export const MAY_CLOSE = /saved on this device\. it's sent when the app is open and your computer can save it/i;
 export const KEEP_OPEN = /not saved yet.*keep this page open.*or it will be lost/i;
 /** The note's last word: only of an answer that had waited. */
 export const SAVED = /saved on your computer/i;

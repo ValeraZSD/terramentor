@@ -81,6 +81,12 @@ export interface ReviewQueue {
     /** Move to the next unreviewed card without marking the current one reviewed.
      *  False when there is no other card to move to, and nothing was recorded. */
     skip: () => boolean;
+    /**
+     * Take out the cards `gone` names that are still to come. Not the one on
+     * screen, nor one on a ladder. Which those were: a card skipped before has
+     * lost its steps back too, and the caller takes out its own.
+     */
+    dropUnseen: (gone: (index: number) => boolean) => ReadonlySet<number>;
     /** Restart the session from the beginning. */
     reset: () => void;
     /**
@@ -244,6 +250,15 @@ export function useReviewQueue(total: number): ReviewQueue {
         return true;
     }, [reviewed, pending, index, total]);
 
+    const dropUnseen = useCallback((gone: (index: number) => boolean) => {
+        const out = new Set<number>();
+        for (let i = 0; i < total; i++) if (i !== index && !reviewed.has(i) && !pending.has(i) && gone(i)) out.add(i);
+        if (out.size === 0) return out;
+        setReviewed(new Set([...reviewed, ...out]));
+        setHistory(h => h.filter(s => !out.has(s.index)));
+        return out;
+    }, [reviewed, pending, index, total]);
+
     const reset = useCallback(() => {
         setIndex(0);
         setFlipped(false);
@@ -357,6 +372,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         serveNow,
         advance,
         skip,
+        dropUnseen,
         reset,
         back,
         canGoBack: history.length > 0,

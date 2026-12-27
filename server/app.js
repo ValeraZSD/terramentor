@@ -33,6 +33,7 @@ import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
 import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
+import { isOtherRow } from './rowIdentity.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
 import * as authApi from './routes/auth.js';
@@ -62,6 +63,7 @@ import * as documentsApi from './routes/documents.js';
 import * as embeddingsApi from './routes/embeddings.js';
 import * as atlasApi from './routes/atlas.js';
 import * as studyTimeApi from './routes/studyTime.js';
+import * as offlineApi from './routes/offline.js';
 import * as importExportApi from './routes/importExport.js';
 import * as authoringApi from './routes/authoring.js';
 import * as mediaApi from './routes/media.js';
@@ -153,7 +155,7 @@ const CSP_REPORT_ONLY = [
 // made would run without the frame's first script.
 //
 // `connect-src` and `worker-src`: the client talks only to this server (other hosts go through
-// netSafety.js), and its one worker, the atlas GIF encoder, is a built file.
+// netSafety.js), and its workers, the atlas GIF encoder and the study engine, are built files.
 //
 // `script-src 'self'`: script that got in as markup does not run, and strings are not turned into
 // code. index.html has no inline script, and formulas and chart data are read by interpreters,
@@ -171,11 +173,21 @@ const CSP_ENFORCED = [
     "worker-src 'self' blob:",
     "script-src 'self'",
 ].join('; ');
+// The worker that opens a downloaded course (src/offline/engine) runs SQLite as WebAssembly, which
+// `script-src 'self'` refuses. It is a file of its own, so it gets a policy of its own and the page's
+// stays as it is: this one may compile WebAssembly, no string as code, and may load and ask nothing.
+/** Its name, as the build gives it (tools/vite-plugin-engine.mjs). */
+const STUDY_ENGINE_FILE = /^\/assets\/study-engine-[\w-]+\.js$/;
+const CSP_STUDY_ENGINE = "default-src 'none'; script-src 'wasm-unsafe-eval'";
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', CSP_ENFORCED);
     res.setHeader('Content-Security-Policy-Report-Only', CSP_REPORT_ONLY);
+    if (STUDY_ENGINE_FILE.test(req.path)) {
+        res.setHeader('Content-Security-Policy', CSP_STUDY_ENGINE);
+        res.removeHeader('Content-Security-Policy-Report-Only');
+    }
     next();
 });
 // The document sketch and widget frames start as, under its own policy
@@ -232,17 +244,6 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
-// Does the row number an answer names belong to another row by now
-// (server/answerTime.js)? A row in the bin keeps its number. A number no row has
-// is not another's: the route decides what a missing topic means.
-const ROW_UUID = {
-    nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
-    flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
-};
-const isOtherRow = (table, id, uuid) => {
-    const row = db.prepare(ROW_UUID[table]).get(id);
-    return !!row?.uuid && row.uuid !== uuid;
-};
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
 // Which build is on disk. The page polls this and reloads when the answer changes
@@ -541,6 +542,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(embeddingsApi.routes);
     mount(atlasApi.routes);
     mount(studyTimeApi.routes);
+    mount(offlineApi.routes);
     mount(importExportApi.routes);
     mount(authoringApi.routes);
     mount(mediaApi.routes);

@@ -56,7 +56,7 @@ export default function FeedHeader({ header, resting = false }: Props) {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
     });
     const { stats, deadline } = header;
-    const done = stats.itemsDoneToday;
+    const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
     const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.

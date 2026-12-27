@@ -419,6 +419,19 @@ if (!M.ConnectionLine || !M.reach) {
         check('a failure after an answer that crossed the probe gets a probe of its own: the line goes up', lineCount(page.host) === 1,
             `${page.host.textContent || 'no line'} | ${net.log.join(' ')}`);
     }
+    // The way there went silent with a probe on it, which is never answered:
+    // the browser says it is online again, and the computer is asked anew.
+    fresh();
+    {
+        let probes = 0;
+        reset('up', { '/api/build': () => (++probes === 1 ? new Promise(() => { }) : json({ build: 'x' })) });
+        act(() => { void M.reach.confirmUnreachable(); M.reach.noteSilence?.(); });
+        const up = M.reach.serverDown();
+        await act(async () => { window.dispatchEvent(new window.Event('online')); });
+        await wait(2_300);
+        check('back after a silence: a probe that hangs is not waited for', up && probes === 2 && !M.reach.serverDown() && lineCount(page.host) === 0,
+            `line up before=${up} probes=${probes} down=${M.reach.serverDown()}`);
+    }
     page.done();
 
     // The exam in focus mode hides the header, which is what keeps the page
@@ -1264,7 +1277,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
             return back ? Promise.resolve({ default: Screen }) : Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/gate.js'));
         };
         const quietErrors = p.w.console.error; p.w.console.error = () => { };
-        p.w.caches = { keys: async () => { reloads++; return []; }, delete: async () => true };
+        p.w.caches = { has: async () => false, keys: async () => { reloads++; return []; }, delete: async () => true };
         p.show(p.el, p.createElement(p.RouteChunk, { name: 'gate-chunk', load }));
         await p.flush(); await p.flush();
         const wentDown = p.serverDown();

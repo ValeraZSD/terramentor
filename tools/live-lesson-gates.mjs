@@ -362,9 +362,9 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     check('Try again shows "Writing the lesson" from the answer, on the same topic only',
         /lessonRetrySeq\+\+;[\s\S]{0,80}api\.retryLessonWrite\(write\.nodeId\)/.test(retrySrc)
         && /if \(get\(\)\.feedLessonWrite\?\.nodeId !== write\.nodeId\) return;\s*set\(\{ feedLessonWrite: res\.lessonWrite \}\)/.test(retrySrc));
-    check('both pulls drop a failure composed before the press',
-        (storeSrc.match(/const retrySeq = lessonRetrySeq;/g) || []).length === 3
-        && (storeSrc.match(/feedLessonWrite: pulledLessonWrite\(res\.lessonWrite, state\.feedLessonWrite, retrySeq !== lessonRetrySeq\)/g) || []).length === 2);
+    check('every pull drops a failure composed before the press: the next page, new teaching, and the page of a computer that is back',
+        (storeSrc.match(/const retrySeq = lessonRetrySeq;/g) || []).length === 4
+        && (storeSrc.match(/feedLessonWrite: pulledLessonWrite\(res\.lessonWrite, state\.feedLessonWrite, retrySeq !== lessonRetrySeq\)/g) || []).length === 3);
     // Opening another topic: the one left behind may not keep its state under
     // the new header (its Try again would ask for the topic left behind), and
     // a reload of the same topic drops a failure composed before the press.

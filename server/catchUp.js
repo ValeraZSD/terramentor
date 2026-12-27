@@ -168,6 +168,15 @@ export const offFrom = (today, ranges = daysOffRanges()) => (k) => ranges.length
 /** How many days' worth of cards `today` asks for: one, and each "Do more today". */
 const sharesToday = (plan, today) => 1 + (plan.more?.day === today ? plan.more.shares : 0);
 
+let starts = true, ends = true;
+/**
+ * This library is only a part of the learner's (downloaded courses,
+ * src/offline/engine). Days of study in the others would look like days away,
+ * so no plan starts here; and with a course being studied among them, what
+ * still waits there is not seen, so none ends here either.
+ */
+export function studyIsPartial({ everyCourse }) { starts = false; ends = everyCourse; }
+
 let startedFor = null;
 let kept = null;
 const totalChanges = () => stmt('SELECT total_changes() AS c').get().c;
@@ -188,12 +197,12 @@ export function reviewGate({ now = new Date() } = {}) {
     let plan = readPlan();
     let left = null;
     if (!off && !db.inTransaction) {
-        if (startedFor !== version || neverAway(plan, nowIso, day)) {
+        if (starts && (startedFor !== version || neverAway(plan, nowIso, day))) {
             const next = startPlan(plan, nowIso, day);
             if (next !== plan) savePlan(plan = next);
             startedFor = version;
         }
-        if (plan && !plan.done && (left = waitingNow(nowIso, day)) === 0) savePlan(plan = { ...plan, done: true });
+        if (ends && plan && !plan.done && (left = waitingNow(nowIso, day)) === 0) savePlan(plan = { ...plan, done: true });
     }
     const active = plan && !plan.done ? plan : null;
     const gate = { day, off, plan: active, cut: null, left: 0, waiting: 0, done: 0 };

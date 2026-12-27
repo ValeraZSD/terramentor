@@ -14,7 +14,8 @@ import { readSse } from './utils/sse';
 import type { WaitingAnswer } from './offline/answerStore';
 import { readServerClock } from './offline/serverClock';
 import { noteTopic } from './offline/topicNames';
-import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
+import { noteSource } from './offline/fromDevice';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
@@ -50,7 +51,15 @@ export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
     onReauthRequired = fn;
 }
 
+// Told of every such reply, whoever handles it: what this device keeps of the
+// courses is shut (src/offline/courses.ts).
+let onSignedOut: (() => void) | null = null;
+export function setSignedOutHandler(fn: () => void) {
+    onSignedOut = fn;
+}
+
 function authRequired(body: Record<string, unknown> | null | undefined) {
+    onSignedOut?.();
     // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
     if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
     onAuthRequired?.();
@@ -76,12 +85,22 @@ function clientTimeZone(): string | undefined {
 }
 
 /**
+ * Answers a read from a course kept on this device when the computer does not
+ * (src/offline/deviceReplies.ts registers it). Null: not one it could answer.
+ */
+type DeviceReplies = (url: string, init: RequestInit & { headers: Headers }, network: (signal?: AbortSignal) => Promise<Response>) => Promise<Response> | null;
+let onDevice: DeviceReplies | null = null;
+export function setDeviceReplies(fn: DeviceReplies | null) {
+    onDevice = fn;
+}
+
+/**
  * `fetch` for this app's API, carrying the device's zone (server/studyDay.js):
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
+function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -89,24 +108,28 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    return fetch(url, { ...init, headers }).then(
+    const network = (signal = init.signal) => fetch(url, { ...init, headers, signal }).then(
         (res) => {
             if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
         (err) => {
-            if (!init.signal?.aborted) {
+            if (!signal?.aborted) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
             throw err;
         },
     );
+    return (init.own ? null : onDevice?.(url, { ...init, headers }, network)) ?? network();
 }
 
-/** `seen`: called with the head of the server's reply, whatever its status and before its body. */
-type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void };
+/**
+ * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself.
+ * `own`: only the computer's word will do, not that of a course kept on this device.
+ */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown>; own?: boolean };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
@@ -176,7 +199,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
 
         let body: T;
         try {
-            body = await res.json();
+            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -190,6 +213,8 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             throw err;
         }
         noteEvidenceWrite(url, options?.method);
+        // Back while this device's reply was being read: no screen would ask the computer any more.
+        if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
     } finally {
         clearTimeout(timeoutId);
@@ -1134,7 +1159,8 @@ export const api = {
         for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as TalkEvent;
     },
 
-    getSettings: () => request<Record<string, string>>('/settings'),
+    /** As the computer has them: a form filled from an older copy would save that copy. `here`: a downloaded course's will do. */
+    getSettings: ({ here = false } = {}) => request<Record<string, string>>('/settings', { own: !here }),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
 
@@ -2467,6 +2493,13 @@ export const api = {
             seen: (res) => said(res.headers.get('X-Answer-Outcome')),
             keepalive,
         }),
+    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
+    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
+        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+            headers: tag ? { 'If-None-Match': tag } : {},
+            timeout: 120_000,
+            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+        }).catch((err) => { if (err?.status === 304) return null; throw err; }),
     /** The build on the server's disk, and which late answers it can date. */
     getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
 

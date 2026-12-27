@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, heardSaved, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, heardSaved, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onGivenElsewhere, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -54,6 +54,17 @@ export function onAnswerSettled(fn: (s: Settled) => void): () => void {
     return () => { listeners.delete(fn); };
 }
 
+let journal: ((answer: WaitingAnswer) => Promise<unknown> | null) | null = null;
+/**
+ * Writes down an answer the server has taken, for the copies here that were
+ * made before it (`courses.ts`), or null: nothing to write. The answer leaves
+ * this device's store only then: a page closed in between, or a write that
+ * failed, would show it as not given.
+ */
+export function setJournal(fn: typeof journal): void {
+    journal = fn;
+}
+
 const unkept = new Set<(answer: WaitingAnswer) => void>();
 /** Told of an answer that waits and that this device has refused to store: it lasts as long as the page. */
 export function onAnswerUnkept(fn: (answer: WaitingAnswer) => void): () => void {
@@ -67,6 +78,32 @@ let toldStuck = false;
 export function onAnswersStuck(fn: () => void): () => void {
     stuck.add(fn);
     return () => { stuck.delete(fn); };
+}
+
+const over = new Set<() => void>();
+/** Something was sent, or everything was to be tried at once, and nobody was told that it is over. */
+let owed = false;
+/**
+ * Told when what waited has had its turn: some of it is with the computer now,
+ * or the computer is back and was asked. Whoever counts answers reads again
+ * then: a number the computer gave before does not have them.
+ */
+export function onWaitingSent(fn: () => void): () => void {
+    over.add(fn);
+    return () => { over.delete(fn); };
+}
+/** Does something still wait that such a number has in it? */
+export const answersToSend = (): boolean => waitingAnswers().some(a => !QUIET.has(a.kind));
+function sayOver(): void {
+    if (!owed || running || serverDown()) return;
+    owed = false;
+    for (const l of over) try { l(); } catch (e) { console.error('[answers] a listener failed:', e); }
+}
+/** One that waited is settled. Those of a round are told together, as it ends. */
+function wentLate({ kind }: WaitingAnswer): void {
+    if (QUIET.has(kind)) return;
+    owed = true;
+    if (!answersToSend()) queueMicrotask(sayOver);
 }
 
 // ---- one send -------------------------------------------------------------------
@@ -128,12 +165,14 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     // Before it is off the disk: a tab that no longer finds it there has to know why.
     else if (!watched) { noteSaved(answer); ping(answer.id); }
-    if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
+    if (sent.outcome === 'recorded') void forgetAnswer(answer.id, journal?.(answer));
+    else if (watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedKey: keyOf(sent.error), refusedAt: Date.now() });
     tell({ answer, watched, ...sent });
 }
 
 function tell(settled: Settled): void {
+    if (!settled.watched) wentLate(settled.answer);
     for (const l of listeners) try { l(settled); } catch (e) { console.error('[answers] a listener failed:', e); }
 }
 
@@ -156,7 +195,7 @@ function hearSaved(id: string): void {
     const answer = heardSaved(id);
     if (!answer) return;
     noteSaved(answer);
-    void forgetAnswer(id);
+    void forgetAnswer(id, journal?.(answer));
     tell({ answer, outcome: 'recorded', watched: false });
 }
 
@@ -320,7 +359,7 @@ export function sendWaiting(): Promise<void> {
             await alone(async () => { await pass(); await diskDone(); });
         } while (more);
     };
-    running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; });
+    running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; sayOver(); });
     return running;
 }
 
@@ -328,7 +367,10 @@ export function sendWaiting(): Promise<void> {
 export function sendNow(): void {
     nows++;
     notBefore.clear();
+    if (answersToSend()) owed = true;
     if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
+    // Another tab may have sent it all before this one saw that the computer is back.
+    queueMicrotask(sayOver);
 }
 
 if (typeof window !== 'undefined') {
@@ -338,10 +380,18 @@ if (typeof window !== 'undefined') {
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
     onFoundMore(sendRead);
+    // The tab it was given in sends it. That one may be closed by now, and this
+    // one may never see a sign that the computer is back, or be in a long pause.
+    let looks: ReturnType<typeof setTimeout> | null = null;
+    onGivenElsewhere(() => { looks ??= setTimeout(() => { looks = null; void sendWaiting(); }, pause(2)); });
     // Heard by the tab that sent it, but given here perhaps, and the learner may
     // be looking at this tab: what follows a save follows here, and the card of
     // a refused one must not look saved. A refused one that is on its way from
     // here may get its own word.
-    onSavedElsewhere((answer) => tell({ answer, outcome: 'recorded', watched: false }));
+    onSavedElsewhere((answer) => {
+        // It is off this page already, and that tab may still be writing it down, or fail to.
+        journal?.(answer)?.catch(() => { /* this page knows it all the same */ });
+        tell({ answer, outcome: 'recorded', watched: false });
+    });
     onRefusedElsewhere((answer) => { refusedMeanwhile.set(answer.id, answer); hearMeanwhile(answer.id); });
 }
