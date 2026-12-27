@@ -1606,6 +1606,25 @@ section('the editor and the keyboard');
     same('one press that covers every label left, as they say the same, puts the focus on the first of their covers', [three, outlines()?.children.length ?? 0, doc.activeElement?.dataset.coverAt], [3, 0, '0']);
     await act(async () => { close(); });
 
+    // A name read with doubt: the line that says so goes only once a press elsewhere has landed.
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    await act(async () => { found([{ at: [0.1, 0.5, 0.2, 0.55], name: 'Ventricle', sure: false }]); });
+    await press(outlines(), { key: 'Home' });
+    await press(outlines(), { key: 'Enter' });
+    const doubted = () => [...doc.querySelectorAll('[data-cover-part] p')].filter(p => /spelling/i.test(p.textContent)).length;
+    const lines = [doubted()];
+    const point = (type) => act(async () => { doc.body.dispatchEvent(new window.Event(type, { bubbles: true })); });
+    await act(async () => { field(3).focus(); });
+    await point('pointerdown');
+    await act(async () => { field(1).focus(); });
+    lines.push(doubted());
+    await point('pointerup');
+    await settle();
+    lines.push(doubted());
+    same('a name to check loses its line after the press that leaves it, not under it', lines, [1, 1, 0]);
+    await act(async () => { close(); });
+
     // Ctrl+Z where that key types a letter of another alphabet.
     await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
     await settle();

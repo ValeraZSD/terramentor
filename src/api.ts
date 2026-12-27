@@ -2385,12 +2385,8 @@ export const api = {
         if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
         return (await res.json()).labels;
     },
-    /** The same for a picture that has its cards already. */
-    savedLabels: async (hash: string, signal?: AbortSignal): Promise<FoundLabel[]> => {
-        const res = await apiFetch(`${BASE}/media/${hash}`, { signal });
-        if (!res.ok) throw new Error(`Reading the picture failed: ${res.status}`);
-        return api.findLabels({ blob: await res.blob(), name: 'picture' }, signal);
-    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
         request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),

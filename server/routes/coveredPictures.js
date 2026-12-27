@@ -12,6 +12,7 @@ import { getProjectLanguage } from '../language.js';
 import db from '../database.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed, sendError } from '../clientError.js';
+import { mediaStorage } from '../vaultStorage.js';
 
 const app = routeTable('coveredPictures');
 
@@ -100,6 +101,18 @@ app.get('/api/covered-pictures/found/:id/labels', async (req, res) => {
         const labels = await foundLabels(req.params.id, { signal: gone.signal });
         if (labels) res.json({ labels });
         else if (!gone.signal.aborted) res.status(404).json(keyed('Search for this picture again.'));
+    } catch (err) { if (!gone.signal.aborted) noLabels(res, err); }
+});
+
+/** The labels of a picture that has its cards already, read where it is kept: a phone need not send it back. */
+app.get('/api/covered-pictures/:cardId/labels', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        const hash = readCoverSet(req.params.cardId)?.picture.hash;
+        if (!hash) return res.status(404).json(keyed('Flashcard not found'));
+        if (!mediaStorage.exists(hash)) return res.status(404).json(keyed('That file is missing from the media store.'));
+        res.json(await findLabels(mediaStorage.readBuffer(hash), { signal: gone.signal }));
     } catch (err) { if (!gone.signal.aborted) noLabels(res, err); }
 });
 

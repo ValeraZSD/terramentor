@@ -134,13 +134,13 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     // The labels of a picture that has cards, to press for one more. The learner chose its parts, so none is
     // offered with a button.
-    const savedPicture = set?.picture.hash;
+    const savedCard = set?.cardId;
     useEffect(() => {
-        if (!savedPicture) return;
+        if (savedCard == null) return;
         const gone = new AbortController();
-        api.savedLabels(savedPicture, gone.signal).then(all => { setDeclined(new Set(all)); setLabels(all); }, () => { if (!gone.signal.aborted) setLabels([]); });
+        api.savedLabels(savedCard, gone.signal).then(all => { setDeclined(new Set(all)); setLabels(all); }, () => { if (!gone.signal.aborted) setLabels([]); });
         return () => gone.abort();
-    }, [savedPicture]);
+    }, [savedCard]);
 
     const more = at + 1 < queue.length;
     useEffect(() => {
@@ -298,6 +298,23 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     };
     const stretched = (i: number) => (shapes[i] ? joinUnder(shapes[i].at, i, past[past.length - 1]?.shapes ?? shapes, false) : null);
     const looked = (n: number) => { if (unsure.has(n)) doubt([n], []); };
+    /** A press elsewhere takes the focus from a name before it lands: the line under the name goes after it, or what is pressed would move away. */
+    const pressing = useRef(false);
+    const leave = (n: number) => {
+        if (!pressing.current) return looked(n);
+        window.addEventListener('pointerup', () => setTimeout(() => looked(n)), { once: true });
+    };
+    useEffect(() => {
+        const down = () => { pressing.current = true; }, up = () => { pressing.current = false; };
+        window.addEventListener('pointerdown', down, true);
+        window.addEventListener('pointerup', up, true);
+        window.addEventListener('pointercancel', up, true);
+        return () => {
+            window.removeEventListener('pointerdown', down, true);
+            window.removeEventListener('pointerup', up, true);
+            window.removeEventListener('pointercancel', up, true);
+        };
+    }, []);
     const removePart = (n: number) => {
         remember();
         const under = (labels ?? []).filter(l => shapes.some(s => s.n === n && shareUnder(l.at, s.at) > 0.5));
@@ -432,7 +449,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                 placeholder={t("What is under it?")}
                                 onFocus={() => setChosen(shapes.findIndex(s => s.n === p.n))}
                                 onKeyDown={nextField(i)}
-                                onBlur={() => looked(p.n)}
+                                onBlur={() => leave(p.n)}
                                 onChange={e => { looked(p.n); name(p.n, e.target.value); }}
                                 aria-describedby={unsure.has(p.n) ? `${titleId}-unsure-${p.n}` : undefined}
                             />

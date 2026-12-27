@@ -364,7 +364,15 @@ section('one at a time, stopped, out of time, missing');
     setTimeout(() => gone.abort(), 50);
     ok('one given up on ends as such', (await given)?.name === 'AbortError', String(await given));
     ok('…and the next one is answered', (await next).labels.length === plant.labels.length);
-    ok('one given up on before its turn is never looked at', (await refusal(findLabels(plantPng, { signal: AbortSignal.abort() })))?.name === 'AbortError');
+    // Behind another in the line, and left there: the models never see it, so it is not known afterwards.
+    forgetLabels();
+    const waiting = new AbortController(), first = findLabels(plantPng), behind = refusal(findLabels(dot(3), { signal: waiting.signal }));
+    waiting.abort();
+    await first;
+    const leftInLine = await behind;
+    await stopLabelFinder();
+    await findLabels(dot(3));
+    same('one given up on before its turn is never looked at', [leftInLine?.name, labelFinderLoaded()], ['AbortError', true]);
 
     const usual = { ...LABEL_FINDER };
     forgetLabels();
@@ -457,6 +465,17 @@ section('the route');
     same('no picture either', (await ask(Buffer.from('hello, this is only text'))).body.messageKey, 'That file is not a picture the app can show.');
     same('a file past the limit', (await ask(Buffer.concat([plantPng, Buffer.alloc(12 * 1024 * 1024)]))).status, 413);
 
+    // A picture that has its cards is read where it is kept.
+    const course = db.prepare("INSERT INTO projects (name) VALUES ('Plants')").run().lastInsertRowid;
+    const topic = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Leaves')").run(course).lastInsertRowid;
+    const { createCoverSet, keepCoverPicture } = await import(`${B}coverCards.js`);
+    const made = createCoverSet({ nodeId: topic, keep: (id) => keepCoverPicture(id, plantPng), body: { shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.3, 0.2] }] } });
+    const ofCard = await fetch(url.replace(/labels$/, `${made.cardId}/labels`)).then(async r => ({ status: r.status, body: await r.json() }));
+    same('the labels of a picture with cards, without sending it', [ofCard.status, ofCard.body.labels], [200, found.body.labels]);
+    same('…and none for a card that is no such card', (await fetch(url.replace(/labels$/, '999/labels'))).status, 404);
+    db.prepare('DELETE FROM projects WHERE id = ?').run(course);
+    const before = ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get());
+
     forgetLabels();
     await stopLabelFinder();
     const gone = new AbortController();
@@ -469,7 +488,7 @@ section('the route');
     same('…does not hold up the next', (await ask(createCanvas(50, 40).toBuffer('image/png'))).status, 200);
     await stopLabelFinder();
     same('…and what was looked for on it was stopped, not finished and kept', [(await ask(plantPng)).status, labelFinderLoaded()], [200, true]);
-    same('finding keeps nothing', ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), [0, 0]);
+    same('finding keeps nothing', ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), before);
 
     same('a map\'s mark is no part of the name', ['☆capital city', 'Leeuwarden 十', '0 Cocos (Keeling)', '• Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆', '°Breda', 'Paris*'].map(withoutMarks),
         ['capital city', 'Leeuwarden', 'Cocos (Keeling)', 'Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆', 'Breda', 'Paris']);
