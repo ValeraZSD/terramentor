@@ -259,7 +259,9 @@ async function importBundleZip(zip, budget) {
 }
 
 async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_LIMITS.maxTotalBytes } = {}) {
-    const { manifest, project, nodes, warnings, cardCount, questionCount } = await readBundleCourse(zip);
+    const course = await readBundleCourse(zip);
+    let { cardCount } = course;
+    const { manifest, project, nodes, warnings, questionCount } = course;
     const { documents } = manifest;
 
     const twin = project.uuid ? db.prepare('SELECT id, name, version FROM live_projects projects WHERE uuid = ?').get(project.uuid) : null;
@@ -346,12 +348,16 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             `);
             for (const m of mediaByName.values()) insertMedia.run(newProjectId, m.hash, m.filename, m.mime, m.kind, m.size);
 
-            insertImportedTree(newProjectId, nodes, (node, newNodeId, path) => {
+            const { withoutPicture } = insertImportedTree(newProjectId, nodes, (node, newNodeId, path) => {
                 const key = pathKey(path);
                 if (newNodeIdByPath.has(key)) ambiguousPaths.add(key);
                 newNodeIdByPath.set(key, newNodeId);
                 if (typeof node?.uuid === 'string' && node.uuid) newNodeIdByFileUuid.set(node.uuid, newNodeId);
             }, { mediaByName });
+            if (withoutPicture) {
+                cardCount -= withoutPicture;
+                warnings.push(`${withoutPicture} card(s) that ask for a covered part of a picture were left out: their picture is not in the file.`);
+            }
             applyImportedCardDial(newProjectId, project, cardCount);
             if (typeof project.teaches === 'boolean') setProjectTeaches(newProjectId, project.teaches);
             // What the file installed, so a newer edition can update this copy.

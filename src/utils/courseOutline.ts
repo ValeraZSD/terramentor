@@ -40,8 +40,9 @@ export function outlineOf(nodes: unknown[]): CourseOutline {
             out.topics.push({ title: shown(n.title, 200), cards: cards.length });
         }
         if (!out.firstCard) {
-            // A cloze card's front is its {{c1::…}} source, not what a learner sees.
-            const card = cards.find((c: any) => shown(c?.front, 1) !== '' && !c.cloze && !/\{\{c\d+::/.test(c.front));
+            // A cloze card's front is its {{c1::…}} source, not what a learner sees; one that asks for a part
+            // of a picture has only the picture's heading there.
+            const card = cards.find((c: any) => shown(c?.front, 1) !== '' && !c.cloze && !c.covers && !/\{\{c\d+::/.test(c.front));
             if (card) out.firstCard = { front: shown(card.front, 300), back: shown(card.back, 300) };
         }
         walk(children);

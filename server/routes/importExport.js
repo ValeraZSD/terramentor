@@ -109,7 +109,8 @@ app.post('/api/import', (req, res) => {
         throw err;
     }
 
-    const { project, nodes, questionCount, cardCount, warnings } = normalized;
+    const { project, nodes, questionCount, warnings } = normalized;
+    let { cardCount } = normalized;
     // Plain JSON carries no media bytes, only names; warn up front rather than
     // silently import a listening course as text cards.
     let namedMedia = 0;
@@ -140,7 +141,11 @@ app.post('/api/import', (req, res) => {
         `).run(project.name, project.description, project.color, project.icon, nextProjectPosition(),
             project.content_language, project.learning_language, project.version, claimUuid('projects', project.uuid));
         const newProjectId = projectResult.lastInsertRowid;
-        insertImportedTree(newProjectId, nodes);
+        const { withoutPicture } = insertImportedTree(newProjectId, nodes);
+        if (withoutPicture) {
+            cardCount -= withoutPicture;
+            warnings.push(`${withoutPicture} card(s) that ask for a covered part of a picture were left out: a plain JSON file carries no pictures. Import the full course file to bring them.`);
+        }
         if (project.search_words !== undefined) setSearchWords(newProjectId, project.search_words);
         applyImportedCardDial(newProjectId, project, cardCount);
         if (typeof project.teaches === 'boolean') setProjectTeaches(newProjectId, project.teaches);

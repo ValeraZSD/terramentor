@@ -64,6 +64,7 @@ const ISLANDS = {
     'src/components/plan/PaceHistory.tsx': 'a time chart drawn in pixels from the left (dir="ltr"), as EstimateChart',
     'src/components/plan/PlanStrip.tsx': 'a timeline from today forward, placed in pixels from the left (dir="ltr"); its labels have dir="auto"',
     'src/components/attachments/MarkedImage.tsx': 'a box on a picture, placed in the picture\'s own left-to-right space (dir="ltr"); its label has dir="auto", so a logical inset would follow the label\'s language',
+    'src/components/covers/CoverStage.tsx': 'covers on a picture, in the picture\'s own left-to-right space (dir="ltr"); an arrow key moves a cover the way it points',
     'src/components/answer/CodeEditor.tsx': 'program code reads left to right (.cm-editor is direction: ltr)',
     'src/components/visuals/scene3dKit.ts': 'a 3D stage in its own frame document: names placed in pixels from the canvas\'s left, and the arrow keys turn the model the way they point in every language',
 };
