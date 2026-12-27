@@ -1868,7 +1868,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     // just pressed stays in view, clear of the arrow over the end of the chat.
     const said = list ? `${list.running}:${list.choosing}:${list.words}` : ended;
     useEffect(() => {
-        if (said && main.current === document.activeElement) scrollIntoViewWithin(main.current, { boundary: document.body });
+        if (said && main.current === document.activeElement) scrollIntoViewWithin(main.current, { boundary: main.current?.closest<HTMLElement>('[role="log"]') ?? null });
     }, [said]);
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
