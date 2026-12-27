@@ -124,12 +124,14 @@ function gateChanges(base, head) {
  */
 function totalLines(rev, attrsFrom) {
     // `<rev>:<path>\0<count>\n` per text file that has a line.
-    const rows = git(`--attr-source=${attrsFrom}`, 'grep', '-I', '-c', '-z', '-e', '', rev, '--', 'tools').split('\n').filter(Boolean);
-    return rows.reduce((sum, row) => {
-        const [name, count] = row.split('\0');
-        return isGatePath(name.slice(rev.length + 1)) ? sum + Number(count) : sum;
-    }, 0);
+    const rows = git(`--attr-source=${attrsFrom}`, 'grep', '-I', '-c', '-z', '-e', '', rev, '--', 'tools');
+    // Read up to the NUL: a name may hold a newline itself.
+    return [...rows.matchAll(/([^\0]+)\0(\d+)\n/g)]
+        .reduce((sum, [, name, count]) => (isGatePath(name.slice(rev.length + 1)) ? sum + Number(count) : sum), 0);
 }
+
+/** Does this path hold a NUL byte at a revision? A path that is gone holds none. */
+const hasNul = (rev, path) => git('ls-tree', '--name-only', rev, '--', path) !== '' && git('cat-file', '-p', `${rev}:${path}`).includes('\0');
 
 /** The names of the suites at a revision. */
 const suitesAt = (rev) => git('ls-tree', '--name-only', rev, 'tools/').split('\n').filter(isGatePath).map((p) => p.split('/').at(-1));
@@ -144,19 +146,38 @@ function configAt(rev) {
     return config;
 }
 
-/** The description as GitHub shows it: no comments, and one nobody closed hides the rest. */
+/**
+ * The description as GitHub shows it, without its comments. `<!--` is plain text
+ * in code, after a backslash, and in the middle of a paragraph that never closes
+ * it; one that starts a line and is never closed hides the rest.
+ */
 function shownText(body) {
-    // `<!--` inside a code span is text, not a comment.
-    const src = body.replace(/\r\n/g, '\n').replace(/`[^`\n]*`/g, (span) => span.split('<!--').join(''));
-    let text = '';
-    for (let at = 0; ;) {
-        const open = src.indexOf('<!--', at);
-        if (open < 0) return text + src.slice(at);
-        text += src.slice(at, open);
-        const close = src.indexOf('-->', open + 4);
-        if (close < 0) return text;
-        at = close + 3;
+    const src = body.replace(/\r\n/g, '\n');
+    let text = '', at = 0;
+    const find = (re, from) => { re.lastIndex = from; return re.exec(src); };
+    const take = (end) => { text += src.slice(at, end); at = end; };
+    while (at < src.length) {
+        const startsLine = /(?:^|\n) {0,3}$/.test(src.slice(Math.max(0, at - 4), at));
+        const fence = startsLine && find(/`{3,}(?=[^`\n]*(?:\n|$))|~{3,}/y, at)?.[0];
+        const ticks = find(/`+/y, at)?.[0].length;
+        // Code and an inline comment end with their paragraph: at a blank line, or at a comment that starts a line.
+        const paragraphEnd = () => find(/\n(?=[ \t]*\n| {0,3}<!--)/g, at)?.index ?? src.length;
+        if (fence) {
+            const close = find(new RegExp(`\\n {0,3}${fence[0]}{${fence.length},}[ \\t]*(?=\\n|$)`, 'g'), at);
+            take(close ? close.index + close[0].length : src.length);
+        } else if (src.startsWith('<!--', at)) {
+            const close = src.indexOf('-->', at + 4);
+            if (startsLine && close < 0) return text;
+            if (startsLine || (close >= 0 && close < paragraphEnd())) at = close + 3;
+            else take(at + 4);
+        } else if (ticks) {
+            const close = find(new RegExp(`(?<!\`)\`{${ticks}}(?!\`)`, 'g'), at + ticks)?.index ?? Infinity;
+            take(close < paragraphEnd() ? close + ticks : at + ticks);
+        } else {
+            take(at + (src[at] === '\\' ? 2 : 1));
+        }
     }
+    return text;
 }
 
 /**
@@ -169,7 +190,7 @@ function reasonIn(body, rows, suites) {
     const text = shownText(body);
     const reasons = [...text.matchAll(/^[^\w\n]*Test growth\W*:\W*(.+(?:\n.*\S.*)*)/gim)].map((m) => m[1].replace(/\s+/g, ' ').trim());
     if (!reasons.length) return { problem: 'the description does not say why' };
-    const names = rows.filter((r) => !r.isGone).map((r) => r.path.split('/').at(-1));
+    const names = rows.filter((r) => !r.isGone && !isFixture(r.path)).map((r) => r.path.split('/').at(-1));
     if (rows.some((r) => r.added > r.removed && !r.path.endsWith('-gates.mjs'))) names.push(...suites);
     const words = (reason) => reason.split(/[^\w.-]+/).map((w) => w.replace(/\.$/, ''));
     const named = reasons.map((reason) => ({ reason, name: names.find((n) => words(reason).includes(n)) })).filter((r) => r.name);
@@ -179,11 +200,11 @@ function reasonIn(body, rows, suites) {
 }
 
 /** Why the change is refused, one sentence each; empty when it passes. */
-function refusals({ rows, net, total, before, now, problem }) {
+function refusals({ rows, net, total, before, now, problem, head }) {
     const out = [];
     if (now.ceiling > before.ceiling) out.push(`It raises the ceiling in ${CONFIG} from ${before.ceiling} to ${now.ceiling}; the ceiling only goes down.`);
     // git counts no lines in a file with a NUL byte, so code with one would hide its size.
-    const uncounted = rows.filter((r) => r.binary && /\.(?:[cm]?[jt]sx?|json)$/.test(r.path)).map((r) => r.path);
+    const uncounted = rows.filter((r) => r.binary && /\.(?:[cm]?[jt]sx?|json)$/.test(r.path) && hasNul(head, r.path)).map((r) => r.path);
     if (uncounted.length) out.push(`git reads ${uncounted.join(', ')} as binary, so its lines cannot be counted. Take the NUL byte out.`);
     if (net <= 0) return out;
     if (problem) out.push(`It adds ${net} net lines and ${problem}. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run the failed jobs or push a commit.`);
@@ -252,7 +273,7 @@ function main(opts) {
     const before = configAt(opts.base) ?? now;
     const total = totalLines(opts.head, git('merge-base', opts.base, opts.head).trim());
     const { reason, problem } = reasonIn(opts.body ? readFileSync(opts.body, 'utf8') : '', rows, suitesAt(opts.head));
-    const refused = refusals({ rows, net, total, before, now, problem });
+    const refused = refusals({ rows, net, total, before, now, problem, head: opts.head });
     // The base's number decides: a change cannot move itself out of the rule.
     const reportOnly = Number(opts.pr ?? Infinity) < before.fromPr;
 

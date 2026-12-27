@@ -174,8 +174,8 @@ function shardsRunning(cond, shards) {
 }
 
 const PLATFORMS = [
-    { job: 'linux', os: 'ubuntu-latest', once: ['Linux package within its size budget'] },
-    { job: 'windows', os: 'windows-latest', once: ['README pictures match the app'] },
+    { job: 'linux', needs: '[linux, test-growth]', os: 'ubuntu-latest', once: ['Linux package within its size budget'] },
+    { job: 'windows', needs: 'windows', os: 'windows-latest', once: ['README pictures match the app'] },
 ];
 const ONCE = ['Types', 'Server parses', 'Server links', 'Frontend builds', 'Performance numbers'];
 
@@ -223,7 +223,7 @@ for (const p of PLATFORMS) {
     const carriers = Object.entries(jobs).filter(([, b]) => new RegExp(`\\n {4}name: ${name}\\n`).test(b));
     const agg = carriers[0]?.[1] || '';
     check(`exactly one job is the check "${name}"`, carriers.length === 1, carriers.map(([id]) => id).join(', '));
-    check(`"${name}" waits for the ${p.job} shards, even when one failed`, new RegExp(`\\n {4}needs: (${p.job}|\\[${p.job}, test-growth\\])\\n`).test(agg) && /\n {4}if: always\(\)\n/.test(agg), agg);
+    check(`"${name}" waits for the ${p.job} shards, even when one failed`, agg.includes(`\n    needs: ${p.needs}\n`) && /\n {4}if: always\(\)\n/.test(agg), agg);
     check(`"${name}" passes only when every ${p.job} shard succeeded`,
         new RegExp(`RESULT: \\$\\{\\{ needs\\.${p.job}\\.result \\}\\}`).test(agg) && /\n\s+test "\$RESULT" = success\n/.test(agg), agg);
 }
