@@ -427,7 +427,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
+                <div className="mt-5 flex flex-wrap items-start justify-end gap-x-4 gap-y-3">
+                    {/* From the top: the line a thumb-down adds moves no button. */}
                     {rate && <div className="me-auto">{rate}</div>}
                     {/* Under "Not there yet" a primary "Got it" read as the
                         right answer to a wrong one: the way on stays, quietly,
