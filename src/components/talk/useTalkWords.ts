@@ -113,6 +113,15 @@ export function useTalkProblem(): string {
                     || t("The talk could not start. Try again in a moment.");
 }
 
+/** Why no talk goes on, where the learner did not end it: it ended, or it never began. `of` tells one such end from the next. */
+export function useTalkOver(): { words: string; of: object | null } {
+    const end = useTalkEnd();
+    const problem = useTalkProblem();
+    const over = useTalk(s => (s.phase === 'idle' ? s.over : null));
+    const failed = useTalk(s => (s.phase === 'idle' && !s.over ? s.problem : null));
+    return over && end ? { words: end, of: over } : failed ? { words: problem, of: failed } : { words: '', of: null };
+}
+
 /** "8 min", or "under a minute". */
 export function useTalkLength() {
     const { t } = useTranslation();

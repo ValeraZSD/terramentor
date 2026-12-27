@@ -163,7 +163,8 @@ Each of these is in the code on the date above.
   page in paper practice move by dragging or with the arrow keys, with no single-tap way.
 - On a primary (accent-coloured) button the keyboard focus ring is the button's own colour,
   so focus there shows only as a slightly larger button.
-- Notices and the task dock are fixed to the screen and can cover the control that has focus.
+- Notices, the task dock and the button of a running talk are fixed to the screen and can cover
+  the control that has focus. The button can be moved, by dragging or with the arrow keys.
 - Notices close after 4 seconds, or 8 for an error, unless hovered or focused. In a drill, a
   correct choice moves on to the next item after a short pause.
 - Few form errors are tied to their field for assistive technology; most are shown as text

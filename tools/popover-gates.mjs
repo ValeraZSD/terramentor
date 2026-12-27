@@ -123,7 +123,7 @@ try {
                     // as a project card does: a press inside the portalled menu
                     // must not be a press on the card too.
                     const card = { onClick: () => { log.card++; }, onPointerDown: () => { log.card++; } };
-                    function Host({ open }) {
+                    function Host({ open, clear }) {
                         const btn = React.useRef(null);
                         const close = () => { log.closes++; };
                         const trigger = h('button', { ref: btn, id: 'trigger' }, 'Open');
@@ -134,7 +134,7 @@ try {
                                 h(Pop.MenuItem, { onSelect: () => { }, tone: 'danger' }, 'Delete')));
                         if (kind === 'panel') return Pop.PanelPopover
                             ? h('div', card, trigger,
-                                h(Pop.PanelPopover, { open, onClose: close, anchorRef: btn, label: 'Icon and colour', width: 'w-72' },
+                                h(Pop.PanelPopover, { open, onClose: close, anchorRef: btn, label: 'Icon and colour', width: 'w-72', clear },
                                     h('button', { id: 'inside' }, 'A control')))
                             : h('div', null, 'no PanelPopover');
                         if (kind === 'dropdown') return h(DropdownMenu, {
@@ -145,7 +145,7 @@ try {
                                 h('option', { value: 'en' }, 'English'), h('option', { value: 'nl' }, 'Nederlands')));
                         return null;
                     }
-                    const render = (open) => React.act(() => r.render(h(Host, { open })));
+                    const render = (open, clear) => React.act(() => r.render(h(Host, { open, clear })));
                     return { render, log, unmount: () => React.act(() => r.unmount()) };
                 };`,
             resolveDir: ROOT,
@@ -450,6 +450,26 @@ if (bundled) {
             tall = 300;
             await globalThis.__act(() => { grew?.(); });
             check('…one that grows while it is open still ends above its button', before <= foot && end() <= foot && end() > foot - 20, `${before}, then ${end()}, for a button at ${foot}`);
+            // Told to keep clear of what is read: with room on both sides it takes the emptier one, and keeps it.
+            const mid = 340, words = document.body.appendChild(document.createElement('p'));
+            words.textContent = 'Something to read';
+            Object.defineProperty(P, 'offsetWidth', { configurable: true, get() { return 288; } });
+            trig.getBoundingClientRect = () => ({ top: mid, bottom: mid + 40, left: 40, right: 120, width: 80, height: 40, x: 40, y: mid });
+            const sideWith = async (clear, readAt) => {
+                document.elementsFromPoint = (x, y) => [readAt(y) ? words : document.body];
+                tall = 100;
+                await m.render(false); await m.render(true, clear); await settle();
+                const side = () => (parseFloat(document.querySelector('[role="dialog"]').style.top) < mid ? 'above' : 'below');
+                const opened = side();
+                document.elementsFromPoint = () => [document.body];
+                tall = 200;
+                await globalThis.__act(() => { grew?.(); });
+                return `${opened} ${side()}`;
+            };
+            const under = await sideWith(true, y => y > mid), over = await sideWith(true, y => y < mid), plain = await sideWith(false, y => y > mid);
+            check('…one told to keep clear opens on the side with less to read, and stays there as it grows', under === 'above above' && over === 'below below', `${under}, ${over}`);
+            check('…any other opens below, whatever is there', plain === 'below below', plain);
+            words.remove(); delete document.elementsFromPoint; delete P.offsetWidth;
             delete P.scrollHeight; delete trig.getBoundingClientRect; globalThis.ResizeObserver = had;
             surface = document.querySelector('[role="dialog"]');
         }
@@ -627,7 +647,7 @@ section('4. what floats from a button stacks above every dialog that can hold it
         const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
         const control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\]/), below = layerIn(read('src/components/talk/floatPlace.ts'), /_&\]:z-\[\d+\]/);
         check('…the talk\'s control stands over every dialog and the search', control > highest && control > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT, `${control}`);
-        check('…and, with a list open, under the list but still over the dialogs', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
+        check('…and, with a list open, under the list but still over the dialogs (a bottom sheet lies over it)', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
         check('…the talk\'s control goes under the model picker\'s list too', /data-model-list=""/.test(read('src/components/ModelPicker.tsx')) && /UNDER_LISTS = '[^']*\[data-model-list\]/.test(read('src/components/talk/floatPlace.ts')));
         check('…the running talk\'s panel opens over the search, not behind it',
             layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));

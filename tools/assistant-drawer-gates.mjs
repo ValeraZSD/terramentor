@@ -2266,6 +2266,16 @@ section('the talk has one control, over every screen');
     await set(over()); const again = !!control(p);
     await app({ assistantOpen: true }); await app({ assistantOpen: false });
     check('...or read in the assistant', away && again && !control(p), [away, again]);
+
+    // The microphone refused while the talk was starting, with the assistant closed.
+    const refused = () => ({ phase: 'idle', over: null, problem: { kind: 'mic-blocked' } });
+    await set({ phase: 'starting', over: null }); await set(refused());
+    check('a talk that could not begin says why at the control and aloud', /microphone is blocked/.test(inPanel(p, '[aria-label="Talk with the tutor"][role="dialog"]')?.textContent) && /microphone is blocked/.test(control(p).getAttribute('aria-label')) && /microphone is blocked/.test(doc.querySelector('[data-talk-said]').textContent), control(p)?.outerHTML);
+    await p.fire(inPanel(p, '[aria-label="Dismiss"]'), 'click');
+    const quiet = !control(p);
+    await set(refused()); const back = !!control(p);
+    await app({ assistantOpen: true }); await app({ assistantOpen: false });
+    check('...until it is put away or read in the assistant', quiet && back && !control(p), [quiet, back]);
     p.close();
 }
 
@@ -2313,6 +2323,9 @@ section('a line about the talk points at its button');
     check('a talk that ended by itself is said there too', /another window/.test(shown()), shown());
     await open(true); await open(false);
     check('...and not again once the assistant was open', !hint(), shown());
+    await set({ over: null, problem: { kind: 'mic-missing' } });
+    check('...and why a talk could not begin', /No working microphone/.test(shown()), shown());
+    check('Tab passes the line by: its button is the control beside it', hint().querySelector('button').tabIndex === -1);
     // A phone's topic page covers the bar, so the button in its own header is the one in sight.
     check('the topic page marks its own assistant button for it', /<IconButton[^<]*data-assistant=""[^<]*openAssistant\(\)/.test(readFileSync(new URL('../src/components/DetailPanel.tsx', import.meta.url), 'utf8')));
     await p.act(async () => { root.unmount(); }); p.close();

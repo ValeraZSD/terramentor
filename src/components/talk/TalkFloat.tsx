@@ -17,7 +17,7 @@ import LostWords, { useLostWords } from './LostWords';
 import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
 import { useAssistantCovered } from './useAssistantCovered';
-import { usePreparedWords, useTalkEnd, useTalkProblem, useTalkTopic, useTalkWords } from './useTalkWords';
+import { usePreparedWords, useTalkOver, useTalkProblem, useTalkTopic, useTalkWords } from './useTalkWords';
 
 /**
  * What a talk needs on every screen: one small control that floats over all of
@@ -35,13 +35,13 @@ export default function TalkFloat({ accent }: { /** The colour of the course on 
     const tested = useStore(s => s.examFocus || s.masteryGate.isOpen || s.placement.isOpen);
     const covered = useAssistantCovered();
     const inSight = useStore(s => s.assistantOpen) && !covered;
-    const over = useTalk(s => s.over);
+    const { of: over } = useTalkOver();
     /** "Show" was pressed, and the assistant is still busy with something else: until it can, what waits stays in sight. */
     const coming = useTalk(s => s.showPrepared && preparedCount(s) > 0);
-    /** How the talk ended was read in the assistant: the control has it no more. */
-    const [read, setRead] = useState<typeof over>(null);
+    /** Why the talk ended or did not begin was read in the assistant: the control has it no more. */
+    const [read, setRead] = useState<object | null>(null);
     useEffect(() => { if (inSight && over) setRead(over); }, [inSight, over]);
-    const ended = !!useTalkEnd() && over !== read;
+    const ended = !!over && over !== read;
     const says = useTalk(s => s.phase !== 'idle' || preparedCount(s) > 0 || s.lost.some(lostShown)) || ended;
 
     useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
@@ -76,12 +76,12 @@ function Said() {
     return createPortal(<p role="status" data-talk-said="" className="sr-only"><span key={prepared ? newest : told.id}>{panelOpen ? (prepared ? waits : told.words) : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</span></p>, document.body);
 }
 
-/** That the talk paused, lost its microphone or its link, ended by itself or lost words; nothing while it simply goes on. */
+/** That the talk paused, lost its microphone or its link, ended by itself, did not begin or lost words; nothing while it simply goes on. */
 function useTalkNews(): string {
     const mode = useTalk(talkMode);
     const idle = useTalk(s => s.phase === 'idle');
     const { head } = useTalkWords();
-    const end = useTalkEnd();
+    const { words: end } = useTalkOver();
     const lost = useLostWords();
     const problem = useTalkProblem();
     return idle ? [end, ...lost?.lines ?? []].filter(Boolean).join(' ') : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? [head, problem].filter(Boolean).join('. ') : problem;
@@ -240,7 +240,7 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
                 // A mouse press leaves the keyboard where it is: Space goes on turning the cards under it.
                 onMouseDown={e => e.preventDefault()}
                 className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
-                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost ? 'text-warning' : 'text-accent-fg'}`} />}
+                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost || problem ? 'text-warning' : 'text-accent-fg'}`} />}
             />
             {(prepared || problem || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost || problem ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
             <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} at={at} way={way} />
@@ -274,10 +274,11 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
     const { head } = useTalkWords();
     const waits = usePreparedWords();
     const topic = useTalkTopic();
-    const end = useTalkEnd();
+    const { words: end } = useTalkOver();
     const problem = useTalkProblem();
     const noMic = useTalk(s => s.problem?.kind === 'mic-blocked' || s.problem?.kind === 'mic-missing');
     const openAssistant = useStore(s => s.openAssistant);
+    const assistantOpen = useStore(s => s.assistantOpen);
     const lost = useTalk(s => s.lost.some(lostShown));
     const runs = phase !== 'idle';
     // A line put away takes its button with it: the keyboard stays in the panel.
@@ -323,7 +324,7 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
                             <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
                         </div>
                         {way === 'free' ? <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>
-                            : way === 'covered' && <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
+                            : way === 'covered' && !assistantOpen && <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
                     </div>
                 )}
                 {!runs && <LostWords className="rounded-lg px-3">{toOpen}</LostWords>}

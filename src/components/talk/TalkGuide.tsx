@@ -9,7 +9,7 @@ import { UNDER_LISTS } from './floatPlace';
 import { lostShown, preparedCount, useTalk } from './talk';
 import { useLostWords } from './LostWords';
 import { useAssistantCovered } from './useAssistantCovered';
-import { usePreparedWords, useTalkEnd, useTalkWords } from './useTalkWords';
+import { usePreparedWords, useTalkOver, useTalkWords } from './useTalkWords';
 
 /** The one on top, where several screens lie over each other. */
 function onTop(selector: string): HTMLElement | null {
@@ -80,8 +80,7 @@ export default function TalkGuide({ accent }: { accent?: CSSProperties }) {
     const why = useTalk(s => s.why);
     const live = phase === 'live';
     const { head } = useTalkWords();
-    const end = useTalkEnd();
-    const over = useTalk(s => s.over);
+    const { words: end, of: over } = useTalkOver();
     const box = useTalk(s => (preparedCount(s) > 0 ? Math.max(...s.prepared.map(b => b.id)) : null));
     const waits = usePreparedWords(true);
     const lost = useLostWords();
@@ -114,7 +113,7 @@ export default function TalkGuide({ accent }: { accent?: CSSProperties }) {
     const runs = phase !== 'idle';
     const gone = !runs && lost ? lostKeys : null;
     useEffect(() => {
-        const news: News = { talk: paused ? why : !runs && end ? over : null, change: box, lost: gone };
+        const news: News = { talk: paused ? why : over, change: box, lost: gone };
         const was = told.current;
         // A change is seen when its answer is in view, not when the assistant opens.
         told.current = { talk: panelOpen || !news.talk ? news.talk : was.talk, change: news.change && was.change, lost: panelOpen || !news.lost ? news.lost : was.lost };
@@ -128,7 +127,7 @@ export default function TalkGuide({ accent }: { accent?: CSSProperties }) {
             onShown.current = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode: said again next time */ } };
         } else setText('');
         // Said when it happens, not again when its words change.
-    }, [panelOpen, paused, runs, live, box, gone, !!end]);
+    }, [panelOpen, paused, runs, live, box, gone, over]);
     useEffect(() => {
         if (!text) return;
         const timer = setTimeout(() => setText(''), HINT_MS);
@@ -173,7 +172,8 @@ function Bubble({ text, accent, onShown, onDone }: { text: string; accent?: CSSP
         <div ref={ref} data-talk-hint="" data-over-dialogs=""
             className={`fixed z-[114] ${UNDER_LISTS} w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-xl bg-accent px-3.5 py-2.5 text-start text-help font-medium text-on-accent shadow-lg animate-talk-hint`}
             style={{ ...accent, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden', transformOrigin: at ? `${at.tip}px ${at.under ? '0%' : '100%'}` : undefined }}>
-            <button type="button" onClick={() => { const to = place(); onShown(); onDone(); to?.click(); }} className={`text-start after:absolute after:inset-0 ${FOCUS_RING}`}>{text}</button>
+            {/* A second way to press the button beside it: Tab goes to that one, which a dialog names as its own. */}
+            <button type="button" tabIndex={-1} onClick={() => { const to = place(); onShown(); onDone(); to?.click(); }} className={`text-start after:absolute after:inset-0 ${FOCUS_RING}`}>{text}</button>
             {at && <span aria-hidden="true" className="absolute h-3 w-3 rotate-45 bg-accent" style={{ left: at.tip - 6, [at.under ? 'top' : 'bottom']: -5 }} />}
         </div>,
         document.body,
