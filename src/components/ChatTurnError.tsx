@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CirclePause, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, ButtonLink, IconButton } from './ui/Button';
-import { addCreditUrl, failureFix, isPause, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
+import { addCreditUrl, failureFix, isPause, plainCause, providerWords, settingsKey, type FailureFacts } from '../utils/failureCause';
 
 /**
  * A chat turn that failed, said where the learner is looking.
@@ -37,7 +37,7 @@ import { addCreditUrl, failureFix, isPause, plainCause, providerWords, type Fail
  * strip with a pause mark and no retry: sending again changes nothing.
  *
  * A fix elsewhere stands beside the retry, as on every failure: "Add credits"
- * for an empty account, "Set up AI" (`onSetUpAI`) for a key or a model.
+ * for an empty account, the AI settings (`onSetUpAI`) for a key or a model.
  *
  * `action` takes the retry's place when sending again cannot work yet: with no
  * model connected the way on is to connect one, not to send the same question
@@ -107,8 +107,8 @@ export default function ChatTurnError({ message, failure, onRetry, onDismiss, re
                             <ButtonLink size="sm" variant="primary" href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>
                                 {t("Add credits")}
                             </ButtonLink>
-                        ) : fix === 'settings' && onSetUpAI ? (
-                            <Button size="sm" variant="primary" onClick={onSetUpAI}>{t("Set up AI")}</Button>
+                        ) : fix === 'settings' && failure && onSetUpAI ? (
+                            <Button size="sm" variant="primary" onClick={onSetUpAI}>{t(settingsKey(failure))}</Button>
                         ) : null}
                     </div>
                 ))}

@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
 import { Button, IconButton } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
+import { aiFailure } from '../../utils/failureText';
 import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
@@ -1395,7 +1396,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                     ? tr("This {{label}} couldn't be drawn. Reload the page to try again.", { label: labelInSentence })
                                     : fixFailed
                                         ? tr("The AI's fix did not draw either, so the original is kept.")
-                                        : tr("This {{label}} couldn't be drawn. Press Fix with AI to redraw it.", { label: labelInSentence })}
+                                        : aiFailure(error) ?? tr("This {{label}} couldn't be drawn. Press Fix with AI to redraw it.", { label: labelInSentence })}
                         </span>
                         {appFault && !noWebgl ? (
                             <Button size="sm" variant="quiet" onClick={() => window.location.reload()} className="shrink-0 -my-1.5">{tr("Reload")}</Button>

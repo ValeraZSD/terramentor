@@ -756,8 +756,9 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
         failure: { kind: 'create_project', label: 'Bridges', at: new Date().toISOString(), phase: null, lastMessage: null, produced: null, causes: [], stack: null, ...over } });
     const CASES = [
         ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /Your OpenRouter account is out of credit/, ['Try again', 'Add credits']],
-        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Try again', 'Set up AI']],
-        ['a refused OpenRouter key', { message: 'x', httpStatus: 401, endpoint: 'https://openrouter.ai/api/v1' }, /OpenRouter didn't accept the key/, ['Try again', 'Set up AI']],
+        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Try again', 'Open AI settings']],
+        ['a refused OpenRouter key', { message: 'x', httpStatus: 401, endpoint: 'https://openrouter.ai/api/v1' }, /OpenRouter didn't accept the key/, ['Try again', 'Open AI settings']],
+        ['no model chosen', { message: 'No model selected — choose or install one in Settings → AI & Models' }, /No AI model is chosen yet/, ['Try again', 'Set up AI']],
         ['OpenRouter out of reach', { message: 'fetch failed', endpoint: 'https://openrouter.ai/api/v1' }, /Can't reach OpenRouter\. Check your internet connection/, ['Close', 'Try again']],
         ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
         ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],

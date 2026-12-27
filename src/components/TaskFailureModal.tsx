@@ -6,11 +6,13 @@ import { useStore } from '../store';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useOriginTitle } from '../hooks/useOriginTitle';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
-import { addCreditUrl, failureFix, failureIsCalm, failureReason, notDoneKey } from '../utils/failureCause';
+import { addCreditUrl, failureFix, failureIsCalm, failureReason, notDoneKey, settingsKey } from '../utils/failureCause';
 import { uiLocale } from '../utils/locale';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { originPlace, originSentence, taskTitle } from '../utils/taskPlace';
 import Modal from './Modal';
 import OwnLine from './ui/OwnLine';
+import ScrollShade from './ui/ScrollShade';
 import { Button, ButtonLink } from './ui/Button';
 import { Explain } from './ui/Disclosure';
 
@@ -45,11 +47,20 @@ function Row({ label, value }: { label: string; value: string | number | null | 
 }
 
 /** What a program wrote, as it wrote it. */
-function Raw({ title, children, rawRef }: { title: string; children: string; rawRef?: React.Ref<HTMLPreElement> }) {
+function Raw({ title, children, rawRef }: { title: string; children: string; rawRef?: React.Ref<HTMLDivElement> }) {
     return (
-        <div className="mt-3">
+        <div ref={rawRef} className="mt-3">
             <h3 className="mb-1 font-medium text-normal">{title}</h3>
-            <pre ref={rawRef} dir="ltr" tabIndex={0} className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-3 text-start text-caption text-normal">{children}</pre>
+            <ScrollShade
+                frameClassName="overflow-hidden rounded-lg bg-inset has-[>:focus-visible]:ring-2 has-[>:focus-visible]:ring-focus"
+                className="max-h-48 p-3 outline-none"
+                surface="from-inset"
+                tabIndex={0}
+                role="region"
+                aria-label={title}
+            >
+                <pre dir="ltr" className="select-text whitespace-pre-wrap break-words text-start text-caption text-normal">{children}</pre>
+            </ScrollShade>
         </div>
     );
 }
@@ -71,7 +82,7 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin, onRet
         : n < 1000 ? t("{{ms}}ms", { ms: fmt(n) })
             : t("{{n}} s", { n: fmt(n / 1000, { decimals: 1 }) }));
     const [copied, setCopied] = useState(false);
-    const record = useRef<HTMLPreElement>(null);
+    const record = useRef<HTMLDivElement>(null);
     const originTitle = useOriginTitle(failure.origin);
     const origin = originSentence(failure.origin, originTitle);
     const back = originPlace(failure.origin);
@@ -87,9 +98,10 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin, onRet
             // `navigator.clipboard` is undefined over plain http, which is how
             // this app is reached from a phone: the record is selected instead,
             // ready for the system's own Copy.
-            if (record.current) {
-                record.current.scrollIntoView({ block: 'nearest' });
-                window.getSelection()?.selectAllChildren(record.current);
+            const words = record.current?.querySelector('pre');
+            if (record.current && words) {
+                scrollIntoViewWithin(record.current, { boundary: record.current.closest<HTMLElement>('[role="dialog"]') });
+                window.getSelection()?.selectAllChildren(words);
             }
         }
     };
@@ -103,7 +115,7 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin, onRet
             {t("Add credits")}
         </ButtonLink>
     ) : fix === 'settings' ? (
-        <Button variant="primary" onClick={() => { onClose(); navigate?.('/settings#ai'); }}>{t("Set up AI")}</Button>
+        <Button variant="primary" onClick={() => { onClose(); navigate?.('/settings#ai'); }}>{t(settingsKey(failure))}</Button>
     ) : fix === 'again' && onRetry ? (
         <Button variant="primary" onClick={onRetry}>{t("Try again")}</Button>
     ) : fix === 'again' && back && onOpenOrigin && !here ? (

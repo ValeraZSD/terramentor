@@ -38,7 +38,7 @@ import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { isRtl } from '../../utils/direction';
-import { addCreditUrl, failureFix, tooLong, failureIsCalm } from '../../utils/failureCause';
+import { addCreditUrl, failureFix, settingsKey, tooLong, failureIsCalm } from '../../utils/failureCause';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
@@ -413,8 +413,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     };
     const helps = creditUrl ? (
         <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
-    ) : fix === 'settings' ? (
-        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
+    ) : fix === 'settings' && run.failure ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t(settingsKey(run.failure))}</Button>
     ) : fix === 'wait' ? null : again('primary');
     // Paid, the reader comes back to this screen; set up, to the task bar or the form (`leaveToSetUp`).
     // With nothing made yet, no model at all or too much material goes Back to

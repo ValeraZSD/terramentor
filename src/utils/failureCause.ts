@@ -257,6 +257,11 @@ export function failureFix(f: FailureFacts): FailureFix {
     return 'again';
 }
 
+/** The name of the button that goes to the AI settings: setting up is for a
+ *  learner with nothing connected, not for one whose key or model needs a look. */
+export const settingsKey = (f: FailureFacts): string =>
+    f.noModel || /no model selected/i.test(f.message || '') ? k("Set up AI") : k("Open AI settings");
+
 /** Nothing broke: the app was closed, or the site or the account has AI paused.
  *  Said without the red mark of a fault. */
 export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || isPause(f);

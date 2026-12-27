@@ -3,7 +3,7 @@ import { AlertCircle, CirclePause, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { LessonWrite } from '../../types';
-import { addCreditUrl, failureFix, failureIsCalm, failureReason, lessonFailureFacts } from '../../utils/failureCause';
+import { addCreditUrl, failureFix, failureIsCalm, failureReason, lessonFailureFacts, settingsKey } from '../../utils/failureCause';
 import { Button, ButtonLink } from '../ui/Button';
 
 /**
@@ -28,8 +28,8 @@ export function LessonBeingWritten({ title }: { title?: string }) {
 
 /**
  * What helps after a lesson that was not written: Try again, and beside it
- * Add credits when the account is empty, or Set up AI when the cause is a key,
- * a model or a connection. That one is then the primary; `filled` false draws
+ * Add credits when the account is empty, or the AI settings when the cause is
+ * a key, a model or a connection. That one is then the primary; `filled` false draws
  * both outlined, for a line in the stream. Nothing while AI is paused: a press
  * changes nothing, and the writer goes on by itself. Without `onRetry` the
  * press to try again is already on the page, so only the fix is drawn.
@@ -51,7 +51,7 @@ export function LessonFailureActions({ write, onRetry, filled = true }: { write:
         <>
             {onRetry && <Button size={size} variant={filled && fix === 'again' ? 'primary' : 'neutral'} onClick={retry} busy={busy}>{t("Try again")}</Button>}
             {creditUrl && <ButtonLink size={size} variant={filled ? 'primary' : 'neutral'} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>}
-            {fix === 'settings' && <Button size={size} variant={filled ? 'primary' : 'neutral'} onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>}
+            {fix === 'settings' && <Button size={size} variant={filled ? 'primary' : 'neutral'} onClick={() => navigate('/settings#ai')}>{t(settingsKey(facts))}</Button>}
         </>
     );
 }

@@ -19,6 +19,18 @@ function modelRefusal(text: string): string | null {
     return serverText({ error: english, ...cause }) ?? null;
 }
 
+/**
+ * Why the AI made nothing, for a screen whose work can fail in two ways: the
+ * model could not be asked (no model, no credit, a key refused), or what it
+ * made does not work. Null for the second, which the screen says itself.
+ */
+export function aiFailure(text: string): string | null {
+    const refusal = modelRefusal(text.trim());
+    if (refusal || !/^no model selected/i.test(text.trim())) return refusal;
+    const cause = plainCause({ message: text });
+    return cause && (serverText({ error: cause.messageKey, ...cause }) ?? null);
+}
+
 /** A status line the api client (`api.ts`) writes when a reply had no body it
  *  could read: "API error: 502", "Upload failed (HTTP 413)", "Export failed: 500",
  *  "caption request failed (500)", "Server returned 502: Bad Gateway". Only an

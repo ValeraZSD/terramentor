@@ -325,7 +325,7 @@ section('a course that stopped before its first topic says so, and offers to go 
     await pg.press([...pg.card(stopped.name).querySelectorAll('button')].find(b => b.textContent.trim() === 'See why'));
     const said = pg.doc.querySelector('[role="dialog"]');
     const ways = [...(said?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim());
-    check('…and says it with Set up AI and Try again', /didn't accept your key/.test(said?.querySelector('[data-failure-reason]')?.textContent ?? '') && ways.includes('Set up AI') && ways.includes('Try again'), ways.join(', ') || 'no dialog');
+    check('…and says it with the AI settings and Try again', /didn't accept your key/.test(said?.querySelector('[data-failure-reason]')?.textContent ?? '') && ways.includes('Open AI settings') && ways.includes('Try again'), ways.join(', ') || 'no dialog');
     pg.close();
     pg = await page('/projects', [{ ...stopped, ai_generating: 1 }]);
     check('one still being written is no failure', !/could not be written/.test(pg.card(stopped.name)?.textContent ?? 'could not be written'), pg.card(stopped.name)?.textContent);

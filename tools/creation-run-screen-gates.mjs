@@ -603,9 +603,9 @@ if (!HEAD) {
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
         ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
         ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
-        ['a refused key, nothing made', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Try again', 'Set up AI']],
-        ['more material than the model can read', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'maximum context length is 8192', httpStatus: 400 } }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
-        ['a refused key, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Continue creating', 'Set up AI']],
+        ['a refused key, nothing made', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Try again', 'Open AI settings']],
+        ['more material than the model can read', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'maximum context length is 8192', httpStatus: 400 } }, false, ['Outline', 'Close', 'Back', 'Open AI settings']],
+        ['a refused key, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Continue creating', 'Open AI settings']],
         ['no credit left, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } }, false, ['Outline', 'Close', 'Continue creating', 'Add credits']],
     ];
     for (const [label, run, lesson, want] of feet) {
@@ -620,13 +620,13 @@ if (!HEAD) {
     const typed = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
     const refused = { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, input: typed, taskId: 't9', failure: { message: 'x', httpStatus: 401 } };
     await show(refused);
-    await click(button('Set up AI'));
+    await click(button('Open AI settings'));
     await elapse(400);
     const heldTask = { id: 't9', kind: 'create_project', label: 'Volcanoes', projectId: null };
     check('nothing made: the screen closes, and Try again in the task bar still has the course', !dialog() && typeof screen.retryForTask(heldTask) === 'function');
     check('...and the New course form gets the text and the files, once', JSON.stringify(screen.takeDraft()) === JSON.stringify(typed) && screen.takeDraft() === null);
     await show({ ...refused, projectId: 1, tree: course(2, 'cancelled') });
-    await click(button('Set up AI'));
+    await click(button('Open AI settings'));
     await elapse(400);
     check('half a course: it is kept as a course, so the form stays empty', !dialog() && screen.takeDraft() === null);
 
