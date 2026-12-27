@@ -435,6 +435,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // What the button waits for, said beside it rather than left to a greyed
     // button to imply.
     const blockedAI = noModel ? t("Connect an AI model to create a course.")
+        // Paused is said at the top of the form; a name would not start it.
+        : paused ? ''
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)

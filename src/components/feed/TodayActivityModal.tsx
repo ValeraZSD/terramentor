@@ -148,11 +148,13 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     return (
         <Modal
             isOpen onClose={onClose} title={dateLabel} maxWidth="max-w-2xl"
-            footer={reviewing == null && (
+            footer={reviewing == null && (error ? (
+                <Button block onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
+            ) : (
                 <Button block onClick={rebuild} busy={rebuilding} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                     {t("Rebuild the feed")}
                 </Button>
-            )}
+            ))}
         >
             {reviewing != null && (
                 <SittingReviewView evidenceId={reviewing} onBack={() => setReviewing(null)} onLeave={onClose} />
@@ -160,10 +162,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
 
             {reviewing == null && error && (
                 <>
-                    <div role="status" className="py-8 text-center">
-                        <p className="text-normal">{error}</p>
-                        <Button className="mt-3" onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
-                    </div>
+                    <p role="status" className="py-8 text-center text-normal">{error}</p>
                     {/* The week stays, so another day can be tried without
                         closing the dialog. */}
                     {week && <DayBars days={week} selected={day} onPick={setDay} weekdays />}

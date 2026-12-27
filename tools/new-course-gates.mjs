@@ -839,6 +839,19 @@ try {
     ok('the date goes to the creation', sent[0]?.deadline === localDay(14), sent[0]);
     act(() => r.unmount());
 
+    // AI paused: its notice says so at the top, and nothing asks for a name that would not start it.
+    aiStatus = { enabled: true, connected: true, chatReady: true, coursesReady: true, available: false, provider: 'openai', model: 'm', paused: true, message: 'AI is paused until 14:00.' };
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    const asksForName = () => [...all().querySelectorAll('p')].some(p => /Type a name, or add/.test(p.textContent) && !p.classList.contains('invisible'));
+    ok('paused AI is said once, and the foot asks for nothing', /AI is paused until 14:00\./.test(all().textContent) && !asksForName() && buttonNamed('Create with AI')?.disabled === true, all().textContent.slice(0, 300));
+    act(() => r.unmount());
+    aiStatus = null;
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    ok('control: with AI at hand it does', asksForName());
+    act(() => r.unmount());
+
     // The chatbot path has the same row, and says a bad date in its own place.
     await act(async () => { r = mountModal(el, null); });
     await settle();

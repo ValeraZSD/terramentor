@@ -110,16 +110,16 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
             footer={(
                 <>
                     <Button variant="neutral" busy={deleting} disabled={!entries && !failed} onClick={() => void remove()}>{t("Delete this record")}</Button>
-                    <Button variant="primary" onClick={onClose}>{t("Close")}</Button>
+                    {/* Not opened, trying again is what helps; the cross closes it. */}
+                    {failed
+                        ? <Button variant="primary" onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
+                        : <Button variant="primary" onClick={onClose}>{t("Close")}</Button>}
                 </>
             )}
         >
             {deleteFailed && <p role="alert" className="mb-3 text-sm text-warning">{t("The record wasn't deleted. Try again.")}</p>}
             {failed ? (
-                <div role="alert" className="flex flex-col items-center gap-4 py-10 text-center">
-                    <p className="text-secondary">{t("This record couldn't be opened.")}</p>
-                    <Button onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
-                </div>
+                <p role="alert" className="py-10 text-center text-secondary">{t("This record couldn't be opened.")}</p>
             ) : !entries ? (
                 <div className="flex flex-col items-center gap-3 py-10 text-muted" aria-busy="true">
                     <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
