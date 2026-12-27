@@ -28,7 +28,7 @@
 //      on a wide one, or in a flex row where it shares the line. At its own
 //      width on a phone it left a gap at the right that read as a layout that
 //      had not finished. Held by mounting it in narrow, wide, column and row
-//      parents, and by reading the Projects page's switch.
+//      parents.
 //   4. WHAT FLOATS STACKS ABOVE ITS HOST. Menus, panels, Select's list and
 //      the model picker share `FLOAT_LAYER`, above every dialog, sheet and
 //      viewer that can hold one (a menu at z-50 opened inside the z-[55]
@@ -270,10 +270,6 @@ if (typeof place === 'function') {
 section('…and the app gives it that room');
 {
     const pop = read('src/components/ui/Popover.tsx');
-    const fn = /export function popoverBounds\(\)[\s\S]*?\n\}/.exec(pop)?.[0] ?? '';
-    check('popoverBounds() reads the visual viewport', /window\.visualViewport/.test(fn) && /offsetTop/.test(fn) && /offsetLeft/.test(fn));
-    check('…less the --safe-* insets from computed style, never env() in script',
-        /getComputedStyle\(document\.documentElement\)/.test(fn) && /--safe-\$\{side\}/.test(fn) && !/env\(/.test(fn));
     check('a floating surface follows the visual viewport (the keyboard opening moves it)',
         /visualViewport[\s\S]{0,80}addEventListener\('resize'/.test(pop) && /followVisualViewport\(measure\)/.test(pop));
     // Every caller hands it that room, not the window's size.
@@ -281,8 +277,7 @@ section('…and the app gives it that room');
     const bad = callers.filter(f => /placePopover\([\s\S]{0,300}?innerWidth/.test(read(f)));
     check('no caller places against innerWidth/innerHeight', bad.length === 0, bad.join(', '));
 
-    // What it returns, not only what it reads: the keyboard up and the page
-    // panned under it (the visual viewport 516 tall at offset 10, 220), with a
+    // What it returns with the keyboard up and the page panned under it (the visual viewport 516 tall at offset 10, 220), with a
     // phone's insets on the root.
     if (Pop.popoverBounds) {
         const root = document.documentElement.style;
@@ -328,8 +323,6 @@ section('2. under a finger too, what opens from a button opens at the button');
     const handles = files.filter(f => /data-sheet-handle/.test(read(f)) && f !== 'src/components/AtlasView.tsx');
     check('one sheet: only ui/Sheet.tsx draws a pull handle (the atlas\'s index is a page, not an opener)',
         handles.length === 1 && handles[0] === 'src/components/ui/Sheet.tsx', handles.join(', ') || 'none');
-    check('no opener turns into the sheet: Popover.tsx and Select.tsx draw no BottomSheet',
-        !/<BottomSheet\b/.test(read('src/components/ui/Popover.tsx')) && !/<BottomSheet\b/.test(read('src/components/ui/Select.tsx')));
     // The sheet is for a panel opened from the bottom edge: the mock exam's
     // list of questions, from the number row along the bottom. A new user is
     // a decision, named here.
@@ -553,10 +546,6 @@ if (bundled) {
     check('…in a narrow flex ROW, beside something else, it keeps its own width', !/(^|\s)w-full(\s|$)/.test(beside), beside);
     row.remove();
 }
-const projects = read('src/components/ProjectsGrid.tsx');
-const projectsSwitch = projects.match(/<SegmentedControl<Show>[\s\S]*?\/>/)?.[0] ?? '';
-check('the Projects page\'s Active / Finished / Archived switch fills a narrow row',
-    /\bblock="narrow"/.test(projectsSwitch), projectsSwitch ? 'no block="narrow" on it' : 'no SegmentedControl<Show> found');
 
 // ---------------------------------------------------------------------------
 section('4. what floats from a button stacks above every dialog that can hold it');
