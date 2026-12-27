@@ -864,12 +864,17 @@ the gate.
   derived values are forbidden in a rubric point *and* the card keeps the rubric
   collapsed.
 - **Scanning is client-side** (`src/utils/scan/warp.ts`): corner ordering →
-  homography → per-mode finishing (adaptive threshold for documents; tone
-  preserved for drawings, because thresholding destroys what is being marked).
+  homography → per-mode finishing (ink on white paper for documents, in tones,
+  so a blurred line stays visible as a blur; only levels for drawings, where
+  tone is part of what is being marked).
 - **Grading is ONE pass**: the model that sees the page marks it. A
   vision→text→grade split loses exactly what a rubric marks (which working sits
   under which question, whether a diagram is labelled). A two-stage fallback
   survives for models that fumble the combined ask.
+- **Could not be read is not wrong** (`server/paperReading.js`): a rubric point
+  the photo does not show legibly is neither met nor missed, and nothing is
+  marked until every point has been read. The card names the part, the learner
+  sends a clearer photo of it, and what was already read stands.
 - **The score is counted from rubric verdicts server-side**, never taken from the
   model.
 - An unreadable page returns `status:'unreadable'`, records nothing and does not

@@ -39,12 +39,15 @@
 //   7. a part of the page the photo could not show is neither a hit nor a miss:
 //      nothing is marked until it is read, what was read is ruled on once, the
 //      same photo or a send that arrives twice counts once, and no photo scores
-//      a page higher than a clear one.
+//      a page higher than a clear one; and the page's scan (scan/warp.ts) lets the
+//      marker see that something is there: a blurred line stays a smear and a page
+//      in the dark comes back up, where a hard cut-off left clean paper.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'paper-trust-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -460,6 +463,26 @@ const end = await Promise.all([send(twice.row, {}, 'the clear one'), send(twice.
 check('...and its mark is written once', end.every(r => r.status === 'graded' && r.grade.score === 5) && attempts(twice.node) === 1 && scoreOf(twice.node).length === 1, JSON.stringify(end.map(r => r.status)));
 pageMet = {};
 setSetting('paper_vision', 'never');
+
+const scan = await bundleTs('src/utils/scan/warp.ts', scratch, { what: 'the page scan', needs: ['finishForMode'] });
+if (scan) {
+    globalThis.ImageData ??= class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4); } };
+    // Paper at `light`, one line of ink (y 100-105) that takes `ink` of that light.
+    const inked = (light, ink) => {
+        const page = new ImageData(400, 400);
+        for (let i = 0; i < 160000; i++) {
+            const y = Math.floor(i / 400), x = i % 400;
+            const on = y >= 100 && y < 106 && x >= 60 && x < 340;
+            page.data.set([0, 0, 0].fill(light * (on ? 1 - ink : 1)), i * 4); page.data[i * 4 + 3] = 255;
+        }
+        const out = scan.finishForMode(page, 'document').data;
+        return { line: out[(102 * 400 + 200) * 4], paper: out[(300 * 400 + 200) * 4] };
+    };
+    const seen = { clear: inked(220, 0.6), smeared: inked(220, 0.04), dark: inked(20, 0.3) };
+    check('the scan keeps a clear line black on white paper', seen.clear.line === 0 && seen.clear.paper === 255, JSON.stringify(seen));
+    check('...a line blurred to a smear as a smear, not as clean paper', seen.smeared.line < 250 && seen.smeared.line > 100, JSON.stringify(seen));
+    check('...and a line on a page photographed in the dark', seen.dark.line < 60 && seen.dark.paper === 255, JSON.stringify(seen));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await new Promise(r => stub.close(r));
