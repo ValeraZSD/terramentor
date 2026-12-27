@@ -6,8 +6,8 @@
 // with the model that wrote it, after the text itself is gone.
 //
 // Not the "this is wrong" flag (itemReports.js): a rating takes nothing out of
-// the lesson, counts as no answer and is no evidence. It stays in the library:
-// no course file carries it and nothing here sends it anywhere.
+// the lesson, counts as no answer and is no evidence. No course file carries
+// it: it goes only to the learner's own copies (sync, a downloaded course).
 
 import { statementCache } from './statements.js';
 
