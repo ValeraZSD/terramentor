@@ -445,6 +445,7 @@ section('a switch whose save fails goes where the stored value is, whatever orde
         check('on refused, off taken: OFF', await run([['a', false], ['b', true]]) === false);
         check('on taken, off refused: ON', await run([['a', true], ['b', false]]) === true);
         check('off refused first, then on taken: ON', await run([['b', false], ['a', true]]) === true);
+        check('both taken, the first press answered last: OFF, the last press', await run([['b', true], ['a', true]]) === false);
         let shown = false;
         const one = switchSaver();
         await one(true, (v) => { shown = v; }, async () => { throw new Error('offline'); }).catch(() => { });
