@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 /** Between a problem brought into view and the row, or the window's edge. */
 const SAID_GAP = 24;
@@ -16,7 +16,9 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
         if (!problem || !said.current || !row) return;
         const at = said.current.getBoundingClientRect();
         if (!at.height) return;
-        const under = at.bottom + SAID_GAP - row.getBoundingClientRect().top;
+        // Not pinned, the row can be further down than the window goes.
+        const floor = Math.min(row.getBoundingClientRect().top, window.innerHeight);
+        const under = at.bottom + SAID_GAP - floor;
         const above = at.top - SAID_GAP;
         // One too tall for the space starts at its first line.
         if (under > 0) window.scrollBy({ top: Math.min(under, above) });
@@ -35,11 +37,12 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * as it did before (a phone with a home bar adds its inset there too).
  *
  * The line on its top edge says that more text runs under it, also where the
- * cut falls in an empty gap. At rest there is nothing under it, and the first
- * element here, which stays in the text, lies over the line.
+ * cut falls in an empty gap. The empty element after the row stays at the
+ * card's foot, one card padding above its edge: out of sight, the row is held
+ * over text; in sight, over the gap above it at most.
  *
  * A window too short to give up a row (a phone on its side, a page zoomed far
- * in, one that shrinks for the on-screen keyboard) leaves it at the card's
+ * in, a browser whose keyboard shrinks the page) leaves it at the card's
  * foot. `index.css` keeps a focused field clear of it, at the same window
  * height.
  *
@@ -47,15 +50,27 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * from edge to edge (`!`: the step's `space-y` sets a bottom margin of its own).
  */
 export default function StepBar({ children }: { children: ReactNode }) {
+    const foot = useRef<HTMLDivElement>(null);
+    const [lifted, setLifted] = useState(false);
+    useEffect(() => {
+        const sight = new IntersectionObserver(all => {
+            const at = all[all.length - 1];
+            setLifted(!at.isIntersecting && at.boundingClientRect.top > 0);
+        });
+        sight.observe(foot.current!);
+        return () => sight.disconnect();
+    }, []);
     return (
         <>
-            <div aria-hidden="true" className="relative z-20 -mx-5 !mt-4 !-mb-0.5 h-0.5 bg-surface sm:-mx-8" />
             <div
                 data-step-bar=""
-                className="sticky bottom-0 z-10 -mx-5 !mt-0 !-mb-5 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface px-5 pt-3 safe-pb-5 sm:-mx-8 sm:!-mb-8 sm:px-8 sm:safe-pb-8 [@media(max-height:30rem)]:relative before:absolute before:inset-x-0 before:top-0 before:border-t before:border-line"
+                className={`sticky bottom-0 z-10 -mx-5 !-mb-5 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface px-5 pt-2 safe-pb-5 sm:-mx-8 sm:!-mb-8 sm:px-8 sm:safe-pb-8 [@media(max-height:30rem)]:relative ${lifted
+                    ? 'before:absolute before:inset-x-0 before:bottom-full before:h-1 before:border-t before:border-line before:bg-surface [@media(max-height:30rem)]:before:hidden'
+                    : ''}`}
             >
                 {children}
             </div>
+            <div ref={foot} aria-hidden="true" className="!mt-0" />
         </>
     );
 }
