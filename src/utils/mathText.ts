@@ -144,8 +144,11 @@ function splitCodeFences(content: string): string[] {
         }
         if (content.startsWith('```', i)) {
             const close = content.indexOf('```', i + 3);
-            // One that opens a line is a block's own fence, never the end of this run.
-            if (close >= 0 && !/\n[ \t]{0,3}$/.test(content.slice(Math.max(0, close - 4), close))) { fence(i, close + 3); continue; }
+            // Backticks that open a line with a language after them start a block of
+            // their own. Bare ones may close this run: a block inside a list item.
+            const opens = close >= 0 && /\n[ \t]{0,3}$/.test(content.slice(Math.max(0, close - 4), close))
+                && /^`+[ \t]*[^`\s][^`\n]*(?:\n|$)/.test(content.slice(close));
+            if (close >= 0 && !opens) { fence(i, close + 3); continue; }
         }
         i += 1;
     }

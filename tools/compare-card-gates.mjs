@@ -241,6 +241,10 @@ section('the answer\'s other repair layers leave a card alone');
     const card = prepareCompareFences(block(inner)).body;
     check('the tag expander reads a long fence to its own closer, not a side\'s shorter one', expandDetailsTags(card, { streaming: false }) === card, expandDetailsTags(card, { streaming: false }));
     check('the maths fixer does too', fixMarkdownMathTypography(card) === card, fixMarkdownMathTypography(card));
+    const listed = `- ${F}js\n  const price = "$1,000$";\n  ${F}\n`;
+    const amount = 'It costs $1,000$ now.';
+    check('…and code opened on a list item\'s line, while the text after it is still fixed', fixMarkdownMathTypography(`${listed}\n${amount}`) === `${listed}\n${fixMarkdownMathTypography(amount)}`
+        && fixMarkdownMathTypography(amount) !== amount, fixMarkdownMathTypography(`${listed}\n${amount}`));
     // withCodeProtected (blockTags.ts) closes a fence only at a run as long as
     // its opener, as CommonMark does; before, a side's ``` let the tags after it out.
     const { expandTimelineTags } = await bundle('../src/utils/timeline.ts', 'timeline');
@@ -971,11 +975,16 @@ section('Add card, mounted: what is asked, and when Add is offered');
         await m.done();
         globalThis.__api.getFlashcards = async () => [{ front: fix.front }];
         const seen = await mount(fix);
-        await reply({ verdict: 'unchecked', reason: 'could not be asked (No AI model is connected.)' });
+        await reply({ verdict: 'unchecked', reason: 'could not be asked (timed out.)' });
         await settle();
-        check('the notes under a pair read as sentences: no stars of the card, one full stop', /similar card: “[^*→”]+”/.test(seen.host.textContent)
-            && /connected\)\.(?!\))/.test(seen.host.textContent), seen.host.textContent);
+        check('the notes under a pair read as sentences: no stars of the card, one full stop, each quoted part in its own direction',
+            /similar card: “\u2068[^*→”]+\u2069”/.test(seen.host.textContent) && /\u2068could not be asked \(timed out\)\u2069\.(?!\))/.test(seen.host.textContent), seen.host.textContent);
         await seen.done();
+        const unasked = await mount({ ...fix, back: 'Ik ben weggegaan.' });
+        await reply({ verdict: 'unchecked', reason: 'the checking model could not be asked (…)', noModel: true });
+        await settle();
+        check('with no model connected the note says so in the interface\'s words, not the server\'s', /Not checked: \u2068No AI model is connected\u2069\./.test(unasked.host.textContent), unasked.host.textContent);
+        await unasked.done();
         delete globalThis.__api;
 
         // jsdom has neither way to copy, as a browser that refuses both.

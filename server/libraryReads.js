@@ -405,11 +405,11 @@ const titleKey = (s) => String(s ?? '').normalize('NFKC').toUpperCase().toLowerC
 
 /**
  * The same without accents: "Учет" for "Учёт", and Greek capitals, which carry
- * none. A mark that makes another letter or sign stays: й, ў, ї, and the
- * stroke of ≠ ("Мой" is not "Мои").
+ * none. A mark that makes another letter or sign stays: й, ў, ї, ќ, ѓ, and
+ * the stroke of ≠ ("Мой" is not "Мои").
  */
 const bareKey = (s) => titleKey(s).normalize('NFD')
-    .replace(/(?<![иу])\u0306|(?<!і)\u0308|[\u0300-\u0305\u0307\u0309-\u0337\u0339-\u036f]/g, '').normalize('NFC');
+    .replace(/(?<![иу])\u0306|(?<!і)\u0308|(?<![кг])\u0301|[\u0300\u0302-\u0305\u0307\u0309-\u0337\u0339-\u036f]/g, '').normalize('NFC');
 
 /**
  * Every topic a title names equally well: the same title; else the same but
@@ -444,7 +444,7 @@ function topicsTitled(title) {
     const alike = bareAsked ? best(bareList.filter(n => n.key === bareAsked)) : [];
     const longer = holding(list, asked);
     // "ano" is near "Año" and stands in "El ano escolar": neither is surer, so both are named.
-    if (alike.length || longer.length) return [...new Map([...alike, ...longer].map(n => [n.id, n])).values()];
+    if (alike.length || longer.length) return best([...new Map([...alike, ...longer].map(n => [n.id, n])).values()]);
     return holding(bareList, bareAsked);
 }
 

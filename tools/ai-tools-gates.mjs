@@ -1697,6 +1697,11 @@ section('reading is bounded per TURN, not only per call');
     topicIn(twoP, 'Twin topic', 1);
     check('...the exact spelling settles it, and Material never competes with a topic',
         findTopic({ title: 'Twin topic' })?.id === tieA && findTopic({ title: 'twin Topic' })?.id === tieB, JSON.stringify(findTopic({ title: 'Twin topic' })));
+    // A near title and one that holds the words, a topic and a piece of Material, either way round.
+    const [, resumen, papa] = [['Résumen', 1], ['El resumen final'], ['Papá'], ['El papa viejo', 1], ['Ќош']].map(([t, note]) => topicIn(oneP, t, note));
+    check('...nor when only one of the two holds the very words; and ќ is a letter of its own',
+        findTopic({ title: 'resumen' })?.id === resumen && findTopic({ title: 'papa' })?.id === papa && findTopic({ title: 'кош' }) === null,
+        JSON.stringify(['resumen', 'papa', 'кош'].map(title => findTopic({ title })?.title)));
     check('the next turn starts with a fresh allowance', !!(await chatTools({ library: true }).find(t => t.name === 'read_document').run(String(notesId))).items);
 }
 
