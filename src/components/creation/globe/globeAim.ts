@@ -12,8 +12,8 @@ import type { SceneMemory } from '../sceneState';
 import type { Place } from './globeLights';
 
 /** The closest the planet comes, while the course is written and once it is over. */
-const CLOSEST = 1.9, CLOSEST_END = 1.35;
-/** The furthest it goes back for more of the course: about 60% of the closest. Beyond that a light is a speck. */
+const CLOSEST = 1.6, CLOSEST_END = 1.35;
+/** The furthest it goes back for more of the course: about 70% of the closest. Beyond that a light is a speck. */
 const FURTHEST = 1.14;
 /** A look is framed with its places inside this much of the room there is… */
 const FRAMED = 0.78;
@@ -25,8 +25,8 @@ const HELD = 0.96;
 const HELD_MAIN = 0.8;
 /** Then it is brought this far in. */
 const INNER = 0.65;
-/** Of so many topics one can be a stray: it lies this many times further from the middle of them than half do… */
-const STRAY_OF = 10, STRAY = 2.5;
+/** One of the first few topics can be a stray, and later one of so many: it lies this many times further from the middle of them than half do… */
+const STRAY_FROM = 4, STRAY_OF = 10, STRAY = 2.5;
 /** …and at least this far (radians). */
 const STRAY_LEAST = 0.6;
 /** A look that still holds is left for one that brings the course this much of the room nearer the middle. */
@@ -110,8 +110,8 @@ function around(places: Vec3[], room: Room): { middle: Vec3; most: number } {
 
 /** The places without the few that lie far from all the others. The topic in work is never one of those. */
 function course(places: Vec3[], main: Vec3 | null): Vec3[] {
-    const most = Math.floor(places.length / STRAY_OF);
-    if (!most) return places;
+    if (places.length < STRAY_FROM) return places;
+    const most = Math.max(1, Math.floor(places.length / STRAY_OF));
     const heart = mean(places), far = places.map(u => ({ u, d: angleBetween(u, heart) })).sort((a, b) => b.d - a.d);
     const least = Math.max(STRAY_LEAST, STRAY * far[far.length >> 1].d);
     const strays = new Set(far.slice(0, most).filter(p => p.d > least && p.u !== main).map(p => p.u));
