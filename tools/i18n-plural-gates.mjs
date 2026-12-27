@@ -334,17 +334,19 @@ const NO_NOUN_AFTER_THE_COUNT = {
 for (const [loc, list] of Object.entries(NO_NOUN_AFTER_THE_COUNT)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
 /** Words that are the same after 1 and after 3 in that language, so a flat
- *  pair whose translation counts one of them is the language, not a lapse.
+ *  pair whose translation counts one of them is the language, not a lapse. Only
+ *  right after the number: "listade dokument {{count}} gång" counts "gång".
  *  Swedish neuters ending in a consonant take no plural ending (ett kort, tre
  *  kort); Czech "sekce", "konverzace" and the -ní neuters (opakování, hlášení,
  *  vydání) read the same in the singular and the plural, as do "starší", the
  *  multiplier "×" and the adverb "-krát" ("3krát"). */
 const SAME_WORD = {
-    sv: /(?<!\p{L})(kort|flashkort|ord|svar|poäng|avsnitt|dokument|tecken|år|objekt|försök|kapitel|resultat)(?!\p{L})/u,
-    cs: /(?<!\p{L})(sekce|konverzace|opakování|hlášení|vydání|starší)(?!\p{L})|\}\}(krát|×)/u,
+    sv: /\}\}\s(kort|flashkort|ord|svar|poäng|avsnitt|dokument|tecken|år|objekt|försök|kapitel|resultat)(?!\p{L})/u,
+    cs: /\}\}\s(sekce|konverzace|opakování|hlášení|vydání|starší)(?!\p{L})|\}\}(krát|×)/u,
 };
-assert(SAME_WORD.sv.test('{{count}} kort') && !SAME_WORD.sv.test('{{count}} ämne') && !SAME_WORD.sv.test('{{count}} kortlek'),
-    'a word that stays the same lets its pair through, and only as a whole word ("kort", not "ämne" nor "kortlek")');
+assert(SAME_WORD.sv.test('{{count}} kort') && !SAME_WORD.sv.test('{{count}} ämne') && !SAME_WORD.sv.test('{{count}} kortlek')
+    && !SAME_WORD.sv.test('listade dokument {{count}} gång'),
+    'a word that stays the same lets its pair through, only as a whole word and only when it is the one counted');
 assert(SAME_WORD.cs.test('{{count}}krát') && !SAME_WORD.cs.test('{{count}} téma') && !SAME_WORD.cs.test('{{count}} opakovánís'),
     '...in Czech too ("3krát" and "opakování" pass, "téma" does not)');
 

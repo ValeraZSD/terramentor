@@ -13,9 +13,9 @@
 //   2. a round asks each photo of the course once, up to the round's size, one
 //      topic after another; its options are the course's by-sight topics and
 //      nothing else, the photo's own topic always among them; it never puts
-//      two photos of one topic side by side when the pool allows, and as few
-//      as possible when it does not (checked against the count formula, not
-//      against the code's rule); nothing that names the answer goes out with
+//      two photos of one topic side by side when three topics or more allow
+//      it, and lets mostly two topics run a little, not always in strict turns;
+//      nothing that names the answer goes out with
 //      the photo before it is answered (no example name, no credit, no file
 //      page);
 //   3. an answer is graded on the server by the topic the photo belongs to,
@@ -99,6 +99,7 @@ setSetting.run('ui_language', 'en');
 const { createApp } = await import(`${B}app.js`);
 const { mediaStorage } = await import(`${B}vaultStorage.js`);
 const practice = await import(`${B}photoPractice.js`).catch(() => null);
+const spreadTopics = (await import(`${B}topicOrder.js`).catch(() => null))?.spreadTopics;
 const cards = await import(`${B}photoCards.js`).catch(() => null);
 ok('the practice module exists (server/photoPractice.js)', !!practice);
 ok('the photo card module exists (server/photoCards.js)', !!cards);
@@ -270,27 +271,49 @@ ok('a round of four over four by-sight topics asks one photo of each', four.leng
     && new Set(four.map(i => truthOf(i.photo)?.topic.id)).size === 4, four.map(i => truthOf(i.photo)?.topic.title).join(' | '));
 const skew = await round(COURSES.skewed, 50);
 const skewCounts = sightTopics(COURSES.skewed).map(t => skew.filter(i => truthOf(i.photo)?.topic === t).length);
-ok('five photos of one topic and one of another: all six asked, as few neighbours as possible', skew.length === 6
-    && sameTopicNeighbours(skew) === fewestPossible(skewCounts), skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
-// The rule itself, over every pool of up to nine photos in up to four topics.
+ok('five photos of one topic and one of another: all six asked, the five never in one block', skew.length === 6
+    && Math.max(...skewCounts) === 5 && sameTopicNeighbours(skew) < 4, skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
+// The rule itself, over every pool of up to nine photos in up to four topics:
+// the fewest neighbours, except that mostly two topics (the others fewer than
+// half the second) may stand three in a row, since strict turns would give every
+// next one away, and no run much longer than needed.
+const longestRun = (order) => order.reduce(([most, run], t, i) => { const r = i > 0 && order[i - 1] === t ? run + 1 : 1; return [Math.max(most, r), r]; }, [0, 0])[0];
+const shortestRun = (counts) => { const n = counts.reduce((a, b) => a + b, 0), most = Math.max(...counts); return n ? Math.ceil(most / (n - most + 1)) : 0; };
+const isTwo = (counts) => { const [, b, ...rest] = [...counts, 0, 0].sort((x, y) => y - x); return rest.reduce((x, y) => x + y, 0) < b / 2; };
+const runCap = (counts, needed) => Math.max(isTwo(counts) ? 3 : 1, needed > 1 ? needed + 1 : 1);
 let worst = null;
-if (practice?.interleave) {
+if (spreadTopics) {
     const rec = (counts) => {
         if (counts.length === 4) {
             const groups = counts.map((c, t) => Array.from({ length: c }, (_, k) => ({ t, k })));
-            const out = practice.interleave(groups);
+            const out = spreadTopics(groups);
             const n = counts.reduce((a, b) => a + b, 0);
             const neighbours = out.reduce((m, x, i) => m + (i > 0 && out[i - 1].t === x.t ? 1 : 0), 0);
             const perTopicOrder = counts.every((c, t) => out.filter(x => x.t === t).every((x, k) => x.k === k));
-            if (out.length !== n || neighbours !== fewestPossible(counts) || !perTopicOrder) worst ??= { counts, out: out.map(x => x.t) };
+            const run = longestRun(out.map(x => x.t));
+            const kept = run <= runCap(counts, shortestRun(counts)) && (isTwo(counts) || neighbours === fewestPossible(counts));
+            if (out.length !== n || !kept || !perTopicOrder) worst ??= { counts, out: out.map(x => x.t) };
             return;
         }
         for (let c = 0; c <= 9; c++) rec([...counts, c]);
     };
     rec([]);
 }
-ok('the order rule gives the fewest neighbours possible for every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
-    !!practice?.interleave && worst === null, JSON.stringify(worst));
+ok('the order rule holds for a draw from every pool of up to 9 photos in 4 topics, keeping each topic\'s order',
+    !!spreadTopics && worst === null, JSON.stringify(worst));
+// Still random: of every order there is, exactly the ones the rule allows come
+// up, each of them.
+const everyOrder = (counts) => (counts.some(c => c) ? counts.flatMap((c, t) => (c ? everyOrder(counts.map((x, i) => x - (i === t ? 1 : 0))).map(o => t + o) : [])) : ['']);
+const pairsIn = (order) => [...order].filter((t, i) => i > 0 && order[i - 1] === t).length;
+const uneven = [[3, 2, 2], [4, 1, 1], [5, 1, 1], [5, 1], [3, 3], [3, 3, 1], [2, 2], [3]].filter((counts) => {
+    const all = everyOrder(counts);
+    const best = isTwo(counts) ? Infinity : Math.min(...all.map(pairsIn));
+    const few = all.filter(o => pairsIn(o) <= best);
+    const run = runCap(counts, Math.min(...few.map(o => longestRun([...o]))));
+    const seen = new Set(Array.from({ length: 3000 }, () => spreadTopics?.(counts.map((c, t) => Array(c).fill(t))).join('')));
+    return [...seen].sort().join() !== few.filter(o => longestRun([...o]) <= run).sort().join();
+});
+ok('...and every allowed order can come up, and no other', uneven.length === 0, JSON.stringify(uneven));
 
 // ---- 3. answers ---------------------------------------------------------------------
 section('3. graded by the photo\'s topic, evidence there only, once per attempt');
@@ -630,16 +653,17 @@ ok('...transparent pixels do not count, and an all-transparent photo has no colo
 
 // A card's picture gives up the height its card lacks, down to half its own,
 // so the back's photo is seen whole under its answer instead of under the ratings.
-let fitPicture = null;
+let fitPicture = null, scrollToAnswer = () => null;
 try {
     const out = join(scratch, 'fitPicture.mjs');
     await require('esbuild').build({ entryPoints: [join(SRC, 'utils/fitPicture.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
-    fitPicture = (await import(pathToFileURL(out).href)).fitPictureHeight;
+    ({ fitPictureHeight: fitPicture, scrollToAnswer } = await import(pathToFileURL(out).href));
 } catch { fitPicture = null; }
 const fit = (full, over) => (fitPicture ? fitPicture(full, over) : null);
 ok('a card that fits keeps its picture whole; one short by 100 px takes the 100 px from the picture', fit(320, 0) === 320 && fit(320, -40) === 320 && fit(320, 100) === 220,
     JSON.stringify([fit(320, 0), fit(320, -40), fit(320, 100)]));
 ok('...but never below half its height: past that the card scrolls', fit(320, 250) === 160, JSON.stringify(fit(320, 250)));
+ok('...to the answer under it, and no further than where a long answer starts', [[50, 90, 200], [180, 230, 200], [180, 900, 200]].map(a => scrollToAnswer(...a)).join() === '0,30,180');
 
 // ---- 11. where a topic is named next to the card ---------------------------------------
 section('11. a photo card is not served where its topic is named beside it');

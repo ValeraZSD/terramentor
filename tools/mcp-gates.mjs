@@ -112,7 +112,7 @@ if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB
  * a host-context change. Returns the colour variables the view set on its
  * root, and with `changed` also the ones it had set `before` it.
  */
-async function hostColours(html, vars, changed, { foreign = false } = {}) {
+async function hostColours(html, vars, changed, { foreign = false, locale } = {}) {
     const NAMES = ['--color-background-primary', '--color-text-primary', '--color-background-inverse', '--color-text-inverse'];
     const sent = [];
     const { window } = new JSDOM(html, {
@@ -130,8 +130,9 @@ async function hostColours(html, vars, changed, { foreign = false } = {}) {
         await until(() => sent.some(m => m.method === 'ui/initialize'));
         const init = sent.find(m => m.method === 'ui/initialize');
         if (!init) return { error: 'the view never asked for ui/initialize' };
-        reply({ jsonrpc: '2.0', id: init.id, result: { protocolVersion: init.params.protocolVersion, hostContext: { theme: 'dark', styles: { variables: vars } } } });
+        reply({ jsonrpc: '2.0', id: init.id, result: { protocolVersion: init.params.protocolVersion, hostContext: { theme: 'dark', locale, styles: { variables: vars } } } });
         if (!await until(() => sent.some(m => m.method === 'ui/notifications/initialized'))) return { error: 'no initialized notification' };
+        if (locale) return `${window.document.documentElement.lang} ${window.document.documentElement.dir}`;
         if (!changed) return read();
         const before = read();
         const change = { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { styles: { variables: changed } } };
@@ -996,8 +997,6 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // The views themselves: one HTML document each, locked down.
     const resources = record(await host.rpc('resources/list'))?.result?.resources || [];
     const viewHtmlOf = {};
-    // A browser reads CRLF as LF before it hashes a script or a style.
-    const asRead = (s) => s.replace(/\r\n?/g, '\n');
     const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
     for (const name of VIEW_TOOLS) {
         const uri = byName[name]?._meta?.ui?.resourceUri;
@@ -1005,7 +1004,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok(`${uri} is listed as an MCP App view`, listed?.mimeType === 'text/html;profile=mcp-app', JSON.stringify(listed));
         const read = record(await host.rpc('resources/read', { uri }));
         const item = read?.result?.contents?.[0] || {};
-        const html = String(item.text || '');
+        // A browser turns CRLF into LF before it hashes a script, so the hashes are checked on that text.
+        const html = String(item.text || '').replaceAll('\r\n', '\n');
         viewHtmlOf[name] = html;
         ok(`${uri} reads as one HTML document`, item.mimeType === 'text/html;profile=mcp-app' && /^<!doctype html>/i.test(html.trim()), html.slice(0, 120));
         const csp = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i.exec(html)?.[1] || '';
@@ -1019,8 +1019,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         const scriptSrc = directive('script-src').split(/\s+/).filter(Boolean);
         const styleSrc = directive('style-src').split(/\s+/).filter(Boolean);
         ok(`${uri}: script-src is hashes only (no 'unsafe-inline', no eval, no host)`, scriptSrc.length > 0 && scriptSrc.every(s => /^'sha256-[A-Za-z0-9+/=]+'$/.test(s)), directive('script-src'));
-        ok(`${uri}: every script is the one its hash allows`, scripts.length > 0 && scripts.every(s => scriptSrc.includes(sha(asRead(s)))), `${scripts.length} scripts`);
-        ok(`${uri}: every style is the one its hash allows`, styles.length > 0 && styles.every(s => styleSrc.includes(sha(asRead(s)))) && styleSrc.every(s => /^'sha256-/.test(s)), directive('style-src'));
+        ok(`${uri}: every script is the one its hash allows`, scripts.length > 0 && scripts.every(s => scriptSrc.includes(sha(s))), `${scripts.length} scripts`);
+        ok(`${uri}: every style is the one its hash allows`, styles.length > 0 && styles.every(s => styleSrc.includes(sha(s))) && styleSrc.every(s => /^'sha256-/.test(s)), directive('style-src'));
         ok(`${uri}: no script from a file, no link, no inline handler, no javascript: URL`,
             !/<script[^>]+\bsrc=/i.test(html) && !/<link\b/i.test(html) && !/\son[a-z]+\s*=/i.test(html.replace(/<script[\s\S]*?<\/script>/gi, '')) && !/javascript:/i.test(html));
         ok(`${uri}: no string becomes code or markup (eval, Function, innerHTML, document.write)`,
@@ -1042,6 +1042,10 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
             .map(m => m[2].replace(/\\(['"\\])/g, '$1'))))];
         const unshipped = said.filter(k => !(k in ru) && !(`${k}_one` in ru) && !(`${k}_other` in ru));
         ok(`${uri}: every sentence it says ships with its translations`, said.length > 0 && unshipped.length === 0, unshipped.join(' | '));
+
+        // The host's language, by the file rule of server/interfaceCode.js, and its direction.
+        const pages = await Promise.all(['iw-IL', 'ar', 'fa-IR', 'en-GB', 'zh-TW', 'zh-Hans-x-hant'].map((locale) => hostColours(html, {}, null, { locale })));
+        ok(`${uri}: a host's language picks the file and the direction`, pages.join() === 'he rtl,ar rtl,fa rtl,en ltr,zh-Hant ltr,zh ltr', pages.join());
 
         // The host's colours come in pairs: MCP Inspector 2.13 sends a white
         // --color-text-inverse with no --color-background-inverse, and the

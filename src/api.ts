@@ -28,6 +28,7 @@ import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, Live
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
 import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
+import type { Citation, OpenedPassage } from './types';
 
 const BASE = '/api';
 
@@ -686,7 +687,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null; citations?: Citation[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -860,6 +861,7 @@ async function* streamChatSse(
                 settingsBefore: json.settingsBefore ?? null,
                 // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
                 photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
+                citations: Array.isArray(json.citations) ? json.citations as Citation[] : null,
             });
             return;
         }
@@ -1842,6 +1844,23 @@ export const api = {
     dismissOnboarding: (dismissed = true) =>
         request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
 
+    /**
+     * A card the learner wrote, with its files, in one request. `existed`: the
+     * topic had this very card already. Rejects with `same`, the card that is
+     * there, when only the answer differs; `again` adds it all the same.
+     */
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(card));
+        for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        if (res.ok) return res.json();
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
+        throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
+    },
+
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
     addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null; byLearner?: boolean }) =>
@@ -2452,6 +2471,9 @@ export const api = {
         for (const e of entries) q.append('entry', e);
         return request<CitedDocument[]>(`/documents/cited?${q}`);
     },
+    // The document a citation points at, open at its words.
+    openPassage: ({ doc, from = 0, to, text = '', begins = '' }: Citation) =>
+        request<OpenedPassage>('/documents/passage', { method: 'POST', body: JSON.stringify({ doc, from, to, text, begins }) }),
 
     deleteDocument: (id: number) => request<{ success: boolean }>(`/documents/${id}`, { method: 'DELETE' }),
 

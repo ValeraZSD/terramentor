@@ -22,6 +22,7 @@ export const NOTICE_MESSAGES = [
     k("You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead."),
     k("You're all caught up in this course — every topic is finished and no review is due."),
     k("No AI model is connected. Connect one in Settings → AI & Models."),
+    k("Choose a model in Settings → AI & Models."),
     k("This course has no topics yet — add some from its Outline tab."),
     k("None of your courses has any topics yet — open one and add some from its Outline tab."),
     k("That's today's cards done — more come back tomorrow."),

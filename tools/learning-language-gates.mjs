@@ -232,6 +232,9 @@ for (const [name, description, want] of [
     ['ללמוד גרמנית', '', 'de'],
     ['學習西班牙語', '', 'es'],
     ['學習繁體中文', '', 'zh-Hant'],
+    ['学习繁体中文', '', 'zh-Hant'],
+    ['学习中文', '', 'zh'],
+    ['用中文學習繁體中文', '', 'zh-Hant'],
 ]) {
     check(`"${name || description}" -> ${want}`, named(name, description) === want, `got ${named(name, description)}`);
 }

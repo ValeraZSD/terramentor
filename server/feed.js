@@ -19,7 +19,7 @@ import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, W
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
-import { getAISettings } from './ai.js';
+import { getAISettings, nothingConnected } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
 import { getNewPerDay, reviewDue } from './decks.js';
@@ -38,6 +38,7 @@ import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, RE
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
+import { readCitations } from './passageLinks.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
 
 /** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
@@ -596,8 +597,8 @@ function explainEmpty(projectIds) {
  */
 export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
     return savedLessonParts(nodeId, { read: true, before: beforePart, withText })
-        .map(({ partIndex, partCount, partTitle, readAt, markdown }) => ({
-            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}),
+        .map(({ partIndex, partCount, partTitle, readAt, markdown, citations }) => ({
+            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}), ...(citations?.length ? { citations } : {}),
         }));
 }
 
@@ -729,10 +730,12 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     let anyDegradedServed = false;
     let aiEnabled = false;
     let aiModelChosen = false;
+    let noModelNotice = 'No AI model is connected. Connect one in Settings → AI & Models.';
     try {
         const ai = getAISettings();
         aiEnabled = !!ai.enabled;
         aiModelChosen = !!ai.model;
+        if (!nothingConnected(ai)) noModelNotice = 'Choose a model in Settings → AI & Models.';
     } catch { aiEnabled = false; }
 
     const leavesBy = new Map();
@@ -807,6 +810,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                 partCount: p.partCount ?? parts.length,
                 partTitle: p.partTitle,
                 markdown: p.markdown,
+                ...(p.citations ? { citations: p.citations } : {}),
                 degraded: false,
                 source: 'generated',
                 saved: true,
@@ -987,12 +991,15 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             ? preQuestionsFor(f.nodeId, ready, { exclude: heldSaved })
                             : null;
                         const previousTopic = partIndex === 1 ? previousTopicOf(f.nodeId, f.projectId, leavesOf) : null;
+                        const citations = readCitations(meta.citations);
                         cards.push({
                             key, kind: 'lesson', feedItemId: row.id, ...cardBase(f),
                             partIndex,
                             partCount: meta.partCount ?? 1,
                             partTitle: meta.partTitle || null,
                             markdown: row.content,
+                            // Each marked sentence and the words that support it (passageLinks.js).
+                            ...(citations ? { citations } : {}),
                             degraded: false,
                             source: 'generated',
                             // A topic learned by sight: the photos this part
@@ -1520,7 +1527,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     if (write || Object.keys(streamWrites).length) {
         // The page already says the lesson is being written, or why not.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
-        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'No AI model is connected. Connect one in Settings → AI & Models.' });
+        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: noModelNotice });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
         // On Today only at the top: a later page's head lands inside the
         // course block the reader is in and would cut it in two.
@@ -1565,7 +1572,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     message: 'AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.',
                 });
             } else if (!aiModelChosen) {
-                items.push({ key: 'notice-ai', kind: 'notice', message: 'No AI model is connected. Connect one in Settings → AI & Models.' });
+                items.push({ key: 'notice-ai', kind: 'notice', message: noModelNotice });
             } else if (firstPage && !building) {
                 // While a course is written, Today's 'Start here' card already
                 // says the first lesson is coming; this would say it twice.

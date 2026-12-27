@@ -784,8 +784,14 @@ every case only when `courseReadiness` finds 4 topics and 10 questions it can
 mark alone. A deck, an archived course and a finished one get none. A look back is
 a course draw (`drawCourseMock(…, {lookBack: true})`, `exam_papers.look_back = 1`)
 of 10 questions with no clock: the topics practised longest ago take a question
-each first. Its result has no range and no pass line; it writes the same `mock`
-practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
+each first. Its questions, like any course draw's, are laid out by
+`spreadTopics` (`server/topicOrder.js`), in a random order. Three topics or more:
+the fewest neighbours from one topic. Mostly two topics (the others fewer than
+half the second one): up to three in a row, since strict turns would give the
+next one away. A topic too large to keep apart: no run more than one longer than
+the set needs, or three. The order is stored in `exam_paper_parts.position`, so
+an open one keeps it. A look back's result has no range and no pass line; it
+writes the same `mock` practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
 A look back left open stops being offered as Continue once put off, once 14 days
 old, or inside the mock window. Start on such a one finishes it when anything was
 answered (the answers count), else drops it (`discardSitting`), and draws a fresh
@@ -1235,7 +1241,10 @@ two alike lie side by side none does, and new topics stay guests. A region alrea
 nudged only when a neighbour needs the room, and its name stays with it. The
 whole layout runs again only when the learner presses *Redraw the map*
 (`POST /api/atlas/redraw`) or the embedding model changes, once at most a tenth
-of the library still waits for a vector. A layout worked out from vectors that another
+of the library still waits for a vector. It keeps the lands of a course together the
+way growth does: once the regions are laid out by meaning, one that is mostly of one
+course and lies away from that course's largest place is taken there, as near as there is
+room (`gatherCourses`), unless another land is much more like it. A layout worked out from vectors that another
 model replaced meanwhile is never saved. Guard: `tools/map-places-gates.mjs`.
 
 The same regions are also placed on a **sphere** (`server/globe.js`, called
