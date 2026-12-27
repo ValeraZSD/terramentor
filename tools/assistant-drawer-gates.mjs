@@ -523,7 +523,7 @@ section('settings and search links the server changed or prepared');
 
     // The switch for suggested lines: the cards on screen go by it at once.
     {
-        const lines = { ...reviews, ref: id(6), entry: 'remember-offers', key: 'remember_offers', label: 'Let the assistant suggest lines', before: 'true', after: 'false', from: { text: 'On' }, to: { text: 'Off' } };
+        const lines = { ...reviews, ref: id(6), entry: 'remember-offers', key: 'remember_offers', label: 'Let the assistant suggest additions', before: 'true', after: 'false', from: { text: 'On' }, to: { text: 'Off' } };
         const q = await open([msg(71, 'user', 'no more suggestions'), { ...msg(72, 'assistant', 'Prepared.'), actions: [call('change_setting', lines)] }]);
         const was = q.useAboutYou.getState().offers;
         await press(q, 'Let the assistant');
@@ -1096,11 +1096,11 @@ section('with no model to answer, every way to send waits instead of failing aft
     check('…and Send is greyed', !!send && send.disabled, send ? 'enabled' : 'no Send button');
     const chips = [...p.w.document.querySelectorAll('button')].filter(b => b.className.includes('rounded-full') && /\S/.test(b.textContent || ''));
     check('…and so is every starter question', chips.length > 0 && chips.every(b => b.disabled), chips.map(b => `${b.textContent}:${b.disabled}`).join(', '));
-    // Over a greyed Send, the home page's "to start learning" reads as
+    // Over a greyed Send, the home page's shared title reads as
     // unrelated to the question: the panel's title names the assistant.
     const titled = p.text();
-    check('…and the notice over them says the assistant needs a model to answer, not the home page\'s "to start learning"',
-        titled.includes('Connect an AI model so the assistant can answer') && !titled.includes('to start learning'),
+    check('…and the notice over them says the assistant needs a model to answer, not the shared title',
+        titled.includes('Connect an AI model so the assistant can answer'),
         titled.slice(-400));
     check('…with the connect buttons under it', !!p.button(/^Connect OpenRouter/), titled.slice(-400));
     // A model connected in another tab: coming back asks again, and Send

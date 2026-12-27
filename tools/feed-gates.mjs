@@ -700,8 +700,8 @@ console.log('\n--- the grader can say "unsure" ---');
     const open = mkProject('Open course');
     mkNode(open, 'Topic one');
     r = noticeOf(open);
-    okc('open topics with nothing to serve and no model say to choose a model',
-        r.message === 'Choose a model in Settings → AI & Models.', r.message);
+    okc('open topics with nothing to serve and no model say to connect one',
+        r.message === 'No AI model is connected. Connect one in Settings → AI & Models.', r.message);
     setSetting('ai_enabled', 'false');
     r = noticeOf(open);
     okc('…and with AI off, that the feed is built from notes and reviews',

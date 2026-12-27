@@ -85,7 +85,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
     // language is not their machine's.
     const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(uiLocale()) : '—');
 
-    // One block of the "Fit the engine" card, built like the activity log's:
+    // One block of the "Fit the app" card, built like the activity log's:
     // name, what it is, the measured facts in a hairline frame, then the action
     // with its precondition beside it. A caption, a paragraph and a white card
     // rendered as a FRAGMENT into the parent's `space-y-5` would each take 20px

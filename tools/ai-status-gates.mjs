@@ -89,7 +89,7 @@ const shown = (s) => {
     const info = S.describeAIUnavailable(s);
     return { badge: S.providerLabel(s), dot: health.level, dotLabel: health.label, tooltip: health.detail, headline: info.headline, detail: info.detail, connect: !!info.connect, usable: S.isAIUsable(s) };
 };
-const CONNECT_HEADLINE = 'Connect an AI model to start learning';
+const CONNECT_HEADLINE = 'Connect an AI model';
 
 console.log('\n--- a fresh library, nothing connected ---');
 let s = await status();

@@ -69,7 +69,7 @@ export function CourseStanding({ projectId, done, total, percent, verdict, deadl
                 <ListRow
                     data-row="finish-date"
                     icon={deadline ? <CalendarDays aria-hidden="true" /> : <CalendarPlus aria-hidden="true" />}
-                    label={!deadline ? t("Set a finish date")
+                    label={!deadline ? t("Set a deadline")
                         : passed ? t("{{date}} has passed", { date: shortDay(deadline, today) })
                             : finishBy(deadline, t, today)}
                     hint={!deadline

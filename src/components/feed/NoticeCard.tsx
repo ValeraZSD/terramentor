@@ -21,7 +21,7 @@ export const NOTICE_MESSAGES = [
     k("AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons."),
     k("You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead."),
     k("You're all caught up in this course — every topic is finished and no review is due."),
-    k("Choose a model in Settings → AI & Models."),
+    k("No AI model is connected. Connect one in Settings → AI & Models."),
     k("This course has no topics yet — add some from its Outline tab."),
     k("None of your courses has any topics yet — open one and add some from its Outline tab."),
     k("That's today's cards done — more come back tomorrow."),
