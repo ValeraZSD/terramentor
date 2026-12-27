@@ -27,10 +27,14 @@ export default function AccountCard() {
     const addToast = useStore(s => s.addToast);
     const sync = useSyncState();
     const [show, setShow] = useState(false);
+    const [opened] = useState(() => performance.now());
+    // Whether this computer can sign in was known in time too: the two answers come apart.
+    const [inTime, setInTime] = useState(false);
+    const known = !!sync;
+    useEffect(() => { if (known && performance.now() - opened < LATE_MS) setInTime(true); }, [known, opened]);
 
     useEffect(() => {
         let live = true;
-        const opened = performance.now();
         api.getSettings().then(async s => {
             if (!s.first_lesson_read_at || s[DISMISS_KEY] === 'true') return;
             // About you asks only where a model answers, so only there does this wait for it.
@@ -38,7 +42,7 @@ export default function AccountCard() {
             if (live && !asksAboutYou && performance.now() - opened < LATE_MS) setShow(true);
         }).catch(() => { /* looked at again next visit */ });
         return () => { live = false; };
-    }, []);
+    }, [opened]);
 
     // The button pressed is gone with the toast or the card: focus goes to the card it brought back.
     const card = useRef<HTMLElement>(null);
@@ -52,7 +56,7 @@ export default function AccountCard() {
     const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !sync.connection && (sync.phase ?? 'off') === 'off'
         // What is said of the account is true of ours, not of a server someone else runs.
         && hostOf(sync.defaultMaster ?? '') === OUR_HOST;
-    if (!show || !canSignIn) return null;
+    if (!show || !inTime || !canSignIn) return null;
 
     const put = async (dismissed: boolean) => {
         focusOnReturn.current = !dismissed;

@@ -1530,6 +1530,18 @@ if (bundle) {
             s.close();
         }
         {
+            const s = await open('atlas', early('offline', { offline: 'offline' }), { 'GET /api/atlas': { available: false, empty: true, reason: 'no_topics' } });
+            s.answer('GET /api/atlas', { status: 500, body: { error: 'boom' } });
+            await s.now(on({ awaiting: false }));
+            check('the atlas could not be read once the courses came: it says so, with Try again', !!s.button('Try again') && !s.text().includes('Nothing to map yet'), s.text());
+            let said = '';
+            s.answer('GET /api/atlas', async () => { await new Promise(r => setTimeout(r, 0)); said = s.text(); return { status: 500, body: { error: 'boom' } }; });
+            await s.press(s.button('Try again'));
+            check('…and while it is read again it says so', said.includes('Drawing your atlas'), said);
+            check('…also after a press that failed too', !!s.button('Try again') && !s.text().includes('Nothing to map yet'), s.text());
+            s.close();
+        }
+        {
             // The page itself, not only the card in it.
             const s = await open('feed', early('offline', { offline: 'offline' }));
             await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ loadFeed: async () => { }, projects: [], projectsLoaded: true, feedCards: [], feedHeader: {}, feedLoading: false }); });
@@ -1630,6 +1642,18 @@ if (bundle) {
         c.close();
     }
 
+    section('Back that could not stop the connecting');
+    {
+        const s = await open('welcome', { ...base }, { [CANCEL]: { status: 500, body: { error: 'boom' } } });
+        await s.press(s.button('I already have an account'));
+        await s.now({ ...base, phase: 'waiting', handover: { host: HOST, page: `${MASTER}/connect?x=1` } });
+        await s.press(s.button('Back'));
+        check('it still leads back', s.h1() === 'Welcome to Terramentor', s.h1());
+        await s.now(early('offline', { offline: 'offline' }));
+        check('…and finished in the browser after all, the sign-in shows it', s.h1() === 'Your courses are on their way', s.h1());
+        s.close();
+    }
+
     section('…where the focus goes, and which server a refusal names');
     {
         const s = await open('welcome', { ...base }, { [CONNECT]: { refused: 'no_answer' } });
@@ -1656,6 +1680,16 @@ if (bundle) {
         today({ feedCards: [{ id: 1 }], feedHeader: { } });
         await s.now(on({ changes: 2 }));
         check('…one being read is left alone', asked === 1, String(asked));
+        // As the store does it: a load that failed resolves, and leaves its reason.
+        today({ feedCards: [], feedHeader: { }, loadFeed: async () => { asked++; s.w.__gate.useStore.setState({ feedLoadError: asked === 2 ? new Error('boom') : null }); } });
+        await s.now(on({ changes: 3 }));
+        await s.now(on({ changes: 3 }));
+        check('a feed that did not load is asked for again with the next read', asked === 3, String(asked));
+        await s.now(on({ changes: 3 }));
+        check('…and not once it has', asked === 3, String(asked));
+        today({ feedCards: [], feedHeader: null, feedLoadError: new Error('boom') });
+        await s.now(on({ changes: 4 }));
+        check('…also where nothing of Today had loaded yet', asked === 4, String(asked));
         s.close();
     }
 
@@ -1687,6 +1721,14 @@ if (bundle) {
             const no = await card(rows, state);
             check(`not shown: ${name}`, !no.text().includes(TITLE), no.text());
             no.close();
+        }
+        for (const [name, after, there] of [['in time', 1000, true], ['late, over a lesson being read', 5000, false]]) {
+            const slow = await card(read, { status: 503, body: { error: 'starting' } });
+            const at = slow.w.performance.now() + after;
+            slow.w.performance.now = () => at;
+            await slow.now({ ...base });
+            check(`the sync state known ${name}: ${there ? 'shown' : 'not shown'}`, slow.text().includes(TITLE) === there, slow.text());
+            slow.close();
         }
         const failing = await open('account-card', { ...base }, { 'GET /api/settings': read, [PUT]: { status: 500, body: { error: 'boom' } } });
         await failing.press(failing.button('Not now'));

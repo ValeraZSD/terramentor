@@ -362,7 +362,12 @@ export default function AtlasView() {
     // An account's first courses came while the page was open: "nothing to map" was read before them.
     const awaited = useRef(arriving);
     useEffect(() => {
-        if (awaited.current && !arriving) void load();
+        if (awaited.current && !arriving) {
+            // Not true any more: a read that fails now says so, with Try again.
+            if (lastAtlas?.empty) lastAtlas = null;
+            setData(d => d?.empty ? null : d);
+            void load();
+        }
         awaited.current = arriving;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [arriving]);
