@@ -122,6 +122,7 @@ for (const [what, here, there, shows, hides] of [
     ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not yet masteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
     ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not yet mastered/, /Skip topic/]],
     ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/], [/Mastery check passed/, /marked completed/]],
+    ['passed here, and no check for the computer, where the topic is completed', HERE, says({ ...NO_CHECK, completed: true }), [/Too few of this topic's questions/], [/Skip topic/, /Mark done without the check/]],
     ['passed here and by the computer', HERE, says(HERE), [/Mastery check passed/, /You scored 4\/4/, /marked completed/, SAVED], [DIFFERENT]],
 ]) {
     const c = await judgedHere(here, there, here === NOT_HERE ? { pick: (i) => (i < 2 ? '4' : '3') } : {});
