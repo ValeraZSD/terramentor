@@ -19,6 +19,7 @@ import { getGateConfig } from '../settingsStore.js';
 import { BY_APP, restore, softDelete } from '../softDelete.js';
 import { emptiedAbove, lineOf, nestRefusal } from '../topicWork.js';
 import { findResourcesForSubElement } from '../resourceSearch.js';
+import { learnerGoal } from '../creationStages.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
@@ -838,7 +839,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
     if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
 
-    const project = db.prepare('SELECT name, summary FROM live_projects projects WHERE id = ?').get(node.project_id);
+    const project = db.prepare('SELECT name, description, summary, generated_by FROM live_projects projects WHERE id = ?').get(node.project_id);
 
     // Ancestor titles disambiguate a generic leaf title for the curator.
     const ancestors = [];
@@ -853,7 +854,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     try {
         const found = await findResourcesForSubElement(
             project?.name || '', ancestors[0] || '', ancestors[ancestors.length - 1] || '',
-            node.title, node.description || '', undefined, project?.summary || '',
+            node.title, node.description || '', undefined, learnerGoal(project || {}),
             getProjectLanguage(node.project_id)
         );
         const existing = new Set(

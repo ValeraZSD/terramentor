@@ -414,7 +414,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                         searchWords={editSearchWords}
                         setSearchWords={setEditSearchWords}
                         searchWordsPending={project.search_words == null}
-                        descriptionRows={7}
+                        descriptionRows={9}
                         projectId={project.id}
                         namePlaceholder={project.name}
                         descriptionPlaceholder={project.description || t("No description")}
