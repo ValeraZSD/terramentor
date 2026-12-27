@@ -274,9 +274,9 @@ const skewCounts = sightTopics(COURSES.skewed).map(t => skew.filter(i => truthOf
 ok('five photos of one topic and one of another: all six asked, as few neighbours as possible', skew.length === 6
     && sameTopicNeighbours(skew) === fewestPossible(skewCounts), skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
 // The rule itself, over every pool of up to nine photos in up to four topics:
-// the fewest neighbours, except that two topics (or two and a stray photo or
-// two) may stand three in a row, since strict turns would give every next one
-// away, and no run much longer than needed.
+// the fewest neighbours, except that mostly two topics (the others fewer than
+// half the second) may stand three in a row, since strict turns would give every
+// next one away, and no run much longer than needed.
 const longestRun = (order) => order.reduce(([most, run], t, i) => { const r = i > 0 && order[i - 1] === t ? run + 1 : 1; return [Math.max(most, r), r]; }, [0, 0])[0];
 const shortestRun = (counts) => { const n = counts.reduce((a, b) => a + b, 0), most = Math.max(...counts); return n ? Math.ceil(most / (n - most + 1)) : 0; };
 const isTwo = (counts) => { const [, b, ...rest] = [...counts, 0, 0].sort((x, y) => y - x); return rest.reduce((x, y) => x + y, 0) < b / 2; };

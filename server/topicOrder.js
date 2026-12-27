@@ -7,8 +7,8 @@
 // in six. So the order is random, but only among the orders with the fewest
 // such neighbours. With two topics that would be strict turns, and the first
 // question would give away the topic of every other one: there, up to three in a
-// row may come up. The same goes for two topics with a stray question or two from
-// others, too few to break up the turns.
+// row may come up. The same goes when the others are too few to break up the
+// turns of the two largest: fewer than half the second one.
 //
 // Used by the look back and a mock drawn from the course (mockExams.js) and by
 // photo rounds (photoPractice.js). Never by a mastery check, nor by a real past
