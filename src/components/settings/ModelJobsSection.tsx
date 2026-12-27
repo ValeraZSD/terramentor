@@ -265,7 +265,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     {tr("Find resources for every topic during creation")}
                                 </label>
                                 <p className="text-sm text-muted">
-                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
+                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find” on a topic to fetch links on demand.")}
                                 </p>
                             </div>
                             <Switch

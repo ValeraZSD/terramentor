@@ -668,7 +668,7 @@ export default function MasteryGateModal({
             if (noAnswer) { setUnreached('lost'); return; }
             if (!saving && isSlowCheck(err)) { setUnreached('slow'); return; }
             const reason = err instanceof Error ? err.message : String(err);
-            setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
+            setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press “Submit mastery check” to send them again.", { reason }));
         } finally {
             setSubmitting(false);
         }

@@ -89,6 +89,14 @@ function getItemSnippet(item: SearchResultItem): string {
     }
 }
 
+/** Where a result's words were found, said whole: the field's own name
+ *  ("description") is the server's word, and one glued into "in {{matchField}}"
+ *  read in English in every language. A name or title says nothing new. */
+const FOUND_IN: Record<string, string> = {
+    description: k("in the description"), summary: k("in the summary"), notes: k("in the notes"),
+    url: k("in the link"), content: k("in the text"),
+};
+
 function getItemMatchField(item: SearchResultItem): string {
     switch (item.type) {
         case 'project': return item.matchField;
@@ -161,7 +169,7 @@ function ResultItem({
     const subtitle = getItemSubtitle(item);
 
     const snippet = getItemSnippet(item);
-    const matchField = getItemMatchField(item);
+    const foundIn = FOUND_IN[getItemMatchField(item)] ?? '';
     // The server measures the ranges in the snippet when there is one and in
     // the title only when there is not, so they belong to that one text.
     const matchRanges = getItemMatchRanges(item);
@@ -196,20 +204,20 @@ function ResultItem({
                     <HighlightedText text={item.title} ranges={titleRanges} />
                 </p>
 
-                {(subtitle || (matchField && matchField !== 'title')) && (
+                {(subtitle || foundIn) && (
                     <div className="flex items-center gap-2 mt-0.5">
                         {subtitle && (
                             <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
                                 {subtitle}
                             </span>
                         )}
-                        {matchField && matchField !== 'title' && (
+                        {foundIn && (
                             <>
                                 {subtitle && (
                                     <span className="text-slate-300 dark:text-slate-600">·</span>
                                 )}
                                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                                    {tr("in {{matchField}}", { matchField })}
+                                    {tr(foundIn)}
                                 </span>
                             </>
                         )}

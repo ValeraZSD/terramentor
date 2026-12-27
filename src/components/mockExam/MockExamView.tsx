@@ -176,9 +176,9 @@ function StartPanel({ data, onStarted, onError }: {
         <Panel>
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("This mock exam")}</h3>
             <div className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
-                <Row label={t("Paper")}>
+                <Row label={t("Exam paper")}>
                     {data.papers.length > 1 ? (
-                        <Select value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("Paper")}>
+                        <Select value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("Exam paper")}>
                             {data.papers.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                         </Select>
                     ) : <span className="text-sm text-slate-900 dark:text-white">{paper.title}</span>}
