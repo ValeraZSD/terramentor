@@ -306,7 +306,9 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
         // The app's own sentence, never the error's: that one carries the address and the reply's body.
-        const { error, messageKey, params } = aiSentence(err) ?? endpointBody(null, err);
+        // The Ollama client gives its status as `status_code`.
+        const refused = err?.httpStatus == null && err?.status_code ? { httpStatus: err.status_code } : err;
+        const { error, messageKey, params } = aiSentence(refused) ?? endpointBody(null, refused);
         return group.map(() => ({
             verdict: 'unchecked', reason: `the checking model could not be asked (${error})`,
             ...(messageKey ? { cause: { messageKey, ...(params ? { params } : {}) } } : {}),

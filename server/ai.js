@@ -1822,15 +1822,21 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         // Only a failure the call itself would move on from: a first model that
         // does not answer in time would hold the call until its own timeout.
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
-        let body = endpointBody(null, error);
+        // The Ollama client says it as `status_code`.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // A lab that publishes no model list is there all the same (checkOllamaHealth).
+        if (settings.provider === 'openai' && LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(httpStatus)) return { ok: true };
+        let body = endpointBody(null, httpStatus && error.httpStatus == null ? { httpStatus } : error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
             body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
             body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
+        } else if (error?.final !== true && httpStatus === 404) {
+            body = keyed(ANSWERED_WRONG);
         }
         // What a failure record names the cause and the button by. A 404 stays out,
-        // as before a course (createProject.js): no model was asked for yet.
-        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // as before a course (createProject.js): no model was asked for yet, so
+        // it is the address, which the sentence says and the button follows.
         return {
             ok: false, ...body,
             ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
