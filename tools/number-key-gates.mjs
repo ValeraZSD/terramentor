@@ -270,6 +270,7 @@ const WRONG_KEYS = [
     ['Dutch: the upper bound', inDutch(num('Een lengte is 8 cm, afgerond op hele centimeters. Wat is de bovengrens?', '8', 'cm', '8,5'))],
     ['a mean of measured lengths', num('Three rods, each measured to the nearest cm, are 7 cm, 8 cm and 10 cm long. What is their mean length?', '8', 'cm', '8.33')],
     ['half-way down', num('What is 27/2, to the nearest whole number?', '13', '', '27/2 = 13.5')],
+    ['a gap: the number before it is rounded', fill('Round 3.43 to the nearest whole number: ___', '3.43', '3.43 ≈ 3')],
     ['a power of ten, one figure short', num('What is 48 × 2, to 2 significant figures?', '100', '', '96')],
     ['a power of ten below one', num('What is 0.48 × 2, to 2 significant figures?', '1.0', '', '0.96')],
     ['a power of ten for half of it', num('What is 26 × 20, to 1 significant figure?', '1000', '', '520')],

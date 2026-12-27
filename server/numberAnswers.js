@@ -554,6 +554,8 @@ export function sameQuantity(answer, key, { stem = '', options = null, language 
     }
     // "24/7 ≈ 3.43" is no agreement with 3.43 where the exact value is asked.
     if (EXACT.test(stem) && said.values.some(v => !near(v.value, k.value))) return null;
+    // "3.43 ≈ 3" rounds to 3, not to 3.43.
+    if (askedRounding(stem) && !equal(units)) return null;
     if (Array.isArray(options)) {
         const fits = options.filter(o => {
             const other = oneReading(o, comma)?.values.at(-1);
