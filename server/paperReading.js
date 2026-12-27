@@ -14,7 +14,7 @@ import db from './database.js';
 import { parseJsonOrNull } from './jsonRepair.js';
 
 /**
- * @typedef {{ id: string, point: string, weight: number }} RubricPoint
+ * @typedef {{ id: string, point: string, weight: number, of?: string }} RubricPoint
  * @typedef {RubricPoint & { met: boolean, comment: string, unread?: boolean }} Ruling
  * @typedef {{ id: string, comment: string }} Unread
  * @typedef {{ met: boolean, comment: string }} Settled
@@ -53,9 +53,16 @@ const metaOf = (feedItemId) => /** @type {{ meta: string | null } | undefined} *
 /** @param {number | null} feedItemId */
 export const readingOf = (feedItemId) => (feedItemId == null ? null : heldReading(metaOf(feedItemId)));
 
-/** The exercise with only the points still open. @template {{ rubric: RubricPoint[] }} E @param {E} exercise @param {Reading | null} held @returns {E} */
-export const openPart = (exercise, held) => (!held ? exercise
-    : { ...exercise, rubric: exercise.rubric.filter(p => !held.settled[p.id]) });
+/**
+ * The exercise with only the points still open, numbered from r1 again: a marker
+ * shown r2 and r4 may answer r1 and r2, and a ruling must not land on another
+ * point. `of` is the point's own id, which the rulings come back under.
+ * @template {{ rubric: RubricPoint[] }} E @param {E} exercise @param {Reading | null} held @returns {E}
+ */
+export const openPart = (exercise, held) => (!held ? exercise : {
+    ...exercise,
+    rubric: exercise.rubric.filter(p => !held.settled[p.id]).map((p, i) => ({ ...p, id: `r${i + 1}`, of: p.id })),
+});
 
 /**
  * A look laid over what is held, on the whole rubric: a settled point keeps its ruling.

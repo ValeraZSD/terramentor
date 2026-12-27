@@ -316,10 +316,12 @@ function normalizeGrade(raw, exercise) {
             .filter(r => r && r.id != null)
             .map(r => [String(r.id), r])
     );
-    // Asked about one point, a marker may number its one ruling from r1 again.
-    if (rubric.length === 1 && byId.size === 1) byId.set(rubric[0].id, [...byId.values()][0]);
     // Rulings that name none of the points are not a mark: ask again.
     if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
+    const listed = Array.isArray(raw.hidden) ? raw.hidden.map(String) : [];
+    // Asked about the open points only (paperReading.js openPart), an answer that
+    // names any other numbered them its own way: which is which is a guess.
+    if (rubric.some(p => p.of) && [...byId.keys(), ...listed].some(id => !rubric.some(p => p.id === id))) return null;
 
     // Build results from the AUTHORED rubric, not the model's list: a model that
     // returns five results for a four-point rubric, or renames an id, must not be
@@ -328,12 +330,12 @@ function normalizeGrade(raw, exercise) {
     // A small model names the blurred place and still says "nothing is drawn": a
     // miss it also lists as `hidden` in such a place is a point it could not read.
     const place = restoreProseNewlines(raw.unclear).trim();
-    const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
+    const hidden = new Set(place ? listed : []);
     const results = rubric.map(point => {
         const hit = byId.get(point.id);
-        const covered = hit && !isMet(hit) && hidden.has(point.id);
+        const covered = hit && !isMet(hit) && !isUnread(hit) && hidden.has(point.id);
         return {
-            id: point.id,
+            id: point.of ?? point.id,
             point: point.point,
             weight: point.weight,
             met: isMet(hit),
@@ -466,9 +468,16 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         ...unreadable(k('Part of your work could not be read, so it is not marked yet.')),
     });
     if (seen(held)) return partly(held);
-    const nothing = (text, why = unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))) => ({
-        status: 'unreadable', imageHash: hash, transcription: text, ...why, ...(held ? { unread: held.open } : {}),
-    });
+    // Read again: another photo may have settled points while this one was with the model.
+    const nothing = (text, feedback = '') => {
+        const now = readingOf(feedItemId);
+        return {
+            status: 'unreadable', imageHash: hash, transcription: text,
+            // With points settled, the marker's feedback may say how those were marked.
+            ...(feedback && !now ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
+            ...(now ? { unread: now.open } : {}),
+        };
+    };
     const asked = openPart(exercise, held);
     let transcription = '';
     let grade = null;
@@ -514,16 +523,18 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // on the fallback path was length-checked above.
     const blank = !transcription.trim() || isBlankOrRefusal(transcription.trim());
     const settles = !blank && grade.readable && grade.total !== 0 && !grade.results.every(r => r.unread);
-    if (held && !settles) noteLook(feedItemId, { hash, model });
+    if (!settles) noteLook(feedItemId, { hash, model });
     if (blank) return nothing(transcription);
     // The grader gets its own veto: it read the transcription and concluded there
     // was no attempt on the page. Trust it over the length heuristic above.
     if (!grade.readable || grade.total === 0) {
-        // With points settled, its feedback may say how those were marked.
-        return nothing(transcription, grade.feedback && !held ? { reason: grade.feedback } : undefined);
+        return nothing(transcription, grade.feedback);
     }
     // A sharp photo of another part is not "nothing could be read".
-    if (!settles) return held ? partly(held) : nothing(transcription);
+    if (!settles) {
+        const now = readingOf(feedItemId);
+        return now ? partly(now) : nothing(transcription);
+    }
 
     // One grade per exercise: the caller's `claim` (consuming the feed card)
     // runs in the same transaction as the attempt and its evidence, so a

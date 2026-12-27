@@ -203,7 +203,9 @@ export function warpQuad(
  * Tones, never pure black and white: a hard cut-off erased what the camera got
  * wrong. A blurred line and a page photographed in the dark both came out as
  * clean paper, and the marker took the work for missing. Here a blur stays a
- * grey smear and a dark page comes back up, noise included.
+ * grey smear and a dark page comes back up, noise included. What it cannot show:
+ * an even patch wider than the window (a thumb, a burnt-out glare) still comes
+ * out white inside, with only its edge left to tell the marker of it.
  *
  * `PAPER` and `INK` are how much darker than its surroundings a pixel is, as a
  * share of their light: up to `PAPER` it is white, from `INK` on it is black.

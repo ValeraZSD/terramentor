@@ -4559,10 +4559,10 @@ const PAPER_UNREADABLE_RULE = 'met=false when you can read the page there and th
 /** What an earlier photo of the same page settled, for the marker of a clearer one; '' for a first photo. */
 function paperEarlierPhoto(earlier) {
     if (!earlier) return '';
-    const settled = Object.entries(earlier.settled).map(([id, r]) => `${id}: ${r.met ? 'met' : 'not met'}. ${r.comment || ''}`.trim());
+    const settled = Object.values(earlier.settled).map(r => `- ${r.met ? 'met' : 'not met'}. ${r.comment || ''}`.trim());
     return `
 
-THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo. A part this photo leaves out is not missing from the page: its point stays "unreadable". It is false when the photo legibly shows the place that work would be in and it is not there.
+THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo. A part this photo leaves out is not missing from the page: its point stays "unreadable". It is false when the photo legibly shows the place that work would be in and it is not there: a sharp photo of that place left empty is readable, not a blank page, as long as something in it (the work beside it, a part label) tells you which place it is. Say in the transcription what is there and what is left empty. A photo with nothing written in it at all is not readable.
 WHAT THE FIRST PHOTO SHOWED (to find your place on the page, never as evidence for the points above):
 ${earlier.transcription || '(nothing)'}
 ALREADY MARKED (final; leave them out of rubric_results, but the feedback and next_action are about the whole work, these included):
