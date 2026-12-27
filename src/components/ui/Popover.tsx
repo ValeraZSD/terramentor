@@ -676,10 +676,10 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
 /** The stacking layer of everything that floats from a button: `MenuPopover`,
  *  `PanelPopover`, `Select`'s list, the model picker. Above every dialog and
  *  sheet that can hold one of them (the mastery check `z-[55]`, the `z-[60]`
- *  dialogs, `ConfirmDialog` `z-[100]`, the search `z-[106]`): one opened
- *  inside them would otherwise open underneath, out of reach. Higher sit only
- *  the running talk's control (`TalkFloat`, `z-[115]`) and the desktop quit
- *  screen, as the last thing the page shows. */
+ *  dialogs, `ConfirmDialog` `z-[100]`): one opened inside them would otherwise open
+ *  underneath, out of reach. Higher sit only the search (`z-[112]`), which
+ *  holds none, the running talk's control (`TalkFloat`, `z-[115]`) and the
+ *  desktop quit screen, as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
 
 /**

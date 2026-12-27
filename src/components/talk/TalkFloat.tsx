@@ -11,9 +11,9 @@ import { useStore } from '../../store';
 import { isRtl } from '../../utils/direction';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
 import { useUsd } from '../live/PastSessions';
-import { clearPrepared, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
+import { clearPrepared, clearTalkNotice, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
 import { placeAt, savedSpot, saveSpot, spotAt } from './floatPlace';
-import LostWords from './LostWords';
+import LostWords, { useLostWords } from './LostWords';
 import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
 import { useAssistantCovered } from './useAssistantCovered';
@@ -35,7 +35,12 @@ export default function TalkFloat({ accent }: { /** The colour of the course on 
     const tested = useStore(s => s.examFocus || s.masteryGate.isOpen || s.placement.isOpen);
     const covered = useAssistantCovered();
     const inSight = useStore(s => s.assistantOpen) && !covered;
-    const says = useTalk(s => s.phase !== 'idle' || preparedCount(s) > 0 || s.lost.some(lostShown));
+    const over = useTalk(s => s.over);
+    /** How the talk ended was read in the assistant: the control has it no more. */
+    const [read, setRead] = useState<typeof over>(null);
+    useEffect(() => { if (inSight && over) setRead(over); }, [inSight, over]);
+    const ended = !!useTalkEnd() && over !== read;
+    const says = useTalk(s => s.phase !== 'idle' || preparedCount(s) > 0 || s.lost.some(lostShown)) || ended;
 
     useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
     useEffect(() => { if (tested && phase === 'live') void pauseTalk(); }, [tested, phase]);
@@ -69,13 +74,14 @@ function Said() {
     return createPortal(<p role="status" data-talk-said="" className="sr-only"><span key={prepared ? newest : told.id}>{panelOpen ? (prepared ? waits : told.words) : prepared ? [waits, news].filter(Boolean).join(' ') : news || (idle ? '' : t("The talk goes on."))}</span></p>, document.body);
 }
 
-/** That the talk paused, lost its microphone or its link, or ended by itself; nothing while it simply goes on. */
+/** That the talk paused, lost its microphone or its link, ended by itself or lost words; nothing while it simply goes on. */
 function useTalkNews(): string {
     const mode = useTalk(talkMode);
     const idle = useTalk(s => s.phase === 'idle');
     const { head } = useTalkWords();
     const end = useTalkEnd();
-    return idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : '';
+    const lost = useLostWords();
+    return idle ? [end, ...lost?.lines ?? []].filter(Boolean).join(' ') : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : '';
 }
 
 /** The part of the screen it may stand in: above a phone's places and the task row over them. */
@@ -92,6 +98,8 @@ function room(): Box {
 const SLIP = { mouse: 4, touch: 10 };
 const STEP = 16, BIG_STEP = 64;
 const ID = 'talk-float';
+/** Under an open menu, list or panel, its own too (`FLOAT_LAYER`): it would lie on a row, and moving it away would close them. */
+const UNDER_LISTS = '[body:has([role=menu],[data-select-list],[data-panel-popover])_&]:z-[109]';
 
 /** The round button: dragged anywhere, by a finger, a mouse or the arrow keys; pressed, it opens what can be done. */
 function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean }) {
@@ -99,6 +107,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     const { head } = useTalkWords();
     const runs = useTalk(s => s.phase !== 'idle');
     const prepared = useTalk(s => preparedCount(s) > 0);
+    const news = useTalkNews();
     const lost = useTalk(s => s.phase === 'idle' && s.lost.some(lostShown));
     const waits = usePreparedWords();
     const box = useRef<HTMLDivElement>(null);
@@ -198,7 +207,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
 
     const how = t("Drag it, or press the arrow keys, to move it.");
     return createPortal(
-        <div ref={box} id={ID} data-over-dialogs="" className={`fixed ${/* Under its own panel, which lies over it where neither side has room. */ open ? 'z-[109]' : 'z-[115]'} ${dragged ? 'cursor-grabbing' : ''}`}
+        <div ref={box} id={ID} data-over-dialogs="" className={`fixed z-[115] ${UNDER_LISTS} ${dragged ? 'cursor-grabbing' : ''}`}
             style={{ ...accent, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}>
             <IconButton
                 ref={button}
@@ -206,7 +215,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 data-dragged={dragged || undefined}
                 size="lg"
                 round
-                label={[t("Talk with the tutor"), runs && head, prepared && waits].filter(Boolean).join('. ')}
+                label={[t("Talk with the tutor"), runs ? head : news, prepared && waits].filter(Boolean).join('. ')}
                 title={`${t("Talk with the tutor")}. ${how}`}
                 aria-description={how}
                 aria-haspopup="dialog"
@@ -221,9 +230,9 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 // A mouse press leaves the keyboard where it is: Space goes on turning the cards under it.
                 onMouseDown={e => e.preventDefault()}
                 className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
-                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className="h-5 w-5 text-warning" />}
+                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost ? 'text-warning' : 'text-accent-fg'}`} />}
             />
-            {(prepared || lost) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
+            {(prepared || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
             <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} canOpen={canOpen} />
         </div>,
         document.body,
@@ -257,7 +266,10 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
     const topic = useTalkTopic();
     const end = useTalkEnd();
     const openAssistant = useStore(s => s.openAssistant);
+    const lost = useTalk(s => s.lost.some(lostShown));
     const runs = phase !== 'idle';
+    // A line put away takes its button with it: the keyboard stays in the panel.
+    useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, prepared, lost]);
     const toTalk = () => { onClose(); openAssistant(); };
     const way = canOpen && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
@@ -276,7 +288,12 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
                         {way}
                     </div>
                 )}
-                {!runs && <p id={id} className="break-words text-body font-semibold text-strong">{end || t("The talk has ended.")}</p>}
+                {!runs && (
+                    <div className="flex items-start gap-2">
+                        <p id={id} className="min-w-0 flex-1 break-words text-body font-semibold text-strong">{end || t("The talk has ended.")}</p>
+                        {!lost && !prepared && <>{way}<IconButton size="sm" variant="quiet" onClick={clearTalkNotice} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} /></>}
+                    </div>
+                )}
                 {prepared && (
                     <div data-talk-line="prepared" className="rounded-lg bg-inset py-1.5 pe-1.5 ps-3 text-help text-normal">
                         <div className="flex items-start gap-2">

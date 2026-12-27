@@ -1767,6 +1767,7 @@ section('the words a talk could not save');
     await p.fire(notice().querySelector('[aria-label="Dismiss"]'), 'click');
     check('putting the cost away leaves the warning', !notice() && !!panel());
     await open(false);
+    check('with it closed a screen reader hears of them, before anything is pressed', /last words could not be saved/.test(p.w.document.querySelector('[data-talk-said]').textContent) && /last words could not be saved/.test(control(p).getAttribute('aria-label')), control(p)?.outerHTML.slice(0, 300));
     check('with the assistant closed, its control says it', !!line());
     const copy = () => [...line().querySelectorAll('button')].find(b => /^Cop(y|ied)$/.test(b.textContent));
     check('...and which words', line().textContent.includes('Why green?'), line().textContent);
@@ -2232,6 +2233,15 @@ section('the talk has one control, over every screen');
     const shown = !!control(p);
     await app({ examFocus: true });
     check('an exam has no tutor in it', shown && !control(p));
+    await app({ examFocus: false });
+    const over = () => ({ phase: 'idle', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 } });
+    await set(over());
+    check('a talk that ended by itself is said at the control, until it is put away', !!inPanel(p, '[aria-label="Dismiss"]') && /another window/.test(control(p).getAttribute('aria-label')));
+    await p.fire(inPanel(p, '[aria-label="Dismiss"]'), 'click');
+    const away = !control(p);
+    await set(over()); const again = !!control(p);
+    await app({ assistantOpen: true }); await app({ assistantOpen: false });
+    check('...or read in the assistant', away && again && !control(p), [away, again]);
     p.close();
 }
 
@@ -2276,7 +2286,7 @@ section('a line about the talk points at its button');
     await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 }, prepared: [{ id: 41, in: 7, n: 1 }] });
     check('a talk that ended with a change waiting says both in one line', /another window/.test(shown()) && /The tutor prepared a change/.test(shown()), shown());
     await set({ prepared: [] });
-    check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
+    check('a talk that ended by itself is said there too', /another window/.test(shown()), shown());
     await open(true); await open(false);
     check('...and not again once the assistant was open', !hint(), shown());
     // A phone's topic page covers the bar, so the button in its own header is the one in sight.

@@ -574,6 +574,7 @@ section('4. what floats from a button stacks above every dialog that can hold it
         // Named here: what sits at or above it, and why.
         const ABOVE = new Map([
             ['src/components/DesktopQuitScreen.tsx', 'the last thing the page shows: above everything'],
+            ['src/components/SearchBar.tsx', 'the search palette holds no menu, list or picker'],
         ]);
         const SAME = new Set(['src/components/ui/Sheet.tsx']); // the bottom sheet, at the same layer
         const files = globSync('src/**/*.tsx', { cwd: ROOT }).map(f => f.replace(/\\/g, '/'));
@@ -592,6 +593,9 @@ section('4. what floats from a button stacks above every dialog that can hold it
         }
         check(`every dialog, sheet and viewer layer is under the floating layer (z ${FLOAT})`, over.length === 0, over.join(', '));
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
+        const search = read('src/components/SearchBar.tsx');
+        check('…the search palette still holds no menu, list or picker',
+            !/<(MenuPopover|PanelPopover|Select|DropdownMenu|ModelPicker)\b/.test(search));
     }
 }
 

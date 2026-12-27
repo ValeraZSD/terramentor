@@ -236,6 +236,8 @@ export default function SelectionExplain() {
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d) && !(region && d.contains(region)))) return;
             const inside = box.contains(document.activeElement);
             const at = document.activeElement;
+            // On the running talk's control, which Tab goes by on its way round this panel.
+            const onTalk = !!at?.closest('[data-over-dialogs]');
             // A key pressed in the selected text's region, on the dialog or
             // page around it, or with focus nowhere; one in a field or panel
             // elsewhere is that field's.
@@ -247,13 +249,13 @@ export default function SelectionExplain() {
             // the first press.
             const page = document.getElementById('root');
             const covered = !!region && (!!region.closest('[aria-modal="true"]') || (!!page && !page.contains(region)));
-            if (e.key === 'Tab' && inside && covered) {
+            if (e.key === 'Tab' && (inside || onTalk) && covered) {
                 trapTab(e, box);
                 e.stopPropagation();
                 return;
             }
             if (e.key === 'Escape') {
-                if (e.isComposing || (!inside && !fromLesson)) return;
+                if (e.isComposing || (!inside && !onTalk && !fromLesson)) return;
                 // One Escape closes the topmost thing only: this, not a dialog
                 // under it; claimed, so a page's own Escape does not also act.
                 e.preventDefault();
