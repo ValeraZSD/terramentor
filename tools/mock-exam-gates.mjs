@@ -774,10 +774,12 @@ try {
         const screen = readFileSync(join(dir, 'MockSittingScreen.tsx'), 'utf8');
         const course = readFileSync(join(dir, 'CourseMock.tsx'), 'utf8');
         const dialog = readFileSync(join(dir, 'AddPaperDialog.tsx'), 'utf8');
+        check('where an N-term is asked for, a grade without one is called provisional and never the formula printed on the paper',
+            /: noNTerm \? wholeNTerm\(t\("[^"]*provisional until you add it\."[^\n]*\n\s*: t\("[^"]*the formula printed on the paper\."/.test(screen));
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
         check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points, then the N-term',
-            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: nTerm === undefined \? t\([^\n]*\n\s*: nTerm != null && \(gradeMin !== 1 \|\| gradeMax !== 10\) \? t\([^\n]*\n\s*: null;/.test(dialog)
+            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: nTerm === undefined \? wholeNTerm\(t\([^\n]*\n\s*: nTerm != null && !tenScale \? wholeNTerm\(t\([^\n]*\n\s*: null;/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));
         check("Cancel is shown disabled, and Escape waits, while an upload runs (it would land in the course with nothing pointing at it)",

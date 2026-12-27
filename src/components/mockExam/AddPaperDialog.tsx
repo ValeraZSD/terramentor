@@ -55,6 +55,8 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
     const [nTermText, setNTermText] = useState('');
     const dutch = useDutchExams(projectId);
     const nTerm = readNTerm(nTermText);
+    // The one scale an N-term is made for; typed text stays in view on any other, to be cleared.
+    const tenScale = gradeMin === 1 && gradeMax === 10;
     const [paperDoc, setPaperDoc] = useState<number | null>(null);
     const [solutionDoc, setSolutionDoc] = useState<number | null>(null);
     const [parts, setParts] = useState<PartDraft[]>([{ key: 0, question: '1', part: 'a', points: 8, nodeId: null }]);
@@ -97,8 +99,8 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
     const held = !title.trim() ? t("Give the paper a name to add it.")
         : uploading > 0 ? t("Waiting for the upload to finish.")
         : printedBad || mismatch ? t("Make the questions add up to the printed total.")
-        : nTerm === undefined ? t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })
-        : nTerm != null && (gradeMin !== 1 || gradeMax !== 10) ? t("An N-term goes with grades from 1 to 10")
+        : nTerm === undefined ? wholeNTerm(t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM }))
+        : nTerm != null && !tenScale ? wholeNTerm(t("An N-term goes with grades from 1 to 10"))
         : null;
     // An upload still running would land in the course with nothing pointing at it.
     const leave = async () => {
@@ -158,14 +160,15 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
                             {id => <Stepper id={id} value={passGrade} min={gradeMin} max={gradeMax} step={0.5} onChange={setPassGrade} label={t("Pass grade")} />}
                         </Field>
                     </div>
-                    {dutch && <div className="mt-4"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
-                    <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                        {nTerm != null && gradeMin === 1 && gradeMax === 10
+                    {dutch && (tenScale || nTermText.trim() !== '') && <div className="mt-4"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
+                    {/* A Dutch central exam prints no formula: with no N-term, the field's own words cover it. */}
+                    {!(dutch && tenScale && nTerm == null) && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                        {nTerm != null && tenScale
                             ? wholeNTerm(t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) }))
                             : t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
                                 span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
                             })}
-                    </p>
+                    </p>}
                 </div>
                 <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
                     <Field label={t("The paper")}>{id => docSelect(id, t("Upload the paper"), paperDoc, setPaperDoc)}</Field>

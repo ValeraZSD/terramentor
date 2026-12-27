@@ -13,6 +13,7 @@ import MockSittingScreen from './MockSittingScreen';
 import { CourseStartPanel } from './CourseMock';
 import { Panel } from './Panel';
 import { NTermDialog, useDutchExams } from './NTerm';
+import { NO_N_TERM } from './nTermText';
 import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
@@ -212,7 +213,9 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
                 {asksNTerm && (
                     <Row label={t("N-term")}>
                         <span className="flex items-center gap-3">
-                            {paper.nTerm != null && <span className="text-sm tabular-nums text-strong">{fmt(paper.nTerm, { decimals: 1 })}</span>}
+                            {paper.nTerm != null
+                                ? <span className="text-sm tabular-nums text-strong">{fmt(paper.nTerm, { decimals: 1 })}</span>
+                                : <span className="text-sm text-secondary">{t("Counts as {{one}}", { one: fmt(NO_N_TERM, { decimals: 1 }) })}</span>}
                             <Button size="sm" onClick={() => setEditingNTerm(true)}
                                 aria-label={`${t("N-term")}: ${paper.nTerm == null ? t("Add") : t("Change")}`}>
                                 {paper.nTerm == null ? t("Add") : t("Change")}

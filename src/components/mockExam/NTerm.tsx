@@ -41,7 +41,7 @@ export function NTermField({ id, value, onChange, alone = false }: {
                 <TextInput id={id} inputMode="decimal" autoComplete="off" value={value} onChange={e => onChange(e.target.value)}
                     className={`!w-20 shrink-0 text-center tabular-nums ${bad ? '!border-warning' : ''}`} aria-describedby={`${id}-slip ${id}-help`} aria-invalid={bad || undefined} />
                 <p id={`${id}-slip`} aria-live="polite" className={`text-sm text-warning ${bad ? 'min-w-[min(100%,10rem)] flex-1' : ''}`}>
-                    {bad && t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })}
+                    {bad && wholeNTerm(t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM }))}
                 </p>
             </div>
             <p id={`${id}-help`} className="mt-1.5 text-sm text-secondary">
