@@ -18,7 +18,7 @@ import db from './database.js';
 import { ambiguousProjectText, findProject, projectStateText, pct } from './projectState.js';
 import { searchAll } from './search.js';
 import { projectsFor } from './aiTools.js';
-import { findTopic, parseReadArg, readBudget, readTopic } from './libraryReads.js';
+import { findTopic, parseReadArg, readBudget, readTopic, topicTieText } from './libraryReads.js';
 import { buildTodayBriefingContext } from './today.js';
 import { checkMasteryEligibility, practiceCeiling } from './mastery.js';
 import { getGateConfig } from './settingsStore.js';
@@ -131,15 +131,17 @@ export function agentTopic(topic, from) {
     return { text: read.context, found: read.count > 0 };
 }
 
-/** What an agent is told when a topic reference names nothing. */
+/** What an agent is told when a topic reference names nothing, or several topics. */
 export function noTopicText(topic) {
     const ref = String(topic ?? '').trim();
+    const tie = ref ? topicTieText(parseReadArg(ref)) : null;
+    if (tie) return tie;
     return ref
         ? `No topic matches "${cut(ref)}". Use project_state or find_in_library for the real nodeIds; never guess one.`
         : 'Say which topic: a nodeId from project_state or find_in_library, or its title.';
 }
 
-/** The topic a reference names, or null. A nodeId, or a title (exact, then the shortest containing it). */
+/** The topic a reference names, or null (none, or a title several share). A nodeId, or a title. */
 export function topicFor(topic) {
     if (Number.isInteger(topic)) return findTopic({ id: topic });
     const ref = parseReadArg(String(topic ?? '').trim());
