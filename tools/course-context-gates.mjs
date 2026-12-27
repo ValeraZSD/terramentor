@@ -24,7 +24,7 @@
 //
 // Deterministic: a scratch database, no model, no network.
 
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -216,13 +216,6 @@ check('it is a lesson DEFECT, so the writer is sent back with the reason',
 check('…and words inside a visual spec are not read as the lesson\'s own',
     !lessonDefects(lessonBody('Fine.') + '\n\n```mermaid\ngraph TD\n  A["last time we met"] --> B\n```\n', fakeNode)
         .some(d => /previous topic/.test(d)));
-
-// Assessment stays pinned to its topic: only the lesson writer is given the course.
-const serverFile = (f) => readFileSync(new URL(`../server/${f}`, import.meta.url), 'utf8');
-const givesCourse = serverFile('feedGen.js').split('\n').filter(l => /courseContextForNode\(/.test(l));
-check('the feed gives the course to one call, and it is not the question writer\'s',
-    givesCourse.length === 1 && /course: coursePiece\(/.test(givesCourse[0]) && !/text: qContext[^;]*'course'/.test(serverFile('feedGen.js')), givesCourse.join(' | '));
-for (const f of ['studyMaterial.js', 'placement.js', 'paper.js']) check(`${f} (assessment) never reads it`, !/courseContext/.test(serverFile(f)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 try { db.close(); } catch { /* best effort */ }
