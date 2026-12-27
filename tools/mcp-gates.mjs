@@ -920,7 +920,7 @@ function post(port, body, headers = {}) {
  * update. `sent` holds every message the view sent; `until` waits on a test;
  * `press` clicks the control named by its data-focus.
  */
-async function driveView(html, toolResult, callTool, { frameFocused } = {}) {
+async function driveView(html, toolResult, callTool, { frameFocused, locale } = {}) {
     const sent = [];
     let win = null;
     const answer = (data) => win.dispatchEvent(new win.MessageEvent('message', { data, source: win }));
@@ -957,7 +957,7 @@ async function driveView(html, toolResult, callTool, { frameFocused } = {}) {
     const contexts = () => sent.filter(m => m?.method === 'ui/update-model-context');
     await until(() => sent.some(m => m?.method === 'ui/initialize'));
     const init = sent.find(m => m?.method === 'ui/initialize');
-    if (init) answer({ jsonrpc: '2.0', id: init.id, result: { protocolVersion: init.params.protocolVersion, hostContext: { theme: 'light' } } });
+    if (init) answer({ jsonrpc: '2.0', id: init.id, result: { protocolVersion: init.params.protocolVersion, hostContext: { theme: 'light', ...(locale ? { locale } : {}) } } });
     await until(() => sent.some(m => m?.method === 'ui/notifications/initialized'));
     answer({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: toolResult?.result || {} });
     return { window, doc, sent, until, press, calls, contexts, close: () => window.close() };
@@ -996,6 +996,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // The views themselves: one HTML document each, locked down.
     const resources = record(await host.rpc('resources/list'))?.result?.resources || [];
     const viewHtmlOf = {};
+    // A browser reads CRLF as LF before it hashes a script or a style.
+    const asRead = (s) => s.replace(/\r\n?/g, '\n');
     const sha = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
     for (const name of VIEW_TOOLS) {
         const uri = byName[name]?._meta?.ui?.resourceUri;
@@ -1017,8 +1019,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         const scriptSrc = directive('script-src').split(/\s+/).filter(Boolean);
         const styleSrc = directive('style-src').split(/\s+/).filter(Boolean);
         ok(`${uri}: script-src is hashes only (no 'unsafe-inline', no eval, no host)`, scriptSrc.length > 0 && scriptSrc.every(s => /^'sha256-[A-Za-z0-9+/=]+'$/.test(s)), directive('script-src'));
-        ok(`${uri}: every script is the one its hash allows`, scripts.length > 0 && scripts.every(s => scriptSrc.includes(sha(s))), `${scripts.length} scripts`);
-        ok(`${uri}: every style is the one its hash allows`, styles.length > 0 && styles.every(s => styleSrc.includes(sha(s))) && styleSrc.every(s => /^'sha256-/.test(s)), directive('style-src'));
+        ok(`${uri}: every script is the one its hash allows`, scripts.length > 0 && scripts.every(s => scriptSrc.includes(sha(asRead(s)))), `${scripts.length} scripts`);
+        ok(`${uri}: every style is the one its hash allows`, styles.length > 0 && styles.every(s => styleSrc.includes(sha(asRead(s)))) && styleSrc.every(s => /^'sha256-/.test(s)), directive('style-src'));
         ok(`${uri}: no script from a file, no link, no inline handler, no javascript: URL`,
             !/<script[^>]+\bsrc=/i.test(html) && !/<link\b/i.test(html) && !/\son[a-z]+\s*=/i.test(html.replace(/<script[\s\S]*?<\/script>/gi, '')) && !/javascript:/i.test(html));
         ok(`${uri}: no string becomes code or markup (eval, Function, innerHTML, document.write)`,
@@ -1722,6 +1724,54 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         checkKeys.close();
     }
 
+    // A language written right to left turns the whole view round; the course's
+    // own text keeps the direction it is written in.
+    const appRtl = /const RTL = new Set\(\[([^\]]*)\]\)/.exec(readFileSync(join(repoRoot, 'src', 'i18n', 'index.ts'), 'utf8'))[1].match(/[a-z]+/g);
+    const shipped = readdirSync(join(repoRoot, 'src', 'locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
+    const directions = {};
+    await Promise.all(shipped.map(async (locale) => {
+        const v = await driveView(viewHtmlOf.review_cards, answerWith({}), async () => answerWith({}), { locale });
+        directions[locale] = v.doc.documentElement.dir;
+        v.close();
+    }));
+    const turned = shipped.filter(l => directions[l] === 'rtl');
+    ok('a view is laid out right to left in the languages the app is, and left to right in every other',
+        turned.length >= 3 && shipped.every(l => directions[l] === (appRtl.includes(l) ? 'rtl' : 'ltr')), JSON.stringify(directions));
+    ok('no rule of the views names a left or a right side', !/text-align:\s*(left|right)|(margin|padding|border)-(left|right)|[\s;{](left|right):/.test(readFileSync(join(repoRoot, 'mcp', 'views', 'view.css'), 'utf8')));
+
+    const mixed = [
+        { type: 'sequence', question: 'סדר את השלבים.', items: ['ראשון', 'שני'] },
+        { type: 'multiple_choice', question: 'Which one is first?', options: ['HTML או CSS כאן בדף', 'The second one'] },
+    ];
+    const mixedCheck = async (name) => {
+        if (name === 'check_questions') return answerWith({ topic: { title: 'Doppler effect' }, questions: mixed, passPct: 80 });
+        if (name === 'check_submit') {
+            return answerWith({ result: { score: 1, total: 2, passed: false, unproven: false, passPct: 80, completed: false, items: [
+                { correct: true, answer: ['ראשון', 'שני'], correctAnswer: ['ראשון', 'שני'], explanation: '' },
+                { correct: false, answer: '3 + 4', correctAnswer: 'The second one', explanation: 'It comes later.' }] } });
+        }
+        return answerWith({});
+    };
+    const rtlCheck = await driveView(viewHtmlOf.mastery_check, { result: { _meta: { 'terramentor/sitting': 'stub-rtl' } } }, mixedCheck, { locale: 'ar' });
+    try {
+        const { doc, until, press } = rtlCheck;
+        await until(() => doc.querySelector('.sequence'));
+        ok('a Hebrew question and its steps read right to left', doc.querySelector('.stem')?.dir === 'rtl' && doc.querySelector('.step-text')?.dir === 'rtl', doc.querySelector('.question')?.outerHTML);
+        await press('next');
+        ok('an English question in a right-to-left view reads left to right, its question mark at its end', doc.querySelector('.stem')?.dir === 'ltr', doc.querySelector('.stem')?.outerHTML);
+        ok('an option is read by the language most of its words are in', [...doc.querySelectorAll('.option')].map(o => o.dir).join() === 'rtl,ltr', doc.querySelector('.options')?.outerHTML);
+        await press('option-1');
+        await press('submit');
+        await press('review');
+        await until(() => doc.querySelector('.review-item'));
+        const items = [...doc.querySelectorAll('.review-item')];
+        ok('an ordering read right to left has its arrows the same way', /ראשון ← שני/.test(items[0]?.textContent ?? '') && !/→/.test(items[0]?.textContent ?? ''), items[0]?.textContent);
+        ok('a sum in an answer is left to right', items[1]?.querySelector('bdi')?.dir === 'ltr' && items[1]?.querySelector('bdi')?.textContent === '3 + 4', items[1]?.outerHTML);
+        ok('an Arabic percentage keeps its sign on the right', doc.querySelector('.outcome')?.textContent.includes('\u200e50%'), doc.querySelector('.outcome')?.textContent);
+    } finally {
+        rtlCheck.close();
+    }
+
     // The review list counts its own questions: a score judged on 4 of the 5
     // asked still lists 5, and the fifth is "5 of 5".
     const judgedOn4 = (name) => {
@@ -2078,7 +2128,7 @@ console.log('\n--- one process opens the library ---');
     // nothing: the proof a stdio server sends to the desktop app (mcp/owner.js)
     // is made with them, the way the launcher makes its own. Anything else
     // under server/ is a step towards the database.
-    const PURE = new Set(['paths.js', 'privateFiles.js', 'instanceKey.js', 'appPlacement.js'].map(f => join(serverDir, f)));
+    const PURE = new Set(['paths.js', 'privateFiles.js', 'instanceKey.js', 'appPlacement.js', 'signs.js'].map(f => join(serverDir, f)));
     const reached = [...reachedFrom(files.map(f => join(mcpDir, f)), readOrEmpty)];
     const intoServer = reached.filter(f => f.startsWith(serverDir) && !PURE.has(f)).map(f => f.slice(repoRoot.length + 1));
     ok('nothing mcp/ loads, however indirectly, reaches the server beyond the pure helpers (it would open the library a second time)',

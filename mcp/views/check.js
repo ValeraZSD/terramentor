@@ -5,7 +5,7 @@
 // answer. A pass marks the topic completed in that same write
 // (server/masteryCheck.js), so Continue is offered only when it did not.
 (() => {
-    const { h, icon, t, mount, showError, textOf, callTool, tellModel } = TM;
+    const { h, icon, t, dirOf, own, mount, showError, textOf, callTool, tellModel } = TM;
 
     const state = {
         sitting: null,
@@ -86,7 +86,7 @@
             options.map(([value, label], i) => h('button', {
                 type: 'button', role: 'radio', class: `option${a === value ? ' is-chosen' : ''}`,
                 'aria-checked': a === value ? 'true' : 'false', 'data-focus': `option-${i}`,
-                onClick: () => setAnswer(value, true),
+                dir: dirOf(label), onClick: () => setAnswer(value, true),
             }, label)));
     }
 
@@ -94,10 +94,13 @@
         const props = {
             class: `field${mono ? ' mono' : ''}`, placeholder, 'aria-label': t('Your answer'), 'data-focus': 'answer',
             spellcheck: mono ? 'false' : null, autocomplete: 'off',
-            onInput: (e) => setAnswer(e.target.value, false),
+            onInput: (e) => { lay(e.target); setAnswer(e.target.value, false); },
         };
+        // An empty field follows the view, as its placeholder does; code is always left to right.
+        const lay = (field) => { field.dir = mono ? 'ltr' : dirOf(field.value) || ''; };
         const el = multiline ? h('textarea', { ...props, rows: mono ? 8 : 4 }) : h('input', { ...props, type: 'text', inputmode: q.type === 'numeric' ? 'decimal' : null });
         el.value = a;
+        lay(el);
         return el;
     }
 
@@ -111,7 +114,7 @@
         const key = (item, i) => `${item}-${a.slice(0, i).filter(x => x === item).length}`;
         return h('ol', { class: 'sequence', 'aria-label': t('Your order') }, a.map((item, i) => h('li', { class: 'step' },
             h('span', { class: 'step-n', 'aria-hidden': 'true' }, String(i + 1)),
-            h('span', { class: 'step-text' }, item),
+            h('span', { class: 'step-text', dir: dirOf(item) }, item),
             h('span', { class: 'step-moves' },
                 h('button', { type: 'button', class: 'icon-button', 'aria-label': t('Move up'), title: t('Move up'), disabled: i === 0, 'data-focus': `up-${key(item, i)}`, onClick: () => move(i, -1) }, icon('up')),
                 h('button', { type: 'button', class: 'icon-button', 'aria-label': t('Move down'), title: t('Move down'), disabled: i === a.length - 1, 'data-focus': `down-${key(item, i)}`, onClick: () => move(i, 1) }, icon('down'))))));
@@ -141,19 +144,19 @@
             next[gap] = null;
             setAnswer(next, true);
         };
-        const line = h('p', { class: 'template' });
+        const line = h('p', { class: 'template', dir: dirOf(parts.join(' ')) });
         parts.forEach((part, i) => {
             line.append(document.createTextNode(part));
             if (i < parts.length - 1) {
                 line.append(a[i] == null
                     ? h('span', { class: 'gap is-empty', role: 'img', 'aria-label': t('Gap {{n}}, empty', { n: i + 1 }) })
-                    : h('button', { type: 'button', class: 'gap', 'data-focus': `gap-${i}`, 'aria-label': t('Gap {{n}}: {{piece}}. Press to take it out', { n: i + 1, piece: a[i] }), onClick: () => clear(i) }, a[i]));
+                    : h('button', { type: 'button', class: 'gap', 'data-focus': `gap-${i}`, 'aria-label': t('Gap {{n}}: {{piece}}. Press to take it out', { n: i + 1, piece: a[i] }), onClick: () => clear(i) }, own(a[i])));
             }
         });
         return h('div', { class: 'assemble' }, line,
             h('div', { class: 'pieces', role: 'group', 'aria-label': t('Pieces') }, tokens.map((tok, i) => h('button', {
                 type: 'button', class: 'piece', disabled: used[i] || !a.includes(null), 'data-focus': `piece-${i}`, onClick: () => place(tok),
-            }, tok))));
+            }, own(tok)))));
     }
 
     function input(q, a) {
@@ -166,7 +169,7 @@
             case 'short_answer': return textInput(q, a, { multiline: true, placeholder: t('Type your answer…') });
             case 'numeric': return h('div', { class: 'with-unit' },
                 textInput(q, a, { placeholder: q.unit ? t('Your answer, in {{unit}}', { unit: q.unit }) : t('Type your answer…') }),
-                q.unit ? h('span', { class: 'unit' }, q.unit) : null);
+                q.unit ? h('span', { class: 'unit', dir: dirOf(q.unit) }, q.unit) : null);
             default: return textInput(q, a, { placeholder: t('Type your answer…') });
         }
     }
@@ -174,7 +177,7 @@
     function header() {
         return h('header', { class: 'head' },
             h('p', { class: 'eyebrow' }, t('Mastery check')),
-            h('h1', { class: 'title' }, (state.topic && state.topic.title) || ''));
+            h('h1', { class: 'title' }, own((state.topic && state.topic.title) || '')));
     }
 
     function answering() {
@@ -191,7 +194,7 @@
             h('div', { class: 'meta-row' }, h('span', {}, t('Question {{n}} of {{total}}', { n: state.index + 1, total })), counter),
             bar,
             h('section', { class: 'question', tabindex: -1, 'data-autofocus': '', 'aria-label': t('Question {{n}} of {{total}}', { n: state.index + 1, total }) },
-                h('p', { class: 'stem' }, q.question),
+                h('p', { class: 'stem', dir: dirOf(q.question) }, q.question),
                 input(q, state.answers[state.index])),
             h('footer', { class: 'actions' },
                 h('button', { type: 'button', class: 'button', disabled: state.index === 0, 'data-focus': 'previous', onClick: () => go(-1) }, t('Previous')),
@@ -299,7 +302,12 @@
         ];
     }
 
-    const shown = (v) => (Array.isArray(v) ? v.join(' → ') : String(v ?? ''));
+    // An ordering's arrows point the way its steps are read.
+    const shown = (v) => {
+        if (!Array.isArray(v)) return own(String(v ?? ''));
+        const dir = dirOf(v.join(' ')) || document.documentElement.dir;
+        return h('bdi', { dir }, v.map((step, i) => [i ? (dir === 'rtl' ? ' ← ' : ' → ') : null, own(step)]));
+    };
 
     function reviewList(r) {
         // The count is the list's own: r.total is what the score was judged on,
@@ -314,7 +322,7 @@
                     h('div', { class: 'review-head' },
                         h('span', { class: 'mark' }, t('Not marked')),
                         h('span', { class: 'muted' }, t('Question {{n}} of {{total}}', { n: i + 1, total: items.length }))),
-                    h('p', { class: 'stem small' }, q.question || ''),
+                    h('p', { class: 'stem small', dir: dirOf(q.question) }, q.question || ''),
                     h('p', {}, h('span', { class: 'label' }, t('Your answer:')), ' ', answered ? shown(item.answer) : t('(no answer)')),
                     h('p', { class: 'explanation' }, t('The AI model could not be reached, so this answer is left out of the score.')));
             }
@@ -322,22 +330,22 @@
                 h('div', { class: 'review-head' },
                     h('span', { class: 'mark' }, icon(item.correct ? 'check' : 'cross'), item.correct ? t('Correct') : t('Wrong')),
                     h('span', { class: 'muted' }, t('Question {{n}} of {{total}}', { n: i + 1, total: items.length }))),
-                h('p', { class: 'stem small' }, q.question || ''),
+                h('p', { class: 'stem small', dir: dirOf(q.question) }, q.question || ''),
                 h('p', {}, h('span', { class: 'label' }, t('Your answer:')), ' ', answered ? shown(item.answer) : t('(no answer)')),
                 item.correct ? null : h('p', {}, h('span', { class: 'label' }, t('Correct answer:')), ' ', shown(item.correctAnswer)),
-                item.explanation ? h('p', { class: 'explanation' }, item.explanation) : null);
+                item.explanation ? h('p', { class: 'explanation', dir: dirOf(item.explanation) }, item.explanation) : null);
         }));
     }
 
     function render() {
-        const error = state.error ? h('p', { class: 'notice notice-error', role: 'alert', tabindex: -1 }, state.error) : null;
+        const error = state.error ? h('p', { class: 'notice notice-error', role: 'alert', tabindex: -1, dir: dirOf(state.error) }, state.error) : null;
         state.error = '';
         switch (state.phase) {
             case 'waiting':
             case 'loading':
                 return mount(h('p', { class: 'muted loading' }, t('Loading…')));
             case 'message':
-                return mount(header(), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '' }, state.message || ''));
+                return mount(header(), h('p', { class: 'notice', tabindex: -1, 'data-autofocus': '', dir: dirOf(state.message) }, state.message || ''));
             case 'grading':
                 return mount(header(), h('p', { class: 'muted loading', tabindex: -1, 'data-autofocus': '' }, t('Checking the answer…')));
             case 'result':
