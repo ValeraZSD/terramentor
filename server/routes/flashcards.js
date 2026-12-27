@@ -138,7 +138,7 @@ app.post('/api/nodes/:id/flashcards', rejectOversizedBody(CARD_FILES.length * CA
         if (failed?.code === 'LIMIT_FILE_SIZE') return res.status(413).json(keyed('A file is larger than {{mb}} MB.', { mb: CARD_FILE_BYTES / 1024 / 1024 }));
         if (failed) return res.status(400).json(errorBody(failed, 400));
         try {
-            const { front, back, again } = JSON.parse(req.body?.data ?? '{}');
+            const { front, back, again } = JSON.parse(req.body?.data ?? '{}') ?? {};
             const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([field, [file]]) => [field, file]));
             res.json(addNewCard({ nodeId: req.params.id, front, back, again: again === true }, files));
         } catch (err) {

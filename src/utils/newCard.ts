@@ -58,7 +58,7 @@ export function draftMedia(d: CardDraft): CardMediaSides {
 const storageKey = (place: string) => `terramentor.newCard.${place}`;
 const keptFiles = new Map<string, CardDraft['files']>();
 
-interface Stored { front?: unknown; back?: unknown; unsure?: unknown; files?: unknown }
+interface Stored { front?: unknown; back?: unknown; unsure?: unknown; files?: unknown; at?: unknown }
 const stored = (place: string): Stored => {
     try { return JSON.parse(localStorage.getItem(storageKey(place)) ?? '{}') ?? {}; } catch { return {}; /* no storage, or not ours */ }
 };
@@ -67,13 +67,15 @@ const listed = (files: CardDraft['files']) => (['front', 'back'] as const).flatM
 /** Has this draft files that an earlier page kept? */
 export const hasFilesToRead = (place: string) => !keptFiles.has(place) && Number(stored(place).files) > 0;
 
-/** The files an earlier page kept for this draft. `whole` false when one is missing. */
-export async function readDraftFiles(place: string): Promise<{ files: CardDraft['files']; whole: boolean }> {
+/** The files an earlier page kept for this draft, `whole` false when one is missing. Null when they cannot be read now. */
+export async function readDraftFiles(place: string): Promise<{ files: CardDraft['files']; whole: boolean } | null> {
     const files: CardDraft['files'] = { front: [], back: [] };
     // Read first: a word typed meanwhile writes this again.
     const named = Number(stored(place).files);
     const kept = await keptFilesOf(place);
+    if (!kept) return null;
     for (const f of kept) files[f.side].push({ id: holdFile(f.file), kind: f.kind, name: f.name, file: f.file });
+    keptFiles.set(place, files);
     return { files, whole: kept.length >= named };
 }
 
@@ -87,12 +89,22 @@ export function readDraft(place: string): CardDraft {
     };
 }
 
-export function keepDraft(place: string, d: CardDraft) {
-    if (keptFiles.get(place) !== d.files) void keepFiles(place, listed(d.files));
-    keptFiles.set(place, d.files);
+/** The section a kept draft was going to. */
+export const draftPlace = (place: string) => Number(stored(place).at);
+
+/** Keep the draft, and `at`, the section it goes to. */
+export function keepDraft(place: string, d: CardDraft, at?: number) {
+    let files = listed(d.files).length;
+    // Files that could not be read yet stay where they are, until others are chosen or the card is added.
+    const unread = !files && d !== EMPTY_DRAFT && hasFilesToRead(place);
+    if (unread) files = Number(stored(place).files);
+    else {
+        if (keptFiles.get(place) !== d.files) void keepFiles(place, listed(d.files));
+        keptFiles.set(place, d.files);
+    }
     try {
-        if (isUntouched(d)) localStorage.removeItem(storageKey(place));
-        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back, unsure: d.unsure, files: listed(d.files).length }));
+        if (isUntouched(d) && !unread) localStorage.removeItem(storageKey(place));
+        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back, unsure: d.unsure, files, at }));
     } catch { /* storage full or refused: the words stay in the form */ }
 }
 

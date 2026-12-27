@@ -63,7 +63,7 @@ export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
     const has = (side, kind) => kept.some(f => f.side === side && (!kind || f.kind === kind));
     if ((!words.front && !has('front')) || (!words.back && !has('back'))) throw statusError(400, 'A card needs a front and a back.');
     if (words.front.length > CARD_SIDE_MAX || words.back.length > CARD_SIDE_MAX) {
-        // The form's fields stop there, so only a program reads this.
+        // The form's fields stop there: only words hidden into a full answer pass it.
         throw Object.assign(new Error(`A card side is limited to ${CARD_SIDE_MAX} characters.`), { status: 400 });
     }
     const topic = /** @type {{ id: number, project_id: number }} */ (cardTopic(nodeId));

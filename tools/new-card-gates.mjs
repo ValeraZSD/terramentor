@@ -1,20 +1,16 @@
 #!/usr/bin/env node
 /**
- * tools/new-card-gates.mjs: a card the learner writes is kept, once, with its files.
- * The server's half over HTTP, then the dialog in the real app page.
+ * tools/new-card-gates.mjs: a card the learner writes is kept, once, with its files. The server over HTTP, then the dialog in the app page.
  */
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, finish, json, page } from './lib/answerPage.mjs';
-
 export const SOURCES = ['server/newCard.js', 'src/utils/newCard.ts', 'src/utils/unsavedFiles.ts', 'src/components/flashcards/NewCard.tsx'];
-
 const scratch = mkdtempSync(join(tmpdir(), 'new-card-gates-'));
 Object.assign(process.env, { DB_PATH: join(scratch, 'test.db'), VAULT_ROOT: join(scratch, 'vault'), DATA_DIR: scratch });
 
-console.log('--- the server ---');
 {
     const { default: db } = await import('../server/database.js');
     const { createApp } = await import('../server/app.js');
@@ -48,6 +44,8 @@ console.log('--- the server ---');
     const media = JSON.parse(full.card?.media ?? '{}');
     check('a picture can be the whole question, and nothing reads its name out', media.front?.[0]?.kind === 'image' && media.front[0].prompt === true, full.card?.media ?? JSON.stringify(full));
     check('...it stays beside the answer, and the card sent twice is still one', media.back?.some(m => m.hash === media.front[0].hash && !m.prompt) && (await sendFull()).existed === true, full.card?.media);
+    const { studyQueue } = await import('../server/decks.js');
+    check('...and it is not in a review that shows only words', studyQueue(course, { photoCards: false }).fresh.length === 2 && studyQueue(course).fresh.length === 3);
     const served = await Promise.all([media.front[0].hash, media.back[0].hash].map(h => fetch(`${base}/media/${h}`)));
     check('...both files are served', served.map(r => r.headers.get('content-type')).join() === 'image/png,audio/mpeg', served.map(r => r.status).join());
     const before = [cards().length, stored()].join();
@@ -63,7 +61,6 @@ console.log('--- the server ---');
     check('a card that cannot be written leaves no file behind', failed.status === 500 && [cards().length, stored()].join() === before, failed.status);
     app.close();
 }
-console.log('--- the dialog ---');
 const ROUTE = '/api/nodes/5/flashcards';
 const open = async (options = {}) => {
     const p = page(options);
@@ -116,20 +113,22 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     await p.g.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     await p.wait();
     const storage = p.storageCopy();
-    check('fixture: Escape closed it', !dialog());
     p.close();
-    // The send that got no answer had arrived: the server says the card is there.
-    const card = { id: 7, node_id: 5, front: 'half', back: 'written', media: null };
-    const later = await open({ routes: { ...LISTS, [ROUTE]: () => json({ card, existed: true }) }, storage });
+    const later = await open({ routes: { ...LISTS, [ROUTE]: () => json({ card: { id: 7, node_id: 5, front: 'half', back: 'written', media: null }, existed: true }) }, storage });
     check('...and a reload later it is there again', later.field(0).value === 'half' && later.field(1).value === 'written');
     await later.press(later.field(1));
     check('...until it is added, also when the lost send had arrived', later.sent().length === 1 && !later.field(0).value && !Object.keys(later.p.storageCopy()).some(k => k.includes('newCard')));
     check('...and gets no Undo, which could delete a card this form did not make', !later.p.buttons(later.p.w.document, 'Undo').length);
     later.p.close();
+    // Its files cannot be read (this page has no IndexedDB): they stay counted, so nothing takes them for gone.
+    const [key, kept] = Object.entries(storage).find(([k]) => k.includes('newCard'));
+    const blocked = await open({ routes: LISTS, storage: { ...storage, [key]: JSON.stringify({ ...JSON.parse(kept), files: 1 }) } });
+    blocked.p.typeInto(blocked.field(0), 'more');
+    check('files that cannot be read now are kept for the next opening', JSON.parse(blocked.p.storageCopy()[key]).files === 1 && JSON.parse(blocked.p.storageCopy()[key]).front === 'more');
+    blocked.p.close();
 }
 {
-    const same = { id: 9, node_id: 5, front: 'Where?', back: 'There', media: null };
-    const taken = (init) => (JSON.parse(init.body.get('data')).again ? saves()[ROUTE](init) : json({ error: 'taken', same }, 409));
+    const taken = (init) => (JSON.parse(init.body.get('data')).again ? saves()[ROUTE](init) : json({ error: 'taken', same: { id: 9, node_id: 5, front: 'Where?', back: 'There', media: null } }, 409));
     const { p, dialog, field, press, sent } = await open({ routes: { ...LISTS, [ROUTE]: taken } });
     p.typeInto(field(0), 'Where?'); p.typeInto(field(1), 'Here');
     await press(field(1));

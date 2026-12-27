@@ -312,7 +312,11 @@ export default function CardsPanel({
             {writing && (
                 <ContentLang projectId={projectId}>
                     <NewCard
-                        places={deck.stages.filter(s => s.leaf).map(s => ({ id: s.nodeId, title: s.title }))}
+                        places={deck.stages.filter(s => s.leaf).map((s, _, all) => ({
+                            id: s.nodeId,
+                            // Two units can each have a "Verbs": then the one it is in tells them apart.
+                            title: s.parentTitle && all.some(o => o !== s && o.title === s.title) ? `${s.parentTitle} / ${s.title}` : s.title,
+                        }))}
                         startAt={deck.currentStageId}
                         draftKey={`deck.${projectId}`}
                         note={deck.project.name}

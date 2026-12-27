@@ -6,7 +6,7 @@ import type { Flashcard } from '../../types';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { failureText } from '../../utils/failureText';
 import {
-    CARD_FILE_MB, EMPTY_DRAFT, draftIsEmpty, draftMedia, hasFilesToRead, keepDraft, makeGap, readCardFile, readDraft, readDraftFiles, sideIsEmpty,
+    CARD_FILE_MB, EMPTY_DRAFT, draftIsEmpty, draftMedia, draftPlace, hasFilesToRead, keepDraft, makeGap, readCardFile, readDraft, readDraftFiles, sideIsEmpty,
     type CardDraft, type CardFile, type CardFileKind, type CardSide, type FileRefusal,
 } from '../../utils/newCard';
 import { usePhysicalKeyboard } from '../../utils/platform';
@@ -60,7 +60,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     const hintId = useId();
     const keyboard = usePhysicalKeyboard();
     const [draft, setDraft] = useState<CardDraft>(() => readDraft(draftKey));
-    const [placeId, setPlaceId] = useState(() => places.find(p => p.id === startAt)?.id ?? places[0]?.id);
+    const [placeId, setPlaceId] = useState(() => (places.find(p => p.id === draftPlace(draftKey)) ?? places.find(p => p.id === startAt) ?? places[0])?.id);
     const [shown, setShown] = useState<CardSide>('front');
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<Notice | null>(null);
@@ -75,6 +75,8 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     const reading = useRef<Promise<boolean> | null>(null);
     const latest = useRef(draft);
     latest.current = draft;
+    const place = useRef(placeId);
+    const goTo = (id: number) => { place.current = id; setPlaceId(id); };
 
     const front = useAutoGrow(draft.front, { rem: 12 });
     const back = useAutoGrow(draft.back, { rem: 12 });
@@ -83,7 +85,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     const write = (next: CardDraft) => {
         latest.current = next;
         setDraft(next);
-        keepDraft(draftKey, next);
+        keepDraft(draftKey, next, place.current);
         setNotice(null);
     };
     const setWords = (side: CardSide, words: string) => { write({ ...latest.current, [side]: words, unsure: false }); setShown(side); };
@@ -124,12 +126,15 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     useEffect(() => {
         if (!hasFilesToRead(draftKey)) return;
         read(async () => {
-            const { files, whole } = await readDraftFiles(draftKey);
+            const kept = await readDraftFiles(draftKey);
+            const lost = { text: t("The picture or sound of this card could not be kept. Choose it again.") };
+            if (!kept) { setNotice(lost); return false; }
+            const { files, whole } = kept;
             if (whole && !files.front.length && !files.back.length) return true;
             const now = latest.current;
             const add = (side: CardSide) => [...now.files[side], ...files[side].filter(f => !now.files[side].some(n => n.kind === f.kind))];
             write({ ...now, files: { front: add('front'), back: add('back') } });
-            if (!whole) setNotice({ text: t("The picture or sound of this card could not be kept. Choose it again.") });
+            if (!whole) setNotice(lost);
             return whole;
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -190,11 +195,14 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             return;
         }
         let ok = false;
+        // A page that goes away before the answer comes must not call its own card a double.
+        keepDraft(draftKey, { ...sent, unsure: true }, placeId);
         request.current = new AbortController();
         try {
             const files = (['front', 'back'] as const).flatMap(side => sent.files[side].map(f => ({ side, kind: f.kind, file: f.file, name: f.name })));
             const { card, existed } = await api.addCard(placeId, { front: sent.front, back: sent.back, again }, files, request.current.signal);
             if (existed && !sent.unsure) {
+                keepDraft(draftKey, sent, placeId);
                 setNotice({ text: t("This topic already has that card.") });
                 return;
             }
@@ -211,6 +219,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             const { status, same } = e as { status?: number; same?: Flashcard };
             // No answer: the card may be there, so the next press must not call it a double.
             if (status === undefined) write({ ...sent, unsure: true });
+            else keepDraft(draftKey, sent, placeId);
             const unreached = isUnreached(e) || serverDown();
             setNotice({ text: unreached ? t("Couldn't reach your computer, so this card wasn't added. It is still here: try again.") : failureText(e, t("The card could not be added.")), same });
         } finally {
@@ -223,20 +232,24 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         sending.current = true;
         setBusy(true);
         let ok = false;
+        // They go back into the form: a close meanwhile must not let go of them.
+        const files = lastFiles.current;
+        lastFiles.current = [];
         try {
             const { kept } = await api.undoAssistantCard(last.card.id);
             setLast(null);
             if (kept) {
+                files.forEach(f => releaseFile(f.id));
                 setNotice({ text: t("Kept: you have reviewed this card since, so its history stays. To delete it, open it where you review it.") });
                 return;
             }
             ok = true;
-            lastFiles.current = [];
+            goTo(last.placeId);
             write(last.draft);
-            setPlaceId(last.placeId);
             onRemoved(last.card.id);
             focus('front');
         } catch (e) {
+            lastFiles.current = files;
             setNotice({ text: failureText(e, t("Could not delete the card")) });
         } finally {
             settle(ok);
@@ -323,7 +336,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
                     {places.length > 1 && (
                         <Field label={t("Section")}>
                             {id => (
-                                <Select id={id} disabled={busy} value={String(placeId)} onChange={v => { setPlaceId(Number(v)); write({ ...latest.current, unsure: false }); }}>
+                                <Select id={id} disabled={busy} value={String(placeId)} onChange={v => { goTo(Number(v)); write({ ...latest.current, unsure: false }); }}>
                                     {places.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                                 </Select>
                             )}

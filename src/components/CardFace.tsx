@@ -93,7 +93,8 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     // What a credited photo opens under: the answer, once it is on screen.
     const photoTitle = flipped ? stripCardMarkup(back) : undefined;
     const sideMedia = flipped ? media.back : media.front;
-    const stays = flipped && !inList ? media.back.filter(m => m.kind === 'image' && media.front.some(f => f.hash === m.hash)) : [];
+    const onBoth = flipped ? media.back.filter(m => m.kind === 'image' && media.front.some(f => f.hash === m.hash)) : [];
+    const stays = inList ? [] : onBoth;
     const answerLine = useRef<HTMLParagraphElement>(null);
     useAnswerInView(answerLine, stays.length > 0, `${front}\n${back}\n${stays[0]?.hash}`);
     const { t, i18n } = useTranslation();
@@ -300,7 +301,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                 space around the media too. Only the play/stop BUTTONS are interactive,
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
-            <MediaRegion media={sideMedia.filter(m => !stays.includes(m))} placed={placed} size={size} fit={inList} title={photoTitle} />
+            <MediaRegion media={sideMedia.filter(m => !onBoth.includes(m))} placed={placed} size={size} fit={inList} title={photoTitle} />
         </div>
         </CardAudioProvider>
     );

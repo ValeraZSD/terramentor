@@ -37,6 +37,6 @@ const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
 export const keepFiles = (place: string, files: DraftFile[]): Promise<void> =>
     inTurn(() => run('readwrite', (s): IDBRequest<unknown> => (files.length ? s.put(files, place) as IDBRequest<unknown> : s.delete(place) as IDBRequest<unknown>))).then(() => { }, () => { });
 
-/** What was kept for this place; empty when nothing was, or it cannot be read. */
-export const keptFilesOf = (place: string): Promise<DraftFile[]> =>
-    inTurn(() => run<DraftFile[] | undefined>('readonly', s => s.get(place))).then(f => f ?? [], () => []);
+/** What was kept for this place; null when it cannot be read now, which says nothing about what is there. */
+export const keptFilesOf = (place: string): Promise<DraftFile[] | null> =>
+    inTurn(() => run<DraftFile[] | undefined>('readonly', s => s.get(place))).then(f => f ?? [], () => null);
