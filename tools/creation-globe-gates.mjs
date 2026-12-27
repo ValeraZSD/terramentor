@@ -39,11 +39,12 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const four = G.lookFor({ key: '', places: [on(2, 0), on(6, 3), on(9, -2), on(95, 0)], main: on(2, 0) }, room, null);
     check('the first topics are what is looked at, without the one far from them', four.k > 1.5 && four.middle[1] > 0.98, `${four.k} ${four.middle}`);
     const topics = (...ids) => [{ topics: ids.map(id => ({ id })) }], placed = new Map(['a', 'b', 'c'].map((id, i) => [id, place(i)])), held = (id, name, ...ids) => ({ projects: [{ id, name }], topics: ids.map(id => ({ id })) });
-    const parts = G.namesOf([{ title: 'A', sections: topics('a', 'b') }, { title: 'B', sections: topics('c', 'x') }, { title: 'C', sections: topics('y') }], placed, 7,
+    const named = front => G.namesOf([{ i: 0, title: 'A', sections: topics('a', 'b') }, { i: 1, title: 'B', sections: topics('b', 'c') }, { i: 2, title: 'C', sections: topics('c', 'x') }, { i: 3, title: 'D', sections: topics('y') }], front, placed, 7,
         [held(7, 'Mine', 1), held(8, 'Small', 2), held(9, 'Large', 3, 4), held(9, 'Large', 5), held(5, 'A', 6)], id => id === 4 ? null : on(id, 0)).map(p => [p.name, p.at.length, p.course, !!p.quiet]);
+    const parts = named(null), during = [0, 1, 2].map(i => named(i).flatMap(p => p[3] ? [] : p[0]).join());
     const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.stageSpot(spots, spots, layouts, free, strange);
     const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
-    check('the planet names the phases that are on it, then the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["A",2,7,false],["Large",2,9,true],["Small",1,8,true]]', JSON.stringify(parts));
+    check('the planet names the phase in work, at the end all that are on it, then the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["A",2,7,false],["B",2,7,false],["Large",2,9,true],["Small",1,8,true]]' && during.join('|') === 'A|B|B', JSON.stringify([parts, during]));
     check('a name stands beside its own topics, on no light, only on free ground and rather on its own', spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;

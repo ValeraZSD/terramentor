@@ -2525,7 +2525,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const part = parts.find(p => p.name === name), own = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
                 const near = (layout: NameLayout, x: number, y: number) => own.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
-                let it = pinned.get(name), at = it && turn(it.u), spot = at && project(at, cx, cy, R);
+                let it = pinned.get(name);
+                if (it && !settled) it.last = false;
+                // What was put somewhere before the end, and is not seen now, is placed for good.
+                else if (it && !it.last && !it.on && !it.at) it = undefined;
+                let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
                 let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && clear(size, it.layout, spot.x, spot.y);
                 const strange = (layout: NameLayout, x: number, y: number) => {
                     const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));

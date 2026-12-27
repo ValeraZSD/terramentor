@@ -1,6 +1,7 @@
 /**
- * The names on the planet of a course being written: its phases, as on the islands, and more
- * quietly the learner's other courses, so that a light among them says what it is near to.
+ * The names on the planet of a course being written: the phase in work, and once nothing more is
+ * coming all of them, for only then is it known where the most of each lies. More quietly the
+ * learner's other courses, so that a light among them says what it is near to.
  */
 import type { AtlasRegion } from '../../../types';
 import type { StagePart } from '../../atlas/GlobeMap';
@@ -15,11 +16,14 @@ const MOST = 40;
 
 type Land = { projects: { id: number; name: string }[]; topics: Pick<AtlasRegion['topics'][number], 'id'>[] };
 
-export function namesOf(tree: ScenePhase[], places: Map<string, Place>, course: number | null, lands: Land[], placeOf: (id: number) => Vec3 | null): StagePart[] {
-    const phases = tree.flatMap(p => {
+/** `front` is the place of the phase in work, null when the run is over. */
+export function namesOf(tree: ScenePhase[], front: number | null, places: Map<string, Place>, course: number | null, lands: Land[], placeOf: (id: number) => Vec3 | null): StagePart[] {
+    const there = tree.flatMap(p => {
         const topics = p.sections.flatMap(s => s.topics), at = topics.map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u);
-        return at.length && at.length >= Math.min(ENOUGH, topics.length) ? [{ name: p.title, at, course }] : [];
+        return at.length && at.length >= Math.min(ENOUGH, topics.length) ? [{ i: p.i, name: p.title, at, course }] : [];
     });
+    // The one before it is named until the next has its places.
+    const phases = (front === null ? there : there.filter(p => p.i <= front).slice(-1)).map(({ i: _, ...part }) => part);
     const others = new Map<number, { name: string; topics: number[] }>();
     for (const { projects: [most], topics } of lands) {
         if (!most || most.id === course) continue;

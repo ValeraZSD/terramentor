@@ -64,7 +64,7 @@ const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
 /** How much of its colour another course's land keeps, on a dark page and on a light one, where all land is pale. */
-const QUIET_SAT = [0.4, 0.12];
+const QUIET_SAT = [0.4, 0.28];
 /** A light this near the edge of its picture is cut by it. */
 const EDGE_PX = 8;
 /** Two changes of land are at least this far apart. */
@@ -476,8 +476,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         covered: () => covered,
         parts: () => {
             // The land that is seen has other places than the one that comes: its names wait for them.
-            const key = `${readings.current}|${memory.current?.tree.length}|${projectId}`;
-            if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(memory.current?.tree ?? [], places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
+            const m = memory.current, front = !m || m.end ? null : m.front ?? m.tree.reduce((at, p, i) => p.sections.some(s => s.topics.some(t => t.doneAt !== null)) ? i : at, 0);
+            const key = `${readings.current}|${m?.tree.length}|${projectId}|${front}`;
+            if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(m?.tree ?? [], front, places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
             return parts.current.list;
         },
         pins: pinsOf(memory),
