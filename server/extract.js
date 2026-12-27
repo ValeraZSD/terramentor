@@ -472,6 +472,7 @@ export async function extractText(buffer, filename) {
     }
 
     text = clamp(text.trim());
-    if (!text) throw new KeyedError('This file has no text the app can read. If it is a scan, add its pages as pictures.');
+    // `noText` is what the callers go by, so the sentence can be reworded.
+    if (!text) throw Object.assign(new KeyedError('This file has no text the app can read. If it is a scan, add its pages as pictures.'), { noText: true });
     return { text, kind, meta };
 }
