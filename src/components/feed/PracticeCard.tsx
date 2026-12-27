@@ -509,7 +509,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 {t("Scan & submit")}
                             </Button>
                             <Button variant={sentAsIs ? 'primary' : undefined} onClick={() => fileInputRef.current?.click()} disabled={busy}>
-                                {t("Retake")}
+                                {t("Retake photo")}
                             </Button>
                             <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); }}>
                                 {t("Cancel")}
