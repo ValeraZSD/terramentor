@@ -89,6 +89,7 @@ const modules = `
     export * from './src/offline/courses';
     export { askDevice, deviceTake } from './src/offline/engineClient';
     export { allAnswers, answersRead } from './src/offline/answerStore';
+    export { fromDevice } from './src/offline/fromDevice';
     export { rateCard, unrateCard } from './src/offline/ratings';
     export { giveAnswer, sendWaiting } from './src/offline/answerSender';
     export { giveCheck } from './src/offline/checks';
@@ -723,11 +724,14 @@ scenario('the courses not kept here are listed while the computer cannot save an
     await tab.run(() => t.useStore.getState().loadProjects());
     c.check('…also when the list is read once more', (await met()) === 1 && (await listed()).includes(other.id), [await met(), await listed()]);
     db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Renamed there', mine.id);
+    const name = () => tab.run((id) => t.useStore.getState().projects.find((p) => p.id === id)?.name, mine.id);
+    await tab.run(() => t.useStore.getState().loadProjects());
+    c.check('…by the name it has on the computer', (await name()) === 'Renamed there' && (await met()) === 1, [await name(), await met()]);
     g.rule = UP;
     await tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('…and it is sent once the computer can save it', await until(async () => (await tab.run(inPage.waiting)) === 0, 30_000), await tab.run(inPage.waiting));
-    const name = () => tab.run((id) => t.useStore.getState().projects.find((p) => p.id === id)?.name, mine.id);
-    c.check('…then the list is the computer\'s again, the card counted', await until(async () => (await name()) === 'Renamed there' && (await met()) === 1, 15_000), [await name(), await met()]);
+    const own = () => tab.run((id) => !t.fromDevice(t.useStore.getState().projects.find((p) => p.id === id)), mine.id);
+    c.check('…then the list is the computer\'s again, the card counted', await until(async () => (await own()) && (await met()) === 1, 15_000), [await own(), await met()]);
 });
 
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
