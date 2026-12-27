@@ -758,12 +758,18 @@ scenario('the courses not kept here are listed while the computer cannot save an
     const listed = () => tab.run(() => t.useStore.getState().projects.map((p) => p.id));
     await tab.run(() => t.useStore.getState().loadProjects());
     c.check('fixture: without the computer only the one kept here is listed', same(await listed(), [mine.id]), await listed());
+    const met = () => tab.run((id) => t.useStore.getState().projects.find((p) => p.id === id)?.seen_card_count, mine.id);
+    c.check('fixture: it counts the card answered here', (await met()) === 1, await met());
     await c.back(g, tab, (r) => (r.id ? { status: 500 } : 'pass'));
     c.check('back, and it cannot save the answer: the others are listed all the same', await until(async () => (await listed()).includes(other.id), 15_000), await listed());
     c.check('fixture: the answer still waits', (await tab.run(inPage.waiting)) === 1, await tab.run(inPage.waiting));
+    c.check('…and the one kept here still counts it', (await met()) === 1, await met());
+    db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Renamed there', mine.id);
     g.rule = UP;
     await tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('…and it is sent once the computer can save it', await until(async () => (await tab.run(inPage.waiting)) === 0, 30_000), await tab.run(inPage.waiting));
+    const name = () => tab.run((id) => t.useStore.getState().projects.find((p) => p.id === id)?.name, mine.id);
+    c.check('…then the list is the computer\'s again, the card counted', await until(async () => (await name()) === 'Renamed there' && (await met()) === 1, 15_000), [await name(), await met()]);
 });
 
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {

@@ -1552,7 +1552,8 @@ interface AppState {
     cancelUpdateDownload: () => Promise<void>;
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
-    removeSearchProvider: (id: string) => Promise<void>;
+    /** Answers whether it was removed; a refusal is said here. */
+    removeSearchProvider: (id: string) => Promise<boolean>;
     /** Settings the assistant wrote on the server: the screens read them again. */
     adoptAssistantChanges: (changes: { what: string; key?: string }[]) => Promise<void>;
     /** Whether the settings were read; what is shown stays when they were not. */
@@ -2733,9 +2734,13 @@ export const useStore = create<AppState>((set, get) => ({
     removeSearchProvider: async (id) => {
         try {
             await api.removeSearchProvider(id);
+            // It is gone whether or not the list below can be read.
+            set({ searchProviders: get().searchProviders.filter(p => p.id !== id) });
             await get().loadSearchProviders();
+            return true;
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not remove that search provider'), e.message);
+            return false;
         }
     },
 
@@ -2757,14 +2762,17 @@ export const useStore = create<AppState>((set, get) => ({
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
             if (!here) noteLibrary(projects);
+            // The computer does not count the answers that still wait; the rows shown from this device do, so they stay until those are sent.
+            const shown = !here && fromHere.courses && answersToSend() ? new Map(get().projects.map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
             set(state => ({
-                projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))] : projects,
+                projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))]
+                    : shown ? projects.map(p => shown.get(p.id) ?? p) : projects,
                 projectsLoaded: true, projectsLoadError: null, loading: false,
             }));
             const currentId = get().currentProjectId;
             if (currentId) {
-                const current = projects.find(p => p.id === currentId);
+                const current = shown?.get(currentId) ?? projects.find(p => p.id === currentId);
                 if (current && current.due_flashcard_count !== undefined) {
                     set({ dueFlashcardCount: current.due_flashcard_count });
                 }
