@@ -1238,7 +1238,8 @@ let namesOwed = null;
 export function buildAtlas(opts = {}) {
     const built = joinBuild(opts);
     // On the side: whoever joins a running build gets that same promise back.
-    if (opts.names !== false) built.then(() => {
+    if (opts.names !== false) built.then((map) => {
+        if (!map.available) return; // its topics may be gone; the next map drawn replaces them
         const name = namesOwed;
         namesOwed = null;
         name?.();

@@ -192,6 +192,7 @@ for (const quiet of [false, true]) {
     namesAsked.length = 0;
     const env = { ...process.env, DB_PATH: file('test.db'), VAULT_ROOT: file('vault'), DATA_DIR: dir, SECRETS_PATH: file('secrets.json'), PORT: String(40000 + process.pid % 9000), PORT_FALLBACK: '1', HOST: '127.0.0.1', NODE_ENV: 'production', TERRAMENTOR_EXTENSION: quiet ? file('quiet.mjs') : '' };
     const child = spawn(process.execPath, ['--import', pathToFileURL(file('sooner.mjs')).href, fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    process.once('exit', () => child.kill());    // also when a line below throws
     let out = '';
     for (const pipe of [child.stdout, child.stderr]) pipe.setEncoding('utf8').on('data', (c) => { out += c; });
     const until = async (seen, ms) => { for (const end = Date.now() + ms; !seen() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50)); return seen(); };
@@ -200,7 +201,16 @@ for (const quiet of [false, true]) {
     else {
         await until(() => namesAsked.length, 7000);
         const early = namesAsked.length, opened = Date.now();
-        const map = await (await fetch(`http://127.0.0.1:${port}/api/atlas`)).json();
+        const open = async () => (await fetch(`http://127.0.0.1:${port}/api/atlas`)).json();
+        const live = new db.constructor(file('test.db'));
+        const mapping = (on) => live.prepare("INSERT INTO settings (key, value) VALUES ('embedding_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on);
+        mapping('false');
+        const none = await open();
+        await new Promise((r) => setTimeout(r, 1500));
+        check('a map that cannot be drawn asks for no names', none.available === false && namesAsked.length === early, `available ${none.available}, ${namesAsked.length} asked`);
+        mapping('true');
+        live.close();
+        const map = await open();
         check('a quiet start draws the map and asks no model for names', Date.parse(map.builtAt) < opened && early === 0, `${early} asked, built ${map.builtAt}`);
         check('...and they are asked for once the map is opened', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
     }
