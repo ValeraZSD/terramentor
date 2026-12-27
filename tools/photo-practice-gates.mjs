@@ -274,12 +274,13 @@ const skewCounts = sightTopics(COURSES.skewed).map(t => skew.filter(i => truthOf
 ok('five photos of one topic and one of another: all six asked, as few neighbours as possible', skew.length === 6
     && sameTopicNeighbours(skew) === fewestPossible(skewCounts), skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
 // The rule itself, over every pool of up to nine photos in up to four topics:
-// the fewest neighbours, except that two topics may stand two in a row (strict
-// turns would give every next one away), and no run much longer than needed.
+// the fewest neighbours, except that two topics (or two and a stray photo or
+// two) may stand three in a row, since strict turns would give every next one
+// away, and no run much longer than needed.
 const longestRun = (order) => order.reduce(([most, run], t, i) => { const r = i > 0 && order[i - 1] === t ? run + 1 : 1; return [Math.max(most, r), r]; }, [0, 0])[0];
 const shortestRun = (counts) => { const n = counts.reduce((a, b) => a + b, 0), most = Math.max(...counts); return n ? Math.ceil(most / (n - most + 1)) : 0; };
-const isTwo = (counts) => counts.filter(c => c).length === 2;
-const runCap = (counts, needed) => (isTwo(counts) ? Math.max(2, needed) : needed > 1 ? needed + 1 : 1);
+const isTwo = (counts) => { const [, b, ...rest] = [...counts, 0, 0].sort((x, y) => y - x); return rest.reduce((x, y) => x + y, 0) < b / 2; };
+const runCap = (counts, needed) => Math.max(isTwo(counts) ? 3 : 1, needed > 1 ? needed + 1 : 1);
 let worst = null;
 if (spreadTopics) {
     const rec = (counts) => {
@@ -304,7 +305,7 @@ ok('the order rule holds for every pool of up to 9 photos in 4 topics, keeping e
 // up, each of them.
 const everyOrder = (counts) => (counts.some(c => c) ? counts.flatMap((c, t) => (c ? everyOrder(counts.map((x, i) => x - (i === t ? 1 : 0))).map(o => t + o) : [])) : ['']);
 const pairsIn = (order) => [...order].filter((t, i) => i > 0 && order[i - 1] === t).length;
-const uneven = [[3, 2, 2], [4, 1, 1], [5, 1, 1], [5, 1], [3, 3], [2, 2], [3]].filter((counts) => {
+const uneven = [[3, 2, 2], [4, 1, 1], [5, 1, 1], [5, 1], [3, 3], [3, 3, 1], [2, 2], [3]].filter((counts) => {
     const all = everyOrder(counts);
     const best = isTwo(counts) ? Infinity : Math.min(...all.map(pairsIn));
     const few = all.filter(o => pairsIn(o) <= best);
@@ -312,7 +313,7 @@ const uneven = [[3, 2, 2], [4, 1, 1], [5, 1, 1], [5, 1], [3, 3], [2, 2], [3]].fi
     const seen = new Set(Array.from({ length: 3000 }, () => spreadTopics?.(counts.map((c, t) => Array(c).fill(t))).join('')));
     return [...seen].sort().join() !== few.filter(o => longestRun([...o]) <= run).sort().join();
 });
-ok('...and every such order can come up, so none can be learned', uneven.length === 0, JSON.stringify(uneven));
+ok('...and every allowed order can come up, and no other', uneven.length === 0, JSON.stringify(uneven));
 
 // ---- 3. answers ---------------------------------------------------------------------
 section('3. graded by the photo\'s topic, evidence there only, once per attempt');

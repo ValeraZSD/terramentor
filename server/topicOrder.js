@@ -6,8 +6,9 @@
 // shuffle of ten questions from four topics holds such a pair about five times
 // in six. So the order is random, but only among the orders with the fewest
 // such neighbours. With two topics that would be strict turns, and the first
-// question would give away the topic of every other one: there, two in a row may
-// come up, and three only when the set leaves no other way.
+// question would give away the topic of every other one: there, up to three in a
+// row may come up. The same goes for two topics with a stray question or two from
+// others, too few to break up the turns.
 //
 // Used by the look back and a mock drawn from the course (mockExams.js) and by
 // photo rounds (photoPractice.js). Never by a mastery check, nor by a real past
@@ -16,11 +17,11 @@
 /**
  * Lay out one list per topic (in a photo round, per kind shown) as one random
  * order. Three topics or more: two neighbours come from one list only when that
- * cannot be avoided, max(0, largest - rest - 1) times. Two topics: up to two in
- * a row are fine, more only when that cannot be avoided. A list that must repeat
- * among two others or more is spread: no run is more than one longer than the
- * set needs (the shortest runs alone would fall into a fixed beat). Each list
- * keeps its own order.
+ * cannot be avoided, max(0, largest - rest - 1) times. Two topics, or two with
+ * fewer others than half the second one: up to three in a row are fine. A list
+ * that must repeat is spread: no run is more than one longer than the set needs
+ * (the shortest runs alone would fall into a fixed beat). Each list keeps its
+ * own order.
  * @template T
  * @param {T[][]} groups
  * @returns {T[]}
@@ -28,11 +29,11 @@
 export function spreadTopics(groups) {
     const lists = groups.map(g => [...g]).filter(g => g.length);
     let left = lists.reduce((n, l) => n + l.length, 0);
-    const two = lists.length === 2;
-    const largest = Math.max(0, ...lists.map(l => l.length));
+    const [largest = 0, second = 0] = lists.map(l => l.length).sort((a, b) => b - a);
+    const two = 2 * (left - largest - second) < second;
     // The others leave `left - largest + 1` places for the largest topic.
     const needed = Math.ceil(largest / (left - largest + 1));
-    const longest = two ? Math.max(2, needed) : needed > 1 ? needed + 1 : 1;
+    const longest = Math.max(two ? 3 : 1, needed > 1 ? needed + 1 : 1);
     /** @type {T[]} */
     const out = [];
     /** @type {T[] | null} */
@@ -60,7 +61,8 @@ export function spreadTopics(groups) {
         const costs = open.map(l => (two ? 0 : (l === last ? 1 : 0) + unavoidable(l)));
         const least = Math.min(...costs);
         const fit = open.filter((_, i) => costs[i] === least);
-        // Drawn by how much each topic has left, as a shuffle would.
+        // Weighted by how much each topic has left; the allowed orders are not all
+        // equally likely.
         let at = Math.random() * fit.reduce((n, l) => n + l.length, 0);
         const next = fit.find(l => (at -= l.length) < 0) ?? fit[fit.length - 1];
         out.push(...next.splice(0, 1));

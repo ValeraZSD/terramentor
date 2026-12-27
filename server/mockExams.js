@@ -670,8 +670,8 @@ function askedKeys(entries) {
  * or none (null). Never-asked questions come before any asked one, even where
  * that leaves the spread uneven; within each tier topics take turns, so none
  * takes more than one more than another. The order on screen is mixed, two of
- * one topic in a row only when the set leaves no other way or has just two
- * topics (topicOrder.js). Fewer
+ * one topic in a row only when the set leaves no other way or is mostly
+ * two topics (topicOrder.js). Fewer
  * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
