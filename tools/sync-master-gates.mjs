@@ -299,18 +299,21 @@ console.log('--- two copies change the same thing ---');
     w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', part));
     await w.settle();
     check('a rating changed before its text went elsewhere, sent after: it stands, naming no text', everywhere(), Array(3).fill([[0, 'good']]));
-    // Rated here first and sent; the text goes on the master; the other copy's own first tap is later still.
-    d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 2, ?, ?)', idOf(d1, 'nodes', X), 'The second text', d1.iso()));
-    await w.settle();
-    const second = uuidOf(d1, 'lessons', 'part_index = 2');
-    const firstTap = (c, rating) => c.stamp(() => c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, 2, ?, ?)', idOf(c, 'lessons', second), idOf(c, 'nodes', X), rating, c.iso()));
-    w.later(); firstTap(d1, 'good');
-    await w.sync(d1);
-    w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', second));
-    w.later(); firstTap(d2, 'not_good');
-    await w.settle();
-    check('a first tap on a text gone from the master, later than the rating it holds: the later one stands',
-        [w.master, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', second).map(r => [r.named, r.rating])), Array(3).fill([[0, 'not_good']]));
+    // Rated on one copy and sent; the other copy's own first tap is later, on a text the master lets go of.
+    for (const [n, order] of [[2, 'after the text went'], [3, 'before the text went']]) {
+        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), n, `Text ${n}`, d1.iso()));
+        await w.settle();
+        const text = uuidOf(d1, 'lessons', 'part_index = ?', n);
+        const firstTap = (c, rating) => c.stamp(() => c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(c, 'lessons', text), idOf(c, 'nodes', X), n, rating, c.iso()));
+        const letGo = () => w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', text));
+        w.later(); firstTap(d1, 'good');
+        await w.sync(d1);
+        w.later(); if (n === 2) letGo(); else firstTap(d2, 'not_good');
+        w.later(); if (n === 2) firstTap(d2, 'not_good'); else letGo();
+        await w.settle();
+        check(`a later first tap, made ${order} and sent after: it stands`,
+            [w.master, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', text).map(r => [r.named, r.rating])), Array(3).fill([[0, 'not_good']]));
+    }
     w.close();
 }
 

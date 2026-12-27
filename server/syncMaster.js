@@ -414,10 +414,11 @@ const refusedAnswer = (ctx, t, k, reason, column, detail) => ({
 /**
  * The newest change by another device to the same group of row (t, k) after
  * `base`. A whole new row meets every group; a gravestone meets only a row put
- * back after it (`new`).
+ * back after it (`new`). A rating letting go of its text (`place`) is no word
+ * on the rating, so a new tap does not meet it.
  */
 function rivalOf(ctx, t, k, g, base, device) {
-    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? '1' : "(grp = ? OR grp = 'new')";
+    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? "(tbl <> 'lesson_ratings' OR grp <> 'place')" : "(grp = ? OR grp = 'new')";
     const args = [t, k, base ?? 0, device, ...(g === GONE_LINE || g === NEW_LINE ? [] : [g])];
     return ctx.prep(`SELECT at, device FROM sync_log WHERE tbl = ? AND row_key = ? AND seq > ? AND device <> ? AND ${groups}
         ORDER BY at DESC, seq DESC LIMIT 1`).get(...args) ?? null;
