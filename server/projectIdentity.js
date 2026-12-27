@@ -37,6 +37,9 @@ const ATTEMPTS = 3;
 const ATTEMPT_TIMEOUT_MS = 20_000;
 const TOTAL_BUDGET_MS = 45_000;
 
+/** A name of this many words is a wish ("I want to learn guitar for a wedding"), not a title. */
+const WISH_MIN_WORDS = 5;
+
 const words = (text) => String(text || '').match(/\p{L}[\p{L}\p{N}'’-]*/gu) || [];
 
 /** Markdown and quoting a name or description must not carry. */
@@ -121,6 +124,38 @@ export function cleanProposedDescription(raw, lang) {
     if (words(t).length < 4) return null;
     if (!inLanguage(t, lang)) return null;
     return t;
+}
+
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu;
+/** Case, spacing and sentence marks do not make other words ("C#" and "C" are). */
+const plain = (text) => ` ${String(text || '').normalize('NFKC').toLowerCase().replace(/(?:(?!#)[\s\p{P}])+/gu, ' ').trim()} `;
+/** Does `text` hold `part`, whole words of it (a script written without spaces has none to be whole)? */
+const holds = (text, part) => plain(text).includes(part.search(UNSPACED) >= 0 ? plain(part).trim() : plain(part));
+
+/** Is a typed name a wish? Counted in letters for a script written without spaces. */
+const isWish = (name) => words(name).length >= WISH_MIN_WORDS || (name.match(UNSPACED) || []).length >= 2 * WISH_MIN_WORDS;
+
+/**
+ * The description of a course whose name or goal the model rewrote: the
+ * rewrite, then what the learner typed, word for word, on a line of its own.
+ * Every later call reads the goal from here, and a rewrite can drop the one
+ * detail that mattered.
+ *
+ * `typedName` is a name the learner wrote (not one filled in from a file); it
+ * counts as their words when it was replaced and was a wish, not a title.
+ * Words the rewrite or the name already holds are not said twice. Readers of a
+ * goal cut it at DESCRIPTION_MAX_CHARS, so when both do not fit the learner's
+ * stand alone.
+ */
+export function withLearnerWords({ rewrite = '', typed = '', typedName = '', name = '' } = {}) {
+    const goal = typed.trim();
+    const wish = typedName.trim() !== name && isWish(typedName) && !holds(goal, typedName) ? typedName.trim() : '';
+    const own = [wish, wish && holds(wish, goal) ? '' : goal].filter(Boolean);
+    if (!rewrite) return own.join('\n');
+    const missing = own.filter(text => !holds(rewrite, text) && plain(text) !== plain(name));
+    if (!missing.length) return rewrite;
+    const both = `${rewrite}\n\n${missing.join('\n')}`;
+    return both.length <= DESCRIPTION_MAX_CHARS ? both : own.join('\n');
 }
 
 const asBool = (v) => (v === true || v === 'true') ? true : (v === false || v === 'false') ? false : null;

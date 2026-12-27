@@ -146,7 +146,7 @@ console.log('\n--- the planning panel shows the notes ---');
     let partial;
     try { await readPlanningNotes(dropped(), () => {}); } catch (err) { partial = err.partial; }
     check('a stream that fails part-way keeps the notes read so far', partial === 'Начало плана.', partial);
-    check('and the route reads them on failure', /catch \(thinkingError\) \{\s*thinkingText = thinkingError\?\.partial/.test(readFileSync('server/routes/createProject.js', 'utf8')));
+    check('and the route reads them on failure', /return thinkingError\?\.partial/.test(readFileSync('server/routes/createProject.js', 'utf8')));
 }
 
 /* ── 4. validation of what the model proposes ───────────────────────────── */
@@ -179,6 +179,30 @@ check('a 700-character description is refused', P.cleanProposedDescription('сл
 check('bullets and headings are flattened', P.cleanProposedDescription('# Курс\n- основы термодинамики\n- циклы и законы для начинающих', ru) === 'Курс основы термодинамики циклы и законы для начинающих');
 check('a Dutch description that reads as English is refused in a Dutch project',
     P.cleanProposedDescription('This is a course about the basics of physics and how it works in the world', nl) === null);
+
+/* ── 4b. the learner's own words beside a rewrite ───────────────────────── */
+console.log('\n--- a rewrite keeps the learner\'s words ---');
+{
+    const rewrite = 'A beginner course on guitar chords and strumming.';
+    const typed = 'i wanna play 3 songs at my brothers wedding';
+    const both = (o) => P.withLearnerWords({ rewrite, typed, name: 'Guitar', typedName: 'Guitar', ...o });
+    check('the rewrite, then the words as typed', both({}) === `${rewrite}\n\n${typed}`, both({}));
+    check('no rewrite: the words alone, untouched', both({ rewrite: '' }) === typed);
+    check('nothing typed: the rewrite alone', both({ typed: '  ' }) === rewrite);
+    check('words the rewrite holds are not repeated, whatever their case and marks', both({ typed: 'Guitar chords, and STRUMMING!' }) === rewrite, both({ typed: 'Guitar chords, and STRUMMING!' }));
+    check('...but part of a word is not the word', both({ typed: 'C', name: 'Coding', rewrite: 'A course on coding in Python.' }).endsWith('\n\nC'));
+    check('...and C# is not C', both({ typed: 'C#', name: 'Coding', rewrite: 'A course on coding in C for beginners.' }).endsWith('\n\nC#'));
+    check('a goal that only repeats the name adds nothing', both({ typed: 'guitar.', rewrite: 'A course on playing music.' }) === 'A course on playing music.');
+    const long = 'I want to play. '.repeat(37).trim();
+    check('when both are too long for a reader of the goal, the learner\'s words stand alone', both({ typed: long }) === long && `${rewrite}\n\n${long}`.length > P.DESCRIPTION_MAX_CHARS);
+    const wish = 'I want to learn guitar for my brothers wedding';
+    check('a wish typed as the name is kept when the name is replaced', both({ typed: '', typedName: wish }) === `${rewrite}\n\n${wish}`);
+    check('...also when the description stayed the learner\'s', both({ rewrite: '', typed: 'Chords first.', typedName: wish }) === `${wish}\nChords first.`);
+    check('...once, when the goal says it too', both({ typed: `${wish}, chords first`, typedName: wish }) === `${rewrite}\n\n${wish}, chords first`);
+    check('a title that was replaced is not a wish', both({ typed: '', typedName: 'guitar stuff' }) === rewrite);
+    check('a wish in a script without spaces', both({ typed: '', name: '吉他入门', typedName: '我想学吉他在哥哥的婚礼上弹' }).endsWith('\n\n我想学吉他在哥哥的婚礼上弹'));
+    check('...and its words are found inside a rewrite', both({ rewrite: '一门关于吉他和弦的入门课程，适合初学者。', typed: '吉他和弦' }) === '一门关于吉他和弦的入门课程，适合初学者。');
+}
 
 /* ── 5. the decision ─────────────────────────────────────────────────────── */
 console.log('\n--- decideProjectIdentity ---');

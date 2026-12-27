@@ -53,6 +53,17 @@ export const buildProjectDescription = (summary = '') => {
     return clean;
 };
 
+/**
+ * What the learner wants from a course, from its row. A course made with no
+ * goal stores its name there, then the first words of its summary: neither is
+ * something they asked for, so it reads as none, as it did to the first run.
+ */
+export function learnerGoal({ name = '', description = '', summary = '' } = {}) {
+    const text = String(description || '').trim();
+    if (!text || text.toLowerCase() === String(name || '').trim().toLowerCase()) return '';
+    return summary && text === buildProjectDescription(summary) ? '' : text;
+}
+
 export function cleanSummary(text) {
     if (!text || typeof text !== 'string') return '';
     return text
@@ -278,18 +289,24 @@ export function outlineGapsError(gaps) {
 /**
  * The files a project was built from, read again for a run that continues it.
  *
- * Once claimed, files are the project's documents and the staged map is gone,
- * so the map is rebuilt from the stored text (printed contents or headings,
+ * `kept` is what the stopped run left (creationContext.js): the maps the files
+ * had when they were dropped and the parts each node was given, so every §
+ * number means what it meant to that run (`asBefore` in the answer). It holds
+ * only while every file is there with the text it had.
+ *
+ * Else the map is rebuilt from the stored text (printed contents or headings,
  * never PDF bookmarks). A node's parts are read back from the page or character
  * ranges in its `node_sources` rows: every section that starts inside one,
  * minus those already under a section taken. § numbers may differ from the
  * first run's. No documents means no source blocks.
  *
- * Documents: those some node's source rows point at (a file added later never
- * shaped the outline). A run that stopped `beforeOutline` has no rows, so it
- * uses all the project's files.
+ * Documents then: those some node's source rows point at (a file added later
+ * never shaped the outline). A run that stopped `beforeOutline` has no rows, so
+ * it uses all the project's files.
  */
-export function projectSources(projectId, { beforeOutline = false } = {}) {
+export function projectSources(projectId, { beforeOutline = false, kept = null } = {}) {
+    const before = keptSources(projectId, kept);
+    if (before) return before;
     const docs = db.prepare(`
         SELECT d.id, d.title, d.content, d.file_type, d.page_count, d.original_filename
         FROM live_documents d
@@ -331,7 +348,26 @@ export function projectSources(projectId, { beforeOutline = false } = {}) {
         }
         return out;
     };
-    return { src, documentIdOf, sectionsOf };
+    return { src, documentIdOf, sectionsOf, asBefore: false };
+}
+
+/** The files exactly as the stopped run saw them, or null when it left no maps or a file is gone or changed. */
+function keptSources(projectId, kept) {
+    if (!kept?.files.length) return null;
+    const docOf = db.prepare('SELECT id, title, content, page_count FROM live_documents WHERE id = ? AND project_id = ? AND node_id IS NULL');
+    const rows = [];
+    for (const file of kept.files) {
+        const d = docOf.get(file.documentId, projectId);
+        if (!d || String(d.content || '').length !== file.length || !Array.isArray(file.map?.sections)) return null;
+        rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map: file.map });
+    }
+    const src = creationSources(rows);
+    return {
+        src,
+        documentIdOf: (n) => (src.docs[n - 1] ? Number(src.docs[n - 1].stagedId) : null),
+        sectionsOf: (nodeId) => (kept.parts[nodeId] || []).filter(id => src.byId.has(id)),
+        asBefore: true,
+    };
 }
 
 const insertNodeStmt = db.prepare(`
@@ -479,9 +515,10 @@ export async function writeSections(ctx, catIdx, category) {
  * sections, topics[]>`, saving a round trip per section. Not tried for one
  * section or an unusually wide phase (truncation risk); any section it misses
  * gets its own call in `writeTopics`. Null when not tried; an empty map when
- * nothing could be placed.
+ * nothing could be placed. `written`: the phase's sections that have topics
+ * already (`{ title, topics: title[] }`), named so they are not written again.
  */
-export async function batchTopics(ctx, catIdx, category, elements) {
+export async function batchTopics(ctx, catIdx, category, elements, written = []) {
     if (elements.length < BATCH_MIN || elements.length > BATCH_MAX) return null;
     let batchedSubs = new Map();
     const { send, src, signal } = ctx;
@@ -499,7 +536,7 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         const batchPrompt = AI_PROMPTS.generate_sub_elements_batch(
             ctx.name, ctx.projectSummary, ctx.description || '',
             category.title, category.description, elements,
-            { lang: ctx.lang, sources: topicsBlock(src, elements), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx) }
+            { lang: ctx.lang, sources: topicsBlock(src, elements), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx), written }
         );
         ctx.startCall('topics_batch');
         // A timeout is asked again before the per-topic fallback, which costs
@@ -664,12 +701,12 @@ export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }
         if (curate) {
             ctx.startCall('links');
             if (plan.queries === undefined) {
-                plan.queries = await planQueries(element.title, plan.topics, signal, ctx.lang, ctx.name);
+                plan.queries = await planQueries(element.title, plan.topics, signal, ctx.lang, ctx.name, ctx.description);
             }
             resources = await findLinks(
                 ctx.name, category.title, element.title,
                 topic.title, topic.description,
-                signal, ctx.projectSummary, ctx.lang,
+                signal, ctx.description, ctx.lang,
                 plan.queries?.[seIdx] ?? null, answered
             );
             // Timed even when it found nothing: a search that comes back

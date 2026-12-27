@@ -152,6 +152,8 @@ const TABLE_LIST = [
     // re-key them by the project's uuid before they could travel.
     ['course_base', { class: 'device' }],
     ['course_upstream', { class: 'device' }],
+    // What a stopped creation read, for the run that continues it here.
+    ['creation_context', { class: 'device' }],
     // Legacy tables; nothing creates them.
     ['generation_state', { class: 'device', legacy: true }],
     ['resource_cache', { class: 'device', legacy: true }],
