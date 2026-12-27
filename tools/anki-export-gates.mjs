@@ -117,6 +117,7 @@ eq(mediaTags([{ kind: 'image', name: 'cat.jpg' }]), '<img src="cat.jpg">', 'imag
 eq(mediaTags([{ kind: 'audio', name: 'a.mp3' }]), '[sound:a.mp3]', 'sound tag');
 eq(mediaTags([{ kind: 'image', name: 'c.jpg' }, { kind: 'audio', name: 'a.mp3' }]),
     '[sound:a.mp3]<img src="c.jpg">', 'audio is emitted before the picture, as on the card');
+eq(mediaTags([{ kind: 'image', name: 'c.jpg', hash: 'h' }], undefined, [{ hash: 'h' }]), '<img class="again" src="c.jpg">', 'a picture on both sides is shown once');
 eq(mediaTags([]), '', 'no media, no tags');
 eq(mediaTags(null), '', 'null media is safe');
 eq(mediaTags([{ kind: 'image' }]), '', 'a nameless entry emits nothing');

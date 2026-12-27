@@ -605,7 +605,8 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     const dialog = p.w.document.querySelector('[role="dialog"]');
     p.typeInto(dialog.querySelector('input:not([type])') ?? dialog.querySelector('input'), 'The bicycle');
     await p.click(p.buttons(dialog, 'Save')[0]);
-    await p.wait(200);
+    for (let i = 0; i < 50 && !/The bicycle/.test(m.host.textContent); i++) await p.wait(100);
+    await p.wait(100);
     check('the three cards of a picture saved together count the course once', p.sent('/api/covered-pictures/21', 'PUT').length === 1 && /The bicycle/.test(m.host.textContent) && counted === 1, `${p.sent('/api/covered-pictures/21', 'PUT').length} saves, ${counted} counts; ${m.host.textContent.slice(0, 200)}`);
     p.close();
 

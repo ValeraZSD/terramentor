@@ -9,6 +9,8 @@ export type DeckCardState = 'new' | 'learning' | 'young' | 'mature';
 export interface DeckStage {
     nodeId: number;
     title: string;
+    /** False for a deck with decks under it: no new card goes there. */
+    leaf: boolean;
     description: string;
     parentTitle: string | null;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
@@ -3343,6 +3345,8 @@ export interface SyncState {
     choice?: { question: number; here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean; arriving: boolean } | null;
     /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
     firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    /** Connected, no course here, and the account not asked yet what it holds: its courses may still come. */
+    awaiting?: boolean;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
     /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
     changes?: number;
