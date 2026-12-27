@@ -249,6 +249,8 @@ const VisualOriginContext = createContext<{ surface?: string; messageId?: number
 
 /** True inside a side of a side-by-side card: a card is never drawn inside one. */
 const InCompareContext = createContext(false);
+/** True inside a quote: a side-by-side pair there is an example, drawn as words. */
+const InQuoteContext = createContext(false);
 
 /**
  * One side of a side-by-side card, or its note: markdown, drawn by the same
@@ -291,6 +293,7 @@ const renderSideCode = (language: string, code: string) => (
         <CodeHighlight language={language} value={code} padding="0" />
     </div>
 );
+const renderSideLink = (address: string) => <MarkdownLink href={address}>{address}</MarkdownLink>;
 
 /**
  * Renderers for element names that are not HTML, so `Components` (keyed by the
@@ -323,16 +326,17 @@ const htmlComponents: Components = {
         const nodeId = useContext(NodeIdContext);
         const origin = useContext(VisualOriginContext);
         const inCompare = useContext(InCompareContext);
+        const inQuote = useContext(InQuoteContext);
         const match = /language-([\w-]+)/.exec(className || '');
         const value = String(children).replace(/\n$/, '');
 
         // The assistant's side-by-side card (utils/compareBlocks.ts): only its
         // answers are prepared for it, so elsewhere the fence stays code.
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
-            const block = parseCompareOnce(value);
-            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
-            // One the preparation did not reach (inside a quote) and that is
-            // no card: its words, never the fence's source.
+            const block = inQuote ? null : parseCompareOnce(value);
+            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} renderLink={renderSideLink} />;
+            // Quoted, or no card where the preparation did not reach (a list
+            // item): its words, never the fence's source.
             return renderSideText(compareAsProse(value));
         }
 
@@ -425,7 +429,7 @@ const htmlComponents: Components = {
 
     blockquote: ({ children }) => (
         <blockquote className="border-s-4 border-accent bg-slate-50 dark:bg-slate-900/40 ps-4 py-1 my-4 italic text-slate-700 dark:text-slate-300">
-            {children}
+            <InQuoteContext.Provider value={true}>{children}</InQuoteContext.Provider>
         </blockquote>
     ),
 

@@ -153,8 +153,12 @@ section('code in a side');
     const mixed = parseCompare(`side: Explained\nThis loop:\n${F}python\nfor x in y: pass\n${F}\nruns once per item.\nside: Dutch\nDeze lus…`);
     check('prose around a fence keeps the side markdown, its code block inside it', mixed && mixed.sides[0].kind === 'text' && mixed.sides[0].text.includes(`${F}python`), JSON.stringify(mixed));
     check('sideMarkdown gives a code side back its fence', sideMarkdown(b.sides[0]).startsWith(`${F}python\n`) && sideMarkdown(b.sides[0]).endsWith(`\n${F}`));
-    const ticks = parseCompare(`side: Markdown source\n${F}text\nUse ${F}js to open a fence\n${F}\nside: B\nb`);
-    check('…and a fence longer than any run inside it', ticks && /^`{3,}/.test(sideMarkdown(ticks.sides[0])));
+    const ticks = parseCompare(`side: Markdown source\n${F}${F}md\n${F}js\nx\n${F}\n${F}${F}\nside: B\nb`);
+    check('…and a fence longer than any run inside it, so the inner one does not close it',
+        sideMarkdown(ticks.sides[0]) === `\`\`\`\`md\n${F}js\nx\n${F}\n\`\`\`\``, JSON.stringify(ticks));
+    const around = parseCompare(`side: Python\nThis loop:\n${F}python\nfor x in y: pass\n${F}\nruns once per item.\nside: JavaScript\nlet a = 1;`);
+    check('…also under a code language\'s name: the words around the fence are not drawn as code',
+        around?.sides[0].kind === 'text' && around.sides[0].text.startsWith('This loop:') && around.sides[1].kind === 'code', JSON.stringify(around));
 }
 
 section('caps, and what is not a card');
@@ -237,6 +241,13 @@ section('the answer\'s other repair layers leave a card alone');
     const card = prepareCompareFences(block(inner)).body;
     check('the tag expander reads a long fence to its own closer, not a side\'s shorter one', expandDetailsTags(card, { streaming: false }) === card, expandDetailsTags(card, { streaming: false }));
     check('the maths fixer does too', fixMarkdownMathTypography(card) === card, fixMarkdownMathTypography(card));
+    const amount = 'It costs $1,000$ now.';
+    const price = 'const price = "$1,000$";';
+    // Code in a list item, in a quote, four spaces in, with a fence inside a longer one, and after a loose run.
+    const nested = [`- > ${F}js\n  > ${price}\n  > ${F}\n`, `- ${F}js\n  ${price}\n  ${F}\n`, `> ${F}\n> ${price}\n> ${F}\n`, `1. Do:\n\n    ${F}js\n    ${price}\n    ${F}\n`,
+        `- ${F}${'`'}md\n  ${F}js\n  ${price}\n  ${F}\n  ${F}${'`'}\n`, `Open with ${F} first.\n\n${F}\n${price}\n${F}\n`];
+    const broken = nested.map(code => [`${code}\n${fixMarkdownMathTypography(amount)}`, fixMarkdownMathTypography(`${code}\n${amount}`)]).filter(([want, got]) => want !== got);
+    check('…and code wherever it opens, while the text after it is still fixed', broken.length === 0 && fixMarkdownMathTypography(amount) !== amount, JSON.stringify(broken));
     // withCodeProtected (blockTags.ts) closes a fence only at a run as long as
     // its opener, as CommonMark does; before, a side's ``` let the tags after it out.
     const { expandTimelineTags } = await bundle('../src/utils/timeline.ts', 'timeline');
@@ -314,6 +325,12 @@ section('where a block ends');
     check('a line that starts with inline triple-backtick code opens no fence: the card after it is drawn', /^````compare$/m.test(inline), inline);
     const quoted = `How to write one:\n\n\`\`\`\`markdown\n${block('side: A\na\nside: B\nb')}\n\`\`\`\`\nAfter.`;
     check('a card quoted inside a longer fence of the answer\'s own is left as that fence\'s text', prepareCompareFences(quoted).body === quoted, prepareCompareFences(quoted).body);
+    // The example is itself fenced as preparation writes a card, beside a real one.
+    const example = `\`\`\`\`\`markdown\n\`\`\`\`compare\nside: A\na\nside: B\nb\ntopic: 4:9\n\`\`\`\`\n\`\`\`\`\``;
+    const both = `${example}\n\n${block('side: English\nHello\nside: Dutch\nHallo\ntopic: 4:17')}`;
+    const copied = compareBlocksAsText(both);
+    check('…and by Copy and the topic lookup too, while the real card beside it is read',
+        copied.startsWith(example) && copied.endsWith('English:\nHello\n\nDutch:\nHallo') && String(compareTopicIds(both)) === '17', JSON.stringify([copied, compareTopicIds(both)]));
 }
 
 section('a side\'s own text is not read as keys');
@@ -818,6 +835,28 @@ section('the drawing, in the real renderer');
     check('a compare fence the preparation did not reach, and that is no card, is drawn as its words', root.textContent.includes('only one')
         && !/compare|side:/i.test(root.textContent), root.innerHTML.slice(0, 600));
 
+    // …and so is a whole pair there: it is an example, not a card to add.
+    draw(`${block('side: A\na\nside: B\nb')}\n\n> ${F}compare\n> side: English\n> Hello\n> side: Dutch\n> Hallo\n> ${F}`);
+    check('a whole pair inside a quote is drawn as its words, each under its name, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
+        && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent)
+        && root.querySelectorAll('blockquote p').length === 2, root.innerHTML.slice(-900));
+    draw(`1. Fix:\n\n    ${F}compare\n    before: I goed.\n    after: I went.\n    ${F}`);
+    check('a pair indented under a list item is a card', root.querySelectorAll('li [data-compare]').length === 1, root.innerHTML.slice(0, 900));
+    draw(`~~~compare\nside: A\na\nside: B\nb\n~~~\n\n${block('side: C\nc\nside: D\nd', `${F}compare two`)}`);
+    check('a card fenced with tildes, or with a word after its name, is drawn too', root.querySelectorAll('[data-compare]').length === 2, root.innerHTML.slice(0, 900));
+    draw(`Open a block with ${F} first.\n\n${block('side: A\nIt costs $25,000$.\nside: B\nb')}`);
+    check('…and one after a loose run of backticks, with an amount in it', root.querySelectorAll('[data-compare]').length === 1, root.innerHTML.slice(0, 900));
+    draw(block('before: See https://example.com/a now.\nafter: See https://example.com/a today.'));
+    check('a bare link in a fix stays a link, and the changed words beside it stay marked', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2
+        && /now/.test(root.querySelector('del')?.textContent ?? '') && /today/.test(root.querySelector('ins')?.textContent ?? ''), root.innerHTML.slice(0, 1200));
+    draw(block('before: I read the new page at https://example.com/a now.\nafter: I read the new page at https://example.com/_b_/c today.'));
+    check('…a changed address goes where it is written, underscores included', !!root.querySelector('[data-compare] a[href="https://example.com/a"]')
+        && !!root.querySelector('[data-compare] a[href="https://example.com/_b_/c"]')
+        && /today/.test([...root.querySelectorAll('ins')].map(mark => mark.textContent).join(' ')), root.innerHTML.slice(0, 1200));
+
+    draw(block('before: **Read**https://example.com/a now please.\nafter: **Read**https://example.com/a today please.'));
+    check('…and one glued to a bold word stays a link', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2, root.innerHTML.slice(0, 1200));
+
     draw(block('side: English\nHello\nside: Dutch\nHallo'), 'lesson');
     check('outside the assistant the card is not drawn (lessons are a separate decision)', !root.querySelector('[data-compare]'));
     rmSync(mdScratch, { recursive: true, force: true });
@@ -838,7 +877,7 @@ section('Add card, mounted: what is asked, and when Add is offered');
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });
             export const initReactI18next = { type: '3rdParty', init() { } };`,
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
-        'store': `const st = { addToast() { }, theme: 'light', projects: [], a11y: {} };
+        'store': `const st = { addToast(...a) { (globalThis.__toasts ??= []).push(a); }, theme: 'light', projects: [], a11y: {} };
             export const useStore = (sel) => sel(st); useStore.getState = () => st; useStore.setState = () => { }; useStore.subscribe = () => () => { };
             export const themeKeyOf = () => 'light'; export const isDarkTheme = () => false;`,
         'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('div', null, content); }`,
@@ -846,10 +885,10 @@ section('Add card, mounted: what is asked, and when Add is offered');
             let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
     };
     const addOut = join(mkdtempSync(join(repoRoot, 'node_modules', '.cache', 'compare-card-add-')), 'add.cjs');
-    let CompareCardAdd = null, bundleError = null;
+    let CompareCardAdd = null, CompareCard = null, bundleError = null;
     try {
         await esbuild.build({
-            stdin: { contents: "export { CompareCardAdd } from './src/components/AssistantProposals';", resolveDir: repoRoot, loader: 'tsx' },
+            stdin: { contents: "export { CompareCardAdd } from './src/components/AssistantProposals'; export { default as CompareCard } from './src/components/CompareCard';", resolveDir: repoRoot, loader: 'tsx' },
             bundle: true, format: 'cjs', platform: 'node', outfile: addOut, jsx: 'automatic', logLevel: 'silent',
             loader: { '.css': 'empty', '.svg': 'dataurl' }, packages: 'external',
             define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
@@ -863,7 +902,7 @@ section('Add card, mounted: what is asked, and when Add is offered');
                 },
             }],
         });
-        ({ CompareCardAdd } = require(addOut));
+        ({ CompareCardAdd, CompareCard } = require(addOut));
     } catch (e) { bundleError = String(e.message).split('\n').slice(0, 3).join(' | '); }
     check('CompareCardAdd bundles for a mounted test', typeof CompareCardAdd === 'function', bundleError);
 
@@ -876,11 +915,13 @@ section('Add card, mounted: what is asked, and when Add is offered');
         const labels = { 17: { id: 17, projectId: 4, title: 'Ordering', projectName: 'Dutch A1', projectStatus: 'active', kind: 'topic' } };
         let turn = 0;
         const mount = async (card, lbls = labels) => {
+            const turnKey = `t${++turn}`;
             const host = doc.createElement('div');
             doc.body.appendChild(host);
             const r = createRoot(host);
-            await act(() => r.render(React.createElement(CompareCardAdd, { card, labels: lbls, turnKey: `t${++turn}` })));
-            return { host, done: async () => { await act(() => r.unmount()); host.remove(); } };
+            const show = (c) => act(() => r.render(React.createElement(CompareCardAdd, { card: c, labels: lbls, turnKey })));
+            await show(card);
+            return { host, show, done: async () => { await act(() => r.unmount()); host.remove(); } };
         };
         const addButton = (host) => [...host.querySelectorAll('button')].find(b => b.textContent.includes('Add card')) ?? null;
         const ok = { verdict: 'ok', reason: null };
@@ -920,15 +961,51 @@ section('Add card, mounted: what is asked, and when Add is offered');
         await m.done();
 
         const fix = compareCard(parseCompare('before: Ik heb gegaan.\nafter: Ik ben gegaan.\ntopic: 4:17'));
+        const beforeFix = sent.length;
         m = await mount(fix);
-        check('a fix asks one way only', sent.at(-1)?.cards?.length === 1 && sent.at(-1).cards[0].front === fix.front, JSON.stringify(sent.at(-1)));
+        check('a fix asks one way only, once', sent.length === beforeFix + 1 && sent.at(-1).cards?.length === 1 && sent.at(-1).cards[0].front === fix.front, JSON.stringify(sent.slice(beforeFix)));
+        await reply(ok);
+        await settle();
+        globalThis.__api.addAssistantCard = async () => ({ id: 71, existed: false });
+        await act(async () => { addButton(m.host).click(); });
+        await settle();
+        const wasAdded = /Added/.test(m.host.textContent);
+        await m.show({ ...fix, back: 'Ik was gegaan.' });
+        await reply(ok);
+        await settle();
+        check('a pair that changes under a pressed Add is offered afresh, not shown as Added',
+            wasAdded && !/Added/.test(m.host.textContent) && addButton(m.host)?.disabled === false, `${wasAdded} ${m.host.textContent}`);
         await m.done();
 
         const before = sent.length;
         m = await mount(tr, { 17: { ...labels[17], projectId: 5 } });
         check('a topic that belongs to another course draws nothing and asks nothing', m.host.innerHTML === '' && sent.length === before, m.host.innerHTML.slice(0, 300));
         await m.done();
+        globalThis.__api.getFlashcards = async () => [{ front: fix.front.replace(/^\*/, '*A\\* ') }];
+        const seen = await mount(fix);
+        await reply({ verdict: 'unchecked', reason: 'could not be asked (timed out.)' });
+        await settle();
+        check('the notes under a pair read as sentences: no stars of the card, one full stop, each quoted part in its own direction',
+            /similar card: “\u2068[^*→”]+\u2069”/.test(seen.host.textContent) && /\u2068could not be asked \(timed out\)\u2069\.(?!\))/.test(seen.host.textContent), seen.host.textContent);
+        await seen.done();
+        const unasked = await mount({ ...fix, back: 'Ik ben weggegaan.' });
+        await reply({ verdict: 'unchecked', reason: 'the checking model could not be asked (…)', noModel: true });
+        await settle();
+        check('with no model connected the note says so in the interface\'s words, not the server\'s', /Not checked: \u2068No AI model is connected\u2069\./.test(unasked.host.textContent), unasked.host.textContent);
+        await unasked.done();
         delete globalThis.__api;
+
+        // jsdom has neither way to copy, as a browser that refuses both.
+        const host = doc.createElement('div');
+        doc.body.appendChild(host);
+        const r = createRoot(host);
+        await act(() => r.render(React.createElement(CompareCard, { block: parseCompare('side: English\nHello\nside: Dutch\nHallo'), renderText: s => s, renderCode: (_l, c) => c, renderLink: a => a })));
+        await act(async () => { host.querySelector('button').click(); });
+        await settle();
+        check('a Copy that could not happen says so, and stays there to press again', globalThis.__toasts?.some(a => a[0] === 'error' && a[1] === 'Could not copy')
+            && /^Copy English$/.test(host.querySelector('button').getAttribute('aria-label')), JSON.stringify(globalThis.__toasts));
+        await act(() => r.unmount());
+        host.remove();
     }
     console.error = consoleError;
     rmSync(dirname(addOut), { recursive: true, force: true });
