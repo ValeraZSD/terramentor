@@ -19,9 +19,11 @@
 // embeddings are at grouping real curricula.
 
 import http from 'node:http';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'atlas-gates-'));
@@ -57,10 +59,12 @@ const orthoVec = (t) => {
     v[i] = 1;
     return v;
 };
+const namesAsked = [];    // when a model was asked to name a region
 const stub = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
+        if (body.includes('You name a region on a map')) namesAsked.push(Date.now());
         const { input } = JSON.parse(body || '{}');
         const texts = Array.isArray(input) ? input : [input];
         res.setHeader('content-type', 'application/json');
@@ -173,6 +177,36 @@ check('the baking region is single-project',
     atlas.regions.find(r => r.topics.some(t => /Kneading/.test(t.title))).crossProject === false);
 check('topics are ordered by how representative they are',
     waves.topics.every((t, i, a) => i === 0 || a[i - 1].centrality >= t.centrality));
+
+// The server draws the map 25 s after it starts. An extension's quiet start asks no model
+// by itself, so the names wait there for whoever opens the map.
+console.log('\n--- the map drawn at start-up ---');
+for (const quiet of [false, true]) {
+    const dir = mkdtempSync(join(scratch, 'start-')), file = (name) => join(dir, name);
+    await db.backup(file('test.db'));
+    const copy = new db.constructor(file('test.db'));
+    copy.prepare("INSERT INTO settings (key, value) VALUES ('ai_provider', 'ollama'), ('ai_model', 'stub-chat') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    copy.close();
+    writeFileSync(file('quiet.mjs'), 'export default { quietStart: true };\n');
+    writeFileSync(file('sooner.mjs'), 'const wait = setTimeout; globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms === 25000 ? 500 : ms, ...rest);\n');
+    namesAsked.length = 0;
+    const env = { ...process.env, DB_PATH: file('test.db'), VAULT_ROOT: file('vault'), DATA_DIR: dir, SECRETS_PATH: file('secrets.json'), PORT: String(40000 + process.pid % 9000), PORT_FALLBACK: '1', HOST: '127.0.0.1', NODE_ENV: 'production', TERRAMENTOR_EXTENSION: quiet ? file('quiet.mjs') : '' };
+    const child = spawn(process.execPath, ['--import', pathToFileURL(file('sooner.mjs')).href, fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    for (const pipe of [child.stdout, child.stderr]) pipe.setEncoding('utf8').on('data', (c) => { out += c; });
+    const until = async (seen, ms) => { for (const end = Date.now() + ms; !seen() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50)); return seen(); };
+    const port = await until(() => out.match(/Server running at \S+:(\d+)/)?.[1], 60_000);
+    if (!quiet) check('a normal start has a model name the regions', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    else {
+        await until(() => namesAsked.length, 7000);
+        const early = namesAsked.length, opened = Date.now();
+        const map = await (await fetch(`http://127.0.0.1:${port}/api/atlas`)).json();
+        check('a quiet start draws the map and asks no model for names', Date.parse(map.builtAt) < opened && early === 0, `${early} asked, built ${map.builtAt}`);
+        check('...and they are asked for once the map is opened', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    }
+    child.kill();
+    await new Promise((r) => (child.exitCode !== null || child.signalCode ? r() : child.once('exit', r)));
+}
 
 console.log('\n--- the numbers add up ---');
 const s = atlas.stats;
