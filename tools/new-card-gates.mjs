@@ -123,8 +123,8 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     // Its files cannot be read (this page has no IndexedDB): they stay counted, so nothing takes them for gone.
     const [key, kept] = Object.entries(storage).find(([k]) => k.includes('newCard'));
     const blocked = await open({ routes: LISTS, storage: { ...storage, [key]: JSON.stringify({ ...JSON.parse(kept), files: 1 }) } });
-    blocked.p.typeInto(blocked.field(0), 'more');
-    check('files that cannot be read now are kept for the next opening', JSON.parse(blocked.p.storageCopy()[key]).files === 1 && JSON.parse(blocked.p.storageCopy()[key]).front === 'more');
+    blocked.p.typeInto(blocked.field(0), 'more'); await blocked.press(blocked.field(1));
+    check('files that cannot be read now are kept, and the first Add says so', blocked.sent().length === 0 && JSON.parse(blocked.p.storageCopy()[key]).files === 1 && JSON.parse(blocked.p.storageCopy()[key]).front === 'more');
     blocked.p.close();
 }
 {

@@ -122,11 +122,13 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         });
         reading.current = run;
     };
-    // An earlier page kept files with this card's words.
-    useEffect(() => {
+    /** Bring back the files an earlier page kept with this card's words. */
+    const restore = () => {
         if (!hasFilesToRead(draftKey)) return;
         read(async () => {
             const kept = await readDraftFiles(draftKey);
+            // The next form on this card has them now.
+            if (gone.current) return false;
             const lost = { text: t("The picture or sound of this card could not be kept. Choose it again.") };
             if (!kept) { setNotice(lost); return false; }
             const { files, whole } = kept;
@@ -137,8 +139,11 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             if (!whole) setNotice(lost);
             return whole;
         });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(restore, []);
+    /** The files were asked for once more at Add; the next press adds the card without them. */
+    const askedAgain = useRef(false);
     const readFiles = async (side: CardSide, chosen: File[], kind: CardFileKind | undefined) => {
         let ok = true;
         for (const file of chosen) {
@@ -184,6 +189,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         sending.current = true;
         setBusy(true);
         setNotice(null);
+        if (!reading.current && !askedAgain.current) { askedAgain.current = true; restore(); }
         // A photo still being made ready belongs to this card, not to the next.
         if ((reading.current && !await reading.current) || gone.current) { settle(false); return; }
         const sent = latest.current;
@@ -228,7 +234,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     };
 
     const undo = async () => {
-        if (!last || sending.current) return;
+        if (!last || sending.current || reading.current) return;
         sending.current = true;
         setBusy(true);
         let ok = false;
