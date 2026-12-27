@@ -15,7 +15,8 @@
  *      back, the last full mock or the last "Not now"; sooner when a phase has
  *      closed since then (3 days after the last one at the earliest);
  *   3. the look back: 10 questions with no clock, flagged as a look back,
- *      spread across topics (the ones practised longest ago first), one
+ *      spread across topics (the ones practised longest ago first), two of one
+ *      topic in a row only when its questions leave no other way, one
  *      sitting at a time (an open one is offered as Continue);
  *   4. what it writes: practice evidence per topic, never completes or reopens
  *      a topic; a topic answered wrong comes back in the recall round from the
@@ -236,10 +237,35 @@ try {
         const counts = [...per.values()];
         check('from the 4 studied topics, evenly (2 or 3 each)', per.size === 4 && Math.max(...counts) - Math.min(...counts) <= 1, JSON.stringify([...per]));
 
+        // Forty draws each: a plain shuffle passes this about never.
+        const orderOf = (sid) => db.prepare(`SELECT p.node_id AS n FROM exam_paper_parts p JOIN mock_sittings s ON s.paper_id = p.paper_id
+            WHERE s.id = ? ORDER BY p.position`).all(sid).map(r => r.n);
+        const pairs = (order) => order.filter((n, i) => i > 0 && order[i - 1] === n).length;
+        const pairsOver = (pid, lookBack) => new Set(Array.from({ length: 40 }, () => {
+            const { sitting: s } = mock.drawCourseMock(pid, { size: 10, now: at(20), lookBack });
+            const n = pairs(orderOf(s.id));
+            mock.discardSitting(s.id);
+            return n;
+        }));
+        const pool = (name, sizes) => { const pid = project(name); sizes.forEach((n, i) => { const id = node(pid, `${name} ${i}`); bank(id, n); studied(id, at(0)); }); return pid; };
+        for (const [what, pid, least] of [
+            ['four topics of three', bio, 0],
+            ['one topic with 6 of the 10 questions', pool('Lopsided', [9, 1, 1, 1, 1]), 1],
+            ['one topic with 7 of the 10', pool('Heavy', [9, 1, 1, 1]), 3],
+            ['a single topic', pool('Alone', [10]), 9],
+        ]) {
+            for (const lookBack of [true, false]) {
+                const got = [...pairsOver(pid, lookBack)];
+                check(`${lookBack ? 'look back' : 'mock'}, ${what}: ${least} neighbours from one topic, on every draw`, got.length === 1 && got[0] === least, JSON.stringify(got));
+            }
+        }
+
         const open = offerOf(bio, at(20, 1));
         check('while it is open the offer is Continue, with how far it got', open?.kind === 'resume' && open?.sittingId === sitting && open?.answered === 0 && open?.questions === 10, JSON.stringify(open));
         const again = has('startLookBack') ? lb.startLookBack(bio, { now: at(20, 1) }) : null;
         check('starting again opens the same sitting, not a second draw', again?.sitting?.id === sitting, JSON.stringify(again?.sitting));
+        const reopened = sitting ? mock.sittingDetail(sitting, { now: at(20, 1) }).course.questions : [];
+        check('…its questions in the order they were first asked', reopened.length === 10 && reopened.every((q, i) => q.partId === qs[i].partId));
         // "Not now" on the open one clears Continue too, until the next is due; the stamp goes back after.
         const stamp = db.prepare('SELECT look_back_skipped_at AS s FROM projects WHERE id = ?').get(bio).s;
         has('skipLookBack') && lb.skipLookBack(bio, { now: at(20, 1) });

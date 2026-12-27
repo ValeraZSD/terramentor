@@ -216,7 +216,8 @@ Learning something once is not knowing it. Three mechanisms fight the forgetting
   one you have answered right before. Answering one refreshes both the estimate and the timer.
 - **Look back**: every two weeks or so, or when you have just finished a part of a course, the
   stream opens with an offer of ten questions from across the course, the topics you practised
-  longest ago first. It has no clock and no pass line, and it shows the right answers at the end.
+  longest ago first, mixed so that two on one topic follow each other only when there is no
+  other way. It has no clock and no pass line, and it shows the right answers at the end.
   A topic you answer wrong (here or on a mock exam) comes back as a recall card the next day you
   study, until you answer it
   right. In the three weeks before an exam whose date cannot move, or one you have described, the
