@@ -459,6 +459,12 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('one task left says the same, on a row that still opens and still stops',
         [said(), $$('button').some(b => b.getAttribute('aria-label') === `Stop ${lessons.label}`), lines()],
         ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
+    // The lesson writer lets the small jobs go first and looks again seconds later: nothing runs in between.
+    const ended = (t, id) => ({ ...t, id, ...landed });
+    await show([ended(words, 's2'), ended(map, 'm2')]);
+    await show([{ ...lessons, id: 'l2' }, ended(words, 's2')]);
+    check('a moment in which nothing runs does not end it: the lesson writer comes back to the same course',
+        said(), 'You can study nowPreparing more lessons and practice · Music theory');
     await show([map, words]);
     check('with only small jobs left it still says so, by the name the course was written under', said(), 'You can study nowMusic theory');
     act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
@@ -577,6 +583,11 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
         await show([lessons, map]);
         await later(0);
         check('...until it is over', !!card(), false);
+        const over = { status: 'done', finishedAt: new Date().toISOString() };
+        await show([{ ...lessons, id: `l-${where}`, ...over }, { ...map, id: `m-${where}`, ...over }]);
+        await later(0);
+        check('...the work that ends well is no news there', !!card(), false);
+        await show([lessons, map]);
         await at(ELSE);
         check('...and every other page still speaks of the work', said().includes('You can study now'), true);
     }
@@ -685,6 +696,13 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('one job failed: the bar says that', [said().includes('Failed'), said().includes('study now')], [true, false]);
     await show([lessons, words]);
     check('...and is calm again when the failed row is gone', said().includes('You can study now'), true);
+    const cut = task({ id: 'old', kind: 'quiz', label: 'An old quiz', status: 'error', error: 'x', finishedAt: ago(86400000), failure: { interrupted: true }, origin: { surface: 'topic', nodeId: 3, projectId: 5 } });
+    await show([lessons, words, cut]);
+    check('what an earlier run of the app left unfinished is no failure: it waits in the list', said().includes('You can study now'), true);
+    await show([cut]);
+    await show([lessons, words, cut]);
+    check('...and with nothing beside it the course is no longer a new one', said().includes('study now'), false);
+    await show([write('c1b', MUSIC, landed), lessons, words]);
     await show([lessons, task({ id: 'q1', kind: 'quiz', label: 'My quiz', status: 'queued', queuePosition: 1, finishedAt: null, origin: { surface: 'topic', nodeId: 3, projectId: 7 } })]);
     check('something the learner asked for is spoken of as a task', said().includes('study now'), false);
 

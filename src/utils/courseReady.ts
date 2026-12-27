@@ -32,25 +32,29 @@ export const NO_COURSES: WrittenCourses = [];
 const isActive = (t: AITaskSummary) => t.status === 'running' || t.status === 'queued';
 export const writesCourse = (t: AITaskSummary) => t.kind === 'create_project' || t.kind === 'short_course';
 const isWritten = (t: AITaskSummary) => writesCourse(t) && t.status === 'done' && t.projectId != null;
+/** Cut short when an earlier run of the app stopped: no failure, and it waits for its ✕ for days. */
+const isLeftBehind = (t: AITaskSummary) => t.failure?.interrupted === true;
 /** The app's own work, that nobody pressed anything for. */
 const isOwn = (t: AITaskSummary) => t.origin?.surface === 'app';
 
 /**
  * The courses to speak of. A finished creation leaves the list seconds later
- * (its row clears itself), so it is kept until the work that follows it is
- * over: the next thing the app does by itself is not about a new course. A
+ * (its row clears itself), so it is kept until the work that follows it has
+ * left the list too: the next thing the app does by itself is not about a new
+ * course. Not from the moment nothing runs: the lesson writer lets the small
+ * jobs go first and comes back seconds later, while their rows still stand. A
  * course that was deleted goes at once: the work on it may run a little longer.
  */
 export function keepWritten(was: WrittenCourses, tasks: AITaskSummary[], deleted: (id: number) => boolean): WrittenCourses {
     const now = tasks.filter(isWritten).map(t => t.projectId!).filter(id => !deleted(id));
-    const kept = !tasks.some(isActive) ? NO_COURSES : was.some(deleted) ? was.filter(id => !deleted(id)) : was;
+    const kept = tasks.every(isLeftBehind) ? NO_COURSES : was.some(deleted) ? was.filter(id => !deleted(id)) : was;
     const add = now.filter((id, i) => !kept.includes(id) && now.indexOf(id) === i);
     return add.length ? [...kept, ...add] : kept;
 }
 
 /** The written courses, while nothing in the list is anybody's question: no failure, nothing the learner started. */
 export function calmFor(tasks: AITaskSummary[], written: WrittenCourses): WrittenCourses {
-    return tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t))) ? written : NO_COURSES;
+    return tasks.every(t => isLeftBehind(t) || (t.status !== 'error' && (isWritten(t) || isOwn(t)))) ? written : NO_COURSES;
 }
 
 /** Its outline is still being written. */
