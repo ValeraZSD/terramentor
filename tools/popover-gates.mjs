@@ -608,6 +608,7 @@ section('4. what floats from a button stacks above every dialog that can hold it
         const files = globSync('src/**/*.tsx', { cwd: ROOT }).map(f => f.replace(/\\/g, '/'));
         const over = [];
         const notAbove = [];
+        let highest = 0;
         for (const f of files) {
             const src = read(f);
             const layers = [
@@ -617,12 +618,16 @@ section('4. what floats from a button stacks above every dialog that can hold it
             if (!layers.length) continue;
             const top = Math.max(...layers);
             if (ABOVE.has(f)) { if (top <= FLOAT) notAbove.push(`${f} z ${top}`); continue; }
+            if (!SAME.has(f)) highest = Math.max(highest, top);
             if (SAME.has(f) ? top > FLOAT : top >= FLOAT) over.push(`${f} z ${top}`);
         }
         check(`every dialog, sheet and viewer layer is under the floating layer (z ${FLOAT})`, over.length === 0, over.join(', '));
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
         const search = read('src/components/SearchBar.tsx');
         const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
+        const control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\]/), below = layerIn(read('src/components/talk/floatPlace.ts'), /_&\]:z-\[\d+\]/);
+        check('…the talk\'s control stands over every dialog and the search', control > highest && control > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT, `${control}`);
+        check('…and, with a list open, under the list but still over the dialogs', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
         check('…the talk\'s control goes under the model picker\'s list too', /data-model-list=""/.test(read('src/components/ModelPicker.tsx')) && /UNDER_LISTS = '[^']*\[data-model-list\]/.test(read('src/components/talk/floatPlace.ts')));
         check('…the running talk\'s panel opens over the search, not behind it',
             layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));

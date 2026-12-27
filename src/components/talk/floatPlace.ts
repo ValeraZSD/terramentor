@@ -28,12 +28,14 @@ export function spotAt(left: number, top: number, size: number, bounds: Box, rtl
 }
 
 const KEY = 'terramentor-talk-place';
+/** Where it was put, for a browser that keeps nothing. */
+let put: Spot | null = null;
 export function savedSpot(): Spot {
     try {
         const s: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
         const { x, y } = (s ?? {}) as Partial<Spot>;
         if ([x, y].every(n => typeof n === 'number' && n >= 0 && n <= 1)) return { x: x!, y: y! };
     } catch { /* unreadable: where it began */ }
-    return HOME;
+    return put ?? HOME;
 }
-export const saveSpot = (s: Spot) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: this page only */ } };
+export const saveSpot = (s: Spot) => { put = s; try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: this page only */ } };

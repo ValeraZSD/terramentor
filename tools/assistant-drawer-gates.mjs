@@ -2220,9 +2220,20 @@ section('the talk has one control, over every screen');
     check('the arrow keys move it', left() === start - 116, [start, left()]);
     check('a finger can drag it: no scrolling starts on it', /(^| )!touch-none( |$)/.test(control(p).className), control(p).className);
 
+    // Resume that the server refused, with the assistant closed.
+    await set({ phase: 'paused', problem: { kind: 'server', text: 'The server is busy.' } });
+    const why = inPanel(p, '[data-talk-problem]');
+    check('why a talk could not go on is in its panel, on the button and said aloud', /server is busy/.test(why?.textContent) && /server is busy/.test(control(p).getAttribute('aria-label')) && /server is busy/.test(doc.querySelector('[data-talk-said]').textContent), why?.outerHTML);
+    await set({ phase: 'live', mic: false, problem: { kind: 'mic-missing' } });
+    check('...and a microphone that was not found can be tried again there', /^Try again$/.test([...inPanel(p, '[data-talk-problem]').querySelectorAll('button')].pop()?.textContent));
+    await set({ mic: true, problem: null });
+    inPanel(p, 'button');
+
     // A dialog over everything, with two buttons.
     let dialog = null;
+    const opened = control(p).getAttribute('aria-expanded');
     await p.act(async () => { dialog = mountTalk(slot(), Dialog); await settle(); });
+    check('a dialog that opens over its panel closes it', opened === 'true' && control(p).getAttribute('aria-expanded') === 'false');
     const modal = doc.querySelector('[role="dialog"][aria-modal="true"]');
     const [first, last] = modal.querySelectorAll('button');
     const owned = () => modal.getAttribute('aria-owns').split(' ').filter(id => doc.getElementById(id)).join();

@@ -11,13 +11,13 @@ import { useStore } from '../../store';
 import { isRtl } from '../../utils/direction';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
 import { useUsd } from '../live/PastSessions';
-import { clearPrepared, clearTalkNotice, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
+import { clearPrepared, clearTalkNotice, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, switchMic, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
 import { placeAt, savedSpot, saveSpot, spotAt, UNDER_LISTS } from './floatPlace';
 import LostWords, { useLostWords } from './LostWords';
 import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
 import { useAssistantCovered } from './useAssistantCovered';
-import { usePreparedWords, useTalkEnd, useTalkTopic, useTalkWords } from './useTalkWords';
+import { usePreparedWords, useTalkEnd, useTalkProblem, useTalkTopic, useTalkWords } from './useTalkWords';
 
 /**
  * What a talk needs on every screen: one small control that floats over all of
@@ -83,7 +83,8 @@ function useTalkNews(): string {
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const lost = useLostWords();
-    return idle ? [end, ...lost?.lines ?? []].filter(Boolean).join(' ') : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : '';
+    const problem = useTalkProblem();
+    return idle ? [end, ...lost?.lines ?? []].filter(Boolean).join(' ') : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? [head, problem].filter(Boolean).join('. ') : problem;
 }
 
 /** The part of the screen it may stand in: above a phone's places and the task row over them. */
@@ -113,6 +114,7 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
     const news = useTalkNews();
     const lost = useTalk(s => s.phase === 'idle' && s.lost.some(lostShown));
     const waits = usePreparedWords();
+    const problem = useTalkProblem();
     const box = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -144,9 +146,12 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
 
     // A dialog says of itself that nothing else is there to be read: it names this and its panel as its own.
     useEffect(() => {
-        let owner: Element | undefined;
+        let owner: Element | undefined, count = 0;
         const own = () => {
-            const top = openDialogs().filter(d => d.matches('[aria-modal="true"]')).pop();
+            const modal = openDialogs().filter(d => d.matches('[aria-modal="true"]')), top = modal[modal.length - 1];
+            // One that opens over the panel takes its place.
+            if (modal.length > count) setOpen(false);
+            count = modal.length;
             if (top === owner) return;
             owner?.removeAttribute('aria-owns');
             top?.setAttribute('aria-owns', `${ID} ${PANEL_ID}`);
@@ -219,7 +224,7 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
                 data-dragged={dragged || undefined}
                 size="lg"
                 round
-                label={[t("Talk with the tutor"), runs ? head : news, prepared && waits].filter(Boolean).join('. ')}
+                label={[t("Talk with the tutor"), runs ? head : news, runs && problem, prepared && waits].filter(Boolean).join('. ')}
                 title={`${t("Talk with the tutor")}. ${how}`}
                 aria-description={how}
                 aria-haspopup="dialog"
@@ -237,7 +242,7 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
                 className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
                 icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost ? 'text-warning' : 'text-accent-fg'}`} />}
             />
-            {(prepared || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
+            {(prepared || problem || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost || problem ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
             <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} at={at} way={way} />
         </div>,
         document.body,
@@ -270,11 +275,13 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
     const waits = usePreparedWords();
     const topic = useTalkTopic();
     const end = useTalkEnd();
+    const problem = useTalkProblem();
+    const noMic = useTalk(s => s.problem?.kind === 'mic-blocked' || s.problem?.kind === 'mic-missing');
     const openAssistant = useStore(s => s.openAssistant);
     const lost = useTalk(s => s.lost.some(lostShown));
     const runs = phase !== 'idle';
     // A line put away takes its button with it: the keyboard stays in the panel.
-    useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, runs, prepared, lost]);
+    useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, runs, prepared, lost, problem]);
     const toTalk = () => { onClose(); openAssistant(); };
     const toOpen = way === 'free' && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
@@ -291,6 +298,15 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
                             </p>
                         </div>
                         {toOpen}
+                    </div>
+                )}
+                {runs && problem && (
+                    <div data-talk-problem="" className="space-y-2 rounded-lg bg-warning-soft py-1.5 pe-1.5 ps-3">
+                        <div className="flex items-start gap-2">
+                            <p className="min-w-0 flex-1 break-words py-1 text-help text-normal">{problem}</p>
+                            <IconButton size="sm" variant="quiet" onClick={clearTalkNotice} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
+                        </div>
+                        {noMic && <Button size="sm" variant="neutral" onClick={() => switchMic(true)}>{t("Try again")}</Button>}
                     </div>
                 )}
                 {!runs && (
