@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
+import HelpMark from './ui/HelpMark';
 import { api } from '../api';
 import { Document, UploadedDocument } from '../types';
 import {
@@ -15,6 +17,7 @@ import { noRoomNotice, serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { scrollerFor, scrollIntoViewWithin, scrollPageTo } from '../utils/scrollWithin';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -46,12 +49,15 @@ function humanChars(n?: number | null): string {
 }
 
 // A short human label for how a PDF's dropped math was recovered, from the
-// recovery_meta JSON ({ method, recovered, reason, cancelled, … }).
-function recoveryDetail(meta?: string | null): { method: string; recovered: number; reason: string; cancelled: boolean } {
+// recovery_meta JSON ({ method, recovered, degradedPages, reason, cancelled, … }).
+// `whole`: every page that had lost formulas was read back.
+function recoveryDetail(meta?: string | null): { method: string; recovered: number; reason: string; cancelled: boolean; whole: boolean } {
     try {
         const m = JSON.parse(meta || '{}');
-        return { method: m.method || 'ocr', recovered: m.recovered || 0, reason: m.reason || '', cancelled: !!m.cancelled };
-    } catch { return { method: 'ocr', recovered: 0, reason: '', cancelled: false }; }
+        const recovered = m.recovered || 0;
+        const whole = !m.cancelled && recovered >= (m.degradedPages?.length ?? 0);
+        return { method: m.method || 'ocr', recovered, reason: m.reason || '', cancelled: !!m.cancelled, whole };
+    } catch { return { method: 'ocr', recovered: 0, reason: '', cancelled: false, whole: true }; }
 }
 
 // Why a recovery attempt produced nothing, in words the user can act on. The
@@ -62,9 +68,14 @@ const RECOVERY_FAIL_REASONS: Record<string, string> = {
     'no-gain': k("Re-reading the rendered pages didn't beat the existing text layer."),
 };
 
-// Selecting more than this many files at once asks for confirmation before the
-// (potentially slow, synchronous) batch upload — a guard against fat-finger drops.
-const BULK_CONFIRM_THRESHOLD = 10;
+// More files than this added at once can be taken out again with one press: a
+// few are removed on their own rows, a whole folder dropped by mistake is not.
+const BULK_UNDO_THRESHOLD = 10;
+
+// The vaults on the screen, each by its own quiet re-read, which takes the files
+// just removed: their rows go even if the list cannot be read. An upload or an
+// Undo can end after its panel was closed and another one opened.
+const openVaults = new Set<(removed?: number[]) => void>();
 
 // The vault list should read like a file explorer, not upload order: natural,
 // case-insensitive, numeric-aware so "…B 2" sorts before "…B 10" (a plain
@@ -142,6 +153,44 @@ export default function VaultPanel({
     const [uploading, setUploading] = useState(false);
     const [dragOver, setDragOver] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    // The files that have just landed. The list is sorted by name, so in a long
+    // one they can land anywhere: the first is brought into view and their rows
+    // are ringed for a moment, which is the answer to the upload.
+    const [justAdded, setJustAdded] = useState<number[]>([]);
+    const [marked, setMarked] = useState(false);
+    const listRef = useRef<HTMLUListElement>(null);
+    // How many landed, until the list has answered it.
+    const unsaid = useRef('');
+    useEffect(() => {
+        if (!justAdded.length) return;
+        const added = [...listRef.current?.querySelectorAll<HTMLElement>('[data-just-added]') ?? []];
+        const row = added[0];
+        const last = added[added.length - 1];
+        // The page is what scrolls, not the window: a phone's bars stand under it.
+        const page = row && scrollerFor(row, document.body)?.getBoundingClientRect();
+        const top = Math.max(0, page?.top ?? 0);
+        const bottom = Math.min(window.innerHeight, page?.bottom ?? window.innerHeight);
+        const shown = (el: HTMLElement) => {
+            const box = el.getBoundingClientRect();
+            return box.top >= top && box.bottom <= bottom;
+        };
+        if (row && !shown(row) && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
+            scrollPageTo(row, { block: 'center' });
+        }
+        // Rows the page cannot show together leave the reader wondering about
+        // the ones further down: then the count is said, else only heard.
+        if (unsaid.current) {
+            if (row && shown(row) && shown(last)) announce(unsaid.current);
+            else addToast('success', unsaid.current);
+            unsaid.current = '';
+        }
+        const timer = setTimeout(() => setMarked(false), 2000);
+        return () => clearTimeout(timer);
+    }, [justAdded]);
+
+    // What a file the index refused costs, and where to try again.
+    const refusedHelp = tr("The search by meaning could not read this file, so the AI finds it by its exact words only. Try again with “Re-index all” in Settings → AI & Models → Model jobs.");
+    const firstRefused = docs.find(d => d.status !== 'failed' && d.embedding_status === 'error')?.id;
 
     // "View extracted text": the doc whose text the dialog shows (it fetches the
     // text itself; the docs list doesn't carry it).
@@ -173,15 +222,18 @@ export default function VaultPanel({
     // `silent` refreshes in place without flipping the loading spinner — used by
     // the background-recovery poller so the list doesn't flicker to "Loading…"
     // every few seconds while a doc is being re-read.
-    const refresh = async (silent = false) => {
-        if (staging || (!projectId && !nodeId)) return;
+    // Answers whether the list was read.
+    const refresh = async (silent = false): Promise<boolean> => {
+        if (staging || (!projectId && !nodeId)) return false;
         if (!silent) setLoading(true);
         try {
             const next = sortDocs(await api.getDocuments(nodeId, projectId));
             toastManualRecoveryOutcomes(next);
             setDocs(next);
+            return true;
         } catch (e: any) {
             if (!silent) addToast('error', tr("Failed to load vault"), e.message);
+            return false;
         } finally {
             if (!silent) setLoading(false);
         }
@@ -191,6 +243,19 @@ export default function VaultPanel({
         refresh();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId, nodeId]);
+
+    const reread = useRef(() => { });
+    reread.current = () => { void refresh(true); };
+    const onScreen = useRef(false);
+    useEffect(() => {
+        const read = (removed: number[] = []) => {
+            if (removed.length) setDocs(prev => prev.filter(d => !removed.includes(d.id)));
+            reread.current();
+        };
+        onScreen.current = true;
+        openVaults.add(read);
+        return () => { onScreen.current = false; openVaults.delete(read); };
+    }, []);
 
     // While any PDF is having its math re-read in the background, poll (silently,
     // no loading flicker) so the badge advances on its own. Depend on the boolean,
@@ -226,18 +291,6 @@ export default function VaultPanel({
         if (inputRef.current) inputRef.current.value = '';
         if (files.length === 0) return;
 
-        // Guard bulk drops/selections. Allowed (server takes up to 100 per batch),
-        // but confirm first so an accidental "select all" doesn't silently ingest.
-        if (files.length > BULK_CONFIRM_THRESHOLD) {
-            const confirmed = await showConfirm({
-                title: tr("Add {{length}} files?", { count: files.length, length: files.length }),
-                message: tr("Add {{length}} documents to this course's vault. Each is text-extracted and indexed for AI context.", { count: files.length, length: files.length }),
-                confirmLabel: tr("Add {{length}} files", { count: files.length, length: files.length }),
-                variant: 'info',
-            });
-            if (!confirmed) return;
-        }
-
         if (staging) {
             // Dedupe against already-staged files by name + size.
             const seen = new Set((stagedFiles || []).map(f => `${f.name}:${f.size}`));
@@ -258,6 +311,10 @@ export default function VaultPanel({
         if (!sendable.length) return;
 
         setUploading(true);
+        const added: number[] = [];
+        // Every row the upload made, a file that could not be read included:
+        // Undo takes back the whole drop.
+        const rows: number[] = [];
         try {
             // In batches, one after another: one request carries at most one
             // largest file (server/routes/documents.js).
@@ -265,22 +322,48 @@ export default function VaultPanel({
             // does not hide what the earlier ones added.
             for (const batch of uploadBatches(sendable, f => f.size)) {
                 const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
+                added.push(...documents.filter(d => d.ok).map(d => d.id));
+                rows.push(...documents.filter(d => d.id).map(d => d.id));
                 reportBatch(documents);
             }
-            await refresh();
         } catch (e: any) {
-            addToast('error', tr("Upload failed"), e.message);
             // The batches before the failed one were added.
-            await refresh(true);
-        } finally {
-            setUploading(false);
+            addToast('error', tr("Upload failed"), e.message);
+        }
+        const read = await refresh(true);
+        setUploading(false);
+        const landed = tr("Added {{count}} files to the vault", { count: added.length });
+        if (added.length && rows.length <= BULK_UNDO_THRESHOLD && onScreen.current && read) unsaid.current = landed;
+        setMarked(true);
+        setJustAdded(added);
+        if (!onScreen.current) openVaults.forEach(again => again());
+        if (rows.length > BULK_UNDO_THRESHOLD) {
+            addToast('info', added.length ? landed : tr("{{count}} could not be read", { count: rows.length }), undefined, { label: tr("Undo"), run: () => takeBack(rows) });
+        } else if (added.length && !(onScreen.current && read)) {
+            // The list cannot show it: its page was left, or it was not read again.
+            addToast('success', landed);
         }
     };
 
+    /** Undo of a big batch. A file that will not go is said and stays listed. */
+    const takeBack = async (ids: number[]) => {
+        let refused = '';
+        const gone: number[] = [];
+        for (const id of ids) {
+            try { await api.deleteDocument(id); gone.push(id); }
+            catch (e: any) {
+                // Already removed on its own row: gone is what was asked.
+                if (e?.status === 404) gone.push(id);
+                else refused = e?.message || tr("Something went wrong");
+            }
+        }
+        // Whichever vault is open now, this one or the one opened since.
+        openVaults.forEach(again => again(gone));
+        if (refused) addToast('error', tr("Couldn't undo that"), refused);
+    };
+
     const reportBatch = (documents: UploadedDocument[]) => {
-        const ok = documents.filter(d => d.ok).length;
         const failed = documents.filter(d => !d.ok);
-        if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
         documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
             tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
         documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
@@ -377,17 +460,23 @@ export default function VaultPanel({
                     ) : docs.length === 0 ? (
                         <p className="text-sm text-slate-500 dark:text-slate-400 px-1 py-2">{tr("No files yet.")}</p>
                     ) : (
-                        <ul className="space-y-1.5">
+                        <ul ref={listRef} className="space-y-1.5">
                             {docs.map(doc => (
-                                <li key={doc.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40">
+                                <li
+                                    key={doc.id}
+                                    data-just-added={justAdded.includes(doc.id) || undefined}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    <div className="min-w-0 flex-1">
+                                    {/* On a phone the buttons of a refused file go under its
+                                        name, so what is wrong with it is read whole. */}
+                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
                                         <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
-                                        {/* A failed file's reason wraps: it is the one line the reader
+                                        {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
-                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' ? 'break-words' : 'truncate'}`}>
+                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' || doc.embedding_status === 'error' ? 'break-words' : 'truncate'}`}>
                                             {doc.status === 'failed'
                                                 ? <span className="text-red-500">{tr("Failed: {{error}}", { error: serverText(doc) })}</span>
                                                 : <>
@@ -399,8 +488,11 @@ export default function VaultPanel({
                                                         ? ` · ${doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}`
                                                         : ''}
                                                     {doc.char_count != null ? ` · ${humanChars(doc.char_count)}` : ''}
-                                                    {doc.embedding_status === 'indexed'
-                                                        ? <span className="text-emerald-500" title={tr("Indexed for semantic search")}> {tr("· indexed")}</span>
+                                                    {/* Only the file the index refused: one it has is
+                                                        like every other, and one that waits for a model
+                                                        is indexed by itself when the model is back. */}
+                                                    {doc.embedding_status === 'error'
+                                                        ? <span className="text-warning" title={refusedHelp}> <span className="inline-block">{tr("· not indexed")}</span></span>
                                                         : ''}
                                                     {doc.recovery_status === 'running'
                                                         ? <span className="text-amber-500" title={tr("Re-reading dropped formulas from the rendered pages")}> · <Loader2 className="inline w-3 h-3 animate-spin -mt-0.5" /> {tr("recovering math")}</span>
@@ -408,8 +500,10 @@ export default function VaultPanel({
                                                             ? <span className="text-slate-500 dark:text-slate-400" title={tr("Queued for math recovery — one file is processed at a time")}> {tr("· math queued")}</span>
                                                         : doc.recovery_status === 'recovered'
                                                             ? (() => {
-                                                                const { method, recovered, cancelled } = recoveryDetail(doc.recovery_meta);
-                                                                return <span className="text-emerald-500" title={`${tr("Recovered formulas on {{count}} pages via {{method}}", { count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' })}${cancelled ? tr(" — stopped early, some pages were not re-read") : ''}`}> {tr("· math recovered")}{method === 'ocr' ? ` ${tr("(OCR)")}` : ''}{cancelled ? ` ${tr("(partial)")}` : ''}</span>;
+                                                                const { method, recovered, cancelled, whole } = recoveryDetail(doc.recovery_meta);
+                                                                // Read back in full: the text is as it should be.
+                                                                if (method === 'vision' && whole) return null;
+                                                                return <span className="text-emerald-500" title={`${tr("Recovered formulas on {{count}} pages via {{method}}", { count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' })}${cancelled ? tr(" — stopped early, some pages were not re-read") : ''}`}> {tr("· math recovered")}{method === 'ocr' ? ` ${tr("(OCR)")}` : ''}{!whole ? ` ${tr("(partial)")}` : ''}</span>;
                                                             })()
                                                         : doc.recovery_status === 'failed'
                                                             ? (() => {
@@ -420,35 +514,39 @@ export default function VaultPanel({
                                                 </>}
                                         </div>
                                     </div>
-                                    {doc.status !== 'failed' && (
-                                        <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
-                                    )}
-                                    {doc.file_hash && doc.status !== 'failed' && (
-                                        <IconLink
-                                            size="sm"
-                                            href={api.documentOriginalUrl(doc.id)}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            label={tr("Open original")}
-                                            icon={<ExternalLink className="w-4 h-4" />}
-                                        />
-                                    )}
-                                    {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
-                                        && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
-                                        <IconButton
-                                            size="sm"
-                                            onClick={() => handleRecover(doc)}
-                                            icon={<Sigma className="w-4 h-4" />}
-                                            label={doc.recovery_status === 'recovered'
-                                                ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
-                                                : doc.recovery_status === 'skipped'
-                                                    ? tr("Text layer looks clean — run math recovery anyway")
-                                                : doc.recovery_status === 'failed'
-                                                    ? tr("Retry math recovery")
-                                                    : tr("Recover formulas dropped by the PDF text layer")}
-                                        />
-                                    )}
-                                    <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    <div className="flex items-center gap-3 shrink-0 ms-auto">
+                                        {/* Once, on the first: a (?) on every row is one to skip. */}
+                                        {doc.id === firstRefused && <HelpMark topic={doc.title}>{refusedHelp}</HelpMark>}
+                                        {doc.status !== 'failed' && (
+                                            <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
+                                        )}
+                                        {doc.file_hash && doc.status !== 'failed' && (
+                                            <IconLink
+                                                size="sm"
+                                                href={api.documentOriginalUrl(doc.id)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                label={tr("Open original")}
+                                                icon={<ExternalLink className="w-4 h-4" />}
+                                            />
+                                        )}
+                                        {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
+                                            && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
+                                            <IconButton
+                                                size="sm"
+                                                onClick={() => handleRecover(doc)}
+                                                icon={<Sigma className="w-4 h-4" />}
+                                                label={doc.recovery_status === 'recovered'
+                                                    ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
+                                                    : doc.recovery_status === 'skipped'
+                                                        ? tr("Text layer looks clean — run math recovery anyway")
+                                                    : doc.recovery_status === 'failed'
+                                                        ? tr("Retry math recovery")
+                                                        : tr("Recover formulas dropped by the PDF text layer")}
+                                            />
+                                        )}
+                                        <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    </div>
                                 </li>
                             ))}
                         </ul>
