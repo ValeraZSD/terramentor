@@ -2654,11 +2654,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const isIn = (s: { layout: NameLayout; x: number; y: number }) => lands.some(land => inside(land, s.layout, s.x, s.y));
                 // The ground of a name that is there already is not taken, also when that one's turn comes later.
                 const others = [...pinned].flatMap(([n, it]) => {
-                    const v = n !== name && it.on && parts.some(p => p.name === n && !p.quiet) ? turn(it.u) : null;
+                    const v = n !== name && (it.on || (it.leaves && it.at > 0)) && parts.some(p => p.name === n && !p.quiet) ? turn(it.u) : null;
                     return v && v[2] > NAME_LIMB[0] ? [{ ...project(v, cx, cy, R), layout: it.layout }] : [];
                 });
                 const free = (layout: NameLayout, x: number, y: number) => fair(layout, x, y)
                     && others.every(o => Math.abs(o.x - x) > (o.layout.w + layout.w) / 2 || Math.abs(o.y - y) > (o.layout.h + layout.h) / 2 + STAGE_AIR);
+                // One that comes back does not come over another's.
+                if (it && spot && !it.on) fits &&= free(it.layout, spot.x, spot.y);
                 const among = (of: typeof every, may = free) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), may, strange);
                 // Land by land, so that it lies inside one of them; between them only when none has room.
                 const search = () => {
@@ -2693,7 +2695,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
                         missed.set(name, scene);
                         // The better place is taken: the old one will do.
-                        if (it?.leaves && at && spot && at[2] > NAME_LIMB[0] && fair(it.layout, spot.x, spot.y) && !astray()) { it.leaves = false; nameFading = true; }
+                        if (it?.leaves && at && spot && at[2] > NAME_LIMB[0] && free(it.layout, spot.x, spot.y) && !astray()) { it.leaves = false; nameFading = true; }
                         continue;
                     }
                     missed.delete(name);
