@@ -610,6 +610,8 @@ export default function MasteryGateModal({
             setResult(null);
             setSubmitted(false);
             setUncheckedOnly(true);
+            // Completed there meanwhile: neither skipped nor marked done from here.
+            if (outcome.completed) setRetake(true);
             setError(questions.some((_, i) => isReported(i))
                 ? t("Too few questions are left once the reported ones are taken out, so this can't count as a mastery check.")
                 : uncheckedMessage(Number(outcome.proven_total) > 0));
