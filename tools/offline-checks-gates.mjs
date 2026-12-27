@@ -118,14 +118,15 @@ async function judgedHere(here, there, { routes = {}, pick, storage, take, ...wa
     return Object.assign(c, { p, said: () => p.g.useStore.getState().toasts.map(t => [t.message, t.details].filter(Boolean).join(' / ')), done: () => !!p.g.useStore.getState().feedDone['checkpoint-3'] });
 }
 const says = (reply) => () => json(reply);
-for (const [what, here, there, shows, hides] of [
+const PAST = { advisory: true, onSkip() { }, onMarkAnyway() { } };
+for (const [what, here, there, shows, hides, ways] of [
     ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not yet masteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
     ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not yet mastered/, /Skip topic/]],
-    ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/], [/Mastery check passed/, /marked completed/]],
-    ['passed here, and no check for the computer, where the topic is completed', HERE, says({ ...NO_CHECK, completed: true }), [/Too few of this topic's questions/], [/Skip topic/, /Mark done without the check/]],
+    ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/, /Mark done without the check/], [/Mastery check passed/, /marked completed/], PAST],
+    ['passed here, and no check for the computer, where the topic is completed', HERE, says({ ...NO_CHECK, completed: true }), [/Too few of this topic's questions/], [/Skip topic/, /Mark done without the check/], PAST],
     ['passed here and by the computer', HERE, says(HERE), [/Mastery check passed/, /You scored 4\/4/, /marked completed/, SAVED], [DIFFERENT]],
 ]) {
-    const c = await judgedHere(here, there, here === NOT_HERE ? { pick: (i) => (i < 2 ? '4' : '3') } : {});
+    const c = await judgedHere(here, there, here === NOT_HERE ? { pick: (i) => (i < 2 ? '4' : '3') } : ways);
     check(`${what}: this device's word is shown first`, (here.passed ? /Mastery check passed/ : /Not yet mastered/).test(c.text()) && KEPT.test(c.text()), c.text().slice(0, 300));
     await c.p.comeBack(700);
     const text = c.text();
@@ -140,12 +141,11 @@ for (const [what, here, there, shows, hides] of [
 }
 {
     // Open in the course as it was downloaded, and finished on the computer since.
-    const waysPast = { advisory: true, onSkip() { }, onMarkAnyway() { } };
-    const open = await judgedHere(HERE, says(THERE_NOT), waysPast);
+    const open = await judgedHere(HERE, says(THERE_NOT), PAST);
     await open.p.comeBack(700);
     check('control: a topic that is open there can be passed by', /Mark done without the check/.test(open.text()), open.text().slice(-300));
     open.p.close();
-    const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), { ...waysPast, routes: { [FACTS]: () => json({ nodeStatus: 'completed', eligible: true }) } });
+    const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), { ...PAST, routes: { [FACTS]: () => json({ nodeStatus: 'completed', eligible: true }) } });
     const card = c.p.mount(c.p.h(function End() {
         return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
     }));
