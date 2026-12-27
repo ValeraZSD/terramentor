@@ -227,7 +227,9 @@ function sideOf(field: Field): CompareSide | null {
             return { label, role, kind: 'code', lang, text };
         }
     }
-    const named = own(CODE_LABELS, label.toLowerCase());
+    // Words around a fence under a code language's name stay markdown: only
+    // text with no fence at all is that language's code.
+    const named = lines.some(l => FENCE_LINE.test(l)) ? null : own(CODE_LABELS, label.toLowerCase());
     if (named) return { label, role, kind: 'code', lang: named, text: dedent(lines).join('\n').replace(/^\n+|\s+$/g, '') };
     return { label, role, kind: 'text', lang: null, text: content.trim() };
 }
@@ -525,6 +527,8 @@ export interface PreparedCompare {
     body: string;
     /** A card still arriving: held back, so its half-written source is never drawn. */
     pending: { chars: number } | null;
+    /** The cards in `body`, in order, each with the source its fence holds. */
+    cards: { source: string; block: CompareBlock }[];
 }
 
 /**
@@ -534,12 +538,21 @@ export interface PreparedCompare {
  * forgot to close is prose, so the words after it stay the answer's own.
  */
 export function prepareCompareFences(content: string, streaming = false): PreparedCompare {
-    if (typeof content !== 'string' || !/compar/i.test(content) || !content.includes('```')) return { body: content, pending: null };
+    return writeCompares(content, streaming, (_block, inner) => {
+        const longest = Math.max(3, ...[...inner.matchAll(/^[ \t]*(`{3,})/gm)].map(m => m[1].length));
+        const run = '`'.repeat(longest + 1);
+        return `${run}compare\n${inner}\n${run}`;
+    });
+}
+
+/** The answer with each card written by `write` and every other block as prose. */
+function writeCompares(content: string, streaming: boolean, write: (block: CompareBlock, inner: string) => string): PreparedCompare {
+    if (typeof content !== 'string' || !/compar/i.test(content) || !content.includes('```')) return { body: content, pending: null, cards: [] };
     // A provider may send CRLF; the lines are read without it, and an answer
     // with no card comes back exactly as it was.
     const lines = content.split(/\r?\n/);
     const out: string[] = [];
-    let cards = 0;
+    const cards: PreparedCompare['cards'] = [];
     let found = false;
     // A fence of the answer's own, which may QUOTE a card (a ````markdown
     // example): nothing inside it is a card.
@@ -624,45 +637,32 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
         }
         if (end === -1 && streaming) {
             const rest = lines.slice(i + 1).join('\n');
-            return { body: out.join('\n').replace(/\s+$/, ''), pending: { chars: rest.length } };
+            return { body: out.join('\n').replace(/\s+$/, ''), pending: { chars: rest.length }, cards };
         }
         const inner = lines.slice(i + 1, end === -1 ? undefined : end).join('\n');
         // A block the model never closed is prose once the answer is whole:
         // the words after it would otherwise land in its last side.
-        const block = end !== -1 && cards < MAX_COMPARES ? parseCompare(inner) : null;
+        const block = end !== -1 && cards.length < MAX_COMPARES ? parseCompare(inner) : null;
         if (block) {
-            cards++;
-            const longest = Math.max(3, ...[...inner.matchAll(/^[ \t]*(`{3,})/gm)].map(m => m[1].length));
-            const run = '`'.repeat(longest + 1);
-            out.push(`${run}compare`, inner, run);
+            cards.push({ source: inner, block });
+            out.push(write(block, inner));
         } else {
             const prose = compareAsProse(inner);
             if (prose) out.push('', prose, '');
         }
         i = end === -1 ? lines.length : end;
     }
-    return { body: found ? out.join('\n') : content, pending: null };
+    return { body: found ? out.join('\n') : content, pending: null, cards };
 }
 
 /** Every card in an answer as text, for Copy (`readableAnswer`). */
 export function compareBlocksAsText(content: string): string {
-    const prepared = prepareCompareFences(content).body;
-    if (prepared === content && !/^`{4,}compare$/m.test(prepared)) return content;
-    return prepared.replace(/^(`{4,})compare\n([\s\S]*?)\n\1$/gm, (_m, _run: string, inner: string) => {
-        const block = parseCompare(inner);
-        return block ? compareAsText(block) : inner;
-    });
+    return writeCompares(content, false, compareAsText).body;
 }
 
 /** Topic ids the answer's cards would add to, for the drawer's one label lookup. */
 export function compareTopicIds(content: string): number[] {
-    const prepared = prepareCompareFences(content).body;
-    const ids: number[] = [];
-    for (const m of prepared.matchAll(/^(`{4,})compare\n([\s\S]*?)\n\1$/gm)) {
-        const t = parseCompare(m[2])?.topic;
-        if (t) ids.push(t.nodeId);
-    }
-    return ids;
+    return prepareCompareFences(content).cards.flatMap(c => (c.block.topic ? [c.block.topic.nodeId] : []));
 }
 
 // ---------------------------------------------------------------------------
@@ -675,6 +675,8 @@ const TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}]+)*|\s+|[^\s\p{L}\p{N}]/gu;
 const isWord = (t: string) => /[\p{L}\p{N}]/u.test(t);
 /** Markdown a side would lose if it were drawn as marked words. */
 const MARKDOWN_SIGNS = /[`$*_#|<>[\]~\\]|^\s*(?:[-+]|\d+[.)])\s|\n\s*\n/m;
+/** An address the renderer makes a link of on its own (GFM): marked words would lose it. */
+const BARE_LINK = /https?:\/\/\S|\bwww\.\S|[^\s@]@[^\s@]+\.[^\s@]/i;
 const DIFF_TOKENS_MAX = 300;
 /** Bold and italic around words: a model writing a fix tends to bold what it
  *  changed, which the marks already show. */
@@ -685,7 +687,7 @@ const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\r\n]*?[^*_\s])\1(?![\p{
  * Where a side's words can be marked: its first paragraph with bold and italic
  * taken off (the marks say what changed instead), and the paragraphs after it,
  * such as a translation of the sentence, drawn as written under it. Null when
- * the first paragraph holds other markdown (maths, code, a link, a list), which
+ * the first paragraph holds other markdown (maths, code, a link, bare or not, a list), which
  * marked words would lose.
  */
 export function diffLead(text: string): { lead: string; rest: string } | null {
@@ -699,7 +701,7 @@ export function diffLead(text: string): { lead: string; rest: string } | null {
         if (next === lead) break;
         lead = next;
     }
-    return MARKDOWN_SIGNS.test(lead) ? null : { lead, rest };
+    return MARKDOWN_SIGNS.test(lead) || BARE_LINK.test(lead) ? null : { lead, rest };
 }
 
 /**

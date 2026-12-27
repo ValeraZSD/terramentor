@@ -251,6 +251,8 @@ const VisualOriginContext = createContext<{ surface?: string; messageId?: number
 
 /** True inside a side of a side-by-side card: a card is never drawn inside one. */
 const InCompareContext = createContext(false);
+/** The sources of the cards `prepareCompareFences` counted in this answer. */
+const PreparedComparesContext = createContext<ReadonlySet<string>>(new Set());
 
 /**
  * One side of a side-by-side card, or its note: markdown, drawn by the same
@@ -325,16 +327,18 @@ const htmlComponents: Components = {
         const nodeId = useContext(NodeIdContext);
         const origin = useContext(VisualOriginContext);
         const inCompare = useContext(InCompareContext);
+        const preparedCompares = useContext(PreparedComparesContext);
         const match = /language-([\w-]+)/.exec(className || '');
         const value = String(children).replace(/\n$/, '');
 
         // The assistant's side-by-side card (utils/compareBlocks.ts): only its
         // answers are prepared for it, so elsewhere the fence stays code.
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
-            const block = parseCompareOnce(value);
+            const block = preparedCompares.has(value) ? parseCompareOnce(value) : null;
             if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
-            // One the preparation did not reach (inside a quote) and that is
-            // no card: its words, never the fence's source.
+            // One the preparation did not reach (inside a quote) was not
+            // counted and may still be arriving: its words, never a card and
+            // never the fence's source.
             return renderSideText(compareAsProse(value));
         }
 
@@ -546,7 +550,8 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     // collapsible expander so an unclosed <details> never hides the tokens
     // still arriving under it (see utils/details.ts).
     const unwrapped = unwrapWrappedVisualFences(readable);
-    const compared = surface === 'assistant' ? prepareCompareFences(unwrapped, streaming) : { body: unwrapped, pending: null };
+    const compared = surface === 'assistant' ? prepareCompareFences(unwrapped, streaming) : { body: unwrapped, pending: null, cards: [] };
+    const preparedCompares = new Set(compared.cards.map(c => c.source));
     const { body, pending: pendingVisual } = splitPendingVisual(
         expandDetailsTags(
             expandTimelineTags(fixMarkdownMathTypography(compared.body)),
@@ -566,6 +571,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                       <NodeIdContext.Provider value={nodeId}>
                        <VisualOriginContext.Provider value={{ surface, messageId }}>
                         <div lang={lang} dir="auto" data-own-direction className={`prose prose-sm dark:prose-invert max-w-none break-words ${className}`}>
+                            <PreparedComparesContext.Provider value={preparedCompares}>
                             <ReactMarkdown
                                 remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
                                 // Order is load-bearing: raw HTML must be parsed before it can be
@@ -576,6 +582,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                             >
                                 {body}
                             </ReactMarkdown>
+                            </PreparedComparesContext.Provider>
                             {pending && <PendingVisual kind={pending.kind} language={pending.language} />}
                             {sources.length > 0 && <SourceList sources={sources} />}
                         </div>

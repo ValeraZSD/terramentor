@@ -290,11 +290,17 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
  * since a cold answer to the front proves only the back (`compareCheck`).
  */
 export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; turnKey: string }) {
+    // Mounted per pair: Added and Undo belong to the card that was added, so a
+    // pair that changes in place starts again as a fresh offer.
+    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
+    return <CompareCardOffer key={key} offerKey={key} card={card} labels={labels} />;
+}
+
+function CompareCardOffer({ card, labels, offerKey: key }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; offerKey: string }) {
     const { t } = useTranslation();
     const resolved = labels[card.nodeId];
     // `topic: 4:17` names the course too: a node of another course is no card.
     const label = (resolved?.kind === 'topic' || resolved?.kind === 'stage') && resolved.projectId === card.projectId ? resolved : null;
-    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
     const asked = [{ nodeId: card.nodeId, front: card.front, back: card.back }];
     if (card.reverse) asked.push({ nodeId: card.nodeId, ...card.reverse });
     // One request per direction: in one, the checker would read each

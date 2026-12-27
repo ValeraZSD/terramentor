@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, Check, Copy } from 'lucide-react';
 import { IconButton } from './ui/Button';
 import { copyText } from '../utils/clipboard';
+import { useStore } from '../store';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import {
@@ -209,11 +210,15 @@ export function PairSeam({ wide, flow, tallNames = true }: { wide: boolean; flow
 /** A side's own Copy: its text alone, code without the card around it. */
 function CopySide({ side, name }: { side: CompareSide; name: string }) {
     const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
     const [copied, setCopied] = useState(false);
     const copy = async () => {
         // `copyText`: `navigator.clipboard` is undefined over plain http,
         // which is how a phone on the LAN opens this.
-        if (!await copyText(side.kind === 'code' ? side.text : sideMarkdown(side))) return;
+        if (!await copyText(side.kind === 'code' ? side.text : sideMarkdown(side))) {
+            addToast('error', t("Could not copy"));
+            return;
+        }
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
