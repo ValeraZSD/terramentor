@@ -10,6 +10,8 @@ import { api } from '../../api';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { serverText } from '../../utils/serverText';
+import { NTermField, useDutchExams } from './NTerm';
+import { MAX_N_TERM, readNTerm } from './nTermText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 
@@ -50,6 +52,9 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
     const [gradeMin, setGradeMin] = useState(1);
     const [gradeMax, setGradeMax] = useState(10);
     const [passGrade, setPassGrade] = useState(5.5);
+    const [nTermText, setNTermText] = useState('');
+    const dutch = useDutchExams(projectId);
+    const nTerm = readNTerm(nTermText);
     const [paperDoc, setPaperDoc] = useState<number | null>(null);
     const [solutionDoc, setSolutionDoc] = useState<number | null>(null);
     const [parts, setParts] = useState<PartDraft[]>([{ key: 0, question: '1', part: 'a', points: 8, nodeId: null }]);
@@ -75,7 +80,7 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
         setBusy(true);
         setError(null);
         api.addExamPaper(projectId, {
-            title, minutes, gradeMin, gradeMax, passGrade,
+            title, minutes, gradeMin, gradeMax, passGrade, nTerm: nTerm ?? null,
             paperDocumentId: paperDoc, solutionDocumentId: solutionDoc, printedTotal,
             parts: parts.map(({ question, part, points, nodeId }) => ({ question, part, points, nodeId })),
         })
@@ -86,12 +91,14 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
 
     // A points table can be long work: Escape, the backdrop or Cancel asks before it is thrown away.
     const confirmDiscard = useConfirmDiscard();
-    const [start] = useState(() => JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }));
-    const changed = JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }) !== start;
+    const [start] = useState(() => JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, nTermText, paperDoc, solutionDoc, parts, printed }));
+    const changed = JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, nTermText, paperDoc, solutionDoc, parts, printed }) !== start;
     // Why Add is held, said beside it: the first thing still to do.
     const held = !title.trim() ? t("Give the paper a name to add it.")
         : uploading > 0 ? t("Waiting for the upload to finish.")
         : printedBad || mismatch ? t("Make the questions add up to the printed total.")
+        : nTerm === undefined ? t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })
+        : nTerm != null && (gradeMin !== 1 || gradeMax !== 10) ? t("An N-term goes with grades from 1 to 10")
         : null;
     // An upload still running would land in the course with nothing pointing at it.
     const leave = async () => {
@@ -122,7 +129,7 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
             footer={(
                 <>
                     {held && (
-                        <span className="min-w-[12rem] flex-1 text-sm text-slate-500 dark:text-slate-400">{held}</span>
+                        <span className="min-w-[min(100%,12rem)] flex-1 text-sm text-slate-500 dark:text-slate-400">{held}</span>
                     )}
                     {/* One group, so a narrow footer wraps both buttons under the line, never one of them. */}
                     <div className="ms-auto flex gap-2">
@@ -152,10 +159,13 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
                         </Field>
                     </div>
                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                        {t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
-                            span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
-                        })}
+                        {nTerm != null
+                            ? t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) })
+                            : t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
+                                span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
+                            })}
                     </p>
+                    {dutch && <div className="mt-3"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
                 </div>
                 <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
                     <Field label={t("The paper")}>{id => docSelect(id, t("Upload the paper"), paperDoc, setPaperDoc)}</Field>

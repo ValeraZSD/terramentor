@@ -2570,6 +2570,9 @@ addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
 // sent before the mock is finished) and where it came from in the bank.
 addColumnIfMissing('exam_papers', 'source', "TEXT NOT NULL DEFAULT 'paper'");
 addColumnIfMissing('exam_papers', 'pass_right', 'INTEGER');
+// A Dutch central exam's published N-term (server/mockExams.js gradeRuleFor);
+// NULL on every other paper, whose grade is the straight line on its cover.
+addColumnIfMissing('exam_papers', 'n_term', 'REAL');
 addColumnIfMissing('exam_paper_parts', 'item', 'TEXT');
 addColumnIfMissing('exam_paper_parts', 'quiz_id', 'INTEGER');
 addColumnIfMissing('exam_paper_parts', 'question_index', 'INTEGER');

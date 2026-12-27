@@ -453,6 +453,14 @@ function ResultScreen({ detail, onDone }: { detail: MockDetail; onDone: () => vo
     const { sitting, paper, result } = detail;
     const date = useMemo(() => new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short' }).format(new Date(sitting.startedAt)), [sitting.startedAt]);
     const graded = result.grade != null;
+    // With an N-term the grade comes from one of three lines: say the one that gave it.
+    const nTermLine = () => {
+        const rule = result.gradeRule!;
+        const said = { total: fmt(result.total), factor: fmt(rule.factor), nTerm: fmt(paper.nTerm!, { decimals: 1 }) };
+        if (rule.kind === 'low') return t("grade = {{earned}} / {{total}} × {{factor}} + 1, the official rule for low scores with N-term {{nTerm}}.", { ...said, earned: fmt(result.earned) });
+        if (rule.kind === 'high') return t("grade = 10 − {{lost}} / {{total}} × {{factor}}, the official rule for high scores with N-term {{nTerm}} (points lost: {{lost}}).", { ...said, lost: fmt(result.total - result.earned) });
+        return t("grade = {{earned}} / {{total}} × {{factor}} + {{nTerm}}, the official formula with N-term {{nTerm}}.", { ...said, earned: fmt(result.earned) });
+    };
     const span = paper.gradeMax != null && paper.gradeMin != null ? fmt(paper.gradeMax - paper.gradeMin) : '';
 
     return (
@@ -476,7 +484,7 @@ function ResultScreen({ detail, onDone }: { detail: MockDetail; onDone: () => vo
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { earned: fmt(result.earned), total: fmt(result.total) })}</p>
                         </div>
                         <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
-                            {t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
+                            {result.gradeRule ? nTermLine() : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
                             {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
                         </p>
                     </div>

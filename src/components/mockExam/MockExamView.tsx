@@ -12,6 +12,7 @@ import AddPaperDialog from './AddPaperDialog';
 import MockSittingScreen from './MockSittingScreen';
 import { CourseStartPanel } from './CourseMock';
 import { Panel } from './Panel';
+import { NTermDialog, useDutchExams } from './NTerm';
 import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
@@ -124,7 +125,7 @@ export default function MockExamView({ projectId }: { projectId: number }) {
 
                 {data && from === 'paper' && data.papers.length > 0 && (
                     // Keyed on the paper count: a paper just added becomes the one picked.
-                    <StartPanel key={data.papers.length} data={data} onStarted={setOpen} onError={(m) => addToast('error', m)} />
+                    <StartPanel key={data.papers.length} data={data} onStarted={setOpen} onChanged={load} onError={(m) => addToast('error', m)} />
                 )}
 
                 {data && <EarlierMocks data={data} onOpen={setOpen} onChanged={load} />}
@@ -143,9 +144,10 @@ export default function MockExamView({ projectId }: { projectId: number }) {
     );
 }
 
-function StartPanel({ data, onStarted, onError }: {
+function StartPanel({ data, onStarted, onChanged, onError }: {
     data: MockExamList;
     onStarted: (id: number) => void;
+    onChanged: () => void;
     onError: (message: string) => void;
 }) {
     const { t } = useTranslation();
@@ -156,6 +158,12 @@ function StartPanel({ data, onStarted, onError }: {
     const [length, setLength] = useState<'paper' | 'question'>('paper');
     const [question, setQuestion] = useState(questions[0]);
     const [busy, setBusy] = useState(false);
+    // The N-term is asked for where Dutch is in use, on the scale it is made
+    // for; a paper that has one shows it to everybody.
+    const fmt = useNumberFormat();
+    const dutch = useDutchExams(paper.projectId);
+    const [editingNTerm, setEditingNTerm] = useState(false);
+    const asksNTerm = paper.nTerm != null || (dutch && paper.gradeMin === 1 && paper.gradeMax === 10);
     // Back to the first question only when another paper is picked, never on a
     // reload of the same paper (which replaces every object in `data`).
     useEffect(() => { setQuestion(questions[0]); }, [paper.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -201,6 +209,17 @@ function StartPanel({ data, onStarted, onError }: {
                         </Select>
                     </Row>
                 )}
+                {asksNTerm && (
+                    <Row label={t("N-term")}>
+                        <span className="flex items-center gap-3">
+                            {paper.nTerm != null && <span className="text-sm tabular-nums text-strong">{fmt(paper.nTerm, { decimals: 1 })}</span>}
+                            <Button size="sm" onClick={() => setEditingNTerm(true)}
+                                aria-label={`${t("N-term")}: ${paper.nTerm == null ? t("Add") : t("Change")}`}>
+                                {paper.nTerm == null ? t("Add") : t("Change")}
+                            </Button>
+                        </span>
+                    </Row>
+                )}
                 <Row label={t("Exam clock")}>
                     <span className="text-sm tabular-nums text-slate-900 dark:text-white">
                         {timeScale === 'off'
@@ -222,6 +241,10 @@ function StartPanel({ data, onStarted, onError }: {
                     {seconds > 0 ? t("Start the clock") : t("Start")}
                 </Button>
             </div>
+            {editingNTerm && (
+                <NTermDialog paper={paper} onClose={() => setEditingNTerm(false)}
+                    onSaved={() => { setEditingNTerm(false); onChanged(); }} />
+            )}
         </Panel>
     );
 }
@@ -230,7 +253,7 @@ export function Row({ label, children }: { label: string; children: React.ReactN
     return (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 min-h-[3.5rem]">
             <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{label}</span>
-            <div>{children}</div>
+            <div className="min-w-0 max-w-full">{children}</div>
         </div>
     );
 }

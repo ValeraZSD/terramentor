@@ -38,8 +38,11 @@
  *  16. the results say nothing extra, and a held Add says why beside it;
  *  17. Time limits (Settings) stretches a past paper's clock or takes it away,
  *      by the same rule the screens show (src/components/mockExam/mockClock.ts);
+ *  18. a Dutch central exam's N-term: every score of thirteen official
+ *      score-to-grade tables (tools/fixtures/n-term-tables.json) gives the
+ *      official grade; it can be added, changed or taken away later;
  *  9b. what the review round found.
- * (Blocks 10-15 and 17 run before 8, which deletes the course.)
+ * (Blocks 10-15, 17 and 18 run before 8, which deletes the course.)
  *
  * --root runs the same cases against another checkout's server; on the code
  * before mock exams existed every case fails.
@@ -677,6 +680,59 @@ try {
         check('the Time limits setting says it covers mock exams too', /tr\("More time on every timed drill and mock exam, or no clock at all\."\)/.test(settings));
     });
 
+    await block('18. a Dutch central exam is graded with its N-term', async () => {
+        // The official tables are the answer key: never a formula of our own.
+        const { tables } = JSON.parse(readFileSync(join(repo, 'tools', 'fixtures', 'n-term-tables.json'), 'utf8'));
+        const scale = { gradeMin: 1, gradeMax: 10, passGrade: 5.5 };
+        for (const { exam, total, nTerm, grades } of tables) {
+            const official = grades.split(' ').map(Number);
+            const wrong = official.flatMap((g, s) => (mock.gradeFor({ ...scale, total, nTerm }, s) === g ? [] : [`${s}: ${mock.gradeFor({ ...scale, total, nTerm }, s)} not ${g}`]));
+            check(`${exam}, N-term ${nTerm}: all ${total + 1} scores give the official grade`, official.length === total + 1 && wrong.length === 0, wrong.slice(0, 4).join(', '));
+            const line = official.findIndex(g => g >= 5.5);
+            const pass = mock.passPointsFor({ ...scale, total, nTerm });
+            check(`${exam}: the pass line is the table's first 5.5, or the half point before it`, pass === line || pass === line - 0.5, `${pass}, table ${line}`);
+        }
+        const off = [];
+        for (const nTerm of [null, undefined]) for (let e = 0; e <= 79; e += 0.5) {
+            if (mock.gradeFor({ ...scale, total: 79, nTerm }, e) !== mock.gradeFor({ ...scale, total: 79 }, e)) off.push(e);
+        }
+        check('no N-term: the grade is the straight line, as before', off.length === 0);
+
+        const paperOf = (extra) => ({ title: 'Central exam', minutes: 180, ...scale, parts: [{ question: '1', part: '', points: 76 }], ...extra });
+        const add = (extra) => call('POST', papersPath, paperOf(extra));
+        const plain = (await add({})).body.paper;
+        check('a paper added without one has none', plain.nTerm === null, String(plain.nTerm));
+        const kept = (await add({ nTerm: 1.2 })).body.paper;
+        check('a paper keeps its N-term, and its pass line follows it (36 of 76, as the official table)', kept.nTerm === 1.2 && kept.passPoints === 36, JSON.stringify([kept.nTerm, kept.passPoints]));
+        check('0 is an N-term, not "none"', (await add({ nTerm: 0 })).body?.paper?.nTerm === 0);
+        for (const nTerm of [-0.1, 4.1, 12, 1.25, '1.2', true]) check(`an N-term of ${JSON.stringify(nTerm)} is refused`, (await add({ nTerm })).status === 400);
+        check('an N-term on a scale other than 1 to 10 is refused', (await add({ nTerm: 1.2, gradeMin: 0 })).status === 400);
+        check('... and on a paper with no grade', (await add({ nTerm: 1.2, gradeMin: null, gradeMax: null, passGrade: null })).status === 400);
+
+        // A finished mock takes the N-term published after it was written.
+        const sat = mock.startSitting(plain.id);
+        mock.stopWriting(sat.id);
+        mock.setPartScore(sat.id, plain.parts[0].id, 1);
+        const before = mock.finishSitting(sat.id).result;
+        check('1 of 76 on the straight line is a 1.1, said as such', before.grade === 1.1 && before.gradeRule === null, JSON.stringify([before.grade, before.gradeRule]));
+        const setN = (id, nTerm) => call('PUT', `/api/mock-exams/papers/${id}/n-term`, { nTerm });
+        const set = await setN(plain.id, 1.2);
+        const after = mock.sittingDetail(sat.id).result;
+        check('the N-term added later regrades the finished mock: 1.2 as in the official table, by the rule for low scores', set.status === 200 && set.body.paper.nTerm === 1.2
+            && after.grade === 1.2 && after.gradeRule?.kind === 'low' && after.gradeRule.factor === 18, JSON.stringify([set.status, after.grade, after.gradeRule]));
+        const ruleAt = (nTerm, s) => mock.gradeRuleFor({ ...scale, total: 76, nTerm }, s);
+        check('the middle of the scale is the main formula', ruleAt(1.2, 40).kind === 'main' && ruleAt(0.5, 40).kind === 'main');
+        check('N above 1: the top follows 10 - lost / total x 4.5', ruleAt(1.2, 75).kind === 'high' && ruleAt(1.2, 75).factor === 4.5);
+        check('N below 1: the bottom climbs by 4.5, the top falls by 18', ruleAt(0.5, 2).factor === 4.5 && ruleAt(0.5, 2).kind === 'low' && ruleAt(0.5, 75).factor === 18 && ruleAt(0.5, 75).kind === 'high');
+        check('N of 1 has no limits at either end', ruleAt(1, 0).kind === 'main' && ruleAt(1, 76).kind === 'main');
+        check('a bad N-term leaves the old one', (await setN(plain.id, 12)).status === 400 && mock.getPaper(plain.id).nTerm === 1.2);
+        check('taken away, the straight line is back', (await setN(plain.id, null)).body.paper.nTerm === null && mock.sittingDetail(sat.id).result.grade === 1.1);
+        check('a body with no N-term changes nothing', (await call('PUT', `/api/mock-exams/papers/${kept.id}/n-term`, {})).status === 400 && mock.getPaper(kept.id).nTerm === 1.2);
+        check('a paper that is not there is a 404', (await setN(999999, 1)).status === 404);
+        const oneQ = mock.startSitting(kept.id, { question: '1' });
+        check('one question still has no grade', mock.sittingDetail(oneQ.id).result.grade === null && mock.sittingDetail(oneQ.id).result.gradeRule === null);
+    });
+
     await block('8. named for sync, and gone with the course', async () => {
         for (const t of ['exam_papers', 'exam_paper_parts', 'mock_sittings', 'mock_part_scores']) {
             check(`${t} is in the sync list with a uuid`, SYNC_TABLES[t]?.uuid === true, JSON.stringify(SYNC_TABLES[t]));
@@ -705,7 +761,7 @@ try {
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
         check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points',
-            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: null;/.test(dialog)
+            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)[\s\S]*?: null;/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));
         check("Cancel is shown disabled, and Escape waits, while an upload runs (it would land in the course with nothing pointing at it)",
