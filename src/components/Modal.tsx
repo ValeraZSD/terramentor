@@ -1,4 +1,4 @@
-import { ReactNode, useId, useRef } from 'react';
+import { type ReactNode, type RefObject, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -47,9 +47,11 @@ interface Props {
      *  step. In the head, not a row of its own in the body: one small button
      *  took a whole line there. */
     onBack?: () => void;
+    /** Where the keyboard starts, when that is not the first text field. */
+    initialFocus?: RefObject<HTMLElement | null>;
 }
 
-export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, layer = 'z-50', onBack }: Props) {
+export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, layer = 'z-50', onBack, initialFocus }: Props) {
     const { t } = useTranslation();
     // The dialog's name, focus, Tab containment, Escape (topmost only), the
     // counted scroll lock and the focus hand-back: `useDialogFocus`, shared with
@@ -61,6 +63,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
     useDialogFocus(isOpen, dialogRef, {
         onEscape: () => { if (closable) onClose(); },
         onBack: () => { if (onBack) onBack(); else if (closable) onClose(); },
+        initialFocus,
     });
 
     // Dismiss on a backdrop TAP, not on any click that happens to land there —

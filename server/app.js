@@ -68,7 +68,6 @@ import * as importExportApi from './routes/importExport.js';
 import * as authoringApi from './routes/authoring.js';
 import * as mediaApi from './routes/media.js';
 import * as photosApi from './routes/photos.js';
-import * as coveredPicturesApi from './routes/coveredPictures.js';
 import * as pagePhotoApi from './routes/pagePhoto.js';
 import * as ankiApi from './routes/anki.js';
 import * as bundleApi from './routes/bundle.js';
@@ -548,7 +547,6 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(authoringApi.routes);
     mount(mediaApi.routes);
     mount(photosApi.routes);
-    mount(coveredPicturesApi.routes);
     mount(pagePhotoApi.routes);
     mount(ankiApi.routes);
     mount(bundleApi.routes);

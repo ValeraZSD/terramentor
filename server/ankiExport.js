@@ -130,14 +130,14 @@ export function deckPath(segments) {
  * `CardMedia` plays clips above pictures). Filenames are the stored name, not
  * the content hash.
  */
-export function mediaTags(entries, nameFor = ankiMediaName) {
+export function mediaTags(entries, nameFor = ankiMediaName, shown = []) {
     const list = Array.isArray(entries) ? entries : [];
     const sounds = list.filter((m) => m?.kind === 'audio' && m?.name);
     const images = list.filter((m) => m?.kind !== 'audio' && m?.name);
     return [
         ...sounds.map((m) => `[sound:${nameFor(m)}]`),
         // `&` first: a name like `a&quot-1.png` must not decode into `a"-1.png`.
-        ...images.map((m) => `<img src="${nameFor(m).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`),
+        ...images.map((m) => `<img${m.hash && shown.some((s) => s?.hash === m.hash) ? ' class="again"' : ''} src="${nameFor(m).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`),
     ].join('');
 }
 
@@ -240,7 +240,7 @@ export function noteFieldsForCard(card, { mediaName = ankiMediaName } = {}) {
     const media = parseCardMedia(card?.media);
     return {
         Front: textToAnkiHtml(card?.front) + mediaTags(media.front, mediaName),
-        Back: textToAnkiHtml(card?.back) + mediaTags(media.back, mediaName),
+        Back: textToAnkiHtml(card?.back) + mediaTags(media.back, mediaName, media.front),
         Notes: textToAnkiHtml(card?.extra),
     };
 }
@@ -326,6 +326,8 @@ const CARD_CSS = `.card {
   color: #1e293b;
   background-color: #ffffff;
 }
+/* The question stands above the answer, with this picture in it. Kept for an import, which reads each side. */
+img.again { display: none; }
 .extra { font-size: 16px; color: #475569; margin-top: 0.75em; }
 .nightMode .card { color: #e2e8f0; background-color: #0f172a; }
 .nightMode .extra { color: #94a3b8; }`;
@@ -586,12 +588,11 @@ export async function buildProjectApkg(deps, projectId) {
     const cards = db.prepare(`
         SELECT f.*, f.node_id AS node_id
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id = ? AND f.photo_uuid IS NULL AND f.covers IS NULL
+        WHERE n.project_id = ? AND f.photo_uuid IS NULL
         ORDER BY f.node_id, f.id
     `).all(projectId);
     // Not the cards made from a course's photos (server/photoCards.js): their
     // front is the photo alone, and a deck named after the topic answers them.
-    // Nor a covered picture's: its front would be the picture with nothing covered.
 
     // Deck ids: Anki wants an integer per deck, and every ANCESTOR of a deck
     // path must exist as its own deck or the tree renders with gaps.

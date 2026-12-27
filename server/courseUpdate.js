@@ -13,8 +13,6 @@ import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMar
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
-import { coveredPicture, coversColumn, onOtherPicture, parseCovers } from './pictureCovers.js';
-import { setInFile, settleCoverSet, settleCoverSets } from './coverSets.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -42,9 +40,6 @@ function sayField(say) {
     const marks = typeof say === 'string' ? parseSpeechMarks(say) : (Array.isArray(say) ? say : null);
     return marks ? speechMarksColumn(marks) : null;
 }
-
-/** A covered card's drawing as the planner compares it: the column's text, which is what an update writes. */
-const coversField = (covers) => { const v = covers ? parseCovers(covers) : null; return v ? coversColumn(v) : null; };
 
 /** A card's media as names, the way a file names them. */
 function mediaNames(media) {
@@ -121,11 +116,9 @@ export function readInstalledCourse(projectId) {
             const node = byId.get(c.node_id);
             entities.push({
                 kind: 'card', uuid: c.uuid, id: c.id, parentUuid: node.uuid,
-                fields: { front: c.front, back: c.back, extra: text(c.extra), extra_front: text(c.extra_front), media: mediaNames(c.media), say: sayField(c.say), covers: coversField(c.covers) },
-                // What its drawing was made on: names in `media` cannot tell two pictures apart.
-                held: c.media ? { media: c.media, covers: c.covers, set: c.cover_set } : null,
+                fields: { front: c.front, back: c.back, extra: text(c.extra), extra_front: text(c.extra_front), media: mediaNames(c.media), say: sayField(c.say) },
                 hasState: (c.review_count || 0) > 0 || !!c.last_reviewed || reviewed.has(c.id),
-                label: c.front || c.back, where: node.title,
+                label: c.front, where: node.title,
             });
         }
         for (const r of prep(`SELECT * FROM live_resources resources WHERE node_id IN (${inProject}) ORDER BY position, id`).all(projectId)) {
@@ -137,13 +130,9 @@ export function readInstalledCourse(projectId) {
             });
         }
     }
-    // Parts of pictures whose cards the learner deleted and can bring back: their numbers are still theirs.
-    const deletedParts = prep(`SELECT f.cover_set AS cover_set, f.covers AS covers, f.back AS back FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
-        WHERE n.project_id = ? AND f.cover_set IS NOT NULL AND f.deleted_at IS NOT NULL AND f.deleted_by IS NOT 'app'`).all(projectId)
-        .map(c => ({ set: c.cover_set, covers: c.covers, back: c.back }));
     return {
         project: { id: project.id, uuid: project.uuid, fields: projectFields(project) },
-        entities, deletedParts,
+        entities,
     };
 }
 
@@ -175,9 +164,9 @@ export function readFileCourse(project, nodes, { exportedAt = null, withMedia = 
             kind: 'card', uuid: c.uuid || null, ref: c.uuid || `${ref}#c${i}`, parentRef: ref,
             fields: {
                 front: c.front, back: c.back, extra: text(c.extra), extra_front: text(c.extra_front),
-                media: withMedia ? mediaNames(c.media) : undefined, say: sayField(c.say), covers: coversField(c.covers),
+                media: withMedia ? mediaNames(c.media) : undefined, say: sayField(c.say),
             },
-            source: c, label: c.front || c.back, where: node.title,
+            source: c, label: c.front, where: node.title,
         }));
         (node.resources || []).forEach((r, i) => entities.push({
             kind: 'resource', uuid: r.uuid || null, ref: r.uuid || `${ref}#r${i}`, parentRef: ref, position: i,
@@ -249,7 +238,7 @@ export function markLearnerEdit(kind, uuid, fields) {
 const RESTORE = {
     nodes: ['title', 'description', 'is_note', 'role', 'parent_id', 'position', 'generated_by'],
     resources: ['node_id', 'title', 'url', 'type', 'position'],
-    flashcards: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'generated_by', 'say', 'covers', 'cover_set'],
+    flashcards: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'generated_by', 'say'],
     quizzes: ['node_id', 'title', 'questions'],
 };
 const scopeSql = {
@@ -276,7 +265,7 @@ function takeUndoSnapshot(projectId) {
 // Fingerprint of the course's author-owned rows, recorded right after an update:
 // undo is refused once anything here moved since. A column newer than stored
 // undo records counts only when set, so older updates stay undoable.
-const LATER_COLUMNS = new Set(['say', 'covers', 'cover_set']);
+const LATER_COLUMNS = new Set(['say']);
 function courseFingerprint(projectId) {
     const h = createHash('sha256');
     h.update(JSON.stringify(prep('SELECT name, description, content_language, learning_language, version FROM live_projects projects WHERE id = ?').get(projectId)));
@@ -418,7 +407,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         const writeBase = (kind, uuid, fields) => {
             for (const [f, v] of Object.entries(fields)) put.run(projectId, kind, uuid, f, v.hash, v.edited ? 1 : 0);
         };
-        const resolveMedia = (media) => {
+        const resolveMedia = (media, front) => {
             if (!media) return null;
             const out = {};
             for (const side of ['front', 'back']) {
@@ -430,7 +419,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     // does not load and the media sweep deletes the bytes.
                     prep(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
                         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`).run(projectId, found.hash, found.filename ?? m.name, found.mime, found.kind, found.size);
-                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
                 }
                 if (kept.length) out[side] = kept;
             }
@@ -539,40 +528,18 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (stamped?.uuid) writeBase('question', `${uuidOfNode(nodeId)}/${stamped.uuid}`, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
 
-        /** Covered cards whose picture did not come: as they were but for their topic, base and all, so a file that brings it still can. */
-        const waiting = new Set();
         for (const o of byKind('update', 'card')) {
             const sets = [];
             const vals = [];
-            const covered = o.source?.covers;
-            const row = prep('SELECT media, covers, cover_set FROM live_flashcards flashcards WHERE id = ?').get(o.id);
-            // Its picture as the file has it, or the one the card has when it only now gets its covers. A drawing
-            // made on another picture comes with that one, which can have the name of the old.
-            let picture = null;
-            const other = covered && 'covers' in o.fields && !!row && onOtherPicture(covered, row);
-            if (covered && ('media' in o.fields || other || ('covers' in o.fields && !row?.cover_set))) {
-                picture = coveredPicture('media' in o.fields ? resolveMedia(o.fields.media) : other ? resolveMedia(o.source.media) : row?.media ?? null, covered);
-                if (!picture) {
-                    waiting.add(o.uuid);
-                    // It still goes where the file has it: the plan may take the topic it was in away.
-                    const to = 'parent' in o.fields ? resolveNode(o.fields.parent) : null;
-                    if (to != null) prep('UPDATE flashcards SET node_id = ? WHERE id = ?').run(to, o.id);
-                    continue;
-                }
-                sets.push('media = ?'); vals.push(JSON.stringify(picture));
-            }
             for (const [f, v] of Object.entries(o.fields)) {
                 if (f === 'parent') { const to = resolveNode(v); if (to != null) { sets.push('node_id = ?'); vals.push(to); } continue; }
                 if (f === 'media') {
-                    if (picture) continue;
                     // Names the file's bytes did not bring cannot be stored; the card keeps what it has.
                     if (!mediaByName) continue;
-                    const stored = resolveMedia(v);
+                    const stored = resolveMedia(v, o.source?.front);
                     if (stored == null && namesMedia(v)) continue;
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
-                // The set goes with the drawing: without it the card is in no picture's editor.
-                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? o.set ?? setInFile(projectId, covered, picture ? JSON.stringify(picture) : row?.media) : null); }
                 sets.push(`${f} = ?`); vals.push(v);
             }
             const stamp = restamp('flashcards', o.id, ['front', 'back', 'extra', 'extra_front'], o.fields, o.source?.generated_by);
@@ -594,25 +561,13 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const nodeId = resolveNode(o.parent);
             if (nodeId == null) continue;
             const c = o.source || {};
-            let media = resolveMedia(c.media);
-            if (c.covers) {
-                // A file with no pictures cannot add it: the next one that brings the picture does.
-                const picture = coveredPicture(media, c.covers);
-                if (!picture) continue;
-                media = JSON.stringify(picture);
-            }
-            const id = prep(`INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say, covers, cover_set)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, c.front, c.back, c.extra ?? null, c.extra_front ?? null,
-                media, declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say),
-                c.covers ? coversColumn(c.covers) : null, c.covers ? o.set ?? setInFile(projectId, c.covers, media) : null).lastInsertRowid;
+            const id = prep(`INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, c.front, c.back, c.extra ?? null, c.extra_front ?? null,
+                resolveMedia(c.media, c.front), declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say)).lastInsertRowid;
             const uuid = prep('SELECT uuid FROM live_flashcards flashcards WHERE id = ?').get(id).uuid;
             writeBase('card', uuid, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
         for (const o of byKind('delete', 'card')) softDelete('flashcards', o.id, { by: BY_APP });
-        // The learner's parts and the file's in one drawing: a card that kept its own knows no new part.
-        settleCoverSets(projectId);
-        // A part the learner deleted, for good too, is in the file's drawing still: it would be a part without a card.
-        for (const [set, gone] of plan.partsLeftOut ?? []) settleCoverSet(set, projectId, { gone });
 
         for (const o of byKind('update', 'resource')) {
             const sets = [];
@@ -655,11 +610,9 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         }
         for (const b of plan.newBase) {
             // A parent this update inserted has its uuid only now.
-            const fields = b.newParent
+            writeBase(b.kind, b.uuid, b.newParent
                 ? { ...b.fields, parent: { ...b.fields.parent, hash: fieldHash(insertedUuid.get(b.newParent) ?? null) } }
-                : b.fields;
-            const waits = b.kind === 'card' && waiting.has(b.uuid);
-            writeBase(b.kind, b.uuid, !waits ? fields : fields.parent ? { parent: fields.parent } : {});
+                : b.fields);
         }
         putUpstreamStmt().run(projectId, plan.exportedAt, pf.version ?? prep('SELECT version FROM live_projects projects WHERE id = ?').get(projectId).version);
         undo.after = courseFingerprint(projectId);

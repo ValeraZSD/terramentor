@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
@@ -17,9 +16,6 @@ import { SettingNote } from '../ui/SettingRow';
 const KIND_LABEL: Record<DeletedItem['kind'], string> = {
     course: k("Course"), deck: k("Deck"), topic: k("Topic"), note: k("Note"), link: k("Link"), card: k("Card"), quiz: k("Quiz"),
 };
-/** A picture's cards deleted in one go are one row, named by the picture's title. */
-const kindOf = (item: DeletedItem, tr: TFunction) => item.cards ? tr("{{count}} cards from a picture", { count: item.cards }) : tr(KIND_LABEL[item.kind]);
-
 /** Rows drawn before "Show all": a deleted card is one row each, and there can be hundreds. */
 const FIRST = 20;
 
@@ -68,10 +64,10 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
         setRestoring(key);
         try {
             await api.restoreDeleted(item.table, item.id);
-            addToast('success', tr("Restored “{{title}}”", { title: item.title || kindOf(item, tr) }));
+            addToast('success', tr("Restored “{{title}}”", { title: item.title }));
             await Promise.all([load(), loadProjects({ silent: true })]);
         } catch (e: any) {
-            addToast('error', tr("Could not restore “{{title}}”", { title: item.title || kindOf(item, tr) }),
+            addToast('error', tr("Could not restore “{{title}}”", { title: item.title }),
                 e?.data?.code === 'parent_deleted' ? tr("What it was in is deleted too. Restore that first.") : e?.message);
             void load();
         } finally {
@@ -117,10 +113,10 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
                                 <li key={key} className="flex items-center gap-4 px-4 py-3">
                                     <div className="min-w-0 flex-1">
                                         <p className="break-words font-medium text-strong">
-                                            {item.title || kindOf(item, tr)}
+                                            {item.title || tr(KIND_LABEL[item.kind])}
                                         </p>
                                         <p className="text-sm text-muted">
-                                            {[item.title || !item.cards ? kindOf(item, tr) : null, item.projectName, tr("Deleted {{date}}", { date: dayLabel(item.deletedAt) })]
+                                            {[tr(KIND_LABEL[item.kind]), item.projectName, tr("Deleted {{date}}", { date: dayLabel(item.deletedAt) })]
                                                 .filter(Boolean).join(' · ')}
                                         </p>
                                     </div>

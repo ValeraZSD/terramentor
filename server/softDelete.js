@@ -20,7 +20,6 @@ import { sweepOrphanMedia } from './ankiImport.js';
 import { importsInTurn } from './storageRoom.js';
 import { stampUnstampedLessons } from './topicSource.js';
 import { statementCache } from './statements.js';
-import { forgetParts, partsAsked, settleCoverSet, settleCoverSets } from './coverSets.js';
 
 export { CONTENT_TABLES };
 
@@ -35,17 +34,6 @@ const TITLE = { projects: 'name', nodes: 'title', resources: 'title', flashcards
 
 const isContentTable = (t) => CONTENT_TABLES.includes(t);
 const now = () => prep(`SELECT ${NOW_ISO}`).pluck().get();
-/**
- * A time for deleting cards of the picture `set`. Cards of one picture with one
- * time come back as one (`deletedTogether`), so no two deletes of it share a
- * time, however close together they were made.
- */
-export function deleteTime(set) {
-    let at = now();
-    const used = prep('SELECT 1 FROM flashcards /* with deleted */ WHERE cover_set = ? AND deleted_at = ?');
-    while (set && used.get(set, at)) at = new Date(Date.parse(at) + 1).toISOString();
-    return at;
-}
 const rowOf = (table, id) => prep(`SELECT * FROM ${table} WHERE id = ?`).get(id);
 const markOf = (table, row) => `${table}:${row.uuid}`;
 /** Whether the app withdrew this deleted row, itself or with the row that took it. */
@@ -80,44 +68,24 @@ const TAKES = {
     ],
     resources: [], flashcards: [], quizzes: [],
 };
-/**
- * The cards of one picture that were deleted in one go (server/coverCards.js):
- * one entry in Recently deleted, which comes back or goes for good as one. Only
- * the row itself for anything else, a single covered part included.
- */
-const deletedTogether = (table, row) => (table !== 'flashcards' || !row.cover_set || row.deleted_by != null ? [row]
-    : prep(`SELECT f.* FROM flashcards f /* with deleted */ JOIN nodes n ON n.id = f.node_id
-        WHERE f.cover_set = ? AND f.deleted_at = ? AND f.deleted_by IS NULL AND n.project_id = ? ORDER BY f.id`)
-        .all(row.cover_set, row.deleted_at, projectIdOf(table, row)));
-
 const argsFor = (where, id) => Array((where.match(/\?/g) || []).length).fill(id);
 
 /**
  * Delete one row and what it takes with it. `by` is null for the learner's own
  * delete (listed in Recently deleted) or BY_APP. Returns the number of rows
- * marked, 0 when the row is missing or already deleted. `at` is one time for
- * several rows that go together.
- *
- * The other cards of a picture lose the part the learner deleted from their
- * drawing. With `at` the caller deletes several and writes the drawing itself.
+ * marked, 0 when the row is missing or already deleted.
  */
-export function softDelete(table, id, { by = null, at = null } = {}) {
+export function softDelete(table, id, { by = null } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
     return db.transaction(() => {
         const row = rowOf(table, id);
         if (!row || row.deleted_at) return 0;
-        const alone = !by && !at;
-        at ??= deleteTime(row.cover_set);
+        const at = now();
         let marked = prep(`UPDATE ${table} SET deleted_at = ?, deleted_by = ? WHERE id = ?`).run(at, by, id).changes;
         const mark = markOf(table, row);
         for (const [t, where] of TAKES[table]) {
             marked += prep(`UPDATE ${t} SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND ${where}`)
                 .run(at, mark, ...argsFor(where, id)).changes;
-        }
-        if (alone && table === 'flashcards' && row.cover_set) settleCoverSet(row.cover_set, projectIdOf(table, row));
-        else if (alone && table === 'nodes') {
-            // A course update can put the cards of one picture in several topics.
-            for (const set of prep('SELECT DISTINCT cover_set FROM flashcards /* with deleted */ WHERE deleted_by = ? AND cover_set IS NOT NULL').pluck().all(mark)) settleCoverSet(set, row.project_id);
         }
         return marked;
     })();
@@ -133,42 +101,28 @@ const isLive = ([t, id]) => !!prep(`SELECT 1 FROM ${t} WHERE id = ? AND deleted_
 
 /**
  * Bring back a deleted row and exactly the rows it took with it.
- * `{ restored, ids }` on success, `ids` being the rows the learner had deleted; `{ refused: 'not_deleted' | 'parent_deleted' }` when
- * there is nothing to restore here, `{ refused: 'picture_full' }` when a topic brings a picture more parts than it can have. `app: true` also restores a row the app
+ * `{ restored }` on success; `{ refused: 'not_deleted' | 'parent_deleted' }` when
+ * there is nothing to restore here. `app: true` also restores a row the app
  * withdrew (a report's undo); the learner's Restore never sees those.
  */
 export function restore(table, id, { app = false } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
-    const full = new Error('picture_full');
-    const bringBack = db.transaction(() => {
+    return db.transaction(() => {
         const row = rowOf(table, id);
         if (!row || !row.deleted_at) return { refused: 'not_deleted' };
         if (row.deleted_by != null && !(app && row.deleted_by === BY_APP)) return { refused: 'not_deleted' };
         const parent = parentOf(table, row);
         if (parent && !isLive(parent)) return { refused: 'parent_deleted' };
-        const ids = deletedTogether(table, row).filter(r => r.id === row.id || isLive(parentOf(table, r))).map(r => r.id);
-        let restored = 0;
-        for (const one of ids) restored += prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`).run(one).changes;
+        let restored = prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`).run(id).changes;
         const mark = markOf(table, row);
-        const covered = table !== 'nodes' ? []
-            : prep('SELECT id, cover_set FROM flashcards /* with deleted */ WHERE deleted_by = ? AND deleted_at IS NOT NULL AND cover_set IS NOT NULL').all(mark);
         for (const t of CONTENT_TABLES) {
             restored += prep(`UPDATE ${t} SET deleted_at = NULL, deleted_by = NULL WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(mark).changes;
         }
         // A saved lesson of a topic that was deleted when the app last opened
         // the library has no stamp yet: stamped now, before it can be edited.
         if (table === 'projects' || table === 'nodes') stampUnstampedLessons(db);
-        // The parts a topic brings back are on the other cards' drawing again, as its delete took them off.
-        for (const set of new Set(covered.map(c => c.cover_set))) {
-            if (settleCoverSet(set, row.project_id, { last: covered.map(c => c.id) }) === null) throw full;
-        }
-        return { restored, row, ids };
-    });
-    // Thrown, so that nothing of it stays written.
-    try { return bringBack(); } catch (err) {
-        if (err === full) return { refused: 'picture_full' };
-        throw err;
-    }
+        return { restored, row };
+    })();
 }
 
 /**
@@ -244,41 +198,12 @@ export function purge(table, id, { listed = false } = {}) {
         // Per-project dials live in `settings`, keyed by the project's uuid,
         // where no foreign key reaches them.
         if (table === 'projects') for (const prefix of PROJECT_SETTING_PREFIXES) clearProjectSetting(prefix, id);
-        // A deleted part is told from one that never had a card by its row: it leaves the other cards' drawing first.
-        if (table === 'flashcards' && row.cover_set) settleCoverSet(row.cover_set, projectIdOf(table, row));
-        else if (table === 'nodes') settleCoverSets(row.project_id);
-        const together = deletedTogether(table, row);
-        const parts = partsAsked(table === 'flashcards' ? together : table === 'nodes'
-            ? prep(`${SUBTREE} SELECT cover_set, covers FROM flashcards /* with deleted */ WHERE cover_set IS NOT NULL AND node_id IN (SELECT id FROM sub)`).all(id) : []);
-        const projectId = parts.size ? projectIdOf(table, row) : null;
-        for (const r of together) prep(`DELETE FROM ${table} WHERE id = ?`).run(r.id);
-        forgetParts(parts, projectId);
+        prep(`DELETE FROM ${table} WHERE id = ?`).run(id);
     })();
     freeDocumentAssets(docs, chunkIds);
     // In turn: an import under way has written pictures its rows do not name yet.
     if (hadMedia) void importsInTurn(async () => sweepOrphanMedia({ allowEmpty: true }));
     return { purged: true, docs: docs.length, media: hadMedia };
-}
-
-/**
- * What a card is called in the list. One made from a photo has no front words,
- * so its back names it. A covered part goes by its name: its front is the
- * picture's title, the same on every card, which names the whole picture; one
- * without a title goes by its first few parts.
- */
-const PARTS_LENGTH = 60;
-function cardTitle(row, together) {
-    const front = String(row.front ?? '').trim(), back = String(row.back ?? '').trim();
-    if (together.length > 1) {
-        const parts = together.map(r => String(r.back ?? '').trim()).filter(Boolean);
-        let some = parts[0] ?? '';
-        for (const part of parts.slice(1)) {
-            if (some.length + part.length + 2 > PARTS_LENGTH) { some += ', …'; break; }
-            some += `, ${part}`;
-        }
-        return front || some;
-    }
-    return row.cover_set ? back || front : front || back;
 }
 
 /**
@@ -297,12 +222,9 @@ export function listDeleted() {
     }
     for (const table of CONTENT_TABLES) {
         const rows = prep(`SELECT * FROM ${table} WHERE deleted_at IS NOT NULL AND deleted_by IS NULL`).all();
-        const listed = new Set();
         for (const row of rows) {
             const parent = parentOf(table, row);
-            if (listed.has(row.id) || (parent && !isLive(parent))) continue;
-            const together = deletedTogether(table, row).filter(r => r.id === row.id || isLive(parentOf(table, r)));
-            for (const r of together) listed.add(r.id);
+            if (parent && !isLive(parent)) continue;
             const projectId = projectIdOf(table, row);
             const took = tookBy.get(markOf(table, row)) ?? 0;
             out.push({
@@ -311,12 +233,12 @@ export function listDeleted() {
                 kind: table === 'projects' ? (row.kind === 'deck' ? 'deck' : 'course')
                     : table === 'nodes' ? (row.is_note ? 'note' : 'topic')
                         : { resources: 'link', flashcards: 'card', quizzes: 'quiz' }[table],
-                title: String((table === 'flashcards' ? cardTitle(row, together) : row[TITLE[table]]) ?? '').slice(0, 200),
+                // A card made from a photo has no front words; its back names it.
+                title: String((table === 'flashcards' && !String(row.front ?? '').trim() ? row.back : row[TITLE[table]]) ?? '').slice(0, 200),
                 deletedAt: row.deleted_at,
                 projectId: table === 'projects' ? null : projectId,
                 projectName: table === 'projects' ? null : prep('SELECT name FROM projects WHERE id = ?').pluck().get(projectId) ?? null,
                 took,
-                ...(together.length > 1 ? { cards: together.length } : {}),
             });
         }
     }

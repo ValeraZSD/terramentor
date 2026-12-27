@@ -117,6 +117,7 @@ eq(mediaTags([{ kind: 'image', name: 'cat.jpg' }]), '<img src="cat.jpg">', 'imag
 eq(mediaTags([{ kind: 'audio', name: 'a.mp3' }]), '[sound:a.mp3]', 'sound tag');
 eq(mediaTags([{ kind: 'image', name: 'c.jpg' }, { kind: 'audio', name: 'a.mp3' }]),
     '[sound:a.mp3]<img src="c.jpg">', 'audio is emitted before the picture, as on the card');
+eq(mediaTags([{ kind: 'image', name: 'c.jpg', hash: 'h' }], undefined, [{ hash: 'h' }]), '<img class="again" src="c.jpg">', 'a picture on both sides is shown once');
 eq(mediaTags([]), '', 'no media, no tags');
 eq(mediaTags(null), '', 'null media is safe');
 eq(mediaTags([{ kind: 'image' }]), '', 'a nameless entry emits nothing');
@@ -314,7 +315,7 @@ try {
         CREATE TABLE flashcards (
             id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT,
             media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT,
-            next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT, covers TEXT
+            next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT
         );
         ${LIVE}
         INSERT INTO projects (id, name) VALUES (1, 'Round Trip');
@@ -414,7 +415,7 @@ try {
     empty.exec(`
         CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE nodes (id INTEGER PRIMARY KEY, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
-        CREATE TABLE flashcards (id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT, media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT, next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT, covers TEXT);
+        CREATE TABLE flashcards (id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT, media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT, next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT);
         ${LIVE}
         INSERT INTO projects (id, name) VALUES (2, 'Nothing Here');
     `);
