@@ -710,10 +710,10 @@ try {
         check('... and on a paper with no grade', (await add({ nTerm: 1.2, gradeMin: null, gradeMax: null, passGrade: null })).status === 400);
 
         // A finished mock takes the N-term published after it was written.
-        const sat = mock.startSitting(plain.id);
-        mock.stopWriting(sat.id);
+        const sat = mock.startSitting(plain.id, { now: 0 });
+        mock.stopWriting(sat.id, { now: 60_000 });
         mock.setPartScore(sat.id, plain.parts[0].id, 1);
-        const before = mock.finishSitting(sat.id).result;
+        const before = mock.finishSitting(sat.id, { now: 120_000 }).result;
         check('1 of 76 on the straight line is a 1.1, said as such', before.grade === 1.1 && before.gradeRule === null, JSON.stringify([before.grade, before.gradeRule]));
         const setN = (id, nTerm) => call('PUT', `/api/mock-exams/papers/${id}/n-term`, { nTerm });
         const set = await setN(plain.id, 1.2);
@@ -729,7 +729,17 @@ try {
         check('taken away, the straight line is back', (await setN(plain.id, null)).body.paper.nTerm === null && mock.sittingDetail(sat.id).result.grade === 1.1);
         check('a body with no N-term changes nothing', (await call('PUT', `/api/mock-exams/papers/${kept.id}/n-term`, {})).status === 400 && mock.getPaper(kept.id).nTerm === 1.2);
         check('a paper that is not there is a 404', (await setN(999999, 1)).status === 404);
-        const oneQ = mock.startSitting(kept.id, { question: '1' });
+        const oneQ = mock.startSitting(kept.id, { question: '1', now: 0 });
+        const hundred = { total: 100, gradeMin: 0, gradeMax: 100, passGrade: 55 };
+        check('off the 1 to 10 scale an N-term is not used', mock.gradeRuleFor({ ...hundred, nTerm: 1.2 }, 60) === null
+            && mock.gradeFor({ ...hundred, nTerm: 1.2 }, 60) === 60 && mock.passPointsFor({ ...hundred, nTerm: 1.2 }) === mock.passPointsFor(hundred));
+        const { transform } = await import('esbuild');
+        const { code } = await transform(readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'nTermText.ts'), 'utf8'), { loader: 'ts', format: 'esm' });
+        const { readNTerm } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+        const typed = [['', null], ['  ', null], ['1,2', 1.2], ['1.2', 1.2], ['1,', 1], [',5', 0.5], ['0', 0], ['4', 4], ['۱٫۲', 1.2], ['١٫٢', 1.2],
+            ['1,25', undefined], ['4,1', undefined], ['-1', undefined], ['12', undefined], [',', undefined], ['een', undefined]];
+        const wrong = typed.filter(([text, value]) => readNTerm(text) !== value).map(([text]) => text);
+        check('a typed N-term is read with a comma, a point or an Arabic or Persian keyboard, and a slip is no N-term', wrong.length === 0, wrong.join(' | '));
         check('one question still has no grade', mock.sittingDetail(oneQ.id).result.grade === null && mock.sittingDetail(oneQ.id).result.gradeRule === null);
     });
 
@@ -761,7 +771,7 @@ try {
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
         check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points',
-            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)[\s\S]*?: null;/.test(dialog)
+            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: nTerm === undefined \? t\([^\n]*\n\s*: nTerm != null && \(gradeMin !== 1 \|\| gradeMax !== 10\) \? t\([^\n]*\n\s*: null;/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));
         check("Cancel is shown disabled, and Escape waits, while an upload runs (it would land in the course with nothing pointing at it)",

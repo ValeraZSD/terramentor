@@ -25,24 +25,28 @@ export function NTermField({ id, value, onChange, alone = false }: {
     id: string;
     value: string;
     onChange: (text: string) => void;
-    /** The only field of a dialog already titled N-term: it takes the focus and shows no second label. */
+    /** The only field of a dialog already titled N-term: it shows no second label. */
     alone?: boolean;
 }) {
     const { t } = useTranslation();
     const bad = readNTerm(value) === undefined;
+    // The site's name stands in every language's sentence: that word is the link.
+    const [before, after] = t("The official correction of a Dutch central exam (vmbo, havo, vwo); it shifts the grade. Find it on examenblad.nl, and leave this empty until it is published.").split('examenblad.nl');
     return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <label htmlFor={id} className={alone ? 'sr-only' : 'text-sm text-normal'}>{t("N-term")}</label>
-            <TextInput id={id} inputMode="decimal" autoComplete="off" autoFocus={alone} value={value} onChange={e => onChange(e.target.value)}
-                className="!w-20 text-center tabular-nums" aria-describedby={`${id}-help`} aria-invalid={bad || undefined} />
-            {/* Both lines keep their room, so a slip in the field moves nothing below it. */}
-            <p id={`${id}-help`} aria-live="polite" className="grid min-w-[min(100%,12rem)] flex-1 items-center text-sm">
-                <span className={`[grid-area:1/1] text-secondary ${bad ? 'invisible' : ''}`}>
-                    {t("For a Dutch central exam (vmbo, havo, vwo): look it up on examenblad.nl. No N-term yet? Leave it empty.")}
-                </span>
-                <span className={`[grid-area:1/1] text-warning ${bad ? '' : 'invisible'}`}>
-                    {t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })}
-                </span>
+        <div>
+            <label htmlFor={id} className={alone ? 'sr-only' : 'mb-1 block text-help font-medium text-strong'}>{t("N-term")}</label>
+            {/* The slip is said beside the field, so nothing below it moves. */}
+            <div className="flex items-center gap-3">
+                <TextInput id={id} inputMode="decimal" autoComplete="off" value={value} onChange={e => onChange(e.target.value)}
+                    className={`!w-20 shrink-0 text-center tabular-nums ${bad ? '!border-warning' : ''}`} aria-describedby={`${id}-slip ${id}-help`} aria-invalid={bad || undefined} />
+                <p id={`${id}-slip`} aria-live="polite" className="min-w-0 text-sm text-warning">
+                    {bad && t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })}
+                </p>
+            </div>
+            <p id={`${id}-help`} className="mt-1.5 text-sm text-secondary">
+                {before}
+                <a href="https://www.examenblad.nl" target="_blank" rel="noopener noreferrer" className="text-accent-fg hover:underline">examenblad.nl</a>
+                {after}
             </p>
         </div>
     );
@@ -81,7 +85,7 @@ export function NTermDialog({ paper, onClose, onSaved }: { paper: ExamPaper; onC
         >
             <form className="space-y-3" onSubmit={e => { e.preventDefault(); save(); }}>
                 <NTermField alone id="paper-n-term" value={text} onChange={setText} />
-                <p className="text-sm text-secondary">{t("Mocks you already graded with this paper get their grade from it too.")}</p>
+                <p className="text-sm text-secondary">{t("Grades of earlier mocks with this paper are worked out again.")}</p>
                 {error && <p role="alert" className="text-sm text-warning">{error}</p>}
             </form>
         </Modal>

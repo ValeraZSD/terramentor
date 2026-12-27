@@ -6,9 +6,16 @@ export const MAX_N_TERM = 4;
  * published, "1,2", or with a point; "1," on the way to 1,2 is still a number.
  */
 export function readNTerm(text: string): number | null | undefined {
-    const typed = text.trim();
+    // The digits and decimal mark of an Arabic or Persian keyboard, too.
+    const typed = text.trim()
+        .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660))
+        .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6f0))
+        .replace(/٫/g, '.');
     if (typed === '') return null;
     if (!/^(?:\d[.,]?|\d?[.,]\d)$/.test(typed)) return undefined;
     const value = Number(typed.replace(',', '.'));
     return value <= MAX_N_TERM ? value : undefined;
 }
+
+/** A sentence whose "N-term" never breaks at its hyphen. */
+export const wholeNTerm = (sentence: string) => sentence.replace(/N-term/g, 'N\u2011term');

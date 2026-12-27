@@ -68,6 +68,9 @@ function clockSeconds(seconds) {
 /** One decimal, as a grade is printed. */
 const oneDecimal = (x) => Math.round(x * 10 + 1e-9) / 10;
 
+/** An N-term counts only on the 1 to 10 scale its rule is written for. */
+const usesNTerm = ({ nTerm, gradeMin, gradeMax }) => nTerm != null && gradeMin === 1 && gradeMax === 10;
+
 /**
  * How a Dutch central exam's score becomes its grade, or null for a paper
  * with no N-term. The official rule (Regeling omzetting scores in cijfers VO,
@@ -79,8 +82,9 @@ const oneDecimal = (x) => Math.round(x * 10 + 1e-9) / 10;
  * `kind` is the line that decided ('main', 'low' or 'high') and `factor` its
  * slope: low = 1 + factor x points / total, high = 10 - factor x lost / total.
  */
-export function gradeRuleFor({ total, nTerm }, points) {
-    if (nTerm == null || !(total > 0)) return null;
+export function gradeRuleFor(shape, points) {
+    const { total, nTerm } = shape;
+    if (!usesNTerm(shape) || !(total > 0)) return null;
     const lowFactor = nTerm > 1 ? 18 : 4.5;
     const highFactor = nTerm > 1 ? 4.5 : 18;
     const main = { kind: 'main', factor: 9, exact: 9 * points / total + nTerm };
@@ -113,7 +117,7 @@ export function gradeFor(shape, points) {
 export function passPointsFor(shape) {
     const { total, gradeMin, gradeMax, passGrade } = shape;
     if (passGrade == null || gradeMin == null || gradeMax == null || !(total > 0)) return null;
-    if (shape.nTerm != null) {
+    if (usesNTerm(shape)) {
         // Three lines, no single one to turn round. The grade never falls as
         // points rise, so halving finds the first half point that passes.
         let low = 0, high = total * 2;

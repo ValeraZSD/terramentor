@@ -17,6 +17,7 @@ import { ClockToggle, ExamFrame } from './ExamFrame';
 import { PractiseWeakest } from './PractiseWeakest';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { isCourseDetail, type CourseMockDetail, type MockDetail } from './mockExamTypes';
+import { wholeNTerm } from './nTermText';
 
 /** One mock, whichever moment it is at: writing, marking or done. */
 export default function MockSittingScreen({ sittingId, onClose }: { sittingId: number; onClose: () => void }) {
@@ -457,8 +458,8 @@ function ResultScreen({ detail, onDone }: { detail: MockDetail; onDone: () => vo
     const nTermLine = () => {
         const rule = result.gradeRule!;
         const said = { total: fmt(result.total), factor: fmt(rule.factor), nTerm: fmt(paper.nTerm!, { decimals: 1 }) };
-        if (rule.kind === 'low') return t("grade = {{earned}} / {{total}} × {{factor}} + 1, the official rule for low scores with N-term {{nTerm}}.", { ...said, earned: fmt(result.earned) });
-        if (rule.kind === 'high') return t("grade = 10 − {{lost}} / {{total}} × {{factor}}, the official rule for high scores with N-term {{nTerm}} (points lost: {{lost}}).", { ...said, lost: fmt(result.total - result.earned) });
+        if (rule.kind === 'low') return t("grade = {{earned}} / {{total}} × {{factor}} + 1. With N-term {{nTerm}}, low scores follow their own official line, so that no points gives exactly 1.", { ...said, earned: fmt(result.earned) });
+        if (rule.kind === 'high') return t("grade = 10 − {{lost}} / {{total}} × {{factor}} (points lost: {{lost}}). With N-term {{nTerm}}, high scores follow their own official line, so that full marks give exactly 10.", { ...said, lost: fmt(result.total - result.earned) });
         return t("grade = {{earned}} / {{total}} × {{factor}} + {{nTerm}}, the official formula with N-term {{nTerm}}.", { ...said, earned: fmt(result.earned) });
     };
     const span = paper.gradeMax != null && paper.gradeMin != null ? fmt(paper.gradeMax - paper.gradeMin) : '';
@@ -484,7 +485,7 @@ function ResultScreen({ detail, onDone }: { detail: MockDetail; onDone: () => vo
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { earned: fmt(result.earned), total: fmt(result.total) })}</p>
                         </div>
                         <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
-                            {result.gradeRule ? nTermLine() : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
+                            {result.gradeRule ? wholeNTerm(nTermLine()) : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
                             {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
                         </p>
                     </div>

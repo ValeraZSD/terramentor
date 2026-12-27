@@ -11,7 +11,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { serverText } from '../../utils/serverText';
 import { NTermField, useDutchExams } from './NTerm';
-import { MAX_N_TERM, readNTerm } from './nTermText';
+import { MAX_N_TERM, readNTerm, wholeNTerm } from './nTermText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 
@@ -158,14 +158,14 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
                             {id => <Stepper id={id} value={passGrade} min={gradeMin} max={gradeMax} step={0.5} onChange={setPassGrade} label={t("Pass grade")} />}
                         </Field>
                     </div>
+                    {dutch && <div className="mt-4"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                        {nTerm != null
-                            ? t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) })
+                        {nTerm != null && gradeMin === 1 && gradeMax === 10
+                            ? wholeNTerm(t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) }))
                             : t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
                                 span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
                             })}
                     </p>
-                    {dutch && <div className="mt-3"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
                 </div>
                 <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
                     <Field label={t("The paper")}>{id => docSelect(id, t("Upload the paper"), paperDoc, setPaperDoc)}</Field>
