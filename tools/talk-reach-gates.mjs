@@ -76,6 +76,7 @@ try {
 
     const insert = (sql, ...v) => Number(db.prepare(sql).run(...v).lastInsertRowid);
     const project = insert("INSERT INTO projects (name, status) VALUES ('Biology', 'active')");
+    const elsewhere = insert("INSERT INTO projects (name, status) VALUES ('Chemistry', 'active')");
     const part = insert("INSERT INTO nodes (project_id, title) VALUES (?, 'Plants')", project);
     const node = insert("INSERT INTO nodes (project_id, parent_id, title, description) VALUES (?, ?, 'Photosynthesis', 'How leaves make sugar')", project, part);
     const other = insert("INSERT INTO nodes (project_id, parent_id, title, description) VALUES (?, ?, 'Respiration', 'How cells burn sugar')", project, part);
@@ -525,6 +526,39 @@ try {
     says('It is there.');
     const drawn = JSON.parse(last()?.actions || '[]').filter(x => x.change).map(x => x.change.after);
     ok('of two values for one setting only the last is drawn', drawn.join() === '26' && /to 26/.test(JSON.stringify(a?.response)), [drawn, last()?.actions, a]);
+    // Corrected to another thing of the same kind: only one is drawn, so the first makes room for it.
+    for (const [what, tool, first, second, was, is] of [
+        ['days off', 'prepare_days_off', { from: '2099-06-01', to: '2099-06-01' }, { from: '2099-06-04', to: '2099-06-04' }, /2099-06-01/, /2099-06-04/],
+        ['an outline', 'prepare_outline', { steps: [{ do: 'add', section: 'top', title: 'Acids' }] }, { course: String(elsewhere), steps: [{ do: 'add', section: 'top', title: 'Bases' }] }, /Acids/, /Bases/],
+    ]) {
+        since = last().id;
+        heard('Do the first one, or');
+        await uses(tool, first);
+        engine.emit({ type: 'interrupted' });
+        heard('no, the other.');
+        a = await uses(tool, second);
+        says('It is there.');
+        told = JSON.stringify(cards(since));
+        ok(`a guess about something else makes room where one is drawn: ${what}`, is.test(told) && !was.test(told) && /TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+    }
+    // Where more are drawn it may be one more: both stay, and the tutor knows of the first.
+    since = last().id;
+    heard('A card about moss, or');
+    await uses('prepare_card', { front: 'What is moss?', back: 'A small plant' });
+    engine.emit({ type: 'interrupted' });
+    heard('no, about fern.');
+    a = await uses('prepare_card', { front: 'What is fern?', back: 'A plant with fronds' });
+    says('It is there.');
+    told = JSON.stringify(cards(since));
+    ok('where more are drawn the tutor hears that the first still stands', /moss/.test(told) && /fern/.test(told) && /ALSO ON the screen[^.]*moss/.test(a?.response?.result ?? ''), [told, a]);
+    // Typed again before the tutor spoke: the box stays with the words that asked for it.
+    since = last().id;
+    await call('POST', `/api/talk/${t.id}/say`, { text: 'Rename the course to Sedges' });
+    await uses('prepare_course_change', { name: 'Sedges' });
+    await call('POST', `/api/talk/${t.id}/say`, { text: 'What is a cell?' });
+    says('The unit of life.');
+    const typedTwice = cards(since);
+    ok('a change stands under the typed words that asked for it, also when more is typed', typedTwice.length === 4 && /name: Sedges/.test(typedTwice[1].content) && !/Sedges/.test(typedTwice[3].content), typedTwice);
     // Two of one whole sentence both stay, also when its end is written down late.
     since = last().id;
     heard('Make two cards about');

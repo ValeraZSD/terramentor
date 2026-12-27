@@ -704,7 +704,7 @@ export function createTalkSession({
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);
-            return 'not' in added ? refuse(added.not) : reply({ result: (added.again ? preparedAlready(made) : preparedNote(added.box, added.less)) + takenOff(added.gone) });
+            return 'not' in added ? refuse(added.not) : reply({ result: (added.again ? preparedAlready(made) : preparedNote(added.box, added.less)) + takenOff(added.gone) + stillThere(added.still) });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -780,8 +780,11 @@ export function createTalkSession({
     /** Told to the model, so English. @param {string} [gone] */
     const takenOff = (gone) => (gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${gone}. If they want that as well, prepare it again.` : '');
 
-    /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, what went to make room for it, or why the page would not show it.
-     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string } | { not: string }} */
+    /** One of another thing may be what they took back or one more they asked for: only the tutor heard which. @param {string[]} [still] */
+    const stillThere = (still) => (still?.length ? ` ALSO ON the screen, prepared before they had finished: ${still.join('; ')}. If they changed their mind about that, say that it is still there and that nothing happens unless they press it.` : '');
+
+    /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, what went to make room for it, what else stands there from before they had finished, or why the page would not show it.
+     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string, still?: string[] } | { not: string }} */
     function addPrepared(made) {
         forget();
         // Every change of a setting is given a `ref` of its own.
@@ -820,7 +823,16 @@ export function createTalkSession({
         if (old) {
             prepared = prepared.filter(p => p !== old);
             lately = lately.filter(l => l.made !== old);
-        } else if (prepared.filter(p => p.kind === made.kind && !tail?.boxes.has(p)).length >= MOST[/** @type {keyof typeof MOST} */ (made.kind)]) {
+        }
+        const most = MOST[/** @type {keyof typeof MOST} */ (made.kind)];
+        const drawn = prepared.filter(p => p.kind === made.kind && !tail?.boxes.has(p));
+        // Only one is drawn, and that one was made too early: what they said since is what they want.
+        const tooEarly = !old && most === 1 && drawn.length === 1 && guesses.has(drawn[0]) ? drawn[0] : null;
+        if (tooEarly) {
+            prepared = prepared.filter(p => p !== tooEarly);
+            lately = lately.filter(l => l.made !== tooEarly);
+            gone = tooEarly.say;
+        } else if (!old && drawn.length >= most) {
             return { not: 'NOT PREPARED: the screen shows no more of these under one answer. Say what is there, and offer to go on with the rest once they have looked at it.' };
         }
         prepared.push(box);
@@ -829,7 +841,7 @@ export function createTalkSession({
         lately.push({ made: box, at: now(), spoke });
         counts.prepared++;
         // Not stored yet, the earlier one was just taken out.
-        return { box, less: less && !old, gone };
+        return { box, less: less && !old, gone, still: drawn.filter(p => p !== old && p !== tooEarly && guesses.has(p)).map(p => p.say) };
     }
 
     /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */
@@ -1151,6 +1163,8 @@ export function createTalkSession({
             cutOff();
             // Words said just before typing are a turn of their own, also those heard since an earlier typed one.
             while (asked || said || over) finishTurn(false);
+            // Prepared for the typed turn before, which nobody spoke of yet.
+            keepPrepared();
             counts.typed++;
             heardThem();
             resay = '';
