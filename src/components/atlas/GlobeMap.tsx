@@ -330,8 +330,8 @@ const STAGE_QUIET = 0.88;
 const STAGE_ABROAD = 0.39;
 /** At the end, and after a drag, it is left out sooner than written mostly on another course's land. */
 const STAGE_ASTRAY = 0.5;
-/** Ground of its own course, but of another land than the most of its places are on, counts this much of a stranger's. */
-const STAGE_NEXT = 0.5;
+/** A name is inside a land with no more than this much of it on any other. */
+const STAGE_OVER = 0.125;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -2637,26 +2637,32 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 else if (it && !it.last && !it.on && !it.at) it = undefined;
                 let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
                 let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && fair(it.layout, spot.x, spot.y);
-                /** With a `home`, the ground of another land of the same course counts too. */
-                const strange = (layout: NameLayout, x: number, y: number, home?: number) => {
+                /** With a `home`, another land of the same course is as strange as a stranger's. */
+                const strange = (layout: NameLayout, x: number, y: number, home?: number, sea = 0.4) => {
                     const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
-                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : courseOf.get(owner) !== part?.course ? 1 : home !== undefined && owner !== home ? STAGE_NEXT : 0); }, 0) / under.length;
+                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? sea : courseOf.get(owner) !== part?.course || (home !== undefined && owner !== home) ? 1 : 0); }, 0) / under.length;
                 };
+                /** All at sea is in no land. */
+                const inside = (s: { layout: NameLayout; x: number; y: number }, land: number) => strange(s.layout, s.x, s.y, land, 0) <= STAGE_OVER && strange(s.layout, s.x, s.y, land) < STAGE_ABROAD;
                 const among = (of: typeof every, home?: number) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), fair, (layout, x, y) => strange(layout, x, y, home));
                 // Land by land, so that it lies inside one of them; between them only when none has room.
                 const search = () => {
+                    let partly: ReturnType<typeof among> = null;
                     for (const land of lands) {
                         const spot = among(seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)), land);
-                        if (spot && strange(spot.layout, spot.x, spot.y, land) < STAGE_ABROAD) return spot;
+                        if (spot && inside(spot, land)) return spot;
+                        if (spot && !partly && strange(spot.layout, spot.x, spot.y) < STAGE_ABROAD) partly = spot;
                     }
-                    return among(every);
+                    return partly ?? among(every);
                 };
                 const astray = () => !!it && !!spot && strange(it.layout, spot.x, spot.y) > STAGE_ASTRAY;
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
                     const best = search();
                     it.last = true;
                     // The land under it can have become another course's since: then it goes, even to no place at all.
-                    it.leaves = astray() || !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY;
+                    const now = { layout: it.layout, x: spot.x, y: spot.y };
+                    it.leaves = astray() || !!best && (lands.some(l => inside(best, l)) ? !lands.some(l => inside(now, l)) || Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH
+                        : Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY);
                 }
                 fits &&= !it?.leaves;
                 // It comes back where it was, and looks for another place only when that one is taken or gone.
@@ -2669,7 +2675,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
                         missed.set(name, scene);
                         // The better place is taken: the old one will do.
-                        if (it?.leaves && !astray()) { it.leaves = false; nameFading = true; }
+                        if (it?.leaves && at && at[2] > NAME_LIMB[0] && !astray()) { it.leaves = false; nameFading = true; }
                         continue;
                     }
                     missed.delete(name);
