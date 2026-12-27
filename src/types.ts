@@ -144,6 +144,9 @@ export interface Project {
      *  complete, so the leaf-status counters read 0% forever. */
     card_count?: number;
     seen_card_count?: number;
+    /** 1 while a word list of it waits for words or meanings: with no card yet
+     *  it is a deck all the same (`cardsOrWaiting`). */
+    list_waiting?: number;
     schedule?: ScheduleSummary;
     due_flashcard_count?: number;
     insights?: string | null;
@@ -597,6 +600,9 @@ export interface AssistantWordListState {
     running: boolean;
     /** Its words are not chosen yet. */
     choosing: boolean;
+    /** Why the app took the empty deck away again: the learner has every word,
+     *  no word could be used, or they stopped it. */
+    ended?: 'owned' | 'none' | 'stopped';
 }
 
 /** A word list made into a deck: `targetId` is the deck. */

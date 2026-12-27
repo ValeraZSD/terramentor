@@ -25,6 +25,12 @@ const ENTRY_MAX = 60;
 /** How many words one call is told to leave out. */
 const AVOID_MAX = 400;
 
+// A noun as its dictionary entry, where that carries the article.
+/** @type {Record<string, string>} */
+const NOUN = {
+    nl: 'het huis', de: 'das Haus', fr: 'la maison', es: 'la casa', it: 'la casa', pt: 'a casa', el: 'το σπίτι',
+    sv: 'ett hus', da: 'et hus', nb: 'et hus', ro: 'o casă',
+};
 // The articles a noun is listed with, by language. A word that IS an article
 // stays: it is only taken off when something follows it.
 /** @type {Record<string, string>} */
@@ -59,7 +65,7 @@ export function wordKey(text, language) {
  * @param {string} language
  */
 function keysOf(side, language) {
-    return stripCardMarkup(String(side ?? '')).replace(BRACKETS, ' ').split(/[,;/\n]/)
+    return stripCardMarkup(String(side ?? '')).replace(BRACKETS, ' ').split(/[,;/\n、，；،؛]/)
         .filter(p => p.trim().length <= ENTRY_MAX).map(p => wordKey(p, language)).filter(Boolean);
 }
 
@@ -119,9 +125,9 @@ CRITICAL: Output ONLY a JSON object:
 {"words": ["...", "..."]}
 Rules:
 1. Every entry is one ${source} word, or one fixed expression where ${source} says it so, spelled and written as ${source} is written.
-2. The form a dictionary lists: a verb in the infinitive (or the form ${source} dictionaries use), an adjective uninflected, a noun in the singular${ARTICLES[language] ? ', with its article' : ''}.
+2. The form a dictionary lists: a verb in the infinitive (or the form ${source} dictionaries use), an adjective uninflected, a noun in the singular${NOUN[language] ? `, ALWAYS with its article in front ("${NOUN[language]}")` : ''}.
 3. Words that fit what the list is for and its level, the ones met most often first. Real, current words only: never a name, a brand or an invented word.
-4. No entry twice, and no two forms of the same word.
+4. No entry twice, and no two forms of the same word: never a singular and its plural, never a verb and its past form.
 5. The words only: no translation, no number, no pronunciation, no note.`;
     const user = `The list: ${name}${about ? `\nWhat it is for: ${about}` : ''}
 Give ${count} words.${avoid.length ? `\nLeave these out, the learner has them: ${avoid.join(', ')}` : ''}`;
@@ -132,9 +138,10 @@ Give ${count} words.${avoid.length ? `\nLeave these out, the learner has them: $
  * Up to `count` words for the list, none the learner has. `known` counts the
  * entries left out for that reason, `replies` the answers that could be read.
  * @param {AskedList & { count: number }} list
- * @param {{ owned: Set<string>, signal?: AbortSignal }} how
+ * `wanted` says, before each call, whether anybody still waits for the words.
+ * @param {{ owned: Set<string>, signal?: AbortSignal, wanted?: () => boolean }} how
  */
-export async function chooseWords({ name, about, count, language }, { owned, signal }) {
+export async function chooseWords({ name, about, count, language }, { owned, signal, wanted = () => true }) {
     /** @type {string[]} */
     const words = [];
     /** @type {Set<string>} */
@@ -142,7 +149,7 @@ export async function chooseWords({ name, about, count, language }, { owned, sig
     /** @type {Map<string, string>} */
     const leftOut = new Map();
     let replies = 0;
-    for (let round = 0; round < CHOICE_ROUNDS && words.length < count; round++) {
+    for (let round = 0; round < CHOICE_ROUNDS && words.length < count && wanted(); round++) {
         const need = count - words.length;
         const { system, user } = wordChoicePrompt({ name, about, language }, {
             // A few more than needed: some are ones the learner has.

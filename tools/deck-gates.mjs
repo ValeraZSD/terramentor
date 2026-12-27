@@ -791,6 +791,11 @@ rmSync(scratch, { recursive: true, force: true });
         eq(`client rule: ${what}`, client.countsInCards(input), want);
         eq(`server rule: ${what}`, server(input), want);
     }
+    // A deck whose word list has no card yet is a deck, not a course with
+    // nothing in it; one that is taught keeps its course page.
+    const waiting = (p) => client.countsInCards({ teaches: p.teaches, topics: 1, cards: client.cardsOrWaiting(p) });
+    check('a deck still waiting for its first card is a deck', waiting({ teaches: false, card_count: 0, list_waiting: 1 }) && !waiting({ teaches: false, card_count: 0, list_waiting: 0 })
+        && !waiting({ teaches: true, card_count: 0, list_waiting: 1 }));
     // …and no component carries a copy of it: the inline shape each of three
     // copies had. The control is the line ProjectCard had.
     const INLINE_RULE = /teaches\s*===\s*false\s*\|\||teaches\s*!==\s*false\s*;/;

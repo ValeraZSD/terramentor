@@ -26,7 +26,7 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
 import { CompactCard } from './projects/CompactCard';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
-import { countsInCards } from '../utils/projectShape';
+import { cardsOrWaiting, countsInCards } from '../utils/projectShape';
 import { sourceOf } from './projects/madeFrom';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -84,7 +84,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // in cards however its teaching switch is set.
     const cards = project.card_count ?? 0;
     const topics = project.topic_count ?? 0;
-    const isDeck = countsInCards({ teaches: project.teaches, topics, cards });
+    const isDeck = countsInCards({ teaches: project.teaches, topics, cards: cardsOrWaiting(project) });
     // The bar is the one number the server computes for every surface
     // (`server/progress.js`): a topic closed by hand counts 1, a topic whose
     // content is cards counts the share of them met, and every topic weighs
@@ -93,7 +93,8 @@ export default function ProjectCard({ project }: { project: Project }) {
     // A taught import has both halves and both are true, so the card prints
     // both: the count of topics closed, and the cards underneath it.
     const alsoHasCards = !isDeck && cards > 0;
-    const cardsMet = t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count || 0), value2: num(cards) });
+    const noCards = isDeck && cards === 0;
+    const cardsMet = noCards ? t("No cards yet") : t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count || 0), value2: num(cards) });
 
     const handleDelete = async (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -303,7 +304,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // action. Study goes straight into the course's stream; Try again for a
     // course whose writing failed; nothing while it is written. A course still
     // being written in phases keeps a way to watch that run.
-    const study = status === 'active' && (
+    const study = status === 'active' && !noCards && (
         <Button
             variant="neutral"
             className="shrink-0"

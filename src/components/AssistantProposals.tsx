@@ -1760,7 +1760,7 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
     );
 }
 
-/** The deck each word-list card made, or null for none, for the page's life. */
+/** The deck each word-list card made, one gone since included, or null for none, for the page's life. */
 const wordListDecks = new Map<string, { projectId: number; list: AssistantWordListState } | null>();
 /** Cards answered "Not now". Nothing is stored: nothing was made. */
 const wordListsDeclined = new Set<string>();
@@ -1783,10 +1783,11 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     const projects = useStore(s => s.projects);
     const loadProjects = useStore(s => s.loadProjects);
     const num = useNumberFormat();
-    const [deck, setDeckState] = useState(() => wordListDecks.get(cardKey));
+    const [made, setMadeState] = useState(() => wordListDecks.get(cardKey));
+    const deck = made && !made.list.live ? null : made;
     const [declined, setDeclined] = useState(() => wordListsDeclined.has(cardKey));
     const [busy, setBusy] = useState(false);
-    const setDeck = (d: { projectId: number; list: AssistantWordListState } | null) => { wordListDecks.set(cardKey, d); setDeckState(d); };
+    const setMade = (d: { projectId: number; list: AssistantWordListState } | null) => { wordListDecks.set(cardKey, d); setMadeState(d); };
     const place = source ?? pressIds.get(cardKey) ?? null;
     const tasks = useStore(s => taskStateKey(s.aiTasks, 'flashcards'));
     const asked = useRef(0);
@@ -1795,8 +1796,8 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         // With no answer the last known state stands; a first look with none offers the deck.
         const edit = from ? await api.getAssistantEdit(from).then(r => r.edit, () => undefined) : null;
         if (mine !== asked.current) return;
-        if (edit?.kind === 'word_list' && edit.list.live) setDeck({ projectId: edit.targetId, list: edit.list });
-        else if (edit !== undefined || !wordListDecks.has(cardKey)) setDeck(null);
+        if (edit?.kind === 'word_list') setMade({ projectId: edit.targetId, list: edit.list });
+        else if (edit !== undefined || !wordListDecks.has(cardKey)) setMade(null);
     };
     // `projects`' own length: a deck deleted on another screen is offered again.
     useEffect(() => {
@@ -1827,13 +1828,19 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     const Mark = busy ? Loader2 : deck ? ArrowUpRight : ListPlus;
 
     const list = deck?.list;
+    // The app took the empty deck away again: said until the next press.
+    const ended = busy ? undefined : made?.list.ended;
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
             : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
-                : list.cards === 0 && list.words > 0 ? <ActionState tone="unsure">{t("{{fmt}} words from your list wait for a meaning.", { count: list.words, fmt: num(list.words) })}</ActionState>
-                    : <ActionState tone="done">{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>
+                : <>
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done">{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words from your list wait for a meaning.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
-            : declined ? <ActionState plain>{t("Nothing was made.")}</ActionState> : null;
+            : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
+                : ended === 'owned' ? <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
+                    : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
         <ActionBlock icon={ListPlus} heading={t("A word list")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
             <div className="px-3 py-2 space-y-2">
@@ -1847,10 +1854,10 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                     </div>
                 </div>
                 {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
-                {!deck && <p className="text-help text-muted">{t("Makes a new deck, without the words you already have. A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</p>}
+                {!deck && <p className="text-help text-muted">{t("Makes a new deck, without the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
             </div>
             <ActionFoot state={state}>
-                {!deck && !declined && <Button size="sm" variant="quiet" disabled={busy} onClick={decline}>{t("Not now")}</Button>}
+                {!deck && !declined && !ended && <Button size="sm" variant="quiet" disabled={busy} onClick={decline}>{t("Not now")}</Button>}
                 {/* One button that becomes Open, so the focus stays on it; the
                     second press of a double-click never opens the deck. */}
                 <Button

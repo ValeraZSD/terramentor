@@ -495,7 +495,11 @@ export function editBySource(source) {
         before: publicSide(JSON.parse(rec.before)), after: publicSide(JSON.parse(rec.after)),
         undone: !!rec.undone_at,
     };
-    if (rec.kind === 'word_list') return { ...edit, list: wordListNow(rec.target_id) };
+    if (rec.kind === 'word_list') {
+        // `ended`: why the app took the empty deck away again (server/wordListDeck.js).
+        const { ended, ...after } = edit.after;
+        return { ...edit, after, list: { ...wordListNow(rec.target_id), ...(ended ? { ended } : {}) } };
+    }
     // A saved file whose Undo KEPT it (renamed or moved since) is still in the
     // library: the redrawn preview says so, not "Removed". Undo deletes the
     // row otherwise, and document ids are AUTOINCREMENT (never reused), so a

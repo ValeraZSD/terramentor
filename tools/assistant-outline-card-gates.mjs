@@ -387,8 +387,11 @@ console.log('--- 7. a word list ---');
     };
     const m = await show('701');
     const text = m.host.textContent;
-    check('it says what will be made: the name, how many, both languages, what for, a new deck and the most a list holds',
-        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'cooking at home, A2', 'a new deck', 'at most 100 words'].every(w => text.includes(w)), text);
+    check('it says what will be made: the name, how many, both languages, what for, and a new deck',
+        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'cooking at home, A2', 'a new deck'].every(w => text.includes(w)) && !text.includes('at most 100'), text);
+    const full = await show('702', { lists: [{ ...LIST, count: 100 }] });
+    check('...and the most a list holds only where the list is that long', /at most 100 words/.test(full.host.textContent), full.host.textContent);
+    full.done();
     await press(m.host, 'Not now');
     check('"Not now" makes nothing and says so', posts.length === 0 && /Nothing was made\./.test(m.host.textContent) && !button(m.host, 'Not now'));
     check('...the focus goes to the button that is left, so it can still be made', document.activeElement === button(m.host, 'Make the deck'));
@@ -414,6 +417,16 @@ console.log('--- 7. a word list ---');
     await act(async () => { globalThis.__setState({ projects: [{ id: 3, name: 'x', color: '#123456' }] }); });
     await wait(40);
     check('a deck deleted since is offered again', !!button(again.host, 'Make the deck') && !button(again.host, 'Open'), again.host.textContent);
+    deck = live({ cards: 10, words: 30 });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'cancelled' }] }); });
+    await wait(40);
+    check('a deck written in part says what is there and what waits', /Deck made with 10 cards/.test(again.host.textContent) && /30 words from your list wait/.test(again.host.textContent), again.host.textContent);
+    for (const [ended, says] of [['owned', /already have every word/], ['none', /No words came back/], ['stopped', /Nothing was made/]]) {
+        deck = { ...live(), live: false, ended };
+        await act(async () => { globalThis.__setState({ aiTasks: [{ id: ended, kind: 'flashcards', status: 'error' }] }); });
+        await wait(40);
+        check(`a deck the app took away again (${ended}) says why, and can be made again`, says.test(again.host.textContent) && !!button(again.host, 'Make the deck') && !button(again.host, 'Open'), again.host.textContent);
+    }
     again.done();
 
     // No stored id for the answer: its deck can still be asked about.

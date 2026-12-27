@@ -136,24 +136,24 @@ export default function DeckDashboard() {
                         {/* Indented by the badge (h-10) plus the gap (gap-3), in
                             rem like them: `52px` drifted off the title as soon as
                             `ui_scale` moved (30px short at 160%). */}
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 sm:ms-[3.25rem]">
+                        {deck.totals.cards > 0 && <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 sm:ms-[3.25rem]">
                             {t("{{fmt}} cards", { count: deck.totals.cards, fmt: fmt(deck.totals.cards) })}
                             {/* JSX drops the newline between these, so the space before each
                                 separator has to be written: "1 828 cards· 27 sections". */}
                             {deck.stages.length > 1 && <>{' '}{t("· {{fmt}} sections", { count: deck.stages.length, fmt: fmt(deck.stages.length) })}</>}
                             {deck.seen > 0 && <>{' '}{t("· {{fmt}} met so far", { fmt: fmt(deck.seen) })}</>}
-                        </p>
+                        </p>}
                     </div>
                     <IconButton onClick={() => setReloadKey(k => k + 1)} title={t("Refresh")} label={t("Refresh deck statistics")} icon={<RefreshCw className="h-5 w-5" />} />
                 </div>
 
                 {/* The panel keeps its own counts, so Refresh has to reach it, and a
                     session ending in it has to refresh the header's "met so far". */}
-                <CardsPanel key={currentProjectId} projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} />
+                <CardsPanel key={currentProjectId} projectId={currentProjectId} showStages reloadKey={reloadKey} onSessionEnd={() => setReloadKey(k => k + 1)} onDeck={setDeck} />
 
-                <ProjectStudyTimeSection projectId={currentProjectId} reloadKey={reloadKey} />
+                {deck.totals.cards > 0 && <ProjectStudyTimeSection projectId={currentProjectId} reloadKey={reloadKey} />}
 
-                {canTeach && (
+                {canTeach && deck.totals.cards > 0 && (
                     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div className="min-w-0">
