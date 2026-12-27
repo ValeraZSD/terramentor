@@ -314,6 +314,22 @@ console.log('--- two copies change the same thing ---');
         check(`a later first tap, made ${order} and sent after: it stands`,
             [w.master, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', text).map(r => [r.named, r.rating])), Array(3).fill([[0, 'not_good']]));
     }
+    // A mind changed before the first tap is sent, with the other copy's tap in between: on a desktop, on the site.
+    for (const [n, c, where] of [[4, d1, 'a desktop'], [5, w.master, 'the site']]) {
+        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), n, `Text ${n}`, d1.iso()));
+        await w.settle();
+        const text = uuidOf(d1, 'lessons', 'part_index = ?', n);
+        const tap = (on, rating) => on.stamp(() => (on.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', text)
+            ? on.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, on.iso(), text)
+            : on.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(on, 'lessons', text), idOf(on, 'nodes', X), n, rating, on.iso())));
+        w.later(); tap(c, 'not_good');
+        w.later(); tap(d2, 'not_good');
+        w.later(); tap(c, 'good');
+        await w.sync(d2);
+        await w.settle();
+        check(`a rating changed on ${where} before it was sent, after another copy's tap: the change stands`,
+            [w.master, d1, d2].map(x => x.all('SELECT rating FROM lesson_ratings WHERE uuid = ?', text).map(r => r.rating)), Array(3).fill(['good']));
+    }
     w.close();
 }
 
