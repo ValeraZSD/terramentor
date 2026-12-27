@@ -77,7 +77,8 @@ export default function StudyDashboard() {
     const [loadError, setLoadError] = useState<unknown>(null);
     const [attempt, setAttempt] = useState(0);
     const [asking, setAsking] = useState(false);
-    const settled = useRef<(() => void) | null>(null);
+    // Everyone waiting for the answer: two may ask before it comes.
+    const settled = useRef<(() => void)[]>([]);
     useEffect(() => {
         if (currentProjectId == null) return;
         let live = true;
@@ -106,7 +107,7 @@ export default function StudyDashboard() {
             setAsking(false);
             setAnsweredFor(currentProjectId);
             setLoadError(failed);
-            settled.current?.();
+            settled.current.splice(0).forEach(done => done());
         });
         return () => { live = false; };
     }, [currentProjectId, attempt]);
@@ -123,7 +124,7 @@ export default function StudyDashboard() {
         // A list that is here is read again by the load itself, if it has to be.
         // Handed back, so Try again shows it is trying until both have answered.
         return Promise.all([
-            new Promise<void>(done => { settled.current = done; }),
+            new Promise<void>(done => { settled.current.push(done); }),
             projectsLoaded ? null : useStore.getState().loadProjects({ silent: true }),
         ]);
     };

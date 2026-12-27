@@ -333,7 +333,7 @@ await onPage({}, 1, null, async (s) => {
     check('…and does not take back what was said of this one', s.shown.at(-1) === 'gone', s.shown.join(' → '));
     await s.open(1);
     await answerAllHubs(s, 1);
-    check('…nor is it said of the next one opened', s.shown.slice(-2).join(' → ') === 'spinner → hub1', s.shown.join(' → '));
+    check('…nor is it said of the next one opened', s.shown.join(' → ') === 'spinner → gone → spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, outline(1), async (s) => {
     // Added on another device: this list does not have it yet.
