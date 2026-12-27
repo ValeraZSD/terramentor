@@ -386,7 +386,7 @@ section('A course row\'s shorter names');
     };
     // Languages whose full names leave a 390px phone's row as bare icons, and the
     // names that did not fit there: one of them back in full empties the row again.
-    const SHORTENED = { fr: 'Dashboard', ar: 'Dashboard', id: 'Vault,Plan', ja: 'Dashboard,Outline', vi: 'Dashboard,Vault,Plan' };
+    const SHORTENED = { fr: 'Dashboard', ar: 'Dashboard', he: 'Vault', id: 'Vault,Plan', ja: 'Dashboard,Outline', ro: 'Dashboard', sv: 'Dashboard', vi: 'Dashboard,Vault,Plan' };
     for (const code of Object.keys(SHORTENED)) {
         const row = rowIn(code);
         const cut = row.filter(n => n.word !== n.name);
