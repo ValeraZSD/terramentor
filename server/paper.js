@@ -234,7 +234,7 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
 const READ_PAGE_PROMPT =
     'You are the marker\'s eyes. You are looking at a photograph of a learner\'s handwritten work — writing, drawings, or both — and your report is the ONLY thing the marker will ever see of this page. Whatever you leave out cannot be credited to them.\n' +
     'Report the page in reading order as GitHub-flavoured Markdown, keeping every question or part label (1, 2, a, b, i, ii, ①) exactly where it sits on the page, so the marker can tell which working answers which part.\n' +
-    'WRITING — transcribe it exactly, mathematics in LaTeX (inline $...$, displayed $$...$$). Copy mistakes faithfully: a wrong sign, a dropped term or a slip in arithmetic must survive exactly as written — you are not correcting the work, and silently fixing an error hides the very thing being marked. Mark what you genuinely cannot read, or what runs out of the frame, as [illegible] rather than guessing. Note crossed-out working as ~~struck through~~ if it is still readable, otherwise ignore it.\n' +
+    'WRITING — transcribe it exactly, mathematics in LaTeX (inline $...$, displayed $$...$$). Copy mistakes faithfully: a wrong sign, a dropped term or a slip in arithmetic must survive exactly as written — you are not correcting the work, and silently fixing an error hides the very thing being marked. Mark what you genuinely cannot read, or what runs out of the frame, as [illegible] rather than guessing or skipping it (a grey smear or a washed-out patch where lines of writing should be IS writing). Note crossed-out working as ~~struck through~~ if it is still readable, otherwise ignore it.\n' +
     'DRAWINGS — never write "[diagram]" or a one-line summary. Describe the drawing completely enough that someone who cannot see it could redraw it: what is drawn, how many of each feature, where each sits relative to the others, which lines are straight, parallel or closed, what is shaded and how heavily, and EVERY letter, number and mark written on or beside it together with the thing each one labels ("four dots sit on the axis, one at each end and two evenly between them, each with N written under it; the three arcs between them each have A written above"). Be exhaustive about labels above all — the marker cannot tell an unmentioned label from a missing one.\n' +
     'Say plainly what is ABSENT where the absence is meaningful ("the right-hand end carries no label", "no axes are drawn").\n' +
     'Never judge, grade, score, correct or praise. Report what is there; the marking is not yours.\n' +
@@ -358,6 +358,9 @@ function normalizeGrade(raw, exercise) {
     };
 }
 
+/** A point the marker did not rule on, nor say where it would be: worth one more ask before the learner is sent for another photo. */
+const passedOver = (grade) => grade.readable && grade.results.some(r => r.unread && !r.comment);
+
 /**
  * Read and mark the page in ONE pass. Returns `{ grade, raw }`: `grade` is null
  * when the model's answer is not a usable object, and `raw` is its last reply so
@@ -368,18 +371,20 @@ export async function gradePage(exercise, imageBuffer, { signal, model, mime = '
     const prompt = AI_PROMPTS.paper_grade_visual(exercise, exercise.mode === 'photo', { lang, earlier });
     let raw = '';
     let lastErr = null;
+    let part = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             raw = String(await transcribeImageToText(imageBuffer, { signal, model, prompt, mime, timeout: 180000, callId: 'paper.grade_page' }) || '').trim();
             const grade = normalizeGrade(parseObjectResponse(raw), exercise);
-            if (grade) return { grade, raw };
+            if (grade && !passedOver(grade)) return { grade, raw };
+            part ??= grade;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             lastErr = err;
         }
     }
     if (lastErr && !raw) throw lastErr;
-    return { grade: null, raw };
+    return { grade: part, raw };
 }
 
 /**
@@ -388,17 +393,19 @@ export async function gradePage(exercise, imageBuffer, { signal, model, mime = '
  */
 export async function gradeTranscription(exercise, transcription, { signal, lang = null, earlier = null } = {}) {
     const isDrawing = exercise.mode === 'photo';
+    let part = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const { system, user } = AI_PROMPTS.paper_grade(exercise, transcription, isDrawing, { lang, earlier });
             const resp = await generateResponse(user, system, [], { temperature: 0.2, signal, job: 'checks', callId: 'paper.grade_text' });
             const grade = normalizeGrade(parseObjectResponse(resp), exercise);
-            if (grade) return grade;
+            if (grade && !passedOver(grade)) return grade;
+            part ??= grade;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
         }
     }
-    return null;
+    return part;
 }
 
 /** Why a photo was not marked: `reason` in English, its key for the learner's language. */
@@ -470,6 +477,7 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     if (seen(held)) return partly(held);
     // Read again: another photo may have settled points while this one was with the model.
     const nothing = (text, feedback = '') => {
+        noteLook(feedItemId, { hash, model });
         const now = readingOf(feedItemId);
         return {
             status: 'unreadable', imageHash: hash, transcription: text,
@@ -522,8 +530,6 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // `readable` veto below speaks for the rest. A transcription the reader wrote
     // on the fallback path was length-checked above.
     const blank = !transcription.trim() || isBlankOrRefusal(transcription.trim());
-    const settles = !blank && grade.readable && grade.total !== 0 && !grade.results.every(r => r.unread);
-    if (!settles) noteLook(feedItemId, { hash, model });
     if (blank) return nothing(transcription);
     // The grader gets its own veto: it read the transcription and concluded there
     // was no attempt on the page. Trust it over the length heuristic above.
@@ -531,7 +537,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         return nothing(transcription, grade.feedback);
     }
     // A sharp photo of another part is not "nothing could be read".
-    if (!settles) {
+    if (grade.results.every(r => r.unread)) {
+        noteLook(feedItemId, { hash, model });
         const now = readingOf(feedItemId);
         return now ? partly(now) : nothing(transcription);
     }

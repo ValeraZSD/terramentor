@@ -166,10 +166,10 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
         if (!isLiveTopic(item.row.node_id)) {
             return res.status(404).json(keyed('Practice item not found'));
         }
-        // An unmarkable photo asks for a retake, unless the exercise went
-        // meanwhile; then the learner is told so.
+        // An unmarkable photo asks for a retake, unless the exercise went or was
+        // marked meanwhile; then the learner is told so.
         const retake = result.status === 'unreadable' || result.status === 'error';
-        const gone = retake && !db.prepare('SELECT 1 FROM feed_items WHERE id = ?').get(feedItemId);
+        const gone = retake && db.prepare('SELECT status FROM feed_items WHERE id = ?').get(feedItemId)?.status !== 'ready';
         const taken = result.status === 'duplicate' || gone;
         // Marked already by another answer, gone, or nothing on the photo to
         // read: sending the same photo again changes none of these. No model,
