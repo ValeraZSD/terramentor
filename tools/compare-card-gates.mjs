@@ -241,10 +241,13 @@ section('the answer\'s other repair layers leave a card alone');
     const card = prepareCompareFences(block(inner)).body;
     check('the tag expander reads a long fence to its own closer, not a side\'s shorter one', expandDetailsTags(card, { streaming: false }) === card, expandDetailsTags(card, { streaming: false }));
     check('the maths fixer does too', fixMarkdownMathTypography(card) === card, fixMarkdownMathTypography(card));
-    const listed = `- ${F}js\n  const price = "$1,000$";\n  ${F}\n`;
     const amount = 'It costs $1,000$ now.';
-    check('…and code opened on a list item\'s line, while the text after it is still fixed', fixMarkdownMathTypography(`${listed}\n${amount}`) === `${listed}\n${fixMarkdownMathTypography(amount)}`
-        && fixMarkdownMathTypography(amount) !== amount, fixMarkdownMathTypography(`${listed}\n${amount}`));
+    const price = 'const price = "$1,000$";';
+    // Code in a list item, in a quote, four spaces in, with a fence inside a longer one, and after a loose run.
+    const nested = [`- ${F}js\n  ${price}\n  ${F}\n`, `> ${F}\n> ${price}\n> ${F}\n`, `1. Do:\n\n    ${F}js\n    ${price}\n    ${F}\n`,
+        `- ${F}${'`'}md\n  ${F}js\n  ${price}\n  ${F}\n  ${F}${'`'}\n`, `Open with ${F} first.\n\n${F}\n${price}\n${F}\n`];
+    const broken = nested.map(code => [`${code}\n${fixMarkdownMathTypography(amount)}`, fixMarkdownMathTypography(`${code}\n${amount}`)]).filter(([want, got]) => want !== got);
+    check('…and code wherever it opens, while the text after it is still fixed', broken.length === 0 && fixMarkdownMathTypography(amount) !== amount, JSON.stringify(broken));
     // withCodeProtected (blockTags.ts) closes a fence only at a run as long as
     // its opener, as CommonMark does; before, a side's ``` let the tags after it out.
     const { expandTimelineTags } = await bundle('../src/utils/timeline.ts', 'timeline');
@@ -832,12 +835,13 @@ section('the drawing, in the real renderer');
     check('a compare fence the preparation did not reach, and that is no card, is drawn as its words', root.textContent.includes('only one')
         && !/compare|side:/i.test(root.textContent), root.innerHTML.slice(0, 600));
 
-    // …and so is a whole pair there: only a card the preparation counted is
-    // drawn, or a quote would add a fourth card and draw a half-written one.
+    // …and so is a whole pair there: it is an example, not a card to add.
     draw(`${block('side: A\na\nside: B\nb')}\n\n> ${F}compare\n> side: English\n> Hello\n> side: Dutch\n> Hallo\n> ${F}`);
     check('a whole pair inside a quote is drawn as its words, each under its name, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
         && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent)
         && root.querySelectorAll('blockquote p').length === 2, root.innerHTML.slice(-900));
+    draw(`1. Fix:\n\n    ${F}compare\n    before: I goed.\n    after: I went.\n    ${F}`);
+    check('a pair indented under a list item is a card', root.querySelectorAll('li [data-compare]').length === 1, root.innerHTML.slice(0, 900));
     draw(`~~~compare\nside: A\na\nside: B\nb\n~~~\n\n${block('side: C\nc\nside: D\nd', `${F}compare two`)}`);
     check('a card fenced with tildes, or with a word after its name, is drawn too', root.querySelectorAll('[data-compare]').length === 2, root.innerHTML.slice(0, 900));
     draw(`Open a block with ${F} first.\n\n${block('side: A\nIt costs $25,000$.\nside: B\nb')}`);

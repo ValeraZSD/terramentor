@@ -126,6 +126,27 @@ function fenceEnd(input: string, i: number): number {
     return i;
 }
 
+/** What stands before a fence that opens inside a quote or a list item. */
+const NESTED = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*$/;
+
+/** Where the run of three or more backticks at `i`, which opens no line of its
+ *  own, ends its code; -1 when nothing closes it. In a list item or a quote it
+ *  is a block's fence, closed by a bare one at least as long. In a sentence it
+ *  is inline code, and a run that opens a line is another block's fence. */
+function runEnd(input: string, i: number, ticks: number): number {
+    const lineOf = (at: number) => input.slice(input.lastIndexOf('\n', at - 1) + 1, at);
+    const block = NESTED.test(lineOf(i)) && !/^[^\n]*`/.test(input.slice(i + ticks));
+    const runs = /`{3,}/g;
+    runs.lastIndex = i + ticks;
+    for (let m = runs.exec(input); m; m = runs.exec(input)) {
+        if (m[0].length < ticks) continue;
+        const nested = NESTED.test(lineOf(m.index));
+        if (!block) return nested ? -1 : runs.lastIndex;
+        if (nested && /^[ \t\r]*(?:\n|$)/.test(input.slice(runs.lastIndex))) return runs.lastIndex;
+    }
+    return -1;
+}
+
 /** A markdown document as alternating prose and fenced code, prose first, so
  *  every odd entry is a fence: one opening a line, or a closed run of three
  *  backticks inside one. */
@@ -143,12 +164,11 @@ function splitCodeFences(content: string): string[] {
             if (stop > i) { fence(i, stop); continue; }
         }
         if (content.startsWith('```', i)) {
-            const close = content.indexOf('```', i + 3);
-            // Backticks that open a line with a language after them start a block of
-            // their own. Bare ones may close this run: a block inside a list item.
-            const opens = close >= 0 && /\n[ \t]{0,3}$/.test(content.slice(Math.max(0, close - 4), close))
-                && /^`+[ \t]*[^`\s][^`\n]*(?:\n|$)/.test(content.slice(close));
-            if (close >= 0 && !opens) { fence(i, close + 3); continue; }
+            const ticks = /^`+/.exec(content.slice(i))![0].length;
+            const stop = runEnd(content, i, ticks);
+            if (stop > 0) { fence(i, stop); continue; }
+            i += ticks;
+            continue;
         }
         i += 1;
     }

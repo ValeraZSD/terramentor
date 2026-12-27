@@ -231,7 +231,7 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
 }
 
 /** The line that says which way a pair's card asks ("*English → Dutch*"), which is not its question. */
-const COMPARE_WAY = /^\*[^*]+ → [^*]+\*\s+/;
+const COMPARE_WAY = /^\*[^*\n]+ → [^*\n]+\*\r?\n\r?\n/;
 
 /** What the check said and Add card, then Added and Undo: the foot of every offered card. */
 function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; inset?: boolean }) {

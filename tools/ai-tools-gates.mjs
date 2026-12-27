@@ -1682,7 +1682,7 @@ section('reading is bounded per TURN, not only per call');
     const course = (name) => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
     const topicIn = (p, title, note = 0) => Number(db.prepare('INSERT INTO nodes (project_id, title, is_note) VALUES (?, ?, ?)').run(p, title, note).lastInsertRowid);
     const [oneP, twoP] = [course('Tie course one'), course('Tie course two')];
-    const scripts = [['Глагольный вид', 'ГЛАГОЛЬНЫЙ ВИД'], ['İstanbul ışığı', 'istanbul IŞIĞI'], ['Élan vital', 'ÉLAN VITAL'], ['Résumé café', 'résumé café'.normalize('NFD').toUpperCase()], ['Οδός Ερμού', 'ΟΔΟΣ'], ['Große Straße', 'GROSSE STRASSE'], ['Учёт времени', 'учет времени']]
+    const scripts = [['Глагольный вид', 'ГЛАГОЛЬНЫЙ ВИД'], ['İstanbul ışığı', 'istanbul IŞIĞI'], ['Élan vital', 'ÉLAN VITAL'], ['Résumé café', 'résumé café'.normalize('NFD').toUpperCase()], ['Οδός Ερμού', 'ΟΔΟΣ'], ['Große Straße', 'GROSSE STRASSE'], ['Weißer Fluß', 'WEIẞER FLUẞ'], ['Учёт времени', 'учет времени']]
         .map(([title, asked]) => [topicIn(oneP, title), asked]);
     const missed = scripts.filter(([id, asked]) => findTopic({ title: asked })?.id !== id).map(([, asked]) => asked);
     check('a topic is found by its title in any case and script, with or without its accents', missed.length === 0, missed.join(', '));

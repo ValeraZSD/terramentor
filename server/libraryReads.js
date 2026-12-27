@@ -397,10 +397,10 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
 
 /**
  * A title as compared: case folded in every script (SQLite's `lower` knows only
- * ASCII). Up, then down, so ß meets SS; Turkish İ, I, ı and i are one letter,
+ * ASCII). Down, up and down, so ß and ẞ meet SS; Turkish İ, I, ı and i are one letter,
  * and so are the two small sigmas.
  */
-const titleKey = (s) => String(s ?? '').normalize('NFKC').toUpperCase().toLowerCase()
+const titleKey = (s) => String(s ?? '').normalize('NFKC').toLowerCase().toUpperCase().toLowerCase()
     .replace(/i\u0307/g, 'i').replace(/ς/g, 'σ').normalize('NFC').replace(/\s+/g, ' ').trim();
 
 /**

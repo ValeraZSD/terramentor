@@ -530,8 +530,8 @@ export interface PreparedCompare {
     body: string;
     /** A card still arriving: held back, so its half-written source is never drawn. */
     pending: { chars: number } | null;
-    /** The cards in `body`, in order, each with the source its fence holds. */
-    cards: { source: string; block: CompareBlock }[];
+    /** The cards in `body`, in order. */
+    cards: { block: CompareBlock }[];
 }
 
 /**
@@ -647,7 +647,7 @@ function writeCompares(content: string, streaming: boolean, write: (block: Compa
         // the words after it would otherwise land in its last side.
         const block = end !== -1 && cards.length < MAX_COMPARES ? parseCompare(inner) : null;
         if (block) {
-            cards.push({ source: inner, block });
+            cards.push({ block });
             out.push(write(block, inner));
         } else {
             const prose = compareAsProse(inner);
