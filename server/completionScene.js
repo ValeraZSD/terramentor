@@ -159,7 +159,7 @@ function metCards(s, id) {
 }
 
 /**
- * Every calendar day from the first to the last, the days off with 0.
+ * Every calendar day from the first to the last, the days without study with 0.
  * @param {{ minutes: { at: string, n: number }[], hours: { hour: string, ms: number }[] }} rows
  * @param {{ firstDay: string, lastDay: string }} span
  * @param {'time' | 'count'} measure
@@ -176,8 +176,15 @@ function everyDay({ minutes, hours }, span, measure, timeZone) {
     }
     for (const r of minutes) {
         const day = dayOf(r.at);
-        // A day something was done on is never a day off.
+        // A day something was done on is never a day without study.
         value.set(day, measure === 'time' ? Math.max(value.get(day) || 0, 1) : (value.get(day) || 0) + r.n);
+    }
+    if (measure === 'count') {
+        // Nor is a day that was only read on: the clock saw it, so it has the shortest bar.
+        for (const r of hours) {
+            const day = hourDate(r.hour, timeZone);
+            if (r.ms > 0 && !value.has(day)) value.set(day, 0.01);
+        }
     }
     const out = [];
     for (let ms = Date.parse(`${span.firstDay}T00:00:00Z`); ms <= Date.parse(`${span.lastDay}T00:00:00Z`); ms += DAY_MS) {
