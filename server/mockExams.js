@@ -30,6 +30,7 @@ import { ATTEMPT_ID_ERROR, readAttemptId, recordOnce, updateMasteryFromAttempt }
 import { WORK_LEAF } from './today.js';
 import { banksOfProject, logAsked, orderForAsking, shuffle } from './questionLog.js';
 import { isUnverified } from './questionTrust.js';
+import { spreadTopics } from './topicOrder.js';
 import { ANSWER_FORMATS, gradeLocally } from './answerFormats.js';
 import { logAnswers, readTiming, verdictOf, questionRefOf } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
@@ -733,7 +734,9 @@ function askedKeys(entries) {
  * Start a mock of `size` questions from the course, with a clock of `minutes`
  * or none (null). Never-asked questions come before any asked one, even where
  * that leaves the spread uneven; within each tier topics take turns, so none
- * takes more than one more than another. The order on screen is mixed. Fewer
+ * takes more than one more than another. The order on screen is mixed, two of
+ * one topic in a row only when the set leaves no other way or is mostly
+ * two topics (topicOrder.js). Fewer
  * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
@@ -772,7 +775,15 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         }
     }
     if (!picked.length) throw new MockExamError(409, 'This course has no questions ready for a mock exam yet');
-    shuffle(picked);
+    // Mixed anew, so the order says nothing of what was picked first, topics
+    // kept apart by spreadTopics. Written to the paper, so a mock opened again
+    // asks in the same order.
+    const byTopic = new Map();
+    for (const b of shuffle(picked)) {
+        if (!byTopic.has(b.nodeId)) byTopic.set(b.nodeId, []);
+        byTopic.get(b.nodeId).push(b);
+    }
+    const laid = spreadTopics([...byTopic.values()]);
 
     const exam = getExam(projectId);
     // A pass line only when this mock copies an on-screen exam's length; a look back has none.
@@ -781,7 +792,7 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         const paperId = Number(stmt(`
             INSERT INTO exam_papers (project_id, title, minutes, source, pass_right, look_back) VALUES (?, ?, ?, 'course', ?, ?)
         `).run(projectId, lookBack ? 'Look back' : 'From this course', minutes ?? Math.max(1, Math.ceil(picked.length * 1.5)), passRight, lookBack ? 1 : 0).lastInsertRowid);
-        picked.forEach((b, i) => stmt(`
+        laid.forEach((b, i) => stmt(`
             INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id, item, quiz_id, question_index)
             VALUES (?, ?, ?, '', 1, ?, ?, ?, ?)
         `).run(paperId, i, String(i + 1), b.nodeId, JSON.stringify(b.question), b.quizId, b.index));
