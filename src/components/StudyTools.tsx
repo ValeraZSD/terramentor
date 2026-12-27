@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { useStore } from '../store';
+import { refreshCourse, useStore } from '../store';
 import { api } from '../api';
 import { Quiz, Flashcard } from '../types';
 import FlashcardView from './FlashcardView';
@@ -123,6 +123,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
 
     // Cards written by hand, and the menu of the other ways to get some.
     const [writing, setWriting] = useState(false);
+    const wrote = useRef(false);
     const [cardMenu, setCardMenu] = useState(false);
     const cardMenuRef = useRef<HTMLButtonElement>(null);
 
@@ -669,9 +670,15 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     onAdded={card => {
                         noteWrite('cards');
                         setFlashcards(prev => [...prev.filter(f => f.id !== card.id), card]);
+                        wrote.current = true;
                     }}
                     onRemoved={forgetFlashcard}
-                    onClose={() => setWriting(false)}
+                    onClose={() => {
+                        setWriting(false);
+                        // The course's own counts, beside this panel on a wide screen.
+                        if (wrote.current) refreshCourse().catch(() => { /* the next load of the page has them */ });
+                        wrote.current = false;
+                    }}
                 />
             )}
             {editingFlashcard && (

@@ -5,8 +5,8 @@ import { splitWordReading, hasRichCardText, contextSentence, stripCardMarkup } f
 /** A line with markup, readings and spacing removed, for telling twins apart. */
 const bareLine = (s: string) => stripCardMarkup(s).replace(/\s+/g, ' ').trim().toLowerCase();
 import CardExtra from './CardExtra';
-import type { ReactNode } from 'react';
-import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
+import { useRef, type ReactNode } from 'react';
+import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useAnswerInView, useHasLocalVoice, type CardMediaRef } from './CardMedia';
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
 import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
@@ -94,6 +94,8 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
     const photoTitle = flipped ? stripCardMarkup(back) : undefined;
     const sideMedia = flipped ? media.back : media.front;
     const stays = flipped && !inList ? media.back.filter(m => m.kind === 'image' && media.front.some(f => f.hash === m.hash)) : [];
+    const answerLine = useRef<HTMLParagraphElement>(null);
+    useAnswerInView(answerLine, stays.length > 0, `${front}\n${back}\n${stays[0]?.hash}`);
     const { t, i18n } = useTranslation();
     // A card whose front is only the photo asked about (server/photoCards.js).
     const photoPrompt = isPhotoPromptCard(front, media);
@@ -283,7 +285,7 @@ export default function CardFace({ front, back, extra, extraFront, flipped, medi
                     {/* Each side in the direction most of its words are in
                         (`contentDirection`): a Persian card that opens with a Latin
                         term stays right to left. */}
-                    <p dir={contentDirection(back)} className={`${answer} ${width} ${wrap}`}>
+                    <p ref={answerLine} dir={contentDirection(back)} className={`${answer} ${width} ${wrap}`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
                     {/* The line divides the answer from the notes under it: no notes, no line. */}

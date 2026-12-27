@@ -82,14 +82,14 @@ const open = async (options = {}) => {
 const LISTS = { '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/5': () => json([]) };
 const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({ card: { ...JSON.parse(init.body.get('data')), id: ++id, node_id: 5, media: null }, existed: false }) }; };
 {
-    const { p, c, field, press, sent } = await open({ routes: { ...saves(), '/api/assistant/cards/102': () => json({ removed: true }) } });
+    const { p, c, dialog, field, press, sent } = await open({ routes: { ...saves(), '/api/assistant/cards/102': () => json({ removed: true }), '/api/projects/1/nodes': () => json([]) } });
+    p.g.useStore.setState({ currentProjectId: 1 });
     for (const [q, a] of [['one', 'een'], ['two', 'twee']]) {
         p.typeInto(field(0), q);
         await press(field(0));
         check(`Enter in the question goes to the answer (${q})`, p.w.document.activeElement === field(1));
         p.typeInto(field(1), a);
-        await press(field(1), { shiftKey: true });
-        await press(field(1), { isComposing: true });
+        for (const not of [{ shiftKey: true }, { isComposing: true }]) await press(field(1), not);
         await press(field(1));
     }
     check('Enter in the answer adds the card and the form is ready for the next, by keyboard alone',
@@ -103,6 +103,8 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     field(0).setSelectionRange(2, 2);
     await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
     check('hidden words go to the answer in the order of the sentence', field(0).value === '[...] was founded in [...].' && field(1).value === 'Canberra, 1913', `${field(0).value} / ${field(1).value}`);
+    await p.click(dialog().querySelector('button'));
+    check('closing it has the course count its cards again', p.sent('/api/projects/1/study-dashboard', 'GET').length > 0);
     p.close();
 }
 {
