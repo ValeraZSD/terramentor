@@ -13,7 +13,7 @@ import {
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { ANKI_MAX_NUMBER, pictureCredit } from './pictureCovers.js';
+import { ANKI_MAX_NUMBER, cleanCover, pictureCredit, pointsEach } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -64,7 +64,7 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         deckCounts.set(card.deck, (deckCounts.get(card.deck) ?? 1) - 1);
     };
     const sets = new Set();
-    const budget = { bytes: 0, points: 0, thinned: 0, drawn: 0, refused: 0 };
+    const budget = { bytes: 0, points: 0, thinned: 0, drawn: 0, refused: 0, unread: new Set() };
     let since = performance.now();
 
     for (const [i, row] of pictures.entries()) {
@@ -78,6 +78,11 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         if (!picture) { dropAll(SKIP_REASONS.COVER_PICTURE); continue; }
         const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture, budget);
         if (drawing === TOO_LONG) { budget.refused++; dropAll(SKIP_REASONS.COVER_DECK); continue; }
+        if (drawing) {
+            // As a save here would leave them: a drawing longer than a synced text would stay on this device.
+            const most = pointsEach(drawing.list.map(s => s.cover));
+            for (const s of drawing.list) if (s.cover.points?.length > most) s.cover = cleanCover(s.cover, most) ?? s.cover;
+        }
         const drawn = drawing ? JSON.stringify(drawing.list.map(s => s.cover)).length * new Set(own.map(c => c.ask)).size : 0;
         if (!drawing) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
         if (budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { budget.refused++; dropAll(SKIP_REASONS.COVER_DECK); continue; }
@@ -158,9 +163,10 @@ async function enhancedDrawing(row, picture, { read, budget }) {
     const loose = [];
     const missing = new Set();
     const open = async (name) => {
-        if (!name || budget.bytes > MAX_MASKS_TOTAL_BYTES || budget.points > MAX_MASKS_TOTAL_POINTS) return null;
+        if (!name || budget.unread.has(name) || budget.bytes > MAX_MASKS_TOTAL_BYTES || budget.points > MAX_MASKS_TOTAL_POINTS) return null;
         const buf = await read(name, MAX_MASK_FILE_BYTES);
-        if (!buf) return null;
+        // Asked once: hundreds of notes can name one file that is too large, and each try unpacks it again.
+        if (!buf) { budget.unread.add(name); return null; }
         budget.bytes += buf.length;
         try {
             const file = readMasks(buf.toString('utf8'));

@@ -41,7 +41,7 @@ import { coverMedia, coversColumn } from './pictureCovers.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
-    SKIP_REASONS, linksOfCard, linkResourceType, MAX_LINKS_PER_NODE, MAX_LINKS_TOTAL,
+    COVER_REASONS, SKIP_REASONS, linksOfCard, linkResourceType, MAX_LINKS_PER_NODE, MAX_LINKS_TOTAL,
 } from './ankiNotes.js';
 import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
@@ -173,6 +173,7 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
             read: await mediaReader(zip),
             mode: importMedia ? 'stored' : coverSizes ? 'sizes' : 'none',
         }) : null;
+        const lost = notesLeftOut(out, skipped);
 
         // Resolve every reference to a stored blob; drop (and count) the rest.
         let attached = 0, unresolved = 0;
@@ -235,7 +236,7 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
             }
         }
         if (loaded.empty) warnings.push('This collection appears to be empty.');
-        if (covered) warnings.push(...coverWarnings(covered));
+        if (covered) warnings.push(...coverWarnings({ ...covered, lost }));
 
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
@@ -305,10 +306,32 @@ const linksIn = (cards) => ({
 
 const countReasons = (skipped) => skipped.reduce((acc, s) => { acc[s.reason] = (acc[s.reason] ?? 0) + 1; return acc; }, {});
 
+/**
+ * A note about a picture makes many cards, and what is left out is counted in
+ * notes: `skipped` keeps one row for each note no card came of, in place.
+ * Answers how many cards the other notes lost.
+ */
+function notesLeftOut(cards, skipped) {
+    const reasons = new Set(COVER_REASONS), here = new Set(cards.filter(c => c.covers).map(c => Number(c.noteId))), said = new Set();
+    let lost = 0, kept = 0;
+    for (const row of skipped) {
+        const note = Number(row.note);
+        if (reasons.has(row.reason)) {
+            if (here.has(note)) { lost++; continue; }
+            if (said.has(note)) continue;
+            said.add(note);
+        }
+        skipped[kept++] = row;
+    }
+    skipped.length = kept;
+    return lost;
+}
+
 /** What the covered pictures of a deck held that no card here shows. */
-function coverWarnings({ labels, colours, comments, otherMedia, unread }) {
+function coverWarnings({ lost, labels, colours, comments, otherMedia, unread }) {
     const of = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const out = [];
+    if (lost) out.push(`${of(lost, 'card', 'cards')} of pictures with other cards ${lost === 1 ? 'was' : 'were'} left out: ${lost === 1 ? 'its cover is' : 'their covers are'} missing or could not be read.`);
     if (unread) out.push(`${of(unread, 'cover on a picture', 'covers on pictures')} could not be read and ${unread === 1 ? 'was' : 'were'} left out.`);
     if (labels) out.push(`${of(labels, 'text label', 'text labels')} drawn on a picture ${labels === 1 ? 'was' : 'were'} left out.`);
     if (colours) out.push(`The colour of ${of(colours, 'cover', 'covers')} was left out: covers have one colour here.`);
@@ -323,7 +346,7 @@ function withoutPictures(parsed) {
     if (cards.length === parsed.cards.length) return parsed;
     const perDeck = new Map();
     for (const c of cards) perDeck.set(c.deck || 'Imported', (perDeck.get(c.deck || 'Imported') ?? 0) + 1);
-    const skipped = [...parsed.skipped, ...parsed.cards.filter(c => c.covers).map(c => ({ note: c.noteId, reason: SKIP_REASONS.COVER_UNSEEN }))];
+    const skipped = [...parsed.skipped, ...[...new Set(parsed.cards.filter(c => c.covers).map(c => c.noteId))].map(note => ({ note, reason: SKIP_REASONS.COVER_UNSEEN }))];
     return {
         ...parsed, cards, skipped,
         stats: {

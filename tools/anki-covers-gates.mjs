@@ -338,11 +338,12 @@ section('other forms of the same notes');
     const one = await parseApkg(await variant('handmade', { edit: c => c.prepare('DELETE FROM cards WHERE ord > 0').run() }));
     ok('a cover with no card row is a new card', one.cards.length === 3 && one.cards.filter(c => c.sched === null).length === 2, one.cards.map(c => c.sched));
     const noPic = await parseApkg(await variant('handmade', { files: { 'tm_circuit.png': null } }));
-    ok('no picture: no card, and why', noPic.cards.length === 0 && noPic.stats.skipped === 3 && reasons(noPic).every(r => /picture/.test(r)), noPic.stats.skipReasons);
+    ok('no picture: no card, and why', noPic.cards.length === 0 && noPic.stats.skipped === 1 && reasons(noPic).every(r => /picture/.test(r)), noPic.stats.skipReasons);
     const blank = await parseApkg(await handmade(''));
-    ok('no cover left: counted, and why', blank.cards.length === 0 && blank.stats.skipped === 3 && reasons(blank).every(r => /no cover/.test(r)), blank.stats.skipReasons);
+    ok('no cover left: counted, and why', blank.cards.length === 0 && blank.stats.skipped === 1 && reasons(blank).every(r => /no cover/.test(r)), blank.stats.skipReasons);
     const orphan = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}`));
-    ok('a card whose cover was deleted is counted', orphan.cards.length === 1 && orphan.stats.skipped === 2, orphan.stats);
+    ok('a note that still makes a card is not counted as left behind; the cards it lost are said', orphan.cards.length === 1 && orphan.stats.skipped === 0
+        && orphan.warnings.some(w => /^2 cards of pictures/.test(w)), [orphan.stats.skipped, orphan.warnings]);
     const many = await parseApkg(await handmade(Array.from({ length: 201 }, (_, i) => `{{c${i + 1}::image-occlusion:rect:left=${(i % 20) / 20}:top=${Math.floor(i / 20) / 20}:width=.04:height=.04}}`).join('<br>')));
     ok('more covers than a picture may have: refused with its reason, not cut short', many.cards.length === 0 && reasons(many).some(r => /covers/.test(r)), many.stats.skipReasons);
     const slope = await parseApkg(await handmade(`{{c1::image-occlusion:rect:left=.5:top=.5:angle=1250:width=.2:height=.1}}`));
@@ -356,7 +357,32 @@ section('other forms of the same notes');
     const dots = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=.:top=.0000:width=1.:height=.5:oi=1}}'));
     same('“.” is zero and “1.” is one', at(dots).at, [0, 0, 1, 0.5]);
     const junk = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c2::image-occlusion:rect:left=x:top=NaN:width=:height=.1}}<br>{{c3::image-occlusion:blob:left=.1}}`));
-    ok('a shape that says nothing usable is counted, the others come', junk.cards.length === 1 && junk.stats.skipped === 2, junk.stats.skipReasons);
+    ok('a shape that says nothing usable is counted, the others come', junk.cards.length === 1 && junk.warnings.some(w => /^2 cards of pictures/.test(w)) && junk.warnings.some(w => /could not be read/.test(w)), junk.warnings);
+    {
+        // A shape of number 0 is covered on every card and asked by none.
+        const always = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c0::image-occlusion:rect:left=.6:top=.6:width=.2:height=.2}}`,
+            { fields: f => { f[2] = 'H'.repeat(500); f[3] = 'long note '.repeat(300).trim(); return f; } }));
+        const { projectId } = commitImport(always, { projectName: 'Always covered' });
+        const [card] = cardsOf(projectId), opened = readCoverSet(card.id);
+        same('a part no card asks is on the picture, and is no card', [cardsOf(projectId).length, opened.shapes.length, opened.cards.length], [1, 2, 1]);
+        const named = opened.shapes.map(s => (s.n === opened.cards[0].n ? { ...s, name: 'Aorta' } : s));
+        const first = updateCoverSet(card.id, { ...opened, shapes: named });
+        same('a save about another part makes no card of it', [first.added, cardsOf(projectId).length, first.shapes.length], [0, 1, 2]);
+        ok('…and cuts neither a long heading nor a long note', cardsOf(projectId).every(c => c.front.length === 500 && c.extra === 'long note '.repeat(300).trim()), cardsOf(projectId).map(c => [c.front.length, c.extra?.length]));
+        ok('…which a longer one typed here cannot do either', (() => { updateCoverSet(card.id, { ...first, revision: undefined, heading: 'x'.repeat(900) }); return cardsOf(projectId)[0].front.length <= 500; })());
+        const now = readCoverSet(card.id), free = now.shapes.find(s => s.n !== now.cards[0].n).n;
+        let refused = null;
+        try { updateCoverSet(card.id, { ...now, shapes: now.shapes.filter(s => s.n === free) }); } catch (e) { refused = e.status; }
+        same('a picture is not saved with that part alone', [refused, cardsOf(projectId).length], [400, 1]);
+        const asked = updateCoverSet(card.id, { ...now, shapes: now.shapes.map(s => (s.n === free ? { ...s, name: 'Vein' } : s)) });
+        same('named here, it becomes a card', [asked.added, cardsOf(projectId).map(c => c.back).sort()], [1, ['Aorta', 'Vein']]);
+    }
+    {
+        const loop = (k) => Array.from({ length: 100 }, (_, i) => `${(0.5 + 0.3 * Math.cos(i / 100 * 6.283) + k / 10000).toFixed(4)},${(0.5 + 0.3 * Math.sin(i / 100 * 6.283)).toFixed(4)}`).join(' ');
+        const traced = await parseApkg(await handmade(Array.from({ length: 150 }, (_, k) => `{{c${k + 1}::image-occlusion:polygon:left=.2:top=.2:points=${loop(k)}}}`).join('<br>')));
+        const longest = Math.max(...traced.cards.map(c => coversColumn(c.covers).length));
+        ok('150 traced outlines are short enough to reach the learner’s other devices', traced.cards.length === 150 && traced.cards[0].covers.shapes.length === 150 && longest < 200_000, [traced.cards.length, longest]);
+    }
     // A label over 100 points is drawn through fewer, never cut off half way.
     const ring = Array.from({ length: 300 }, (_, i) => `${(0.5 + 0.3 * Math.cos(i / 300 * 2 * Math.PI)).toFixed(4)},${(0.5 + 0.3 * Math.sin(i / 300 * 2 * Math.PI)).toFixed(4)}`).join(' ');
     const round = await parseApkg(await handmade(`{{c1::image-occlusion:polygon:left=.2:top=.2:points=${ring}}}`));
@@ -461,7 +487,7 @@ section('mask files are data, and may be hostile');
     await finishCovers({ ...huge, files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => null });
     drawing = false;
     const seconds = process.cpuUsage(spent).user / 1e6;
-    ok('a deck of drawings too large to hold leaves the server its turns, and stops being drawn', huge.cards.length === 0 && huge.skipped.length === 100_000 && turns >= 5 && turns <= 60, { turns, seconds, left: huge.cards.length, skipped: huge.skipped.length });
+    ok('a deck of drawings too large to hold leaves the server its turns, and stops being drawn', huge.cards.length <= 500 && huge.cards.length + huge.skipped.length === 100_000 && huge.skipped.some(s => /covers in one deck/.test(s.reason)) && turns >= 5 && turns <= 60, { turns, seconds, left: huge.cards.length, skipped: huge.skipped.length });
     // Outlines on one line cover nothing, so nothing of them is stored; thinning them is the work.
     const flat = readCoverEntries(Array.from({ length: 200 }, (_, n) => `{{c${n + 1}::image-occlusion:polygon:left=0:top=.5:points=${Array.from({ length: 400 }, (_, i) => `${(i / 400).toFixed(3)},.5`).join(' ')}}}`).join(''));
     const idle = { cards: [], pictures: [], skipped: [], deckCounts: new Map() };
@@ -501,7 +527,7 @@ section('mask files are data, and may be hostile');
         for (let i = 10; i < 500; i++) add.run(cols.map(k => (k === 'id' ? card.id + i : k === 'ord' ? i : card[k])));
     } }));
     const held = swollen.cards.reduce((n, x) => n + JSON.stringify(x.covers).length, 0);
-    ok('a small file cannot unfold into hundreds of megabytes of drawings', held < 70 * 1024 * 1024 && swollen.stats.skipped > 400 && reasons(swollen).some(r => /covers in one deck/.test(r)), [held, swollen.cards.length, swollen.stats.skipReasons]);
+    ok('a small file cannot unfold into hundreds of megabytes of drawings', held < 70 * 1024 * 1024 && swollen.cards.every(x => coversColumn(x.covers).length < 200_000), [held, swollen.cards.length, swollen.stats.skipReasons]);
 
     const plain = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(`<image id="${ID}-2" href="http://127.0.0.1:1/a.png" width="9" height="9"/><script>x</script><use href="http://127.0.0.1:1/#a"/><rect id="${ID}-1" x="100" y="100" width="90" height="70"/>`), ...Object.fromEntries([2, 3, 4, 5].map(n => [`${ID}-${n}-Q.svg`, null])) } }));
     ok('links, scripts and pictures in it are no masks', plain.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png').length === 1, plain.stats.skipReasons);
@@ -550,7 +576,7 @@ section('the preview, and the picture refused');
     const bare = commitImport(mixed, { projectName: 'No media', includeMedia: false });
     same('…and what each deck holds with the pictures and without', [view.stats.decks, view.stats.withoutPictures.decks].map(d => d.reduce((n, x) => n + x.count, 0)), [43, bare.imported]);
     same('…which is nothing new for a deck without such cards', buildPreview(await parseApkg(pkg('native'), { importMedia: false })).stats.withoutPictures, undefined);
-    same('without the pictures the covered cards stay out, and are counted', [bare.imported, bare.skipped], [40, 3]);
+    same('without the pictures the covered cards stay out, and are counted', [bare.imported, bare.skipped], [40, 1]);
     ok('with the reason', Object.keys(bare.skipReasons).some(r => /picture/.test(r)), bare.skipReasons);
     ok('and none is in the library without its picture', cardsOf(bare.projectId).every(c => !c.covers && !c.cover_set));
     ok('the course’s own text counts what came', /^40 cards/.test(db.prepare('SELECT description FROM projects WHERE id = ?').pluck().get(bare.projectId)));
@@ -602,7 +628,7 @@ section('the preview, and the picture refused');
         await globalThis.__act(async () => { close(); });
     }
     const noMedia = await parseApkg(pkg('handmade'), { importMedia: false });
-    ok('a deck read without media makes no covered card', noMedia.cards.length === 0 && noMedia.stats.skipped === 3, noMedia.stats);
+    ok('a deck read without media makes no covered card', noMedia.cards.length === 0 && noMedia.stats.skipped === 1, noMedia.stats);
     const staged = stageImport(await parseApkg(pkg('handmade')));
     releaseStaged(staged);
 }

@@ -1,5 +1,5 @@
 import type { PhotoCreditFields } from '../types';
-import { COVER_NAME_MAX, coverNumbers, coveredAgain, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
+import { COVER_NAME_MAX, coverNumbers, coveredAgain, coverState as stateOf, nameOfCover, neverAsked, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
 
 /**
  * Pictures with covered parts, as the page draws and edits them. The rules (what
@@ -29,7 +29,9 @@ export { COVER_NAME_MAX, nameOfCover, nextCoverNumber };
  */
 export function cardChange(shapes: Cover[], saved: { shapes: Cover[]; cards: { n: number; name: string }[] } | null): { added: number; removed: number } {
     const numbers = coverNumbers(shapes) as number[], had = new Set(saved?.cards.map(c => c.n));
-    const fresh = numbers.filter(n => !had.has(n));
+    // A part an import covers on every card and never asks stays one.
+    const unasked = new Set(saved ? neverAsked(shapes, saved) as number[] : []);
+    const fresh = numbers.filter(n => !had.has(n) && !unasked.has(n));
     const gone = (saved?.cards ?? []).filter(c => !numbers.includes(c.n)).map(c => ({ ...c, shapes: saved!.shapes.filter(s => s.n === c.n) }));
     const again = coveredAgain(shapes, fresh, gone).size;
     return { added: fresh.length - again, removed: gone.length - again };

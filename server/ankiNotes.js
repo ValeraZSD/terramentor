@@ -33,6 +33,8 @@ export const SKIP_REASONS = {
     COVER_DECK: 'more covers in one deck than the app can hold',
     COVER_UNSEEN: 'picture left out, and the card asks about it',
 };
+/** Those of a covered part: a note about a picture has one card for each. */
+export const COVER_REASONS = Object.keys(SKIP_REASONS).filter(k => k.startsWith('COVER_')).map(k => SKIP_REASONS[k]);
 
 const ENTITIES = {
     '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"',
