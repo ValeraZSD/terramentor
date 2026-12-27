@@ -166,8 +166,8 @@ function tablesOf(text: string): Row[][] {
             const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table,
-            // and after rows with none between them, a sentence with a bar in it is a sentence.
-            const ended = rows.length > 1 && !gapped && cells?.length === 2 && /[.!?]\s*$/.test(line);
+            // and after rows with none between them, a sentence with a bar in it is a sentence, unless the rows hold sentences.
+            const ended = rows.length > 1 && !gapped && cells?.length === 2 && /[.!?]\s*$/.test(line) && !/[.!?]$/.test(last?.cells[1]?.text ?? '');
             if (!cells || (blank && last && !last.rule && !rule && !group && (ended || last.cells.length !== cells.length))) close();
             if (cells && rows.length && blank) gapped = true;
             if (cells) {

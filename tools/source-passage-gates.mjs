@@ -610,7 +610,8 @@ const kinds = (bs) => bs.map(b => b.kind).join();
     }
     for (const code of ['mask = READ | WRITE', 'cat this.txt | grep error'])
         check('...nor is code', kinds(tableOf(`| Flag | Value |\n|---|---|\n| a | 1 |\n\n${code}`, 'Flag')) === 'table,text');
-    check('...while a blank line between two groups of rows leaves them one table', kinds(tableOf('| Flag | Value |\n|---|---|\n| a | 1 |\n\n| b | 2 |', 'Flag')) === 'table' && tableOf('Drug | Dose\nA | 1\nB | 2\n\nC | 3', 'A')[0].rows.length === 4);
+    check('...while a blank line between two groups of rows leaves them one table', kinds(tableOf('| Flag | Value |\n|---|---|\n| a | 1 |\n\n| b | 2 |', 'Flag')) === 'table' && tableOf('Drug | Dose\nA | 1\nB | 2\n\nC | 3', 'A')[0].rows.length === 4
+        && tableOf('Step | What\n1 | Wash.\n2 | Dry.\n\n3 | Store.', 'Wash')[0].rows.length === 4);
     check('a line that opens with code in backticks opens no block of code', kinds(tableOf('```x``` is code.\n\nA | B | C\n1 | 2 | 3', '2')) === 'text,table');
     const t0 = performance.now(); tableOf(`this\n${' '.repeat(100000)}y`, 'this');
     check('a long run of spaces is read at once', performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
@@ -855,14 +856,15 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const nested = await inside(`<w:tbl>${row(p('Age'), p('Dose'))}${row(p('Child'), p('5'))}</w:tbl>${p('')}`), twoLines = await inside(p('Take with food') + p('Never crush'));
     check('a table or two paragraphs in a row across the table keep their lines', /Age \| Dose\n+Child \| 5\n/.test(nested) && /Take with food\n+Never crush\n\n/.test(twoLines), JSON.stringify([nested, twoLines]));
     const { default: ExcelJS } = await import('exceljs');
-    const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g'], ['Zinc', 'Tablet | syrup', '40 mg']]);
+    const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g'], ['Zinc', 'Tablet | syrup', '40 mg'], ['Iron |', 'Drops', '9 mg']]);
     const read = (await parseOffice('xlsx', Buffer.from(await book.xlsx.writeBuffer()))).text;
     check('a line break inside a sheet\'s cell does not cut its row', read.includes('Paracetamol | 500 mg every 6 h | 4 g'), JSON.stringify(read));
     const barred = await word(`<w:tbl>${row(p('Drug'), p('Form'), p('Most'))}${row(p('Zinc'), p('Tablet | syrup'), p('40 mg'))}</w:tbl>`);
     for (const [name, text] of [['sheet', read], ['Word table', barred]]) {
-        const got = layOutPassage(text, 0, 0).blocks.find(b => b.kind === 'table')?.rows.at(-1).map(c => c.map(x => x.text).join('').replace(/\s/g, ' '));
+        const got = layOutPassage(text, 0, 0).blocks.find(b => b.kind === 'table')?.rows.find(r => r[0][0].text === 'Zinc')?.map(c => c.map(x => x.text).join('').replace(/\s/g, ' '));
         check(`a bar inside a ${name}'s cell stays in its cell`, got?.join(';') === 'Zinc;Tablet | syrup;40 mg', got?.join(';'));
     }
+    check('...and one at its end', read.split('\n').some(l => l.split(' | ')[0] === 'Iron\u00A0|'), JSON.stringify(read));
     const dotted = 'Agent | Strength | Time\n\nChlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes\n\nAlcohol | 70 percent | 1 minute';
     check('a full stop inside a cell does not cut its row', at(dotted, { quote: 'Contact time is ten minutes' }) === 'Chlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes', at(dotted, { quote: 'Contact time is ten minutes' }));
     const prose = 'First. The probability of rain given clouds is written as\nP(R | C) and it equals the joint probability over the\nprobability of clouds. Last.';

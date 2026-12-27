@@ -265,7 +265,7 @@ function cellToString(v) {
 }
 
 /** A bar inside a cell, told from the bars between cells by its no-break spaces. */
-const ownBar = (s) => s.replace(/\s\|(?=\s)/g, '\u00A0|').replace(/\|\s/g, '|\u00A0');
+const ownBar = (s) => s.replace(/\s\|(?=\s|$)/g, '\u00A0|').replace(/\|\s/g, '|\u00A0');
 
 async function extractXlsx(buffer) {
     const ExcelJS = await parser('ExcelJS');
