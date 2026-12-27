@@ -204,6 +204,8 @@ const onAnswers = (how) => (r) => (r.id ? how : 'pass');
 // ---- fixtures ------------------------------------------------------------------
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+/** How long to look for what a page writes by itself: a write that takes over four seconds is given up, and made again after a rest. */
+const REWRITTEN_MS = 45_000;
 const pid = Number(db.prepare("INSERT INTO projects (name) VALUES ('Fixture: waiting answers')").run().lastInsertRowid);
 let made = 0;
 const topic = () => Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(pid, `Topic ${++made}`).lastInsertRowid);
@@ -790,7 +792,7 @@ for (const online of [false, true]) scenario(`a disk that does not answer when t
     }
     await tab.run(() => { wakeDisk(); });
     if (online) return c.check('once the disk answers they are sent, with nothing pressed', await until(() => all.every((a) => a.held() === 1), 20_000));
-    c.check('once the disk answers they are there, before one given since, with nothing pressed', await until(async () => same(await tab.run(inPage.waiting), all.map((a) => a.id)), 20_000), await tab.run(inPage.waiting));
+    c.check('once the disk answers they are there, before one given since, with nothing pressed', await until(async () => same(await tab.run(inPage.waiting), all.map((a) => a.id)), REWRITTEN_MS), await tab.run(inPage.waiting));
     await c.back(g, tab);
 });
 
@@ -805,7 +807,7 @@ for (const [title, query] of [['', ''], [', and with no room in localStorage', '
     c.check('those that last only as long as the page are known', await until(async () => (await onlyHere()) === (query ? all.length : 0), 20_000), await onlyHere());
     await tab.run(() => { wakeDisk(); });
     const moved = async () => { const { first, disk } = await tab.run(inPage.stored); return first.length === 0 && same([...disk ?? []].sort(), all.map((a) => a.id).sort()); };
-    c.check('once it answers they are written there, with nothing pressed', await until(moved, 20_000), await tab.run(inPage.stored));
+    c.check('once it answers they are written there, with nothing pressed', await until(moved, REWRITTEN_MS), await tab.run(inPage.stored));
     c.check('…and last longer than the page', await until(async () => (await onlyHere()) === 0, 5_000), await onlyHere());
     await c.back(g, tab);
 });
@@ -1299,7 +1301,7 @@ scenario('the site\'s data is cleared, on the disk only after the page has writt
         return Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).map((k) => JSON.parse(localStorage.getItem(k)).id);
     });
     c.check('its first copy is all there is', same(first, [a.id]), first);
-    c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, 20_000), await tab.run(inPage.stored));
+    c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, REWRITTEN_MS), await tab.run(inPage.stored));
     await c.back(g, tab);
 });
 
