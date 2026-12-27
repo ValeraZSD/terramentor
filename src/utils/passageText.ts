@@ -107,6 +107,8 @@ function tablesOf(text: string): Row[][] {
     const tables: Row[][] = [];
     let rows: Row[] = [];
     let blank = false;
+    // Whether these rows have a blank line between them somewhere: kept, not looked for again at every line of a long sheet.
+    let gapped = false;
     let fence = '';
     const close = () => {
         // Bars at both ends are a table's only with the line under its headings: `|x| + |y|` has them too.
@@ -123,6 +125,7 @@ function tablesOf(text: string): Row[][] {
             tables.push(rows);
         }
         rows = [];
+        gapped = false;
     };
     const lines = text.split('\n');
     let from = 0;
@@ -142,7 +145,7 @@ function tablesOf(text: string): Row[][] {
             if (blank && rows.some(r => r.rule) && isRule(lines[i + 1] ?? '') && !isLeftOut(lines[i + 1])) close();
             const rule = rows.length < 2 && !last?.rule && isRule(line) && !isLeftOut(line, last);
             // Across a blank line it joins only rows that have blank lines between them too, or one row of headings.
-            const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : rows.some((r, k) => k > 0 && r.from > rows[k - 1].to + 1);
+            const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : gapped;
             const above = blank && !apart ? [] : rows;
             let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule), above);
             // A row with only its first cell filled names the rows under it.
@@ -152,6 +155,7 @@ function tablesOf(text: string): Row[][] {
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
             if (!cells || (blank && last && !last.rule && !rule && !group && last.cells.length !== cells.length)) close();
+            if (cells && rows.length && blank) gapped = true;
             if (cells) rows.push({ cells, from, to, rule, closed: isClosed(line) });
             blank = false;
         }
