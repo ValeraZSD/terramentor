@@ -784,8 +784,14 @@ every case only when `courseReadiness` finds 4 topics and 10 questions it can
 mark alone. A deck, an archived course and a finished one get none. A look back is
 a course draw (`drawCourseMock(…, {lookBack: true})`, `exam_papers.look_back = 1`)
 of 10 questions with no clock: the topics practised longest ago take a question
-each first. Its result has no range and no pass line; it writes the same `mock`
-practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
+each first. Its questions, like any course draw's, are laid out by
+`spreadTopics` (`server/topicOrder.js`), in a random order. Three topics or more:
+the fewest neighbours from one topic. Mostly two topics (the others fewer than
+half the second one): up to three in a row, since strict turns would give the
+next one away. A topic too large to keep apart: no run more than one longer than
+the set needs, or three. The order is stored in `exam_paper_parts.position`, so
+an open one keeps it. A look back's result has no range and no pass line; it
+writes the same `mock` practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
 A look back left open stops being offered as Continue once put off, once 14 days
 old, or inside the mock window. Start on such a one finishes it when anything was
 answered (the answers count), else drops it (`discardSitting`), and draws a fresh
