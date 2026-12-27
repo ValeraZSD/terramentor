@@ -491,12 +491,16 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...for as long as a pointer keeps it there', [said(), !!study()], ['You can study nowMusic theory', true]);
     point('pointerout');
     // Two pauses are two, however long together.
+    const real = Date.now;
     await show([]);
     await later(12000);
+    Date.now = () => real() + 12000;
     await show([map]);
     await show([]);
     await later(12000);
+    Date.now = () => real() + 24000;
     await show([map, words]);
+    Date.now = real;
     check('two pauses that are together longer than one may last are still two', said(), 'You can study nowMusic theory');
     // A tab nobody looks at is woken once a minute: the pause is measured all the same.
     await show([ended(map, 'm4'), { ...ended(words, 's4'), status: 'error', error: 'x' }]);
