@@ -33,7 +33,7 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRound, roundState, setFirstCopy, syncRound } from './syncDevice.js';
-import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
+import { HELD_FILE_REASONS, RECHECK_EVERY_MS, fileRound, fileState, recheckDue } from './syncFiles.js';
 import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
@@ -64,6 +64,8 @@ export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
 const ACCOUNT_EVERY_MS = 5 * 60_000;
 export const ACCOUNT_AGAIN_MS = 70_000;
 export const HELD_RETRY_MS = 5 * 60_000;
+/** A row can come before its file is up, and no news tells when it is: asked for again after these, the last one repeating. */
+const FILE_WAIT_MS = Object.freeze([60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000]);
 const FOCUS_GAP_MS = 15_000;
 const COMPUTERS_TIMEOUT_MS = 10_000;
 const COMPUTERS_MAX = 200;
@@ -132,6 +134,12 @@ export function createSyncDriver(deps) {
         heldRetryAt: null,
         // What the rows left could not be put right: a round tries again then.
         repairAt: null,
+        // The next round that only the files ask for: one still to come, else the
+        // daily recheck. `filesTries` counts those rounds since a new file was waited for.
+        filesAt: null,
+        filesWait: 0,
+        filesWaited: new Set(),
+        filesTries: 0,
         lastAttemptAt: null,
         lastRound: null,
         // Rounds that brought rows from the account, counted for as long as
@@ -301,8 +309,12 @@ export function createSyncDriver(deps) {
         } else if (step === 'up' && !s.notices.has('library_full')) setFirstCopy(db, 'up-files');
         const heldBefore = overPlan(s.files);
         const stopped = () => s.stopping;
-        const files = await fileRound(db, stores, master, { now: now(), stopped });
+        const files = await fileRound(db, stores, master, { now: now(), stopped, recheck: recheckDue(db, now()) && 'settled' });
         s.files = await fileState(db, stores, { stopped });
+        if (s.files.toCome.some(k => !s.filesWaited.has(k))) s.filesTries = 0;
+        s.filesWaited = new Set(s.files.toCome);
+        s.filesWait = s.files.toCome.length ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS;
+        s.filesAt = now() + s.filesWait;
         // A file the plan just refused: the storage bar is asked again now, or
         // it shows room beside "waits for room" until the 5-minute refresh.
         const planRefused = overPlan(s.files) > heldBefore;
@@ -738,7 +750,7 @@ export function createSyncDriver(deps) {
         }
         Object.assign(s, {
             connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, heldRetryAt: null, repairAt: null, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, repairAt: null, filesAt: null, filesWaited: new Set(), filesTries: 0, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
@@ -771,6 +783,8 @@ export function createSyncDriver(deps) {
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
         if (s.repairAt && t >= s.repairAt) { s.repairAt = null; kick('repair'); return; }
+        // Further off than the wait that was set: the clock was set back since.
+        if (s.filesAt && (t >= s.filesAt || s.filesAt - t > s.filesWait)) { s.filesAt = null; s.filesTries++; kick('files'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             ask(checkNews);
@@ -907,7 +921,7 @@ export function createSyncDriver(deps) {
             keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
-                named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
+                named: s.files.named, here: s.files.here, waiting: s.files.toCome.length,
                 local: s.files.local.length, localReasons: countBy(s.files.local.map(f => f.reason)),
             } : null,
             clockWarning: s.clockWarning,
