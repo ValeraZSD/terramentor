@@ -175,7 +175,7 @@ function languageOf(value, candidates) {
     if (typeof value !== 'string') return null;
     const v = value.trim().toLowerCase();
     if (!v) return null;
-    return candidates.find(l => l.code === v || l.name.toLowerCase() === v || l.endonym.toLowerCase() === v)?.code ?? null;
+    return candidates.find(l => l.code.toLowerCase() === v || l.name.toLowerCase() === v || l.endonym.toLowerCase() === v)?.code ?? null;
 }
 
 /**

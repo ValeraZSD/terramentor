@@ -107,7 +107,8 @@ export function languageLabel(code: string, interfaceLocale: string): string {
 export function languageByName(name: string, interfaceLocale: string): string | null {
     const v = foldName(name);
     for (const l of LANGUAGES) {
-        const names = [l.name, nameIn(l.code, 'en'), nameIn(l.code, interfaceLocale)];
+        const names = [l.name, nameIn(l.code, 'en'), nameIn(l.code, interfaceLocale),
+            l.code === 'zh' ? '中文' : ''];   // "Chinese" without a script
         if (names.some((n) => n && foldName(n) === v)) return l.code;
     }
     return null;

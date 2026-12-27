@@ -28,6 +28,9 @@ export const NOTICE_MESSAGES = [
     k("Nothing is planned and your reviews wait."),
     k("That's everything this course has ready right now."),
     k("That's everything for now — come back later or open a course to go deeper."),
+    // The two a phone says by itself (src/offline/engine/across.js).
+    k("Without your computer, the feed shows lessons already written, your notes, saved questions and reviews."),
+    k("That's everything for now from the courses on this device. Your other courses are on your computer."),
 ];
 
 /** Quiet system card: AI-off notice, all-caught-up, catch-up explainer. */

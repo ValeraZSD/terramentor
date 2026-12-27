@@ -1,6 +1,6 @@
 import { THEME_CHOICES, MIN_UI_SCALE, MAX_UI_SCALE, type ThemeChoice } from '../store';
 import { MIN_SPEECH_RATE, MAX_SPEECH_RATE } from './accessibility';
-import i18n, { LANGUAGES, isSupportedLanguage, k, languageByName } from '../i18n';
+import i18n, { LANGUAGES, k, languageByName } from '../i18n';
 import { num, NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
 import { parseCssColor } from './color';
 import { percent } from './percent';
@@ -270,7 +270,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
     // name and the name on screen, so "Nederlands", "Dutch" and "nl" all work.
     if (key === 'ui_language' || key === 'language' || key === 'interface_language') {
         const v = value.toLowerCase();
-        const byCode = isSupportedLanguage(v) ? v : null;
+        const byCode = LANGUAGES.find(l => l.code.toLowerCase() === v)?.code;
         const byName = languageByName(v, i18n.language || 'en');
         // `auto` is a real value here (follow the browser), not a missing one.
         const code = v === 'auto' ? 'auto' : (byCode ?? byName);
