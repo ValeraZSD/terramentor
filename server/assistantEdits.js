@@ -368,6 +368,9 @@ export function makeAssistantWordList({ name, about, count, wordLanguage, transl
             name: title, about: String(about ?? '').replace(/\s+/g, ' ').trim(), count, wordLanguage, translateTo,
             color: projectColour(String(color ?? '')) ?? undefined,
         });
+        // The name is the model's, like the words.
+        const stamp = addProvenanceFields(null, ['name']);
+        if (stamp) db.prepare('UPDATE projects SET generated_by = ? WHERE id = ?').run(stamp, projectId);
         db.prepare('INSERT INTO assistant_edits (kind, target_id, source, before, after, applied_at) VALUES (?, ?, ?, ?, ?, ?)')
             .run('word_list', projectId, from, '{}', JSON.stringify({ name: title }), nowIso());
         return { projectId, existed: false };

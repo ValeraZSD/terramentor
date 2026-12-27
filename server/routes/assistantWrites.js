@@ -140,7 +140,7 @@ app.post('/api/assistant/outline', (req, res) => {
 // chooses its words and writes its cards (server/wordListDeck.js).
 app.post('/api/assistant/word-lists', (req, res) => {
     for (const field of ['wordLanguage', 'translateTo']) {
-        if (!isSupportedLanguage(req.body?.[field])) return res.status(400).json(apiError(`${field} is not a language this app knows`));
+        if (!req.body?.[field] || !isSupportedLanguage(req.body[field])) return res.status(400).json(apiError(`${field} is not a language this app knows`));
     }
     try {
         res.json(makeAssistantWordList(req.body || {}, { origin: requestOrigin(req, { surface: 'assistant' }) }));

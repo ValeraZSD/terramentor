@@ -127,18 +127,21 @@ function pauseWordList(projectId) {
  * An asked-for deck no card is in goes away, unless the learner put something
  * in it. True when it went. `parts` are the nodes the app made: any other, and
  * a text, link, file, quiz or card, is the learner's, one they deleted too (it
- * can be brought back only while the deck is there). `why` (`owned`, `none` or
+ * can be brought back only while the deck is there), and so are a new name, a
+ * description and a date. `why` (`owned`, `none` or
  * `stopped`) goes in the record of the press, for the card in the chat.
  */
-function dropEmptyDeck(projectId, parts, why) {
+function dropEmptyDeck(projectId, { parts, name }, why) {
     const kept = stmt('anythingIn', `SELECT EXISTS (SELECT 1 FROM nodes /* with deleted */ WHERE project_id = :id
             AND (id NOT IN (SELECT value FROM json_each(:parts)) OR length(trim(COALESCE(notes, ''))) > 0
                 OR (parent_id IS NULL AND length(trim(COALESCE(description, ''))) > 0)))
         OR EXISTS (SELECT 1 FROM flashcards f JOIN nodes n ON n.id = f.node_id /* with deleted */ WHERE n.project_id = :id)
         OR EXISTS (SELECT 1 FROM resources r JOIN nodes n ON n.id = r.node_id /* with deleted */ WHERE n.project_id = :id)
         OR EXISTS (SELECT 1 FROM quizzes q JOIN nodes n ON n.id = q.node_id /* with deleted */ WHERE n.project_id = :id)
-        OR EXISTS (SELECT 1 FROM documents /* with deleted */ WHERE project_id = :id)`)
-        .pluck().get({ id: projectId, parts: JSON.stringify(parts ?? []) });
+        OR EXISTS (SELECT 1 FROM documents /* with deleted */ WHERE project_id = :id)
+        OR EXISTS (SELECT 1 FROM live_projects p WHERE p.id = :id AND (p.name <> COALESCE(:name, p.name)
+            OR length(trim(COALESCE(p.description, ''))) > 0 OR length(COALESCE(p.start_date, '')) > 0 OR length(COALESCE(p.deadline, '')) > 0))`)
+        .pluck().get({ id: projectId, parts: JSON.stringify(parts ?? []), name: name ?? null });
     if (kept) return false;
     db.transaction(() => {
         clearProjectSetting(PENDING_PREFIX, projectId);
@@ -152,16 +155,16 @@ function dropEmptyDeck(projectId, parts, why) {
  * A deck no word came for that stays, since the learner put something in it:
  * back to its wish, held, so its page still says what it waits for and only
  * their Continue asks again. The stages made for the words go, except one the
- * learner used: the next words bring their own.
+ * learner used, for something they deleted since too: the next words bring their own.
  */
 function holdWish(projectId, { items: _items, wish, ...pending }) {
     db.transaction(() => {
         const unused = stmt('unusedStages', `SELECT n.id FROM live_nodes n WHERE n.project_id = :id AND n.parent_id IS NOT NULL
             AND n.id IN (SELECT value FROM json_each(:parts)) AND length(trim(COALESCE(n.notes, ''))) = 0
-            AND NOT EXISTS (SELECT 1 FROM live_nodes c WHERE c.parent_id = n.id)
-            AND NOT EXISTS (SELECT 1 FROM live_flashcards f WHERE f.node_id = n.id)
-            AND NOT EXISTS (SELECT 1 FROM live_resources r WHERE r.node_id = n.id)
-            AND NOT EXISTS (SELECT 1 FROM live_quizzes q WHERE q.node_id = n.id)`)
+            AND NOT EXISTS (SELECT 1 FROM nodes c /* with deleted */ WHERE c.parent_id = n.id)
+            AND NOT EXISTS (SELECT 1 FROM flashcards f /* with deleted */ WHERE f.node_id = n.id)
+            AND NOT EXISTS (SELECT 1 FROM resources r /* with deleted */ WHERE r.node_id = n.id)
+            AND NOT EXISTS (SELECT 1 FROM quizzes q /* with deleted */ WHERE q.node_id = n.id)`)
             .pluck().all({ id: projectId, parts: JSON.stringify(pending.parts ?? []) });
         for (const id of unused) softDelete('nodes', id, { by: BY_APP });
         writePending(projectId, { ...pending, ask: pending.ask ?? wish, items: [], paused: true });
@@ -174,7 +177,7 @@ function holdWish(projectId, { items: _items, wish, ...pending }) {
  */
 function stopWordList(projectId) {
     const p = readPending(projectId);
-    if (p?.ask && liveProject().get(projectId) && dropEmptyDeck(projectId, p.parts, 'stopped')) return;
+    if (p?.ask && liveProject().get(projectId) && dropEmptyDeck(projectId, p, 'stopped')) return;
     pauseWordList(projectId);
 }
 
@@ -265,7 +268,7 @@ export function createAskedDeck({ name, about = '', count, color = '#3B82F6', wo
         const root = Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
             .run(projectId, null, name, '', 0, ROLE_TOPIC).lastInsertRowid);
         writePending(projectId, {
-            v: 1, translateTo, wordLanguage, examples: true, chosen: true, parts: [root], about: about.slice(0, WORD_ABOUT_MAX),
+            v: 1, translateTo, wordLanguage, examples: true, chosen: true, parts: [root], name, about: about.slice(0, WORD_ABOUT_MAX),
             ask: { count: wordAskCount(count) }, items: [],
         });
         return { projectId };
@@ -548,7 +551,7 @@ async function runBatch(projectId, batch, pending, deckName, { signal, settle })
             }
             const extra = exampleOk ? d.example.plain : (d.it.example || null);
             const cardId = Number(insert.run(d.it.nodeId, d.it.word, d.translation, extra,
-                stampWith(exampleOk ? ['back', 'extra'] : ['back'])).lastInsertRowid);
+                stampWith([...(pending.chosen ? ['front'] : []), 'back', ...(exampleOk ? ['extra'] : [])])).lastInsertRowid);
             counts.cards++;
             if (exampleOk) counts.examples++;
             // The card is in; its sentence is asked for again on the next round.
@@ -591,7 +594,7 @@ async function chooseListWords(projectId, pending, name, { emit, signal }) {
     const words = chosenWords.words.filter(w => !taken.has(wordKey(w, pending.wordLanguage)));
     if (!words.length) {
         const owned = chosenWords.replies > 0 && (chosenWords.known > 0 || chosenWords.words.length > 0);
-        if (!dropEmptyDeck(projectId, pending.parts, owned ? 'owned' : 'none')) {
+        if (!dropEmptyDeck(projectId, pending, owned ? 'owned' : 'none')) {
             holdWish(projectId, pending);
             throw owned
                 ? nothingMade('You already have every word it came up with. The deck stays, because you put something in it.')
@@ -713,7 +716,7 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
     }
     // Not one chosen word passed: an empty deck is nothing to keep.
     if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {
-        if (dropEmptyDeck(projectId, pending.parts, 'none')) throw nothingMade('No words came back that could be used, so no deck was made.');
+        if (dropEmptyDeck(projectId, pending, 'none')) throw nothingMade('No words came back that could be used, so no deck was made.');
         if (!pending.wrote && pending.wish) {
             holdWish(projectId, pending);
             throw nothingMade(NONE_KEPT);

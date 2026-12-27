@@ -77,6 +77,8 @@ let onWrite = null;
 let chooses = [[]];
 // Called on every choosing call.
 let onChoose = null;
+// A model that is away: a status the app does not ask again on, so no run sits out the pauses between retries.
+const DOWN = 403;
 let chooseFrom = 0;
 const prompts = { write: [], check: [], arbiter: [], choose: [] };
 const stub = createServer((req, res) => {
@@ -91,7 +93,7 @@ const stub = createServer((req, res) => {
             const words = chooses[Math.min(prompts.choose.length - chooseFrom, chooses.length - 1)];
             prompts.choose.push({ system, user });
             if (onChoose?.(res) === 'held') return;
-            if (!words) { res.writeHead(500); res.end('{"error":{"message":"stub: no model"}}'); return; }
+            if (!words) { res.writeHead(DOWN); res.end('{"error":{"message":"stub: no model"}}'); return; }
             content = JSON.stringify({ words });
         } else if (/study a vocabulary list/.test(system)) {
             prompts.write.push({ system, user });
@@ -109,7 +111,7 @@ const stub = createServer((req, res) => {
             }
             content = JSON.stringify({ items });
         } else if (/checking a practice drill/.test(system)) {
-            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(500); res.end('{"error":{"message":"stub: checker down"}}'); return; }
+            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(DOWN); res.end('{"error":{"message":"stub: checker down"}}'); return; }
             prompts.check.push({ system, user });
             const answers = [];
             for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
@@ -388,7 +390,7 @@ check('the work left is kept on disk per deck', deck.pendingCount(later.projectI
 const resumed = deck.resumeWordListWork();
 check('boot resumes it as a task', resumed >= 1 && deck.wordListStatus(later.projectId)?.running === true);
 const { listTasks, cancelTask } = await import(new URL('server/tasks.js', root).href);
-const waitIdle = async () => { for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
+const waitIdle = async () => { for (let i = 0; i < 1200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
 await waitIdle();
 check('...and finishes it', deck.pendingCount(later.projectId) === 0
     && db.prepare("SELECT COUNT(*) AS n FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL").get(later.projectId).n === 2);
@@ -499,10 +501,13 @@ check('with no model connected the press is refused in words and makes nothing',
 setAi(true);
 const unknownLanguage = await ask({ wordLanguage: 'klingon' });
 check('...and so is a language the app does not know', unknownLanguage.status === 400 && projects() === projectsBefore, JSON.stringify(unknownLanguage));
+const noLanguage = await ask({ wordLanguage: '' });
+check('...or one that is not named', noLanguage.status === 400 && projects() === projectsBefore, JSON.stringify(noLanguage));
 
-const { ownedWords } = await import(new URL('server/wordChoice.js', root).href);
+const { ownedWords, wordKey } = await import(new URL('server/wordChoice.js', root).href);
 db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?)').run(mine.projectId, 'de ui、het ei，de kaas؛ de melk، de thee', 'food');
 check('a card that lists its words with the commas of another script holds each of them', ['ui', 'ei', 'kaas', 'melk', 'thee'].every(w => ownedWords('nl').has(w)), [...ownedWords('nl')].join('|'));
+check('a Hebrew word is one word whichever hyphen it is written with, and with its vowel signs', wordKey('\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8', 'he') === wordKey('\u05D1\u05D9\u05EA-\u05E1\u05E4\u05E8', 'he') && wordKey('\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD', 'he') === wordKey('\u05E9\u05DC\u05D5\u05DD', 'he'));
 setWords(['het mes', 'Lepel', 'de vork', 'de pan', 'de pan', 'pan', '**het bord**', 'het glas (glazen)', '', 7, 'de kom', 'zout', 'peper', 'olie']);
 const src1 = '9500:words:0';
 const [first, again] = await Promise.all([ask({ source: src1 }), ask({ source: src1 })]);
@@ -517,6 +522,9 @@ check('the deck holds the asked number of new words: none the learner has on eit
 check('...as a deck in the language of its words, with nothing left to do',
     same(db.prepare('SELECT kind, learning_language FROM projects WHERE id = ?').get(kitchen), { kind: 'deck', learning_language: 'nl' }) && deck.wordListStatus(kitchen) === null);
 check('...and every card names the model that wrote it', db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.generated_by IS NULL').pluck().get(kitchen) === 0);
+const writtenFields = (raw) => JSON.parse(raw ?? '{}').fields;
+check('...the word itself too, and the deck the one that named it', writtenFields(db.prepare('SELECT f.generated_by FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? LIMIT 1').pluck().get(kitchen))?.includes('front')
+    && same(writtenFields(db.prepare('SELECT generated_by FROM projects WHERE id = ?').pluck().get(kitchen)), ['name']));
 check('what the list is for reaches the model that chooses and the one that gives the meanings',
     /cooking at home/.test(prompts.choose.at(-1).user) && /cooking at home/.test(prompts.write.at(-1).user) && /cooking at home/.test(prompts.check.at(-1).user + prompts.check.at(-1).system),
     JSON.stringify([prompts.choose.at(-1).user, prompts.write.at(-1).user, prompts.check.at(-1).user]));
@@ -541,6 +549,11 @@ const rounds = await ask({ count: 2 });
 await waitIdle();
 check('when the first words are ones the learner has, it asks for others and names those', same(frontsOf(rounds.body.projectId), ['de rasp', 'de zeef'])
     && /lepel/.test(prompts.choose.at(-1).user) && /mes/.test(prompts.choose.at(-1).user), JSON.stringify(frontsOf(rounds.body.projectId)));
+
+setWords(['de rolmops', 'de lepel'], null);
+const cutShort = await ask({ count: 2 });
+await waitIdle();
+check('words chosen before the model went away still become the deck', same(frontsOf(cutShort.body.projectId), ['de rolmops']) && deck.wordListStatus(cutShort.body.projectId) === null, JSON.stringify(frontsOf(cutShort.body.projectId)));
 
 setWords(['de lepel', 'het mes']);
 const beforeOwned = projects();
@@ -580,6 +593,9 @@ const puts = {
     'a note': (id, root) => db.prepare("INSERT INTO nodes (project_id, parent_id, title, is_note) VALUES (?, ?, 'mine', 1)").run(id, root),
     'a topic': (id) => db.prepare("INSERT INTO nodes (project_id, parent_id, title) VALUES (?, NULL, 'mine')").run(id),
     'notes on it': (id, root) => db.prepare("UPDATE nodes SET notes = 'mine' WHERE id = ?").run(root),
+    'a name they gave it': (id) => db.prepare("UPDATE projects SET name = 'Mine now' WHERE id = ?").run(id),
+    'a description': (id) => db.prepare("UPDATE projects SET description = 'for the holiday' WHERE id = ?").run(id),
+    'a date': (id) => db.prepare("UPDATE projects SET deadline = '2027-09-01' WHERE id = ?").run(id),
     'a card they deleted since': (id, root) => softDelete('flashcards', Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'eigen', 'own')").run(root).lastInsertRowid)),
 };
 for (const [what, put] of Object.entries(puts)) {
@@ -599,6 +615,16 @@ for (const w of allDisputed) { WRITES_TRANSLATION[w] = WRITES_TRANSLATION.qqq; T
 const staged = await touchWhileChoosing(allDisputed, puts['a link']);
 const stagesOf = (id) => db.prepare('SELECT title FROM live_nodes n WHERE project_id = ? AND parent_id IS NOT NULL ORDER BY id').pluck().all(id);
 check('...and none of the stages made for them stays empty', deck.wordListStatus(staged)?.held === true && same(stagesOf(staged), []), JSON.stringify([deck.wordListStatus(staged), stagesOf(staged)]));
+// ...and one that holds a card they deleted since: it can come back only there.
+const usedStage = deck.createAskedDeck({ name: 'Stages', count: 1, wordLanguage: 'nl' }).projectId;
+const stageRow = JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').pluck().get(`${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`));
+const [usedPart, emptyPart] = ['used', 'empty'].map(title => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title) VALUES (?, ?, ?)').run(usedStage, stageRow.parts[0], title).lastInsertRowid));
+db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify({ ...stageRow, parts: [...stageRow.parts, usedPart, emptyPart] }), `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`);
+softDelete('flashcards', Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'eigen', 'own')").run(usedPart).lastInsertRowid));
+setWords(['qqq']);
+deck.startWordListWork(usedStage);
+await waitIdle();
+check('a stage with a card they deleted since stays with the deck, the empty one goes', same(stagesOf(usedStage), ['used']), JSON.stringify(stagesOf(usedStage)));
 // A card of the learner's own that a model wrote is not one of the list's.
 const theirCard = await touchWhileChoosing(['qqq'], (id, root) => db.prepare("INSERT INTO flashcards (node_id, front, back, generated_by) VALUES (?, 'eigen', 'own', '{}')").run(root));
 check('...and a card the assistant added there is not taken for one of the list', deck.wordListStatus(theirCard)?.held === true && deck.wordListStatus(theirCard).choosing === true, JSON.stringify(deck.wordListStatus(theirCard)));

@@ -41,8 +41,9 @@ const ARTICLES = {
 };
 /** @type {Record<string, RegExp>} */
 const ELIDED = { fr: /^[ld]['’]\s*/u, it: /^(?:l|un)['’]\s*/u };
-// Arabic and Hebrew signs over and under the letters, written or not at will.
-const VOWEL_MARKS = /[\u0591-\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+// Arabic and Hebrew signs over and under the letters, written or not at will;
+// the Hebrew hyphen (U+05BE) between them is not one.
+const VOWEL_MARKS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
 const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
 
 /**
@@ -51,7 +52,7 @@ const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
  * @param {string} language
  */
 export function wordKey(text, language) {
-    let s = String(text ?? '').normalize('NFC').toLowerCase().replace(BRACKETS, ' ').replace(VOWEL_MARKS, '')
+    let s = String(text ?? '').normalize('NFC').toLowerCase().replace(BRACKETS, ' ').replace(VOWEL_MARKS, '').replace(/\u05BE/g, '-')
         .replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
     let bare = s;
     if (ELIDED[language]) bare = bare.replace(ELIDED[language], '');
@@ -157,7 +158,14 @@ export async function chooseWords({ name, about, count, language }, { owned, sig
             count: need + Math.ceil(need / 4),
             avoid: [...words, ...leftOut.values()].slice(-AVOID_MAX),
         });
-        const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+        let resp;
+        try {
+            resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', job: 'questions', callId: 'wordlist.choose' });
+        } catch (err) {
+            // The words of an earlier round are kept: a shorter list, not none.
+            if (signal?.aborted || !words.length) throw err;
+            break;
+        }
         signal?.throwIfAborted();
         let reply = null;
         try { reply = parseObjectResponse(resp, { key: 'words' })?.words; } catch { /* asked again */ }
