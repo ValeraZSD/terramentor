@@ -117,6 +117,7 @@
   },
   "devDependencies": {
     "@babel/parser": "^8.1.5",
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",

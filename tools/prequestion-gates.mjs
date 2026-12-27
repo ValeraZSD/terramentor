@@ -410,8 +410,8 @@ try {
     setSetting.run('ai_enabled', 'false');
 
     section('10. only the module that writes them reads them');
-    // The sync's list of tables and its wire declaration name every table that travels.
-    const allowed = new Set(['database.js', 'syncTables.js', 'syncWire.js', 'lessonPrompts.js']);
+    // The sync's list of tables, its wire declaration and the copy of a course name every table that travels.
+    const allowed = new Set(['database.js', 'syncTables.js', 'syncWire.js', 'offlineCopy.js', 'lessonPrompts.js']);
     const readers = [];
     const walk = (dir, rel = '') => {
         for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -421,7 +421,7 @@ try {
     };
     walk(join(ROOT, 'server'));
     const strays = readers.filter(f => !allowed.has(f));
-    check('no server module but the writer, the schema and the sync list and wire names the tables', readers.includes('lessonPrompts.js') && strays.length === 0, JSON.stringify(readers));
+    check('no server module but the writer, the schema, the sync list and wire and the copy of a course names the tables', readers.includes('lessonPrompts.js') && strays.length === 0, JSON.stringify(readers));
     // The client is the other way in: the pre-question screen may reach only
     // its own record and the marker, never an answer, a log or a consumed card.
     const client = (() => { try { return readFileSync(join(ROOT, 'src', 'components', 'feed', 'LessonPrompts.tsx'), 'utf8'); } catch { return ''; } })();

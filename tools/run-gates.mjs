@@ -128,6 +128,7 @@ const BROWSER_SHARD_OF = {
     'assistant-scroll-gates.mjs': 'browser-other',
     'plan-views-gates.mjs': 'browser-other',
     'waiting-answers-gates.mjs': 'browser-other',
+    'downloaded-course-gates.mjs': 'browser-other',
     // 56 s on CI's Windows runner (18 Dec 2026); browser-other was the shortest shard.
     'scene3d-gates.mjs': 'browser-other',
 };
