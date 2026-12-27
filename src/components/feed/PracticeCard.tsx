@@ -316,6 +316,11 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // What the last photo did not show is said until another one is chosen.
     const aboutPhoto = !problem && !done && (phase === 'brief' || (phase === 'adjust' && refused !== null));
     const askAgain = aboutPhoto && unread.length > 0 && visionAvailable !== false;
+    const placeList = (
+        <ul className="space-y-2 font-medium text-strong">
+            {places.map(place => <li key={place}><MathText content={place} /></li>)}
+        </ul>
+    );
     const retake = (
         <Button key="retake" variant={sentAsIs ? 'primary' : undefined} onClick={() => fileInputRef.current?.click()} disabled={busy}>
             {t("Retake photo")}
@@ -423,9 +428,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 <p className="text-warning">{problem ?? photoWhy ?? t("Part of your work could not be read, so it is not marked yet.")}</p>
                                 {askAgain && (
                                     <>
-                                        <ul className="mt-2 space-y-2 font-medium text-strong">
-                                            {places.map(place => <li key={place}><MathText content={place} /></li>)}
-                                        </ul>
+                                        <div className="mt-2">{placeList}</div>
                                         <p className="mt-2 text-secondary">{t("Take a clearer photo of that part.")} {t("The rest is read and kept.")}</p>
                                     </>
                                 )}
@@ -476,9 +479,15 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 {phase === 'adjust' && source && quad && (
                     <div className="mt-4">
                         {!refused && (
-                            <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">
-                                {unread.length > 0 && `${t("The rest is read and kept.")} `}{t("Drag the four corners onto the corners of your page.")}
-                            </p>
+                            <div className="mb-2 space-y-2 text-sm text-secondary">
+                                {/* A close-up has no page corners, and must still say what it is of. */}
+                                {unread.length > 0 && <div><p>{t("Still to read:")}</p>{placeList}</div>}
+                                <p>
+                                    {unread.length > 0
+                                        ? <>{t("Drag the four corners around that part.")} {t("The rest is read and kept.")}</>
+                                        : t("Drag the four corners onto the corners of your page.")}
+                                </p>
+                            </div>
                         )}
                         {/* The photo is not mirrored in right to left: its corners are
                             placed, and moved by arrow keys, in its own left-to-right space. */}
