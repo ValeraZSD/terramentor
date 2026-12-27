@@ -1656,6 +1656,8 @@ function unreachable(url) {
     if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
     let who = String(url || '');
     try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    // The app set this one itself: said by its name, and nobody has to check it.
+    if (/^(.+\.)?openrouter\.ai$/i.test(who)) return keyed("Can't reach {{who}}. Check your internet connection, then try again.", { who: 'OpenRouter' });
     return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
 }
 

@@ -140,7 +140,7 @@ export function stoppedWords(run: CreationRun, t: TFunction): { title: string; w
     return {
         title: t(notDoneKey({ kind: 'create_project', projectId: run.projectId })),
         why: run.failure ? failureReason(run.failure, t)
-            : plainReason(storedError(run)) ?? t("Something unexpected stopped it. Trying again usually helps."),
+            : plainReason(storedError(run)) ?? t("Something unexpected stopped it. Try again; if it keeps happening, pick another model in Settings → AI & Models."),
     };
 }
 

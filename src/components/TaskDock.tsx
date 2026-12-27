@@ -16,7 +16,7 @@ import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { progressLine, progressWord, storedError } from '../utils/serverText';
-import { failureIsCalm, failureReason, isPause } from '../utils/failureCause';
+import { failureIsCalm, failureReason, isPause, notDoneKey } from '../utils/failureCause';
 import { retryForTask } from './creation/creationRuns';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
@@ -142,9 +142,11 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
 /** Said where it is read, so a row here would only repeat it: lessons the app
  *  was writing ahead (nobody pressed anything, the writer tries again by
  *  itself, and the page says it in the lesson's own place), and, while AI is
- *  paused or no model is connected, the app's other work and a chat turn. */
-const saidElsewhere = (t: AITaskSummary): boolean => {
+ *  paused or no model is connected, the app's other work and a chat turn. A
+ *  question that failed is said under it while the assistant is open. */
+const saidElsewhere = (t: AITaskSummary, chatOpen: boolean): boolean => {
     if (t.status !== 'error' || !t.failure) return false;
+    if (chatOpen && t.kind === 'today_chat') return true;
     const app = t.origin?.surface === 'app';
     return (app && t.kind === 'feed') || ((isPause(t.failure) || !!t.failure.noModel) && (app || t.origin?.surface === 'assistant'));
 };
@@ -250,6 +252,8 @@ function useRowWords(task: AITaskSummary) {
     const state = startOfLine(progressText(task));
     // Stopped with the app, or paused: the reason is the whole of it, and it is no fault.
     if (isCalm(task) && reason) return { kindLabel, title, state: reason, about: '', own: false, reason };
+    // A topic's name does not say what of it failed; a course's own name does.
+    if (reason && task.failure && task.kind !== 'create_project') return { kindLabel, title, state: tr(notDoneKey(task.failure)), about: reason, own: false, reason };
     if (reason) return { kindLabel, title, state, about: reason, own: false, reason };
     if (task.projectName && !said(task.projectName)) return { kindLabel, title, state, about: task.projectName, own: true };
     return { kindLabel, title, state, about: said(kindLabel) ? '' : kindLabel, own: false };
@@ -259,7 +263,7 @@ function useRowWords(task: AITaskSummary) {
 function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
     phone: boolean; title: string; ownTitle: boolean; state: string; about: string; own: boolean;
     /** The second line is why it failed: what to do about it is at its end, so
-     *  it is read whole (up to three lines), never cut. */
+     *  it is read whole (up to four lines), never cut. */
     wraps?: boolean;
 }) {
     return (
@@ -268,7 +272,7 @@ function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
                 {ownTitle ? <OwnLine>{title}</OwnLine> : title}
             </span>
             {wraps ? (
-                <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
+                <span className={cx('line-clamp-4 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
                 <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
@@ -440,7 +444,8 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
 export default function TaskDock() {
     const { t: tr } = useTranslation();
     const allTasks = useStore(s => s.aiTasks);
-    const aiTasks = useMemo(() => allTasks.filter(t => !saidElsewhere(t)), [allTasks]);
+    const chatOpen = useStore(s => s.assistantOpen);
+    const aiTasks = useMemo(() => allTasks.filter(t => !saidElsewhere(t, chatOpen)), [allTasks, chatOpen]);
     const dismissAiTask = useStore(s => s.dismissAiTask);
     const cancelAiTask = useStore(s => s.cancelAiTask);
     const openAiTask = useStore(s => s.openAiTask);

@@ -46,10 +46,15 @@ const CHATGPT_SAID: [RegExp, string][] = [
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
  *  link in the reply's body, which any endpoint could fill. */
 export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
-    if (!f || !outOfCredit(f)) return null;
+    return f && outOfCredit(f) && atOpenRouter(f.endpoint) ? 'https://openrouter.ai/settings/credits' : null;
+}
+
+/** The app set this address itself, so it is said by its name and is never the
+ *  thing to check. */
+function atOpenRouter(endpoint: string | null | undefined): boolean {
     let host = '';
-    try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
-    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;
+    try { host = new URL(endpoint || '').hostname; } catch { return false; }
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
 }
 
 /** Nothing answered at the model's address: the one thing to check, by where
@@ -62,6 +67,7 @@ function unreachable(endpoint: string | null | undefined): { messageKey: string;
     if (/^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(url.hostname)) {
         return { messageKey: k("The AI model app on this computer isn't running. Open it, then try again.") };
     }
+    if (atOpenRouter(endpoint)) return { messageKey: k("Can't reach {{who}}. Check your internet connection, then try again."), params: { who: 'OpenRouter' } };
     return { messageKey: k("Can't reach {{who}}. Check its address and your connection."), params: { who: url.host } };
 }
 
@@ -133,6 +139,7 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
+        if (atOpenRouter(f.endpoint)) return { messageKey: k("{{who}} didn't accept the key. Paste it again."), params: { who: 'OpenRouter' } };
         return { messageKey: k("The AI provider didn't accept your key. Check it in Settings → AI & Models.") };
     }
     if (f.httpStatus === 402) {
@@ -218,7 +225,7 @@ export function failureReason(f: FailureFacts, t: (key: string, params?: Record<
     const cause = plainCause(f);
     if (cause) return t(cause.messageKey, cause.params);
     return (f.messageKey ? failureMessage(f) : undefined)
-        ?? t("Something unexpected stopped it. Trying again usually helps.");
+        ?? t("Something unexpected stopped it. Try again; if it keeps happening, pick another model in Settings → AI & Models.");
 }
 
 /** AI is held back on purpose (a site's or an account's pause), said in a

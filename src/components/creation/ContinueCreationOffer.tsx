@@ -93,11 +93,11 @@ export default function ContinueCreationCard({ projectId, primary = false }: { p
     return (
         <DashboardSection icon={CircleDashed} title={t("This course is not finished")}>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {t("Creating it stopped before every part was written. Continue creating writes only what is missing, and everything already here stays as it is.")}
+                {primary ? t("Its topics could not be written.") : t("Creating it stopped before every part was written. Continue creating writes only what is missing, and everything already here stays as it is.")}
             </p>
             <div className="mt-4">
                 <Button variant={primary ? 'primary' : 'neutral'} size={primary ? 'md' : 'sm'} onClick={press}>
-                    {t("Continue creating")}
+                    {primary ? t("Try again") : t("Continue creating")}
                 </Button>
             </div>
         </DashboardSection>

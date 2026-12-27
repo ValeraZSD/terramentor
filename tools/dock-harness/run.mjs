@@ -757,6 +757,8 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
     const CASES = [
         ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /Your OpenRouter account is out of credit/, ['Try again', 'Add credits']],
         ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Try again', 'Set up AI']],
+        ['a refused OpenRouter key', { message: 'x', httpStatus: 401, endpoint: 'https://openrouter.ai/api/v1' }, /OpenRouter didn't accept the key/, ['Try again', 'Set up AI']],
+        ['OpenRouter out of reach', { message: 'fetch failed', endpoint: 'https://openrouter.ai/api/v1' }, /Can't reach OpenRouter\. Check your internet connection/, ['Close', 'Try again']],
         ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
         ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],
     ];
@@ -777,6 +779,9 @@ console.log('\n--- a failure says one plain thing and gives the one button that 
         check('...and its foot holds a way out or another try, and at most the one button that helps', foot, buttons);
         act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     }
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([task({ id: 'fc', kind: 'flashcards', label: 'Why we forget', status: 'error', error: 'x', finishedAt: ago(1000), failure: { kind: 'flashcards', label: 'Why we forget', causes: [], message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } })]);
+    check('work on a topic says what of it was not made', chips()[0], "Why we forgetYour flashcards weren't made · Your OpenRouter account is out of credit. Add credit there, then try again.");
     // AI is paused, and the app was working for itself or the chat already says it.
     const feedTask = (surface, failure) => task({ id: `p-${surface}`, kind: 'feed', label: 'Lessons', status: 'error', error: failure.message, finishedAt: ago(1000), origin: { surface }, failure: { kind: 'feed', causes: [], ...failure } });
     for (const [surface, what] of [['app', 'job the app started for itself'], ['assistant', 'chat turn']]) {
@@ -1263,6 +1268,14 @@ const settleLabels = async () => { await act(async () => { await new Promise(r =
     await click(back);
     check('…and its button goes back there', store.getState().assistantOpen, true);
     if ($$('[role=dialog]').length) escape();
+
+    // A question that failed stands under itself in the open chat; the bar says it once that is closed.
+    const asked = { message: 'x', kind: 'today_chat', label: 'What is a schema?', at: Date.now() - 5000 };
+    globalThis.__pushTasks([task({ id: 'o5', kind: 'today_chat', label: asked.label, status: 'error', error: 'x', projectId: null, nodeId: null, failure: asked })]);
+    const inBar = () => $$('[data-dock]').some(b => b.textContent.includes(asked.label));
+    const whileOpen = inBar();
+    act(() => { store.setState({ assistantOpen: false }); });
+    check('a failed question is in the bar only while the assistant is closed', [whileOpen, inBar()], [false, true]);
     globalThis.__pushTasks([]);
 }
 
