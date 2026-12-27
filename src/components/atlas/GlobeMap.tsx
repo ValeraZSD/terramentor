@@ -35,7 +35,7 @@ import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuil
 import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
-import { nameSpot, type NameSpot } from './countryNames';
+import { STRANGER, nameSpot, nameSpots, type NameSpot } from './countryNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { flatHomeYaw, keepHome, landView, lastHome } from './homeView';
@@ -522,8 +522,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const lookedAtRef = useRef<{ of: unknown[]; turn: number }>({ of: [], turn: 0 });
     /** Each country's name: its one place (`countryNames.ts`), what that was
      *  worked out from, how far it has faded in and since when it has had room.
-     *  `next` is a better place found since, taken once nobody is looking. */
-    const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
+     *  `next` is a better place found since, taken once nobody is looking; `hung`,
+     *  that its place may be out over its coast, which only a visited one's is. */
+    const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; others: NameSpot[]; hung: boolean; nextHung: boolean; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
@@ -2350,77 +2351,113 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             return !mid || courseLoops.some(l => angleBetween(mid, l.centre) < l.reach + half);
         };
         /** Whether a name's lines, `air` px wider all round, reach onto the open course's land. */
-        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => {
+        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => nearCourse(r.x0 - air, r.y0 - air, r.x1 + air, r.y1 + air)
+            && onLand(r, air, owner => tracedIn!.has(owner) && !visits.has(owner)));
+        const onLand = (r: Box, air: number, whose: (owner: number) => boolean) => {
             const x0 = r.x0 - air, x1 = r.x1 + air, y0 = r.y0 - air, y1 = r.y1 + air;
-            if (!nearCourse(x0, y0, x1, y1)) return false;
             const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
             for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
                 const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
-                if (!at) continue;
-                const owner = terrain.ownerNear(at, NAME_GROUND_PX / R);
-                if (tracedIn!.has(owner) && !visits.has(owner)) return true;
+                if (at && whose(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
             }
             return false;
-        });
+        };
+        /** Whether a name's lines lie on their own land, and on no stranger's much more than on it.
+         *  One that is there already may be on a stranger's more, and over water miss its own by a step. */
+        const onItsOwn = (rows: readonly Box[], id: number, there: boolean) => {
+            const on = new Map<number, number>();
+            for (const r of rows) onLand(r, 0, owner => { on.set(owner, (on.get(owner) ?? 0) + 1); return false; });
+            const own = on.get(id) ?? 0;
+            on.delete(OCEAN);
+            return there ? (own > 0 || rows.some(r => onLand(r, NAME_LAND_STEP, owner => owner === id))) && [...on.values()].every(n => n <= own * STRANGER * 2 + 2)
+                : own > 0 && [...on.values()].every(n => n <= own * STRANGER + 1);
+        };
         const namingFrom = performance.now(), frame = nameFrame.current;
+        let placing = 0;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
             if (!showNames && !isSelected) continue;
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
-            const visited = visits.has(id), of = [p.region.label, p.topics, scale, terrain, visited && traceAt];
+            // One the course visits is looked for as the map is now, over its coast too: how much of it the
+            // course's circles take is another thing at every zoom.
+            const visited = visits.has(id), of = [p.region.label, p.topics, scale, terrain, visited && traceAt, visited && Math.round(Math.log2(R) * 3)];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
-            if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
+            if (stale && !capture && placing > 0 && performance.now() - namingFrom > NAMING_MS) fading = true;
             else if (stale) {
+                placing++;
                 const close = CIRCLES_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
-                const spot = nameSpot({
-                    id, u: p.u, cap: p.cap, scale: NAMED_AT_PX,
-                    // Only the course's own circles are on a country it visits, and at every zoom.
-                    ...(visited ? { circles: p.topics.filter(t => traceAt?.has(t.topic.id)).map(t => t.u), circle: circleR / R, close: R, covered: VISIT_COST }
-                        : { circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close }),
-                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
+                const per = visited ? R : NAMED_AT_PX;
+                const land = {
+                    id, u: p.u, cap: p.cap, scale: per, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close,
+                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * per), weight: 700 })
                         .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
-                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN,
+                    ownerAt: (at: Vec3) => terrain.ownerNear(at, NAME_GROUND_PX / per), ocean: OCEAN,
+                };
+                const others = !visited ? [] : nameSpots({
+                    // Of the circles there only the course's own are drawn.
+                    ...land, circles: p.topics.filter(t => traceAt?.has(t.topic.id)).map(t => t.u), circle: circleR / R, covered: VISIT_COST, close: R,
+                    keepOff: owner => !!tracedIn?.has(owner) && !visits.has(owner),
                 });
+                const spot = others[0] ?? nameSpot(land);
                 const ours = (s: NameSpot) => terrain.ownerNear(s.u, NAME_GROUND_PX / NAMED_AT_PX) === id;
-                const lost = !name?.spot || !spot || (!ours(name.spot) && ours(spot));
-                if (!name || lost) name = { of, spot, next: null, at: 0, on: false, room: 0, frame: -1 };
+                // One that hangs over its coast is asked for its land where it is drawn.
+                const lost = !name?.spot || !spot || (!visited && !name.hung && !ours(name.spot) && ours(spot));
+                if (!name || lost) name = { of, spot, next: null, others, hung: visited, nextHung: visited, at: 0, on: false, room: 0, frame: -1 };
                 else {
                     // The library changed under a name that is on the map: it stays
                     // where it is, with its new words if it was renamed.
                     if (name.of[0] !== of[0]) name.spot = { u: name.spot!.u, layout: spot!.layout };
                     name.of = of;
                     name.next = spot;
+                    name.nextHung = visited;
+                    name.others = others;
                 }
                 countryNames.set(id, name);
             }
             if (!name?.spot) continue;
             // Back from out of sight: it comes in anew.
             if (name.frame !== frame - 1) { name.at = 0; name.on = false; name.room = 0; }
-            if (name.next && !name.on && !name.at) { name.spot = name.next; name.next = null; }
+            if (name.next && !name.on && !name.at) { name.spot = name.next; name.next = null; name.hung = name.nextHung; }
             name.frame = frame;
-            const at = turn(name.spot.u), facing = flat ? 1 : at[2];
-            const x = cx + at[0] * R, y = cy - at[1] * R;
-            // Smaller as its land turns away, or the names near the rim have no room
-            // beside each other: a picture grows and shrinks without a step.
-            const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
-            const box = labeller.nameBox(name.spot.layout, x, y, size);
-            const rows = labeller.nameRows(name.spot.layout, x, y, size);
-            const more = name.on ? 0 : NAME_ROOM_IN;
-            const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
-            const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
-                && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
-                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
-                && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
-                // A faded country's name stays off the land of the course that faded it. One that comes
-                // in is looked at both ways: the wider look has other points, and can miss what the next
-                // frame's finds, and the name would come and go for ever.
-                && (!aside(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
+            const more = name.on ? 0 : NAME_ROOM_IN, was = name;
+            /** The name at one of its places, as the map is now, and whether there is room for it. */
+            const look = (spot: NameSpot) => {
+                const at = turn(spot.u), facing = flat ? 1 : at[2];
+                const x = cx + at[0] * R, y = cy - at[1] * R;
+                // Smaller as its land turns away, or the names near the rim have no room
+                // beside each other: a picture grows and shrinks without a step.
+                const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
+                const box = labeller.nameBox(spot.layout, x, y, size);
+                const rows = labeller.nameRows(spot.layout, x, y, size);
+                const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
+                const fits = !cityNamesIn && facing > NAME_LIMB[was.on ? 0 : 1]
+                    && (isSelected || on > MIN_NAMED_RADIUS * (was.on ? 0.92 : 1))
+                    && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
+                    && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
+                    && (was.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
+                    // A faded country's name stays off the land of the course that faded it. One that comes
+                    // in is looked at both ways: the wider look has other points, and can miss what the next
+                    // frame's finds, and the name would come and go for ever.
+                    && (!aside(id) || isSelected || !(onCourseLand(rows, 0) || (!was.on && onCourseLand(rows, NAME_LAND_STEP / 2))))
+                    // Closer in it can come off the coast it hung from, and further out lie on a neighbour. No
+                    // longer visited, it goes, and comes back on its land.
+                    && (visited ? onItsOwn(rows, id, was.on) : !was.hung);
+                return { x, y, size, rows, fits };
+            };
+            let seen = look(name.spot);
+            // Out of sight it takes the first of its places that is free.
+            if (visited && !seen.fits && !name.on && !name.at && !cityNamesIn && (isSelected || on > MIN_NAMED_RADIUS)) for (const spot of name.others) {
+                const there = look(spot);
+                if (there.fits) { name.spot = spot; name.hung = true; seen = there; break; }
+            }
+            const { x, y, size, rows, fits } = seen;
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
+            // Gone from a place it may not stand at any more: the next frame tries its others.
+            if (name.at > 0 && !next.at && (name.hung !== visited || name.others.length)) nameSoon = true;
             name.at = next.at; name.on = next.on;
             if (name.at !== +name.on) nameFading = true;
             if (fits && !name.on) nameSoon = true;
