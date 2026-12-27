@@ -90,6 +90,12 @@ function writePending(projectId, pending) {
 /** Does this row still hold work: words to choose, or items to write? */
 const hasWork = (p) => !!p && (!!p.ask || p.items.length > 0);
 
+/** Would a start take this row up: something to ask for, not held, and a model? */
+const canStart = (p) => !!p && !p.paused && (!!p.ask || p.items.some(it => !it.parked)) && aiConfigured();
+
+/** Set while a resume of every waiting deck is due (`scheduleWordListResume`). */
+let resumeTimer = null;
+
 /** How many items of this deck still wait for the model, parked ones included. */
 export function pendingCount(projectId) {
     const p = readPending(projectId);
@@ -98,24 +104,31 @@ export function pendingCount(projectId) {
 
 /**
  * What the deck page says about work left, or null: `words` with no meaning yet
- * (no card), `sentences` owed to cards, `running`, and `held` (cancelled or all
+ * (no card), `sentences` owed to cards, `running` (or about to: a start or a
+ * new model has it next), and `held` (cancelled or all
  * parked: waits for the learner, not a model). `choosing`: the words of an
  * asked-for list are not chosen yet, and `words` is how many were asked for.
  */
 export function wordListStatus(projectId) {
     const p = readPending(projectId);
     if (!hasWork(p)) return null;
+    const running = !!tasks.findByDedupeKey(`word-list:${projectId}`) || (!!resumeTimer && canStart(p));
     if (p.ask) {
-        return { words: p.ask.count, sentences: 0, running: !!tasks.findByDedupeKey(`word-list:${projectId}`), held: !!p.paused, choosing: true };
+        return { words: p.ask.count, sentences: 0, running, held: !!p.paused, choosing: true };
     }
     const words = p.items.filter(it => !it.cardId).length;
     return {
         words,
         sentences: p.items.length - words,
-        running: !!tasks.findByDedupeKey(`word-list:${projectId}`),
+        running,
         held: !!p.paused || p.items.every(it => it.parked),
     };
 }
+
+/** One node as the app made it: its id and its words. The row's `parts` hold these,
+ *  so a part the learner renamed or described no longer matches its own. */
+const PART = `(id || char(10) || title || char(10) || COALESCE(description, ''))`;
+const partOf = (id) => stmt('partOf', `SELECT ${PART} FROM nodes /* with deleted */ WHERE id = ?`).pluck().get(id);
 
 /** A cancel: the row stays, and nothing starts it again but the learner. */
 function pauseWordList(projectId) {
@@ -125,20 +138,19 @@ function pauseWordList(projectId) {
 
 /**
  * An asked-for deck no card is in goes away, unless the learner put something
- * in it. True when it went. `parts` are the nodes the app made: any other, and
- * a text, link, file, quiz or card, is the learner's, one they deleted too (it
- * can be brought back only while the deck is there), and so are a new name, a
- * description and a date. `why` (`owned`, `none` or
+ * in it. True when it went. `parts` are the nodes the app made: any other, one
+ * they renamed or described, and a text, link, file, quiz or card, is the
+ * learner's, one they deleted too (it can be brought back only while the deck
+ * is there), and so are the deck's new name, a description and a date. `why` (`owned`, `none` or
  * `stopped`) goes in the record of the press, for the card in the chat.
  */
 function dropEmptyDeck(projectId, { parts, name }, why) {
     const kept = stmt('anythingIn', `SELECT EXISTS (SELECT 1 FROM nodes /* with deleted */ WHERE project_id = :id
-            AND (id NOT IN (SELECT value FROM json_each(:parts)) OR length(trim(COALESCE(notes, ''))) > 0
-                OR (parent_id IS NULL AND length(trim(COALESCE(description, ''))) > 0)))
+            AND (${PART} NOT IN (SELECT value FROM json_each(:parts)) OR length(trim(COALESCE(notes, ''))) > 0))
         OR EXISTS (SELECT 1 FROM flashcards f JOIN nodes n ON n.id = f.node_id /* with deleted */ WHERE n.project_id = :id)
         OR EXISTS (SELECT 1 FROM resources r JOIN nodes n ON n.id = r.node_id /* with deleted */ WHERE n.project_id = :id)
         OR EXISTS (SELECT 1 FROM quizzes q JOIN nodes n ON n.id = q.node_id /* with deleted */ WHERE n.project_id = :id)
-        OR EXISTS (SELECT 1 FROM documents /* with deleted */ WHERE project_id = :id)
+        OR EXISTS (SELECT 1 FROM documents d LEFT JOIN nodes n ON n.id = d.node_id /* with deleted */ WHERE d.project_id = :id OR n.project_id = :id)
         OR EXISTS (SELECT 1 FROM live_projects p WHERE p.id = :id AND (p.name <> COALESCE(:name, p.name)
             OR length(trim(COALESCE(p.description, ''))) > 0 OR length(COALESCE(p.start_date, '')) > 0 OR length(COALESCE(p.deadline, '')) > 0))`)
         .pluck().get({ id: projectId, parts: JSON.stringify(parts ?? []), name: name ?? null });
@@ -160,11 +172,12 @@ function dropEmptyDeck(projectId, { parts, name }, why) {
 function holdWish(projectId, { items: _items, wish, ...pending }) {
     db.transaction(() => {
         const unused = stmt('unusedStages', `SELECT n.id FROM live_nodes n WHERE n.project_id = :id AND n.parent_id IS NOT NULL
-            AND n.id IN (SELECT value FROM json_each(:parts)) AND length(trim(COALESCE(n.notes, ''))) = 0
+            AND n.id IN (SELECT id FROM nodes /* with deleted */ WHERE project_id = :id AND ${PART} IN (SELECT value FROM json_each(:parts))) AND length(trim(COALESCE(n.notes, ''))) = 0
             AND NOT EXISTS (SELECT 1 FROM nodes c /* with deleted */ WHERE c.parent_id = n.id)
             AND NOT EXISTS (SELECT 1 FROM flashcards f /* with deleted */ WHERE f.node_id = n.id)
             AND NOT EXISTS (SELECT 1 FROM resources r /* with deleted */ WHERE r.node_id = n.id)
-            AND NOT EXISTS (SELECT 1 FROM quizzes q /* with deleted */ WHERE q.node_id = n.id)`)
+            AND NOT EXISTS (SELECT 1 FROM quizzes q /* with deleted */ WHERE q.node_id = n.id)
+            AND NOT EXISTS (SELECT 1 FROM documents d /* with deleted */ WHERE d.node_id = n.id)`)
             .pluck().all({ id: projectId, parts: JSON.stringify(pending.parts ?? []) });
         for (const id of unused) softDelete('nodes', id, { by: BY_APP });
         writePending(projectId, { ...pending, ask: pending.ask ?? wish, items: [], paused: true });
@@ -268,7 +281,7 @@ export function createAskedDeck({ name, about = '', count, color = '#3B82F6', wo
         const root = Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
             .run(projectId, null, name, '', 0, ROLE_TOPIC).lastInsertRowid);
         writePending(projectId, {
-            v: 1, translateTo, wordLanguage, examples: true, chosen: true, parts: [root], name, about: about.slice(0, WORD_ABOUT_MAX),
+            v: 1, translateTo, wordLanguage, examples: true, chosen: true, parts: [partOf(root)], name, about: about.slice(0, WORD_ABOUT_MAX),
             ask: { count: wordAskCount(count) }, items: [],
         });
         return { projectId };
@@ -281,7 +294,7 @@ export function createAskedDeck({ name, about = '', count, color = '#3B82F6', wo
  */
 export function startWordListWork(projectId, { origin = { surface: 'projects' } } = {}) {
     const pending = readPending(projectId);
-    if (!pending || pending.paused || !(pending.ask || pending.items.some(it => !it.parked)) || !aiConfigured()) return null;
+    if (!canStart(pending)) return null;
     const project = projectRow().get(projectId);
     if (!project) return null;
     tasks.forgetFailed(`word-list:${projectId}`, { kind: 'flashcards', projectId });
@@ -334,9 +347,8 @@ export function resumeWordListWork() {
     return started;
 }
 
-let resumeTimer = null;
-/** A model was connected or changed: words that waited for one are written
- *  now, not at the next start. Debounced, as one setup writes several rows. */
+/** At boot, and when a model was connected or changed: words that waited for
+ *  one are written now, not at the next start. Debounced, as one setup writes several rows. */
 export function scheduleWordListResume({ delay = 2000 } = {}) {
     if (resumeTimer) clearTimeout(resumeTimer);
     resumeTimer = setTimeout(() => {
@@ -606,16 +618,16 @@ async function chooseListWords(projectId, pending, name, { emit, signal }) {
     }
     const { ask: wish, ...rest } = pending;
     const next = db.transaction(() => {
-        const root = stmt('firstNode', 'SELECT id FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL ORDER BY position, id LIMIT 1').pluck().get(projectId)
-            ?? Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
+        const first = stmt('firstNode', 'SELECT id FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL ORDER BY position, id LIMIT 1').pluck().get(projectId);
+        const root = first ?? Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
                 .run(projectId, null, name, '', 0, ROLE_TOPIC).lastInsertRowid);
         const cards = words.map((word, order) => ({ word, order }));
         const nodeOf = new Map(cards.map(c => [c, root]));
-        const parts = [...new Set([...(pending.parts ?? []), root])];
+        const parts = [...(pending.parts ?? []), ...(first ? [] : [partOf(root)])];
         for (const stage of planStages(cards, { deckName: name })) {
             const id = Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
                 .run(projectId, root, stage.title.slice(0, 200), stage.description, stage.position, roleForStage(stage)).lastInsertRowid);
-            parts.push(id);
+            parts.push(partOf(id));
             for (const c of stage.cards) nodeOf.set(c, id);
         }
         const chosen = { ...rest, wish, parts, items: cards.map(c => ({ cardId: null, nodeId: nodeOf.get(c), word: c.word, translation: null, example: null })) };

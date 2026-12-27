@@ -586,8 +586,8 @@ const touchWhileChoosing = async (words, touch) => {
 const puts = {
     'a link': (id, root) => db.prepare("INSERT INTO resources (node_id, title, url, type) VALUES (?, 'x', 'https://example.com', 'article')").run(root),
     'a note': (id, root) => db.prepare("INSERT INTO nodes (project_id, parent_id, title, is_note) VALUES (?, ?, 'mine', 1)").run(id, root),
-    'a topic': (id) => db.prepare("INSERT INTO nodes (project_id, parent_id, title) VALUES (?, NULL, 'mine')").run(id),
-    'notes on it': (id, root) => db.prepare("UPDATE nodes SET notes = 'mine' WHERE id = ?").run(root),
+    'a text on its topic': (id, root) => db.prepare("INSERT INTO documents (node_id, title, content, file_type) VALUES (?, 'x', 'mine', 'text')").run(root),
+    'notes on it': (id, root) => db.prepare("UPDATE nodes SET notes = 'mine' WHERE id = ?").run(root), 'a topic they renamed': (id, root) => db.prepare("UPDATE nodes SET title = 'Mine' WHERE id = ?").run(root),
     'a name they gave it': (id) => db.prepare("UPDATE projects SET name = 'Mine now' WHERE id = ?").run(id),
     'a description': (id) => db.prepare("UPDATE projects SET description = 'for the holiday' WHERE id = ?").run(id),
     'a date': (id) => db.prepare("UPDATE projects SET deadline = '2027-09-01' WHERE id = ?").run(id),
@@ -613,13 +613,13 @@ check('...and none of the stages made for them stays empty', deck.wordListStatus
 // ...and one that holds a card they deleted since: it can come back only there.
 const usedStage = deck.createAskedDeck({ name: 'Stages', count: 1, wordLanguage: 'nl' }).projectId;
 const stageRow = JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').pluck().get(`${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`));
-const [usedPart, emptyPart] = ['used', 'empty'].map(title => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title) VALUES (?, ?, ?)').run(usedStage, stageRow.parts[0], title).lastInsertRowid));
-db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify({ ...stageRow, parts: [...stageRow.parts, usedPart, emptyPart] }), `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`);
+const [usedPart, ...otherParts] = ['used', 'described', 'filed', 'empty'].map(title => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title) VALUES (?, ?, ?)').run(usedStage, parseInt(stageRow.parts[0], 10), title).lastInsertRowid));
+db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify({ ...stageRow, parts: [...stageRow.parts, ...[usedPart, ...otherParts].map((id, i) => `${id}\n${['used', 'described', 'filed', 'empty'][i]}\n`)] }), `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`);
 softDelete('flashcards', Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'eigen', 'own')").run(usedPart).lastInsertRowid));
-setWords(['qqq']);
+db.prepare("UPDATE nodes SET description = 'mine' WHERE id = ?").run(otherParts[0]); puts['a text on its topic'](usedStage, otherParts[1]); setWords(['qqq']);
 deck.startWordListWork(usedStage);
 await waitIdle();
-check('a stage with a card they deleted since stays with the deck, the empty one goes', same(stagesOf(usedStage), ['used']), JSON.stringify(stagesOf(usedStage)));
+check('a stage with a card they deleted since, their description or a text stays with the deck, the empty one goes', same(stagesOf(usedStage), ['used', 'described', 'filed']), JSON.stringify(stagesOf(usedStage)));
 // A card of the learner's own that a model wrote is not one of the list's.
 const theirCard = await touchWhileChoosing(['qqq'], (id, root) => db.prepare("INSERT INTO flashcards (node_id, front, back, generated_by) VALUES (?, 'eigen', 'own', '{}')").run(root));
 check('...and a card the assistant added there is not taken for one of the list', deck.wordListStatus(theirCard)?.held === true && deck.wordListStatus(theirCard).choosing === true, JSON.stringify(deck.wordListStatus(theirCard)));
@@ -656,8 +656,8 @@ const { loadProjectSummaries } = await import(new URL('server/projectSummary.js'
 const waits = (id) => loadProjectSummaries().find(p => p.id === id)?.list_waiting;
 check('...and the course list says it waits, so it opens as a deck', waits(awayId) === 1 && waits(mine.projectId) === 0);
 setWords(['de deegrol']);
-check('a restart goes on with it', deck.resumeWordListWork() >= 1);
-await waitIdle();
+check('a restart has it next, so it is not called failed meanwhile', (deck.scheduleWordListResume({ delay: 0 }), deck.wordListStatus(awayId).running === true));
+await new Promise(r => setTimeout(r, 60)); await waitIdle();
 check('...and makes its cards', same(frontsOf(awayId), ['de deegrol']) && deck.wordListStatus(awayId) === null);
 setWords(null);
 const away2 = await ask({ count: 1 });
