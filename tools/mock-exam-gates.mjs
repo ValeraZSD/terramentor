@@ -676,6 +676,7 @@ try {
         }
         check('no N-term: the grade is the straight line, as before', off.length === 0);
         check('a long paper passes from the half point that prints 5.5', mock.passPointsFor({ ...scale, total: 300 }) === 148.5, String(mock.passPointsFor({ ...scale, total: 300 })));
+        check('a pass grade no printed grade reaches has no pass line', mock.passPointsFor({ ...scale, gradeMax: 10.04, passGrade: 10.04, total: 40 }) === null);
         const { NO_N_TERM } = await import(`data:text/javascript,${encodeURIComponent((await (await import('esbuild')).transform(readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'nTermText.ts'), 'utf8'), { loader: 'ts', format: 'esm' })).code)}`);
         const apart = [];
         for (const total of [40, 76, 79]) for (let e = 0; e <= total; e += 0.5) {

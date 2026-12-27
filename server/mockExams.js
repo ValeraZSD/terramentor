@@ -124,7 +124,8 @@ export function passPointsFor(shape) {
         const mid = Math.floor((low + high) / 2);
         if (gradeFor(shape, mid / 2) >= passGrade) high = mid; else low = mid + 1;
     }
-    return high / 2;
+    // A pass grade with two decimals can lie above every printed grade.
+    return gradeFor(shape, high / 2) >= passGrade ? high / 2 : null;
 }
 
 // ---- papers ----------------------------------------------------------------

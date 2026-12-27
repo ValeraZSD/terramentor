@@ -34,8 +34,14 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
     // signal) keeps the screen and its last reading; only the first load closes.
     const refresh = useCallback(() => { api.getMock(sittingId).then(setDetail).catch(() => {}); }, [sittingId]);
     // After an N-term was saved here: the old grade is still on screen, so a failure is said.
+    // Only the last one counts: an earlier answer arriving late would put its older grade back.
+    const lastReread = useRef(0);
     const reread = useCallback(() => {
-        api.getMock(sittingId).then(setDetail).catch(() => addToast('error', t("Saved, but the new grade could not be loaded. Open this mock exam again to see it.")));
+        const mine = ++lastReread.current;
+        const current = () => mine === lastReread.current;
+        api.getMock(sittingId)
+            .then(d => { if (current()) setDetail(d); })
+            .catch(() => { if (current()) addToast('error', t("Saved, but the new grade could not be loaded. Open this mock exam again to see it.")); });
     }, [sittingId, addToast, t]);
 
     // While the exam itself runs it holds the whole window (ExamFrame): the
