@@ -854,6 +854,9 @@ section('the drawing, in the real renderer');
         && !!root.querySelector('[data-compare] a[href="https://example.com/_b_/c"]')
         && /today/.test([...root.querySelectorAll('ins')].map(mark => mark.textContent).join(' ')), root.innerHTML.slice(0, 1200));
 
+    draw(block('before: **Read**https://example.com/a now please.\nafter: **Read**https://example.com/a today please.'));
+    check('…and one glued to a bold word stays a link', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2, root.innerHTML.slice(0, 1200));
+
     draw(block('side: English\nHello\nside: Dutch\nHallo'), 'lesson');
     check('outside the assistant the card is not drawn (lessons are a separate decision)', !root.querySelector('[data-compare]'));
     rmSync(mdScratch, { recursive: true, force: true });

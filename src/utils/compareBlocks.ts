@@ -713,7 +713,9 @@ export function diffLead(text: string): { lead: string; rest: string } | null {
     }
     if (MARKDOWN_SIGNS.test(words) || OTHER_LINK.test(words)) return null;
     let n = 0;
-    return { lead: words.replace(/\0/g, () => addresses[n++] ?? ''), rest };
+    const lead = words.replace(/\0/g, () => addresses[n++] ?? '');
+    // Bold that stood right before an address leaves a letter there, and it is no link any more.
+    return String(lead.match(ADDRESS) ?? []) === String(addresses) ? { lead, rest } : null;
 }
 
 /** A marked run's text cut at its web addresses, which are drawn as links. */
