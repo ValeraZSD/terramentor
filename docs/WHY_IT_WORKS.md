@@ -93,7 +93,10 @@ that you know the topic. The stream
 does mix reviews of older topics in with new material. That is spacing. Interleaving in the
 research sense means alternating similar kinds of problem so that you learn to tell them apart,
 and its record is mixed: g = 0.42 on average, 0.34 for maths, and worse than blocked practice for
-learning words (−0.39) (Brunmair & Richter, 2019).
+learning words (−0.39) (Brunmair & Richter, 2019). A look back, a mock exam drawn from your course
+and a photo round do mix their topics on purpose. In 54 seventh-grade maths classes, mostly mixed
+practice led to 61% on a surprise test a month later, against 38% after mostly blocked practice
+(Rohrer et al., 2020).
 
 ## Students given a chatbot
 
@@ -291,6 +294,9 @@ Cited in the text only:
 - Rawson, K. A. & Dunlosky, J. (2011). Optimizing schedules of retrieval practice for durable and
   efficient learning: how much is enough? *Journal of Experimental Psychology: General* 140(3).
   <https://doi.org/10.1037/a0023956>
+- Rohrer, D., Dedrick, R. F., Hartwig, M. K. & Cheung, C.-N. (2020). A randomized controlled trial
+  of interleaved mathematics practice. *Journal of Educational Psychology* 112(1), 40-52.
+  <https://doi.org/10.1037/edu0000367>
 - Slavin, R. E. (1987). Mastery learning reconsidered. *Review of Educational Research* 57(2).
   <https://doi.org/10.3102/00346543057002175>
 - St Hilaire, K. J., Chan, J. C. K. & Ahn, D. (2023). Guessing as a learning intervention: a
