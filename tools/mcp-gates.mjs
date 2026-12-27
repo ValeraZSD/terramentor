@@ -1003,7 +1003,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok(`${uri} is listed as an MCP App view`, listed?.mimeType === 'text/html;profile=mcp-app', JSON.stringify(listed));
         const read = record(await host.rpc('resources/read', { uri }));
         const item = read?.result?.contents?.[0] || {};
-        const html = String(item.text || '');
+        // A browser turns CRLF into LF before it hashes a script, so the hashes are checked on that text.
+        const html = String(item.text || '').replaceAll('\r\n', '\n');
         viewHtmlOf[name] = html;
         ok(`${uri} reads as one HTML document`, item.mimeType === 'text/html;profile=mcp-app' && /^<!doctype html>/i.test(html.trim()), html.slice(0, 120));
         const csp = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i.exec(html)?.[1] || '';
