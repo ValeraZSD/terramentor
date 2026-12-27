@@ -244,7 +244,7 @@ section('the answer\'s other repair layers leave a card alone');
     const amount = 'It costs $1,000$ now.';
     const price = 'const price = "$1,000$";';
     // Code in a list item, in a quote, four spaces in, with a fence inside a longer one, and after a loose run.
-    const nested = [`- ${F}js\n  ${price}\n  ${F}\n`, `> ${F}\n> ${price}\n> ${F}\n`, `1. Do:\n\n    ${F}js\n    ${price}\n    ${F}\n`,
+    const nested = [`- > ${F}js\n  > ${price}\n  > ${F}\n`, `- ${F}js\n  ${price}\n  ${F}\n`, `> ${F}\n> ${price}\n> ${F}\n`, `1. Do:\n\n    ${F}js\n    ${price}\n    ${F}\n`,
         `- ${F}${'`'}md\n  ${F}js\n  ${price}\n  ${F}\n  ${F}${'`'}\n`, `Open with ${F} first.\n\n${F}\n${price}\n${F}\n`];
     const broken = nested.map(code => [`${code}\n${fixMarkdownMathTypography(amount)}`, fixMarkdownMathTypography(`${code}\n${amount}`)]).filter(([want, got]) => want !== got);
     check('…and code wherever it opens, while the text after it is still fixed', broken.length === 0 && fixMarkdownMathTypography(amount) !== amount, JSON.stringify(broken));
@@ -849,9 +849,10 @@ section('the drawing, in the real renderer');
     draw(block('before: See https://example.com/a now.\nafter: See https://example.com/a today.'));
     check('a bare link in a fix stays a link, and the changed words beside it stay marked', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2
         && /now/.test(root.querySelector('del')?.textContent ?? '') && /today/.test(root.querySelector('ins')?.textContent ?? ''), root.innerHTML.slice(0, 1200));
-    draw(block('before: See https://example.com/a.\nafter: See https://example.com/_b_/c.'));
+    draw(block('before: I read the new page at https://example.com/a now.\nafter: I read the new page at https://example.com/_b_/c today.'));
     check('…a changed address goes where it is written, underscores included', !!root.querySelector('[data-compare] a[href="https://example.com/a"]')
-        && !!root.querySelector('[data-compare] a[href="https://example.com/_b_/c"]'), root.innerHTML.slice(0, 1200));
+        && !!root.querySelector('[data-compare] a[href="https://example.com/_b_/c"]')
+        && /today/.test([...root.querySelectorAll('ins')].map(mark => mark.textContent).join(' ')), root.innerHTML.slice(0, 1200));
 
     draw(block('side: English\nHello\nside: Dutch\nHallo'), 'lesson');
     check('outside the assistant the card is not drawn (lessons are a separate decision)', !root.querySelector('[data-compare]'));
@@ -977,7 +978,7 @@ section('Add card, mounted: what is asked, and when Add is offered');
         m = await mount(tr, { 17: { ...labels[17], projectId: 5 } });
         check('a topic that belongs to another course draws nothing and asks nothing', m.host.innerHTML === '' && sent.length === before, m.host.innerHTML.slice(0, 300));
         await m.done();
-        globalThis.__api.getFlashcards = async () => [{ front: fix.front }];
+        globalThis.__api.getFlashcards = async () => [{ front: fix.front.replace(/^\*/, '*A\\* ') }];
         const seen = await mount(fix);
         await reply({ verdict: 'unchecked', reason: 'could not be asked (timed out.)' });
         await settle();

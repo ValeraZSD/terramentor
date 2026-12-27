@@ -702,17 +702,18 @@ export function diffLead(text: string): { lead: string; rest: string } | null {
     const cut = /\r?\n[ \t\r]*\n/.exec(text);
     const head = cut ? text.slice(0, cut.index) : text;
     const rest = cut ? text.slice(cut.index + cut[0].length).trim() : '';
-    // Italic inside bold (`**very *big* dog**`) comes off in a second pass.
-    let lead = head;
-    for (let pass = 0; pass < 3; pass++) {
-        const next = lead.replace(STRONG, '$2').replace(EMPHASIS, '$2');
-        if (next === lead) break;
-        lead = next;
-    }
     // Underscores inside an address are not italic: taken off, it leads elsewhere.
-    if (String(head.match(ADDRESS)) !== String(lead.match(ADDRESS))) return null;
-    const words = lead.replace(ADDRESS, '\0');
-    return MARKDOWN_SIGNS.test(words) || OTHER_LINK.test(words) ? null : { lead, rest };
+    const addresses = head.match(ADDRESS) ?? [];
+    let words = head.replace(ADDRESS, '\0');
+    // Italic inside bold (`**very *big* dog**`) comes off in a second pass.
+    for (let pass = 0; pass < 3; pass++) {
+        const next = words.replace(STRONG, '$2').replace(EMPHASIS, '$2');
+        if (next === words) break;
+        words = next;
+    }
+    if (MARKDOWN_SIGNS.test(words) || OTHER_LINK.test(words)) return null;
+    let n = 0;
+    return { lead: words.replace(/\0/g, () => addresses[n++] ?? ''), rest };
 }
 
 /** A marked run's text cut at its web addresses, which are drawn as links. */

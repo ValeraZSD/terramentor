@@ -127,15 +127,18 @@ function fenceEnd(input: string, i: number): number {
 }
 
 /** What stands before a fence that opens inside a quote or a list item. */
-const NESTED = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*$/;
+const NESTED = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*$/;
 
 /** Where the run of three or more backticks at `i`, which opens no line of its
  *  own, ends its code; -1 when nothing closes it. In a list item or a quote it
  *  is a block's fence, closed by a bare one at least as long. In a sentence it
- *  is inline code, and a run that opens a line is another block's fence. */
-function runEnd(input: string, i: number, ticks: number): number {
+ *  is inline code, and a run that opens a line is another block's fence.
+ *  `open.ticks` is the shortest fence already found unclosed: a later one at
+ *  least as long is unclosed too, so the text is not searched again for each. */
+function runEnd(input: string, i: number, ticks: number, open: { ticks: number }): number {
     const lineOf = (at: number) => input.slice(input.lastIndexOf('\n', at - 1) + 1, at);
     const block = NESTED.test(lineOf(i)) && !/^[^\n]*`/.test(input.slice(i + ticks));
+    if (block && ticks >= open.ticks) return -1;
     const runs = /`{3,}/g;
     runs.lastIndex = i + ticks;
     for (let m = runs.exec(input); m; m = runs.exec(input)) {
@@ -144,6 +147,7 @@ function runEnd(input: string, i: number, ticks: number): number {
         if (!block) return nested ? -1 : runs.lastIndex;
         if (nested && /^[ \t\r]*(?:\n|$)/.test(input.slice(runs.lastIndex))) return runs.lastIndex;
     }
+    if (block) open.ticks = ticks;
     return -1;
 }
 
@@ -152,6 +156,7 @@ function runEnd(input: string, i: number, ticks: number): number {
  *  backticks inside one. */
 function splitCodeFences(content: string): string[] {
     const parts: string[] = [];
+    const open = { ticks: Infinity };
     let prose = 0;
     let i = 0;
     const fence = (from: number, to: number) => {
@@ -165,7 +170,7 @@ function splitCodeFences(content: string): string[] {
         }
         if (content.startsWith('```', i)) {
             const ticks = /^`+/.exec(content.slice(i))![0].length;
-            const stop = runEnd(content, i, ticks);
+            const stop = runEnd(content, i, ticks, open);
             if (stop > 0) { fence(i, stop); continue; }
             i += ticks;
             continue;
