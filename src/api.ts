@@ -25,6 +25,7 @@ import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatCon
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
+import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -1113,8 +1114,10 @@ export const api = {
     /** Talking with the tutor (Labs): its switch, whether a Gemini key is saved, the talk running. */
     talkStatus: () => request<TalkStatus>('/talk'),
     /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
-    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal) =>
-        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId }), timeout: 45000, signal }),
+    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal, page: LearnerPage | null) =>
+        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId, page }), timeout: 45000, signal }),
+    /** The learner went to another page while the talk goes on. */
+    talkPage: (id: string, page: LearnerPage) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/page`, { method: 'POST', body: JSON.stringify({ page }) }),
     /** `keepalive`: the end sent as the page goes away outlives the page. `heard`, here and below: how much of
      *  the tutor's voice the page has played, in ms; null when it cannot tell. */
     talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false, heard: number | null = null) =>
