@@ -348,9 +348,12 @@ function stageBook(numbered) {
             depth: 0, title, from: i + 1, to: Math.min(i + 2, 3), start: at[i], end: at[i + 1] ?? content.length,
         })),
     };
-    db.prepare(`INSERT INTO staged_documents (id, title, original_filename, file_type, content, page_count, source_map, created_at)
-        VALUES (?, 'scan-0041', 'scan-0041.pdf', 'pdf', ?, 3, ?, ?)`).run(id, content, JSON.stringify(map), new Date().toISOString());
-    return [id];
+    const add = db.prepare(`INSERT INTO staged_documents (id, title, original_filename, file_type, content, page_count, source_map, created_at)
+        VALUES (?, 'scan-0041', 'scan-0041.pdf', 'pdf', ?, 3, ?, ?)`);
+    // Before it, a scan with no text yet: recovery may give it some.
+    add.run(`${id}-scan`, '\n-- 1 of 1 --', JSON.stringify({ ...map, method: 'none', sections: [] }), new Date().toISOString());
+    add.run(id, content, JSON.stringify(map), new Date().toISOString());
+    return [`${id}-scan`, id];
 }
 
 async function everyStop(label, body, { files = false, links = false, only = null, reread = false } = {}) {

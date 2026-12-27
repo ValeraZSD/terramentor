@@ -42,7 +42,7 @@ import { activeGenerations } from '../creationRuns.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
-    briefBlock, creationSources, hasSources, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
+    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
 } from '../sourceMaterial.js';
 import { newCoursePace, newCourseTime } from '../pace.js';
 import { readStudyDays, scheduleWindowError } from '../scheduling.js';
@@ -963,7 +963,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 goal: learnerGoal({ name, description }),
                 notes: thinkingText,
                 files: asSourceRows(stagedRows).map(row => ({
-                    documentId: claimedDocs.get(row.id), kind: row.file_type, length: String(row.content || '').length, map: row.map,
+                    documentId: claimedDocs.get(row.id), kind: row.file_type, length: hasText(row) ? row.content.length : 0, map: row.map,
                 })),
             });
             return { projectId: id, claimedDocs };

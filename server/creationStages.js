@@ -359,6 +359,8 @@ function keptSources(projectId, kept) {
     const docOf = db.prepare('SELECT id, title, content, page_count FROM live_documents WHERE id = ? AND project_id = ? AND node_id IS NULL');
     const rows = [];
     for (const file of kept.files) {
+        // No text then, so no number then: text recovered since would move the others.
+        if (!file.length) continue;
         const d = docOf.get(file.documentId, projectId);
         if (!d || !Array.isArray(file.map?.sections)) return null;
         const map = String(d.content || '').length === file.length ? file.map : mapOnText(file.map, d.content, file.kind);
