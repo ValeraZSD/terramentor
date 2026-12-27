@@ -23,7 +23,7 @@ export function namesOf(tree: ScenePhase[], front: number | null, places: Map<st
         return at.length && at.length >= (front === null ? 1 : Math.min(ENOUGH, topics.length)) ? [{ i: p.i, name: p.plain ? p.title : `${p.i + 1}\u00a0${p.title}`, at, course }] : [];
     });
     // The one before it is named until the next has its places. The rest keep their land from it, or it would move at the end.
-    const now = front === null ? null : there.filter(p => p.i <= front).at(-1);
+    const now = front === null ? null : there.filter(p => p.i <= front).pop();
     const phases = there.map(({ i, ...part }) => (front === null || i === now?.i ? part : { ...part, unsaid: true }));
     const others = new Map<number, { name: string; topics: number[] }>();
     for (const { projects: [most], topics } of lands) {

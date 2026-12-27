@@ -527,6 +527,13 @@ export function createSyncDriver(deps) {
         };
     }
 
+    /**
+     * Connected, no course here, and the account not asked yet what it holds
+     * (offline at the sign-in, or restarted before the answer): its courses may
+     * still come, so no screen may read this as an empty library.
+     */
+    const awaiting = () => !!s.connection && !s.choice && !firstCopyOf(db) && !(syncIsOn(db) && metaOf(db, 'master')) && !holdsLibrary(librarySummary(db));
+
     // ---- what the screen presses --------------------------------------------------
 
     /**
@@ -878,6 +885,7 @@ export function createSyncDriver(deps) {
             connectError: s.lastConnectError,
             choice: s.choice,
             firstCopy: firstCopy(lines, rs),
+            awaiting: awaiting(),
             lastRound: s.lastRound,
             changes: s.changes,
             lastAttemptAt: s.lastAttemptAt,
