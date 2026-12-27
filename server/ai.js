@@ -557,7 +557,7 @@ function createOllamaClient(settings = getAISettings(), signal = null) {
     return new Ollama({
         host: settings.ollamaUrl, ...(signal ? { signal } : {}),
         // Where nothing answered, for the failure record.
-        fetch: (url, init) => fetch(url, init).catch(err => { throw err?.message === 'fetch failed' ? tagAIError(err, { endpoint: settings.ollamaUrl }) : err; }),
+        unreached: err => tagAIError(err, { endpoint: settings.ollamaUrl }),
     });
 }
 
@@ -1698,7 +1698,7 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             }
             // Held back on purpose (an extension's final refusal), not out of reach.
             const paused = error?.final === true && !error.noModel;
-            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null };
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null, endpoint: error?.endpoint ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1723,7 +1723,7 @@ export async function checkOllamaHealth(settings = getAISettings()) {
         const body = error.name === 'AbortError'
             ? keyed('The AI model took too long to answer. Try again.')
             // Busy, or still loading a model, is its own trouble; any other status is the address.
-            : error.status_code === 429 || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
+            : [408, 429].includes(error.status_code) || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
             : error.status_code ? keyed(ANSWERED_WRONG)
             : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
                 ? keyed("Ollama isn't running. Open it, then try again.")

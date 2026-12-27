@@ -427,6 +427,10 @@ try {
             const named = Ollama ? await settle(new Ollama({ host: 'http://meta.gate.test:11434', ...extra }).list()) : { ok: true };
             check(`the Ollama client${label} refuses a name that resolves to a metadata address`, !named.ok && named.e?.code === 'METADATA_ADDRESS', named.ok ? 'answered' : `${named.e?.code || ''} ${named.e?.message}`);
         }
+        // As the app makes it: a fetch of its own handed to the client would turn the lookup off.
+        const { listModelsFor } = await import('../server/ai.js');
+        const listed = await settle(listModelsFor({ provider: 'ollama', ollamaUrl: 'http://meta.gate.test:11434' }));
+        check('...and so does the client the app itself makes', !listed.ok && listed.e?.code === 'METADATA_ADDRESS', listed.ok ? 'answered' : `${listed.e?.code || ''} ${listed.e?.message}`);
         check('the address check is not a blanket private-address ban', netSafety.isMetadataAddress?.('127.0.0.1') === false && netSafety.isMetadataAddress?.('192.168.1.10') === false && netSafety.isMetadataAddress?.('169.254.169.254') === true);
 
         // A machine on the LAN typed by name: Windows answers with its fe80::

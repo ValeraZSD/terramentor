@@ -578,6 +578,7 @@ async function checkModel(send) {
         // word for which button the screen offers.
         throw Object.assign(cause,
             healthCheck.httpStatus && healthCheck.httpStatus !== 404 ? { httpStatus: healthCheck.httpStatus } : {},
+            healthCheck.endpoint ? { endpoint: healthCheck.endpoint } : {},
             healthCheck.paused || healthCheck.noModel ? { final: true } : {},
             healthCheck.noModel ? { noModel: true } : {});
     }
