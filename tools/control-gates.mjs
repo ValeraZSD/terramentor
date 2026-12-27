@@ -118,6 +118,7 @@ const MARKERS = [
     { attr: 'data-row-status', why: 'the status mark that starts an outline row — a 16px icon in a 24px hit area (WCAG 2.5.8); the row owns the height' },
     { attr: 'data-order-tile', files: ['src/components/answer/SequenceInput.tsx'], why: 'one item of a short ordering — a tile sized to its word, 44px tall, dragged, or clicked then placed by a second click' },
     { attr: 'data-drag-handle', why: 'a drag handle — a grip glyph the row\'s height carries, pressed and held, never clicked' },
+    { attr: 'data-cite-number', files: ['src/components/CiteNumber.tsx'], why: 'the number of a source after a sentence — an 18px mark set in the line of text, with a 24px hit area from an inset pseudo-element' },
     { attr: 'data-link', why: 'an inline text link inside a sentence — the sentence\'s type, not a control size' },
     { attr: 'data-tile', why: 'a choice tile with a mark, a title and lines of text — its height is its content' },
     { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'a row of the background-task bar, pressed for the task\'s record or for the list of several: two lines of text, the row owns the height' },
