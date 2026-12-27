@@ -8,9 +8,12 @@
 
 import db from '../database.js';
 import { conversationTitle } from '../chatConversations.js';
+import { settingsBefore } from '../assistantSettings.js';
 import { resolveCitations } from '../citations.js';
 import { notifyChatChanged } from '../chatEvents.js';
+import { getSetting } from '../settingsStore.js';
 import { LIVE_1_PRICE } from '../live/price.js';
+import { asWords } from './changes.js';
 
 /** Messages of an earlier conversation a talk that goes on with it is told of. */
 const EARLIER_MESSAGES = 20;
@@ -21,7 +24,7 @@ export function earlierTurns(conversationId) {
     const rows = /** @type {{ role: string, content: string }[]} */ (db.prepare(`
         SELECT role, content FROM chat_messages WHERE conversation_id = ? AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT ?
     `).all(conversationId, EARLIER_MESSAGES));
-    return rows.reverse().filter(r => r.content.trim()).map(r => ({ role: r.role, text: r.content }));
+    return rows.reverse().map(r => ({ role: r.role, text: r.role === 'assistant' ? asWords(r.content) : r.content })).filter(r => r.text.trim());
 }
 
 /**
@@ -50,15 +53,21 @@ export function createTalkStore({ nodeId, conversationId = null, title }) {
             }
             // The tutor's own words are speech: a marker in them would be text the app acts on. The learner's
             // are drawn as plain text, so they stay as they are.
+            const boxes = (turn.prepared ?? []).flatMap(p => p.text ?? []);
             const content = turn.role === 'assistant'
-                ? resolveCitations(`${turn.text.replace(/\[(?=\[)/g, '[ ').replace(/`/g, '\'')}${turn.cut ? ' …' : ''}${turn.cited.map(n => ` [[src:${n}]]`).join('')}`, passages).text
+                ? resolveCitations(`${turn.text.replace(/\[(?=\[)/g, '[ ').replace(/`/g, '\'')}${turn.cut ? ' …' : ''}${turn.cited.map(n => ` [[src:${n}]]`).join('')}${boxes.map(b => `\n\n${b}`).join('')}`.trimStart(), passages).text
                 : turn.text;
-            const actions = turn.searched.length
-                ? JSON.stringify(turn.searched.map(s => ({ tool: 'find_in_course', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }), at: { reasoning: 0, content: s.at ?? 0 } })))
-                : null;
+            const rows = [
+                ...turn.searched.map(s => ({ ...(s.row ?? { tool: 'find_in_course', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }) }), at: { reasoning: 0, content: s.at ?? 0 } })),
+                ...(turn.prepared ?? []).flatMap(p => (p.row ? { ...p.row, at: { reasoning: 0, content: turn.text.length } } : [])),
+            ];
+            const actions = rows.length ? JSON.stringify(rows) : null;
+            // A look prepared aloud waits for its press, like every other change: `held` is the page's word for it.
+            const before = turn.role === 'assistant' && boxes.length ? settingsBefore(content, (/** @type {string} */ key, /** @type {any} */ fallback) => getSetting(key, fallback)) : null;
             // What was heard is never offered back as words the learner wrote; a typed turn is all theirs (server/rememberLine.js).
-            const messageId = Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, actions, generated_by, untyped) VALUES (?, ?, ?, ?, ?, ?)')
-                .run(into, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' ? JSON.stringify(turn.typed ? [] : [content]) : null).lastInsertRowid);
+            const messageId = Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, actions, generated_by, untyped, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                .run(into, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' ? JSON.stringify(turn.typed ? [] : [content]) : null,
+                    before ? JSON.stringify({ ...before, held: true }) : null).lastInsertRowid);
             db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?').run(now, into);
             return { id: messageId, conversationId: into, content };
         });
