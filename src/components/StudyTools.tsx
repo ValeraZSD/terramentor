@@ -14,6 +14,7 @@ import AnswerInput from './answer/AnswerInput';
 import { Button, IconButton } from './ui/Button';
 import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
+import { fromDevice } from '../offline/fromDevice';
 import { Field, TextInput, Select } from './ui/Field';
 import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
 import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye, Image as ImageIcon, Layers } from 'lucide-react';
@@ -189,6 +190,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
     /** A list that was read once: a later read that is `quiet` leaves it as it is when it fails. */
     const listed = useRef<Record<ListKind, boolean>>({ questions: false, cards: false });
+    /** A list on screen is a downloaded course's. */
+    const fromHere = useRef<Record<ListKind, boolean>>({ questions: false, cards: false });
     const readList = async (kind: ListKind, { quiet = false } = {}) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
@@ -200,6 +203,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
                 listed.current[kind] = true;
+                fromHere.current[kind] = fromDevice(data);
                 setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
@@ -236,7 +240,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await Promise.all(kinds.map(kind => readList(kind)));
     };
     // A list the computer never answered for comes back by itself with it.
-    useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
+    useReloadOnReturn(failed.questions != null || failed.cards != null || fromHere.current.questions || fromHere.current.cards, () => loadData(), loading);
     const loadFirst = async () => {
         setLoading(true);
         await loadData();

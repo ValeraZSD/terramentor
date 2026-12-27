@@ -79,7 +79,7 @@ const plan = (over = {}) => ({
 });
 
 /** One page: a component, and the answers `/api/breaks` gives. */
-async function page(name, props, { data = { breaks: [], current: null, catchUp: null }, preview, refuse, store } = {}) {
+async function page(name, props, { data = { breaks: [], current: null, catchUp: null }, preview, refuse, store, noCards } = {}) {
     const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -122,6 +122,8 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header: { ...header, away: !!(state.current || state.catchUp) }, items: state.feed ?? [], exhausted: true });
         return answer(path.startsWith('/breaks') ? state : []);
     };
+    // The code of the stream's cards waits for the fonts of its formulas: here that goes wrong.
+    if (noCards) Object.defineProperty(w.document, 'fonts', { value: { get load() { throw new Error('gone'); } } });
     w.eval(`{ const Real = Date; window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(${NOW}); } static now() { return ${NOW}; } }; }`);
     w.eval(bundle);
     const { act, mount, useStore, rateCard, sendNow } = w.__gate;
@@ -242,6 +244,27 @@ section('2. A day off');
     await off.settle();
     check('…its card is the first thing there', !!off.named('End my days off'), off.text());
     off.close();
+    const broken = await page('FeedScreen', {}, { noCards: true, store: { ...store, feedHeader: null, feedCards: [{ key: 'fi-1', kind: 'lesson', nodeId: 1, projectId: 1, content: 'Text.' }] } });
+    check('the code of the cards did not come: the screen says so, with its way out', broken.text().includes('needs a reload') && broken.el.querySelectorAll('button').length === 1, broken.text());
+    broken.close();
+    // A phone draws the stream from its downloaded courses while the computer is gone, and says nothing of days off.
+    const phone = await page('FeedScreen', {}, { data: { breaks: [current], current, catchUp: null, hold: '/breaks' }, store: { ...store, feedHeader: { ...header, away: false } } });
+    const drawn = phone.el.querySelector('.page-canvas') ?? phone.el.firstElementChild;
+    const asks = () => phone.calls.filter(c => c === 'GET /breaks').length, before = asks();
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, away: true } }));
+    await phone.settle();
+    check('the computer back on a day off: the stream stays while the days off are asked for again', phone.el.contains(drawn) && phone.text() === words && asks() === before + 1, [phone.text(), before, asks()]);
+    phone.state.hold = null;
+    phone.state.release();
+    await phone.settle();
+    check('…and then the card is there', !!phone.named('End my days off'), phone.text());
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, date: day(3), away: false } }));
+    await phone.settle();
+    check('the computer gone again, on their last day it stays', !!phone.named('End my days off'), phone.text());
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, date: day(4), away: false } }));
+    await phone.settle();
+    check('…and the day after, the stream is back', !phone.named('End my days off') && phone.text() === words, phone.text());
+    phone.close();
 }
 
 section('3. Settings');

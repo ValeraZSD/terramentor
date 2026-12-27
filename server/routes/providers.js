@@ -2,7 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import db from '../database.js';
 import {
-    apiKeyOriginOf, chatModelIdentity, statusHealth, clearActiveKey, deleteModel, getAISettings,
+    apiKeyOriginOf, chatModelIdentity, statusHealth, deleteModel, getAISettings,
     getInstalledModels, modelEndpointPath, normalizeOpenAIBaseUrl, pullModel, saveActiveKey, servingEndpointRows,
 } from '../ai.js';
 import {
@@ -14,7 +14,7 @@ import { localEndpointFetch } from '../netSafety.js';
 import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
-import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
+import { aiConnected, reconcile, saveKeyFor } from '../aiConnections.js';
 import { firstChoice, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
@@ -110,30 +110,15 @@ app.put('/api/ai/key', (req, res) => {
     const { apiKey, baseUrl } = req.body || {};
     if (typeof apiKey !== 'string') return res.status(400).json(apiError('apiKey must be a string'));
     if (baseUrl != null && typeof baseUrl !== 'string') return res.status(400).json(apiError('baseUrl must be a string'));
-    if (apiKey) {
-        const origin = apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl || getAISettings().baseUrl);
-        if (!origin) return res.status(400).json(keyed('Set a valid base URL before saving a key'));
-        // The key goes to the credentials file beside the library, never into
-        // it; the library keeps the origin it is bound to (ai.js, secrets.js).
-        saveActiveKey(apiKey, origin);
-        // The connection in use takes the key now, not at the next read of
-        // the list, so the activity log dates the change to this request.
-        // Only when the stored address is already that origin: while the URL
-        // field's save is still in flight, the rows name the OLD connection,
-        // which must keep its key until the new address lands.
-        if (activeKeyOrigin() === origin) reconcile();
-        return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
-    }
-    clearActiveKey();
-    // The same guard for a clear that names the address on screen: one for an
-    // address not saved yet leaves the connection in use its key. A clear
-    // that names no address (and the DELETE) means the connection in use.
-    if (!baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl)) reconcile();
-    res.json({ success: true, hasApiKey: false });
+    // The key goes to the credentials file beside the library, never into it,
+    // and to the connection at the address on screen (aiConnections.js).
+    const origin = saveKeyFor(apiKey, baseUrl);
+    if (!apiKey) return res.json({ success: true, hasApiKey: false });
+    if (!origin) return res.status(400).json(keyed('Set a valid base URL before saving a key'));
+    res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
 });
 app.delete('/api/ai/key', (req, res) => {
-    clearActiveKey();
-    reconcile();
+    saveKeyFor('');
     res.json({ success: true, hasApiKey: false });
 });
 

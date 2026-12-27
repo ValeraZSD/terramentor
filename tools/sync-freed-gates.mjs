@@ -621,6 +621,8 @@ console.log('--- a kept text naming a file is restored over another ---');
     const { uuid } = nodeOf(site);
     const write = (copy, notes, ms) => copy.db.prepare('UPDATE nodes SET notes = ?, updated_at = ? WHERE uuid = ?').run(notes, new Date(clock + ms).toISOString(), uuid);
     write(A, `Mine: ![](/api/media/${hash})`, 1000);
+    // Sync judges by when each was written, to the millisecond: the second must not share the first one's.
+    for (const at = Date.now(); Date.now() <= at;) await new Promise(r => setTimeout(r, 2));
     write(site, 'Theirs', 2000);
     await A.sync();
     const listed = () => A.driver.kept().filter(k => k.table === 'nodes');

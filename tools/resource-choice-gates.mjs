@@ -19,7 +19,7 @@
 //     reads it, and that [] is a correct answer (AI_PROMPTS.find_resources);
 //   * a search that finds nothing leaves the topic without links: the model is
 //     never asked for addresses from memory (security PR #128 removed that
-//     path; tools/outbound-hygiene-gates.mjs section 7 pins the probe half).
+//     path; tools/outbound-hygiene-gates.mjs section 7 pins that).
 //
 // Nothing here calls a model or the network.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -128,13 +128,11 @@ check('without context the prompt still builds, with no empty lines for missing 
 
 // --- nothing found, no links ----------------------------------------------------------
 // The pipeline's last step is a source fact (it needs the network to run): an
-// empty candidate list returns no links, and nothing else in the file asks a
-// model for addresses of its own.
+// empty candidate list returns no links.
 {
     const src = readFileSync(new URL('../server/agentic.js', import.meta.url), 'utf8');
     const body = src.slice(src.indexOf('export async function searchAndCurateResources'));
     check('a search that found nothing returns no links', /if \(candidates\.length === 0\) return \[\];/.test(body));
-    check('no step asks the model for links from memory', !/linksFromMemory|From what you know|training data|internal knowledge/i.test(src));
 }
 
 try { (await import('../server/database.js')).default.close(); } catch { /* best effort */ }

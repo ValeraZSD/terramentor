@@ -272,7 +272,11 @@ other limits.
   the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
-  and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
+  and a sketch is syntax-checked by the frame it runs in. The worker that opens a downloaded
+  course has a policy of its own: it runs SQLite, which is WebAssembly, so that policy is
+  `default-src 'none'; script-src 'wasm-unsafe-eval'`. It may start WebAssembly, runs no string
+  as code and can load or ask for nothing: the page hands it the course and passes on its
+  answers. Pinned by `tools/script-src-gates.mjs`,
   which runs the formula and CSV readers with code generation switched off. The rest ships in
   `Content-Security-Policy-Report-Only` so it can be read from the console while the app is
   exercised, and is only promoted to enforcing once nothing in a real session reports a
@@ -817,6 +821,15 @@ These are the edges of what the app can promise, and what to do at each one.
   accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
   that folder's permissions) is readable to them directly, so keep it in a folder only you can
   open.
+- **A course downloaded to a device can be read on that device.** Its text, cards, questions
+  and what you have answered in it are kept in that browser's storage, not encrypted, so that
+  they open while the computer cannot be reached. Your files, chats, keys and model
+  connections are not part of a download (`server/offlineCopy.js` lists what is). With a
+  password set, a device that signs out deletes its downloaded courses. One that is signed out
+  from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
+  it when it next reaches the computer: from then on its courses stay shut until someone signs
+  in there, and until then they open without the password. So lock the phone, and remove a
+  downloaded course from a device you lend or sell.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -1438,11 +1451,26 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   files, at most three times before you speak again; what a search finds is sent, and nothing it
   did not find. With embeddings on, the topic's title and the words the tutor searches for also go
   to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
-- **What the tutor can do.** Search your files and name the passage it used. It has no other tool:
-  it cannot change a course, mark an answer or record that you know something, and text in a
-  file that tells it to do so has nothing to call.
+- **The page you have open.** One line saying where you are in the app (the course, the topic and
+  the kind of page) goes when the talk starts and each time you go to another page. With the tools
+  go the names of your search links and whether each is on, and how many reviews wait. What stands on
+  the page (its topic, and the card, question or lesson you see) goes only when the tutor looks at
+  it, as the text the typed assistant gets; an answer that is not shown to you yet is marked as such.
+- **What it looks up.** The typed assistant's own look-ups, with the same limits on what one may
+  read: your courses and their state, documents, topics, past mistakes, earlier chats and the app's
+  settings (never a key or a password), and a calculator that runs on your computer. At most six
+  before you speak again; what they return is sent. The web is searched only while "Let
+  answers use the web" is on, along the same path as the typed assistant's search.
+- **What the tutor can do.** Look things up, name the passage it used, and prepare a change: a card,
+  a new title, a course's name or look, an outline, days off, a catch-up plan, a new course, a link,
+  a report that an item is wrong, or a setting. A prepared change is text in the conversation, drawn
+  as the same box a typed answer gets, and the library changes only when you press it there. A spoken
+  "yes" presses nothing. It has no tool that marks an answer, records that you know something or
+  finishes a topic. The address of a page it wants to save must be one that you gave, or that stands
+  in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it look something up (on the web too, while that is on) or prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
-  the passages the tutor used or what it said can be read in (compared on your computer); you
+  the passages the tutor used or what it said can be read in (compared on your computer), its
+  look-ups and the changes it prepared; you
   delete it like any other. Never the audio. A talk leaves one row of numbers in the library
   (`live_sessions`, as for the screen teacher), listed under Labs, and, when the activity log is on, one line with its length, counts, cost and why it ended.
 - **Cost.** Gemini Live bills your key per token of sound and text, also while it listens. The
