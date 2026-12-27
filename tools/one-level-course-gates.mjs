@@ -7,9 +7,8 @@
  *
  * A short course is one level of topics (server/shortCourses.js). The study
  * dashboard built its Phase progress from the course's top rows, so each topic
- * became a "phase" reading "0 of 1 topic finished", and the sidebar gave each
- * the course badge and tint a phase wears. Four topics looked like four empty
- * phases.
+ * became a "phase" reading "0 of 1 topic finished". Four topics looked like
+ * four empty phases.
  *
  * Two places decide it and must agree: `oneLevel` in
  * server/routes/studyDashboard.js (no Phase progress rows) and

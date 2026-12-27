@@ -506,8 +506,8 @@ for (const [name, where, sample, fires] of PRE_FIX) {
     check(`${name} (${where}) is still detected`, fires(sample) ? [] : [`the rule no longer matches: ${sample}`]);
 }
 
-// --- 8. words round a value, and an error a screen prints as it is -----------
-console.log('--- words that stay English round a value ---');
+// --- 8. an error a screen prints as it is ------------------------------------
+console.log('--- an error a screen prints as it is ---');
 {
     // `PracticeCard` prints a scan error's message as the problem text, so the
     // message must come out of i18n at call time. Run the real throw with a

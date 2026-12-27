@@ -100,7 +100,7 @@ console.log('\nWhat the screen says');
 {
     const group = readFileSync(chapterGroup, 'utf8');
     check('each segment is filled for its own part, and the count announced politely when it changes',
-        /value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
+        /Array\.from\(\{ length: total \}/.test(group) && /value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
     const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
     check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));
     const card = readFileSync(join(root, 'src', 'components', 'feed', 'LessonCard.tsx'), 'utf8');
