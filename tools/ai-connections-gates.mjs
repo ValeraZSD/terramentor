@@ -1033,7 +1033,7 @@ ai.clearActiveKey();
     const clear = () => {
         db.prepare('DELETE FROM ai_connections').run();
         ai.clearActiveKey();
-        del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection');
+        del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_model', 'ai_ollama_url');
     };
     /** Saves connections of [kind, key, address] and puts the last one in use. */
     const start = (...list) => { clear(); const ids = list.map((c) => add(...c)); conns.useConnection(ids.at(-1)); return ids; };
@@ -1071,7 +1071,10 @@ ai.clearActiveKey();
 
     ids = pair(); type(B);
     holds('two connections on one server: the address of the other one brings its own key', ids, ['b-key', 'a-key'], 0);
-    conns.saveKeyFor('b-new', B); holds('...and a key typed there is the other one\'s', ids, ['b-new', 'a-key'], 0);
+    conns.saveKeyFor('b-new', B); check('...and a key typed there is filed at once', connKey(rowOf(ids[0])) === 'b-new');
+    holds('...as the other one\'s', ids, ['b-new', 'a-key'], 0);
+    ids = pair('a-key'); conns.updateConnection(ids[0], { apiKey: 'b-new' });
+    holds('two that share one key: replaced on the other one, the one in use keeps it', ids, ['b-new', 'a-key'], 1);
     ids = pair(''); type(B); holds('...the other one has none: it is not given the first one\'s', ids, ['', 'a-key'], 0);
     ids = pair(); conns.saveKeyFor('b-new', B);
     holds('a key for the other one, before its address: the one in use stays in use with its own', ids, ['b-new', 'a-key'], 1);
@@ -1102,6 +1105,7 @@ ai.clearActiveKey();
     // Ollama answers, and the hosted connection used before it changes meanwhile.
     ids = pair(); local(); conns.saveKeyFor(''); put('ai_provider', 'openai');
     holds('the hosted key removed while Ollama answers does not come back with its address', ids, ['b-key', ''], 1);
+    check('...and none is left stored', !ai.activeKey().stored);
     for (const [what, list, first, left] of [
         ['two keys at one address', [['deepseek', 'one'], ['deepseek', 'two']], 2020, ['one', '']],
         ['one key at two paths', [['custom', 'k', A], ['custom', 'k', B]], 2099, ['k', '']],
