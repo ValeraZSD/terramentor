@@ -133,14 +133,12 @@ function answer(st, user) {
     return null;
 }
 
-// Stops the run inside the first call it is true of: `(call) => boolean`.
 let stopAt = null;
 // Calls told to answer with something unreadable: `(stage, user) => boolean`.
 let unreadable = () => false;
 let calls = [];
 
 const stub = createServer((req, res) => {
-    // The learner's own SearXNG, for the search for links.
     if (req.url.startsWith('/search?')) {
         const q = new URL(req.url, 'http://stub').searchParams.get('q');
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -330,7 +328,6 @@ const firstDiff = (a, b) => {
     while (i < a.length && a[i] === b[i]) i++;
     return `…${a.slice(Math.max(0, i - 40), i + 120)} ≠ …${b.slice(Math.max(0, i - 40), i + 120)}`;
 };
-// Code from before the table has nothing to keep.
 const keptOf = (id) => { try { return db.prepare('SELECT * FROM creation_context WHERE project_id = ?').get(id); } catch { return null; } };
 
 /** A file as the dialog staged it, its contents from bookmarks the stored text cannot give back. */
@@ -347,7 +344,6 @@ function stageBook(numbered) {
     });
     const map = numbered ? buildSourceMap({ text: content, kind: 'pdf' }) : {
         title: 'The Grammar Book', titleFrom: 'info', method: 'bookmarks', pages: 3,
-        // The second part ends on the page the third begins on.
         sections: ['Bookmark one', 'Bookmark two', 'Bookmark three'].map((title, i) => ({
             depth: 0, title, from: i + 1, to: Math.min(i + 2, 3), start: at[i], end: at[i + 1] ?? content.length,
         })),
