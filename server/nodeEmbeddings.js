@@ -30,6 +30,7 @@ import {
     embeddingReady,
     enqueueVectorJob,
     getEmbeddingConfig,
+    storedSpaceIsStale,
 } from './embeddings.js';
 import * as tasks from './tasks.js';
 import { estimateProven } from './mastery.js';
@@ -214,6 +215,8 @@ function markFailed(nodes, status, model) {
 async function runSync({ force = false, only = null } = {}) {
     if (!vecAvailable || !embeddingReady()) return { skipped: 'unavailable', embedded: 0, removed: 0 };
 
+    // Its first batch would drop every vector of the space before: then all of them are due.
+    if (only !== null && storedSpaceIsStale()) { only = null; force = true; }
     const removed = dropStaleRows();
     const pending = pendingNodes({ force }).filter(n => only === null || n.project_id === only);
     if (pending.length === 0) return { embedded: 0, removed, pending: 0 };

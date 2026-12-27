@@ -846,14 +846,14 @@ console.log('\n--- a library of one course, and one that is being written ---');
     vectorsFor = (input) => { texts.push(...input); return input.map((_, index) => ({ index, embedding: topicOf(S[9]) })); };
     const add = (parent, title, position) => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(course, parent, title, position).lastInsertRowid);
     const section = add(add(null, 'Phase', 0), 'Section', 0);
-    // Saved last first: the screen knows a topic by its position, not by when it came.
-    const topics = [3, 2, 1, 0].map(i => add(section, `Part ${i}`, i)).reverse();
+    const topics = [3, 2, 1, 0].map(i => add(section, `Part ${i}`, i)).reverse(); // Saved last first: the screen knows a topic by its position, not by when it came.
     const came = await mapArrivals(course);
     check('its topics have a place while it is written, under the names the screen has for them',
         came.ready && movesOf(alone, came.atlas).at(-1) < 8 && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
-    check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
+    await settled(); check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
     vectorsFor = (input) => input.map((_, index) => ({ index, embedding: topicOf(S[10]) })); const guests = addProject('Guests'), waits = async (...more) => { for (const t of more) db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(guests, t, 0); return (await mapArrivals(guests)).nodes.map(n => !!n.waits).join(); }, two = await waits('A', 'B'), three = await waits('C'); db.prepare('UPDATE map_places SET loose = 1 WHERE node_id = (SELECT MAX(id) FROM nodes WHERE project_id = ?)').run(guests); const own = await waits();
-    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false);
+    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false); db.prepare("UPDATE settings SET value = ? WHERE key = ?").run('gone:model', 'embedding_space'); await waits('D'); const whole = await buildAtlas();
+    check('vectors of another model are made anew for the whole library, not for the new course alone', [...only.ids, ...topics].every(id => homeOf(whole, id)), whole.stats.mapped);
 }
 
 console.log('\n--- one at a time ---');
