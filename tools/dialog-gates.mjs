@@ -109,6 +109,8 @@ globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
 globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
 window.URL.createObjectURL = () => 'blob:x';
 window.URL.revokeObjectURL = () => { };
+// jsdom has none, and a scrolling dialog measures itself with one.
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 for (const k of ['Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) if (window[k]) globalThis[k] = window[k];
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // A mouse-and-keyboard machine unless a case says otherwise: whether a form

@@ -896,7 +896,7 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
         'store': 'export const useStore = sel => sel({}); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
         'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
         'clock': 'export function useStudyClock() {}',
-        'i18n': 'export const currentLocale = () => "en"; export default { language: "en" };',
+        'i18n': 'export const k = (s) => s; export const currentLocale = () => "en"; export default { language: "en" };',
     };
     const cacheRoot = join(repoRoot, 'node_modules', '.cache');
     mkdirSync(cacheRoot, { recursive: true });
