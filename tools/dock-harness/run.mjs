@@ -1462,7 +1462,11 @@ console.log('\n--- every task records where it came from -----------------------
 }
 
 // The record says where, in words, and its button goes there.
-const settleLabels = async () => { await act(async () => { await new Promise(r => setTimeout(r, 30)); }); };
+const settleLabels = async () => {
+    const there = () => $$('[role=dialog]')[0]?.querySelector('[data-task-origin]');
+    // Where it came from is asked for by name: a busy machine takes longer than one turn over it.
+    for (let i = 0; i < 40 && (i < 1 || !there()); i++) await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+};
 {
     // The widget from the report: built under an assistant answer, no project.
     globalThis.__pushTasks([]);
