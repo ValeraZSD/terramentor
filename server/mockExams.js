@@ -117,23 +117,14 @@ export function gradeFor(shape, points) {
 export function passPointsFor(shape) {
     const { total, gradeMin, gradeMax, passGrade } = shape;
     if (passGrade == null || gradeMin == null || gradeMax == null || !(total > 0)) return null;
-    if (usesNTerm(shape)) {
-        // Three lines, no single one to turn round. The grade never falls as
-        // points rise, so halving finds the first half point that passes.
-        let low = 0, high = total * 2;
-        while (low < high) {
-            const mid = Math.floor((low + high) / 2);
-            if (gradeFor(shape, mid / 2) >= passGrade) high = mid; else low = mid + 1;
-        }
-        return high / 2;
+    // The grade never falls as points rise, so halving finds the first half
+    // point that passes, whatever the total and with an N-term's three lines.
+    let low = 0, high = total * 2;
+    while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (gradeFor(shape, mid / 2) >= passGrade) high = mid; else low = mid + 1;
     }
-    const exact = (passGrade - gradeMin) / (gradeMax - gradeMin) * total;
-    // Rounding to one decimal moves the line by under a point: start a point
-    // below the exact share and step up a half at a time.
-    for (let pts = Math.max(0, Math.floor(exact * 2) / 2 - 1); pts <= total; pts += 0.5) {
-        if (gradeFor(shape, pts) >= passGrade) return pts;
-    }
-    return total;
+    return high / 2;
 }
 
 // ---- papers ----------------------------------------------------------------

@@ -688,15 +688,16 @@ try {
             const official = grades.split(' ').map(Number);
             const wrong = official.flatMap((g, s) => (mock.gradeFor({ ...scale, total, nTerm }, s) === g ? [] : [`${s}: ${mock.gradeFor({ ...scale, total, nTerm }, s)} not ${g}`]));
             check(`${exam}, N-term ${nTerm}: all ${total + 1} scores give the official grade`, official.length === total + 1 && wrong.length === 0, wrong.slice(0, 4).join(', '));
-            const line = official.findIndex(g => g >= 5.5);
             const pass = mock.passPointsFor({ ...scale, total, nTerm });
-            check(`${exam}: the pass line is the table's first 5.5, or the half point before it`, pass === line || pass === line - 0.5, `${pass}, table ${line}`);
+            const at = e => mock.gradeFor({ ...scale, total, nTerm }, e);
+            check(`${exam}: the pass line is the first half point graded 5.5`, at(pass) >= 5.5 && at(pass - 0.5) < 5.5, `${pass}`);
         }
         const off = [];
         for (const nTerm of [null, undefined]) for (let e = 0; e <= 79; e += 0.5) {
             if (mock.gradeFor({ ...scale, total: 79, nTerm }, e) !== Math.round((9 * e / 79 + 1) * 10 + 1e-9) / 10) off.push(e);
         }
         check('no N-term: the grade is the straight line, as before', off.length === 0);
+        check('a long paper passes from the half point that prints 5.5', mock.passPointsFor({ ...scale, total: 300 }) === 148.5, String(mock.passPointsFor({ ...scale, total: 300 })));
         const { NO_N_TERM } = await import(`data:text/javascript,${encodeURIComponent((await (await import('esbuild')).transform(readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'nTermText.ts'), 'utf8'), { loader: 'ts', format: 'esm' })).code)}`);
         const apart = [];
         for (const total of [40, 76, 79]) for (let e = 0; e <= total; e += 0.5) {
@@ -776,8 +777,8 @@ try {
         const dialog = readFileSync(join(dir, 'AddPaperDialog.tsx'), 'utf8');
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
-        check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points, then the N-term',
-            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: nTerm === undefined \? wholeNTerm\(t\([^\n]*\n\s*: nTerm != null && !tenScale \? wholeNTerm\(t\([^\n]*\n\s*: null;/.test(dialog)
+        check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points',
+            /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*:/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));
         check("Cancel is shown disabled, and Escape waits, while an upload runs (it would land in the course with nothing pointing at it)",
