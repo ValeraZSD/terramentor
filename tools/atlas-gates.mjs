@@ -1410,7 +1410,7 @@ arc = false;
 // are exact by construction, so the placement rules are checked as arithmetic.
 console.log('\n--- names land somewhere readable ---');
 const names = await bundleTs('src/components/atlas/countryNames.ts', scratch,
-    { what: 'where a country\'s name stands', needs: ['nameSpot'] });
+    { what: 'where a country\'s name stands', needs: ['nameSpot', 'nameSpots'] });
 const sphere = await bundleTs('src/components/atlas/globeProjection.ts', scratch,
     { what: 'the screen a country is seen on', needs: ['rotate', 'unrotate', 'faceOn'] });
 if (names && sphere) {
@@ -1418,7 +1418,7 @@ if (names && sphere) {
     // projection at 1000 px to the radian. The ground is told by where it is on
     // SCREEN, so a place on the wrong side of the country shows. A name is 120
     // by 14 in one line and 60 by 28 in two.
-    const { nameSpot } = names, { rotate, unrotate, faceOn } = sphere;
+    const { nameSpot, nameSpots } = names, { rotate, unrotate, faceOn } = sphere;
     const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w, h: 14 * n, lineH: 14 });
     const layouts = [layout(1, 120), layout(2, 60)], SCALE = 1000, OCEAN = -1;
     const unit = (x, y, z) => { const n = Math.hypot(x, y, z); return [x / n, y / n, z / n]; };
@@ -1447,6 +1447,14 @@ if (names && sphere) {
         check('…one full of circles keeps it near its middle', Math.hypot(amid.x, amid.y) < 60, JSON.stringify(amid));
         const narrow = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 38 && Math.abs(y) < 200 ? 1 : 2; } }));
         check('…a tall narrow one takes two lines', narrow.layout === layouts[1] && Math.abs(seen(narrow.u).x) < 12, JSON.stringify(boxOf(narrow)));
+        // A small island with the open course's circles over it, that course's own land above it.
+        const isle = top => v => { const { x, y } = seen(v); return y < top ? 3 : Math.abs(x) < 70 && Math.abs(y) < 45 ? 1 : OCEAN; };
+        const full = []; for (let px = -55; px <= 55; px += 27) for (let py = -30; py <= 20; py += 25) full.push([px, py]);
+        const hangs = (top, circles, keepOff) => nameSpots(ask({ cap: 0.08, ownerAt: isle(top), circles: circles.map(m => spotOn(...m)), covered: 4, keepOff })).map(boxOf);
+        const hung = hangs(-60, full, o => o === 3), low = full.map(([px, py]) => [px, py + 35]);
+        check('…one with no free ground hangs its name from its coast, off the circles', hung.length > 1 && full.every(m => !covers(hung[0], m)) && hung[0].y0 < 45 && hung[0].y1 > 45, JSON.stringify(hung[0]));
+        const off = hangs(-30, low, o => o === 3), over = hangs(-30, low, () => false), reach = b => Math.round(Math.min(...b.map(x => x.y0)));
+        check('…and stays off the open course\'s land, but for a step of the grid', off.length > 1 && reach(off) > -34 && reach(over) < -34, `${reach(off)} ${reach(over)}`);
     }
     const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
     check('a country too thin to be found on the grid is named at its middle', thin.u.join() === '0,1,0');

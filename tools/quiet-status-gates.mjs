@@ -793,6 +793,7 @@ const REASONS = {
     'components/settings/RecentlyDeletedSection.tsx': [1, 'the row leaves this list and the thing is back in its course'],
     'components/settings/SyncKeptList.tsx': [2, 'restored into a course, and what it replaced is listed now; copied to the clipboard'],
     'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],
+    'components/covers/CoverEditor.tsx': [1, 'cards were added and the next picture is up, so the page that lists them is out of sight'],
     // The end of a wait the reader may have left.
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
@@ -807,7 +808,7 @@ const REASONS = {
     'components/OtherDevices.tsx': [1, 'to go through'],
     'components/ResourceList.tsx': [1, 'to go through'],
     'components/ScheduleModal.tsx': [1, 'to go through, with the same notice in store.ts'],
-    'components/StudyTools.tsx': [4, 'to go through'],
+    'components/StudyTools.tsx': [5, 'to go through; deleting the cards of a picture carries Undo and stays'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
     'store.ts': [17, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed'],
