@@ -3184,7 +3184,7 @@ scenario('a course that comes by itself puts no question to the learner', async 
     await p.go('/projects', true);
     c.check('a browser that settles it by itself is asked, once', await p.has(one, two) && (await asked()) === 1, [await p.held(), await asked()]);
     p.noErrors();
-});
+}, 'alone');
 
 scenario('the app on the Home Screen has the courses by itself', async (c) => {
     const one = bigCourse(), recent = bigCourse(), done = bigCourse(), made = bigCourse();
