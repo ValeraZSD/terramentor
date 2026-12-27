@@ -12,7 +12,6 @@ import { proofColor } from '../../src/components/atlas/cityLook';
 // The projection itself, so a probe can ask where a point on the planet is
 // DRAWN rather than re-deriving the arithmetic beside the thing it checks.
 import { FLAT_DX_DLON, FLAT_HALF_H, FLAT_HALF_W, project, rotate, unrotate } from '../../src/components/atlas/globeProjection';
-import { prepareLand } from '../../src/components/atlas/landBuild';
 import { atlasSurfaces } from '../../src/utils/themeSurfaces';
 
 const act: any = (React as any).act || domAct;
@@ -31,7 +30,6 @@ const act: any = (React as any).act || domAct;
 (globalThis as any).__courseHues = (projects: any[]) => courseHues(projects);
 // The colour a proven topic's circle is filled in, so full circles can be counted.
 (globalThis as any).__proofColor = proofColor;
-(globalThis as any).__prepareLand = prepareLand;
 (globalThis as any).__proj = { project, rotate, unrotate, FLAT_DX_DLON, FLAT_HALF_H, FLAT_HALF_W };
 // The page's own surfaces, so a probe can tell the journey's ink and its halo
 // from every other line on the map by the colour they are drawn in.

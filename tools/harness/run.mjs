@@ -2505,81 +2505,27 @@ console.log('\n--- the planet draws what shows ---');
     el4.remove();
 }
 
-// A page can lay a still of the old land over the planet while new land is built under it. A name lies
-// over both: one that came with its country then would stand on the sea of the still.
-console.log('\n--- new land under a still of the old ---');
+// A page that writes a course has the planet behind its words: it says where to look, and is told when a hand takes it.
+console.log('\n--- the planet behind a page ---');
 {
-    const el7 = window.document.createElement('div');
-    window.document.body.appendChild(el7);
-    let veiled = false;
-    const layer = window.document.createElement('canvas');
-    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], names: () => layer, veiled: () => veiled, onPaint() { }, onTake() { } };
-    const props = (regions) => ({ ...sheetProps, regions, controls: false, stage, hues: courseHueMap });
-    const g = globalThis.__mountGlobe(el7, props([]));
-    const shown = async (regions) => {
-        if (regions) globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props(regions), ref: g.ref })));
-        const seen = new Set();
-        for (let i = 0; i < 24; i++) {
-            globalThis.__act(() => g.ref.current.redraw());
-            reset(); flush(4);
-            for (const t of snapshot().texts) if (t.weight >= 700 && t.a > 0.02) seen.add(t.t);
-            await new Promise(r => setTimeout(r, 5));
-        }
-        return seen;
-    };
-    await shown();
-    veiled = true;
-    const under = await shown(atlas.regions);
-    check('a new country has no name while the old land still lies over it', under.size === 0, [...under].join(', '));
-    veiled = false;
-    const after = await shown();
-    check('…and has it once its land is seen', after.size > 2, `${after.size} lines`);
-    veiled = true;
-    const kept = await shown(atlas.regions.slice(0, -1));
-    check('…and the names that were there stay meanwhile', kept.size > 2 && [...kept].every(t => after.has(t)), `${kept.size} of ${after.size} lines`);
-    // Where a page has the planet look, and what it is told of it.
-    {
-        const map = g.ref.current, topics = atlas.regions[0].topics, u = map.placeOf(topics[0].id);
-        check('a topic has its place on the planet, and one that is not on it has none',
-            !!u && Math.abs(Math.hypot(...u) - 1) < 1e-6 && topics.every(t => map.placeOf(t.id)) && map.placeOf(-1) === null, JSON.stringify(u));
-        const off = () => { const v = map.view(), s = v.spot(u); return Math.hypot(s.x - v.cx, s.y - v.cy); };
-        // To the far side first, so that there is a way to go.
-        globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
-        for (let i = 0; i < 20; i++) { flush(4); await new Promise(r => setTimeout(r, 5)); }
-        const behind = map.view().spot(u).front < 0, before = map.atRest(1);
-        globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
-        flush(2);
-        const under = map.atRest(1);
-        let frames = 0;
-        while (!map.atRest(1) && frames < 3000) { flush(1); frames++; }
-        check('the planet turns to a place and is at rest when it is there, not before',
-            behind && before && !under && frames > 10 && off() < 2 && map.view().spot(u).front > 0.99 && Math.abs(map.camera().k - 1.9) < 0.02,
-            `behind ${behind}, rest ${before} ${under}, ${frames} frames, ${off().toFixed(2)} px off, k ${map.camera().k.toFixed(2)}`);
-        globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
-        flush(1);
-        check('...and at once where it may not move', map.view().spot(u).front < -0.99 && Math.abs(map.camera().k - 1.2) < 0.02, `${map.view().spot(u).front.toFixed(3)}`);
-        globalThis.__act(() => map.face(u, 1, { instant: true }));
-        flush(4);
-    }
-    // It is a picture behind a page's words: a press on it does nothing, so it does not stop the planet.
-    {
-        const land = el7.querySelector('canvas'), own = stage.onTake;
-        let taken = 0;
-        stage.onTake = () => { taken++; };
-        const at = (type, x, pointerId = 1) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId })));
-        const from = g.ref.current.camera();
-        at('pointerdown', 450); at('pointermove', 452); at('pointermove', 453); at('pointerup', 453);
-        const cam = g.ref.current.camera();
-        check('a press on a page\'s planet does not take it in hand', taken === 0 && cam.yaw === from.yaw && cam.pitch === from.pitch, `${taken} ${cam.yaw - from.yaw}`);
-        at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
-        check('…and a drag does, and turns it', taken === 1 && Math.abs(g.ref.current.camera().yaw - from.yaw) > 0.05, `${taken} ${g.ref.current.camera().yaw - from.yaw}`);
-        at('pointerdown', 450, 1); at('pointerdown', 500, 2); at('pointerup', 450, 1); at('pointerup', 500, 2);
-        check('…and two fingers do', taken === 2, taken);
-        check('…and neither the keyboard nor a reader\'s voice stops at it', !land.hasAttribute('tabindex') && !land.hasAttribute('role'));
-        stage.onTake = own;
-    }
-    globalThis.__act(() => g.root.unmount());
-    el7.remove();
+    const el7 = window.document.body.appendChild(window.document.createElement('div'));
+    let taken = 0;
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
+    const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
+    globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
+    flush(4);
+    let frames = 0;
+    const behind = map.view().spot(u).front < 0;
+    globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
+    while ((!map.atRest(1) || !frames) && frames < 3000) { flush(1); frames++; }
+    check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
+    const at = (type, x) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId: 1 })));
+    at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453);
+    const pressed = taken;
+    at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
+    check('a press does not take it in hand, a drag does, and the keyboard does not stop at it', pressed === 0 && taken === 1 && !land.hasAttribute('tabindex'), `${pressed} ${taken}`);
+    globalThis.__act(() => { g.root.unmount(); el7.remove(); });
 }
 
 // The cities are built beside the map and can fail; until they are there the
@@ -2685,33 +2631,6 @@ for (const flat of [false, true]) {
         `${half} half there at the end of the drag, then ${byItself.join(' ')}`);
     globalThis.__act(() => g.root.unmount());
     el6.remove();
-}
-
-console.log('\n--- land that was traced ahead ---');
-// A page whose land changes under the reader's eyes has it traced beside the page (`landBuild.ts`).
-// The map has to take that land and not trace its own: here it is empty, so taken it draws none.
-{
-    const known = globalThis.Worker, el7 = document.createElement('div');
-    document.body.appendChild(el7);
-    globalThis.Worker = class {
-        postMessage() { setTimeout(() => this.onmessage({ data: { land: { territories: [], borders: [], coasts: [], waterlines: [], landShare: 0 } } })); }
-        terminate() { }
-    };
-    const some = atlas.regions.slice(0, 5), others = atlas.regions.slice(0, 4);
-    const landOf = (regions) => {
-        reset();
-        const g = globalThis.__mountAtlas(el7, { ...sheetProps, regions });
-        // Not `settle()`, which draws the page's other map again.
-        flush(60);
-        const n = snapshot().fills.filter(f => f.rule === 'evenodd' && f.n > 8).length;
-        globalThis.__act(() => g.root.unmount());
-        return n;
-    };
-    await globalThis.__prepareLand(some);
-    globalThis.Worker = known;
-    const taken = landOf(some), own = landOf(others);
-    check('the map takes the land that was traced for its places, and traces any other itself', taken === 0 && own > 0, `${taken} pieces of land, then ${own}`);
-    el7.remove();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

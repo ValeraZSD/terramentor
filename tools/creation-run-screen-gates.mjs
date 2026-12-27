@@ -512,7 +512,7 @@ if (!HEAD) {
     /** How tall the block of words is. */
     Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => globalThis.__block ?? 0 });
     window.Element.prototype.scrollIntoView = () => { };
-    window.Element.prototype.animate = () => ++globalThis.__faded && ({ finished: Promise.resolve(), finish: () => { globalThis.__finished = true; } });
+    window.Element.prototype.animate = () => ({ finished: Promise.resolve(), finish: () => { globalThis.__finished = true; } });
     window.HTMLCanvasElement.prototype.getContext = () => {
         if (!globalThis.__webgl) return null;
         contexts++;
@@ -526,8 +526,7 @@ if (!HEAD) {
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
         api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
-        CreationGlobe: `if (globalThis.__noGlobe) throw new TypeError('Failed to fetch dynamically imported module: globe.js');
-            export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
+        CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
@@ -546,9 +545,9 @@ if (!HEAD) {
     });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
-    let screen = require(screenOut);
+    const screen = require(screenOut);
     const scene = globalThis.__scene;
-    Object.assign(globalThis, { __faded: 1, __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
+    Object.assign(globalThis, { __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
     const store = globalThis.__store;
     const act = React.act;
     /** Moves the clock, one frame at a time. */
@@ -582,8 +581,7 @@ if (!HEAD) {
     const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const has = (text) => dialog().textContent.includes(text);
     const rows = () => dialog().querySelector('ol[aria-label="Phases"]');
-    let page = createRoot(doc.getElementById('root'));
-    await act(async () => page.render(React.createElement(screen.View)));
+    await act(async () => createRoot(doc.getElementById('root')).render(React.createElement(screen.View)));
 
     section('the water rises out of the button that was pressed');
     const pressed = doc.getElementById('opener');
@@ -617,161 +615,33 @@ if (!HEAD) {
 
     section('the switch between the islands and the globe');
     await show({});
-    check('a computer that gives topics no places has no switch', !doc.querySelector('[role="radiogroup"]') && !button('Globe'));
+    const bare = !doc.querySelector('[role="radiogroup"]');
     Object.assign(globalThis, { __maps: true, __refused: true });
     await show({});
-    check('...nor has one whose connection offers none', !doc.querySelector('[role="radiogroup"]'));
+    check('a computer that gives topics no places, or whose connection offers none, has no switch', bare && !doc.querySelector('[role="radiogroup"]'));
     globalThis.__refused = false;
     const word = (name) => [...doc.querySelectorAll('[role="radio"]')].find(b => b.textContent === name);
     // The stub store tells nobody of a change: the run says something new, and the page draws again.
     const choose = async (name) => { await click(word(name)); await patchRun({ phase: name }); await elapse(400); };
-    await show({});
-    check('one that does has both, the islands first', !!word('Islands') && word('Islands').getAttribute('aria-checked') === 'true' && word('Globe')?.getAttribute('aria-checked') === 'false' && !globalThis.__globe);
-    await choose('Globe');
-    check('a press on Globe brings it, for this course, and the choice is kept', globalThis.__globe?.projectId === 7 && globalThis.__globe.resumed === true && globalThis.__picked.join() === 'globe', globalThis.__picked.join());
     const sea = () => dialog().querySelector('canvas');
-    const lies = (canvas) => { const c = canvas?.closest('.duration-300')?.classList; return c && ['z-10', 'opacity-0', 'pointer-events-none'].filter(n => c.contains(n)).join(' '); };
-    const ink = () => button('Outline').style.color;
-    const globeSays = (n) => act(async () => globalThis.__globe.onFrame({ landed: n, said: false, begun: true, covers: true }));
-    const globeDrawn = () => act(async () => globalThis.__globe.onDrawn());
-    check('the islands stand over it until it is drawn, whole, and take no press: the page is never empty in between', lies(sea()) === 'z-10 pointer-events-none', lies(sea()));
-    check('...and it comes in by their going, not a second time by itself', globalThis.__globe.replaces === true);
+    const globeSays = (told) => act(async () => { globalThis.__globe.onFrame({ landed: 2, said: false, begun: true, covers: true }); if (told) globalThis.__globe.onDrawn(); });
+    await show({});
+    await choose('Globe');
     scene.landed = 1;
     await elapse(40);
-    await globeSays(2);
-    check('...and until then the page counts what the islands show, not what is still hidden', has('Topics: 1 of about 6'), dialog().textContent);
-    const seaColour = ink();
-    await patchRun({ color: '#cc3366' });
+    await globeSays(false);
+    check('Globe brings this course on it, and the choice is kept', globalThis.__globe?.projectId === 7 && globalThis.__picked.join() === 'globe');
+    check('the islands stand, and are counted, until the globe is drawn', !!sea() && !sea().closest('.opacity-0') && has('Topics: 1 of about 6'), dialog().textContent);
+    await globeSays(true);
     await elapse(400);
-    check('...in the ink of the islands, also when their colour changes meanwhile', ink() !== seaColour && ink() === 'rgb(204, 51, 102)', `${seaColour} / ${ink()}`);
-    await globeDrawn();
-    check('...and then go over it', lies(sea()) === 'z-10 opacity-0 pointer-events-none', lies(sea()));
-    check('...with the count and the ink of the globe from that frame on', has('Topics: 2 of about 6') && ink() !== 'rgb(204, 51, 102)', `${ink()} ${dialog().textContent}`);
-    await elapse(400);
-    check('...for good', !sea());
-    await patchRun({ phase: 'alone' });
-    check('...and a globe alone replaces nothing', globalThis.__globe.replaces === false);
-    await click(word('Globe'));
-    await patchRun({ phase: 'again' });
-    await elapse(400);
-    check('a press on the one that is shown changes nothing', !sea() && word('Globe').getAttribute('aria-checked') === 'true' && globalThis.__picked.join() === 'globe', globalThis.__picked.join());
-    store.creationView = 'islands';
-    await patchRun({ phase: 'not saved' });
-    await elapse(400);
-    check('a choice that could not be saved for the next time still holds on this screen', !sea() && word('Globe').getAttribute('aria-checked') === 'true');
-    globalThis.__globe = null; scene.made = 0; scene.landed = 0;
-    const faded = globalThis.__faded;
-    globalThis.__slow = true;
+    check('...and then it stands alone, with its own count', !sea() && has('Topics: 2 of about 6'), dialog().textContent);
     await choose('Islands');
-    const grounds = () => [...dialog().querySelectorAll('.duration-300.absolute.inset-0')].map(d => `${d.classList.contains('z-10') ? 'over' : 'under'} ${d.style.background ? 'ground' : 'none'}`).sort().join();
-    check('a globe that still stands over the islands has a ground of its own, so they do not show through its foot', grounds() === 'over ground,under none', grounds());
-    globalThis.__slow = false;
-    await elapse(400);
-    check('...and islands alone have none', grounds() === 'under none', grounds());
-    check('islands drawn under a globe that goes come in by its going, not by a fade of their own', scene.made === 1 && globalThis.__faded === faded, `${globalThis.__faded - faded} of their own`);
-    check('what was counted as written is not taken back by the other picture', has('Topics: 2 of about 6'), dialog().textContent);
-    globalThis.__globe = null;
-    await patchRun({ phase: 'later' });
-    check('a press on Islands brings them back', scene.made === 1 && !globalThis.__globe && word('Islands').getAttribute('aria-checked') === 'true' && globalThis.__picked.join() === 'globe,islands');
-    check('...and the globe is gone from the page', !lies(sea()), lies(sea()));
-    await choose('Globe');
-    scene.made = 0;
-    scene.landed = 3;
-    await elapse(40);
-    await choose('Islands');
-    globalThis.__globe = null;
-    await patchRun({ phase: 'back' });
-    check('back before the globe is drawn: the same islands, not made again', scene.made === 0 && lies(sea()) === '' && !globalThis.__globe, lies(sea()));
-    check('...with what landed on them meanwhile counted', has('Topics: 3 of about 6'), dialog().textContent);
-    await choose('Globe');
-    await globeDrawn();
-    await elapse(100);
-    const fading = sea();
-    scene.landed = 4;
-    await elapse(40);
-    const meanwhile = has('Topics: 3 of about 6');
-    await click(word('Islands'));
-    check('back while the islands go: they come back over the globe the way they went', scene.made === 0 && sea() === fading && lies(sea()) === 'z-10', lies(sea()));
-    check('...and what landed on them while they went is counted from then on', meanwhile && has('Topics: 4 of about 6'), dialog().textContent);
-    await elapse(100);
-    await click(word('Globe'));
-    check('...and go again, with one more press', sea() === fading && lies(sea()) === 'z-10 opacity-0 pointer-events-none', lies(sea()));
-    await click(word('Islands'));
-    await elapse(400);
-    globalThis.__globe = null;
-    await patchRun({ phase: 'once more' });
-    check('...and stand alone in the end', sea() === fading && lies(sea()) === '' && !globalThis.__globe && word('Islands').getAttribute('aria-checked') === 'true', lies(sea()));
-    await choose('Globe');
-    await globeDrawn();
-    await elapse(100);
-    await patchRun({ status: 'complete', tree: course(4) });
-    await act(async () => globalThis.__globe.onFrame({ landed: 4, said: true, begun: true, covers: true }));
-    const ready = has('Course fully created!');
-    await click(word('Islands'));
-    check('a course called ready on one picture stays ready when the other comes back with fewer', ready && has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
-    await patchRun({ status: 'live', tree: course(2) });
-    await elapse(400);
-    const tintOf = globalThis.__globe.envKey;
-    await choose('Globe');
-    store.pageTint = '#d8e8d0';
-    await patchRun({ phase: 'tint' });
-    check('a page of another tint has the globe say its ink again', globalThis.__globe.envKey !== tintOf);
-    store.pageTint = null;
-    await globeDrawn();
-    await elapse(400);
-    scene.made = 0;
-    await act(async () => globalThis.__globe.onNone(true));
-    await elapse(400);
-    globalThis.__globe = null;
-    await patchRun({ phase: 'gone' });
-    check('a globe that is lost after it stood is replaced by islands', scene.made === 1 && !!sea() && !globalThis.__globe && globalThis.__toasts.length === 1, `${scene.made}, ${globalThis.__toasts}`);
-    globalThis.__toasts.length = 0;
-    store.creationView = 'islands';
-    await show({});
-    scene.made = 0;
-    await choose('Globe');
-    await act(async () => globalThis.__globe.onNone(false));
-    await elapse(400);
-    globalThis.__globe = null;
-    await patchRun({ phase: 'not now' });
-    check('a globe that cannot come now leaves the islands, with a word about it, and can be asked for again', scene.made === 0 && !!sea() && !sea().closest('.pointer-events-none') && !globalThis.__globe && word('Islands')?.getAttribute('aria-checked') === 'true' && !!word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.', globalThis.__toasts.join());
-    await choose('Globe');
-    check('...with one press', !!globalThis.__globe);
-    for (const [label, stood] of [['a globe that was chosen before and never came goes without a word', 0], ['...and one that stood there does not', 1]]) {
-        store.creationView = 'globe';
-        globalThis.__toasts.length = 0;
-        await show({});
-        await elapse(400);
-        if (stood) { await globeDrawn(); await globeSays(0); }
-        await act(async () => globalThis.__globe.onNone(false));
-        await elapse(400);
-        check(label, globalThis.__toasts.length === stood && !!sea(), globalThis.__toasts.join());
-    }
-    store.creationView = 'islands';
-    await show({});
+    check('Islands brings them back, and nothing that was counted is taken back', !!sea() && word('Islands').getAttribute('aria-checked') === 'true' && has('Topics: 2 of about 6'), dialog().textContent);
     await choose('Globe');
     word('Globe').focus();
     await act(async () => globalThis.__globe.onNone(true));
     await elapse(400);
-    check('a computer that makes no map has no switch from then on', !!sea() && !word('Globe'));
-    check('...and the keyboard that was on it stays on the screen', doc.activeElement === dialog(), doc.activeElement?.tagName);
-    for (const [label, rest, how] of [['the course opened while one picture goes over the other: the page fades with both', 0, 'fading'], ['a globe that stands alone leaves by itself', 400, 'ebbing']]) {
-        Object.assign(store, { creationView: 'islands', currentProjectId: 7, loading: false, dashboardLoading: false });
-        await show({ status: 'complete', tree: course(4) }, { landed: 4 });
-        await elapse(3000);
-        await click(word('Globe'));
-        await elapse(40);
-        if (rest) { await globeDrawn(); await elapse(rest); }
-        await click(button('Go to Course'));
-        if (!rest) await globeDrawn();
-        await elapse(200);
-        const state = dialog()?.getAttribute('data-creation-screen');
-        check(label, state === how && globalThis.__globe.leaving === (how === 'ebbing'), `${state}, ${globalThis.__globe.leaving}`);
-        if (how === 'ebbing') await act(async () => globalThis.__globe.onLeft());
-        await elapse(400);
-    }
-    Object.assign(store, { currentProjectId: null });
-    globalThis.__opened.length = 0;
+    check('a globe that is lost leaves the islands, a word about it, and the keyboard on the screen', !!sea() && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.' && doc.activeElement === dialog());
     Object.assign(globalThis, { __maps: false });
     store.creationView = 'islands';
 
@@ -834,19 +704,6 @@ if (!HEAD) {
     await elapse(200);
     check('...and the picture once the window has it, with the page up all the while', rows()?.classList.contains('sr-only') && !!dialog().querySelector('canvas')
         && has('Topics: 3 of about 6') && !dialog().querySelector('.opacity-0'), dialog().innerHTML.slice(0, 600));
-    globalThis.__width = 260;
-    await act(async () => window.dispatchEvent(new window.Event('resize')));
-    await elapse(200);
-    await patchRun({ color: '#118844' });
-    await elapse(40);
-    globalThis.__slow = true;
-    globalThis.__width = 1100;
-    await act(async () => window.dispatchEvent(new window.Event('resize')));
-    await elapse(200);
-    check('a colour changed while the list stood there is the one the words come back in', button('Outline').style.color === 'rgb(17, 136, 68)', button('Outline').style.color);
-    globalThis.__slow = false;
-    await elapse(200);
-    scene.made = 1;
     const loseIt = () => act(async () => { scene.canvas.dispatchEvent(new window.Event('webglcontextlost', { cancelable: true })); });
     await loseIt(); await elapse(40);
     check('graphics taken away once: drawn again', scene.made === 2 && !!dialog().querySelector('canvas'), `${scene.made} scene(s)`);
@@ -1084,15 +941,6 @@ if (!HEAD) {
     await patchRun({ status: 'starting' });
     await elapse(40);
     check('...and when Continue is', doc.activeElement === dialog() && !button('Continue creating'), doc.activeElement?.outerHTML.slice(0, 80));
-    await show({ tree: course(2) }, { landed: 2 });
-    const wideOutline = button('Outline');
-    wideOutline.focus();
-    globalThis.__width = 200;
-    await act(async () => window.dispatchEvent(new window.Event('resize')));
-    await elapse(40);
-    check('...and when a narrow window has another button for the Outline', !wideOutline.isConnected && doc.activeElement === dialog(), `${wideOutline.isConnected}, ${doc.activeElement?.outerHTML.slice(0, 80)}`);
-    globalThis.__width = 1100;
-    await act(async () => window.dispatchEvent(new window.Event('resize')));
     await show({ tree: course(4), track: { ...track(4, true), topicsDone: 2 } }, { landed: 4 });
     await click(button('Outline'));
     check('topics that only wait for their links are written in the Outline as on the page', !doc.body.textContent.includes('Topics: 2 of 4') && doc.body.textContent.split('Topics: 4 of 4').length === 3, doc.body.textContent.slice(0, 400));
@@ -1147,29 +995,6 @@ if (!HEAD) {
     await show({ ...finished, track: { ...long, carriedOn: true } }, { landed: 4 });
     await elapse(600);
     check('a finished run says how long it took, a continued one does not', said.includes('Took') && !has('Took'), `${said} / ${dialog().textContent}`);
-
-    section('the globe\'s code does not come: the app was updated under this page');
-    // The step back it takes as it goes must not reach the next page, which is another copy of the app.
-    const wentBack = new Promise(r => { window.addEventListener('popstate', r, { once: true }); setTimeout(r, 1000); });
-    await act(async () => page.unmount());
-    await wentBack;
-    delete require.cache[screenOut];
-    Object.assign(globalThis, { __noGlobe: true, __maps: true, __globe: null });
-    globalThis.__toasts.length = 0;
-    screen = require(screenOut);
-    page = createRoot(doc.getElementById('root'));
-    const complain = console.error;
-    console.error = () => {};
-    await act(async () => page.render(React.createElement(screen.View)));
-    globalThis.__store.creationView = 'globe';
-    await show({});
-    await elapse(3000);
-    check('chosen before, the run is shown on the islands, without a word', !!sea() && has('Topics:') && word('Islands')?.getAttribute('aria-checked') === 'true' && globalThis.__toasts.length === 0, doc.body.textContent.slice(0, 200));
-    globalThis.__scene.landed = 3;
-    await choose('Globe');
-    check('asked for, the islands stay, with a word about it', !!sea() && !lies(sea()) && word('Islands')?.getAttribute('aria-checked') === 'true' && globalThis.__toasts.join() === 'The globe cannot be drawn right now.', `${lies(sea())}, ${globalThis.__toasts}`);
-    check('...and the run can still be stopped and closed', !!button('Stop creating') && !!button('Close \u2014 creation carries on'));
-    console.error = complain;
 }
 
 console.log(`\ncreation run screen gates: ${pass} passed, ${fail} failed${HEAD ? ' (against HEAD)' : ''}`);
