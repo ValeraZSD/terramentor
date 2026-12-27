@@ -526,7 +526,8 @@ if (!HEAD) {
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
         api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
-        CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
+        CreationGlobe: `if (globalThis.__noGlobe) throw new TypeError('Failed to fetch dynamically imported module: globe.js');
+            export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
@@ -545,7 +546,7 @@ if (!HEAD) {
     });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
-    const screen = require(screenOut);
+    let screen = require(screenOut);
     const scene = globalThis.__scene;
     Object.assign(globalThis, { __faded: 1, __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
     const store = globalThis.__store;
@@ -581,7 +582,8 @@ if (!HEAD) {
     const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const has = (text) => dialog().textContent.includes(text);
     const rows = () => dialog().querySelector('ol[aria-label="Phases"]');
-    await act(async () => createRoot(doc.getElementById('root')).render(React.createElement(screen.View)));
+    let page = createRoot(doc.getElementById('root'));
+    await act(async () => page.render(React.createElement(screen.View)));
 
     section('the water rises out of the button that was pressed');
     const pressed = doc.getElementById('opener');
@@ -748,9 +750,11 @@ if (!HEAD) {
     store.creationView = 'islands';
     await show({});
     await choose('Globe');
+    word('Globe').focus();
     await act(async () => globalThis.__globe.onNone(true));
     await elapse(400);
     check('a computer that makes no map has no switch from then on', !!sea() && !word('Globe'));
+    check('...and the keyboard that was on it stays on the screen', doc.activeElement === dialog(), doc.activeElement?.tagName);
     for (const [label, rest, how] of [['the course opened while one picture goes over the other: the page fades with both', 0, 'fading'], ['a globe that stands alone leaves by itself', 400, 'ebbing']]) {
         Object.assign(store, { creationView: 'islands', currentProjectId: 7, loading: false, dashboardLoading: false });
         await show({ status: 'complete', tree: course(4) }, { landed: 4 });
@@ -1134,6 +1138,26 @@ if (!HEAD) {
     await show({ ...finished, track: { ...long, carriedOn: true } }, { landed: 4 });
     await elapse(600);
     check('a finished run says how long it took, a continued one does not', said.includes('Took') && !has('Took'), `${said} / ${dialog().textContent}`);
+
+    section('the globe\'s code does not come: the app was updated under this page');
+    await act(async () => page.unmount());
+    delete require.cache[screenOut];
+    Object.assign(globalThis, { __noGlobe: true, __maps: true, __globe: null });
+    globalThis.__toasts.length = 0;
+    screen = require(screenOut);
+    page = createRoot(doc.getElementById('root'));
+    const complain = console.error;
+    console.error = () => {};
+    await act(async () => page.render(React.createElement(screen.View)));
+    globalThis.__store.creationView = 'globe';
+    await show({});
+    await elapse(3000);
+    check('chosen before, the run is shown on the islands, without a word', !!sea() && has('Topics:') && word('Islands')?.getAttribute('aria-checked') === 'true' && globalThis.__toasts.length === 0, doc.body.textContent.slice(0, 200));
+    globalThis.__scene.landed = 3;
+    await choose('Globe');
+    check('asked for, the islands stay, with a word about it', !!sea() && !lies(sea()) && word('Islands')?.getAttribute('aria-checked') === 'true' && globalThis.__toasts.join() === 'The globe cannot be drawn right now.', `${lies(sea())}, ${globalThis.__toasts}`);
+    check('...and the run can still be stopped and closed', !!button('Stop creating') && !!button('Close \u2014 creation carries on'));
+    console.error = complain;
 }
 
 console.log(`\ncreation run screen gates: ${pass} passed, ${fail} failed${HEAD ? ' (against HEAD)' : ''}`);

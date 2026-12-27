@@ -40,7 +40,11 @@ import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { isRtl } from '../../utils/direction';
 import { plainCause, retryMayHelp } from '../../utils/failureCause';
+import { checkFreshness } from '../../utils/freshness';
+import { confirmUnreachable } from '../../utils/serverReach';
 import { storedError } from '../../utils/serverText';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { isChunkLoadError } from '../RouteChunk';
 import { Button, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
@@ -506,8 +510,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
     const retryFirst = retryMayHelp(run.failure);
-    // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
-    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
+    // Stop, Continue and Try again go when they are pressed, and the switch where there is no map after all.
+    // Under the Outline the keyboard is the Outline's.
+    useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, mapped]);
     // Its key keeps it the same button when Go to Course comes up beside it.
     const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
@@ -549,6 +554,13 @@ function RunScreen({ run }: { run: CreationRun }) {
                             onLeft: closeCreationView,
                             onNoRoom: now ? () => setNoRoom(envKey) : nothing,
                         };
+                        const noGlobe = (ever: boolean) => {
+                            if (!now) return;
+                            if (ever) { unmapped.current = true; setMapped(false); }
+                            setPicked('islands');
+                            change(false);
+                            if (pressed.current || frame.begun) addToast('info', t("The globe cannot be drawn right now."));
+                        };
                         return (
                             <div
                                 key={p.turn}
@@ -557,19 +569,19 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 style={before && p.globe ? { background: inkOf(true).water } : undefined}
                             >
                                 {p.globe ? (
-                                    <Suspense fallback={null}>
-                                        <CreationGlobe
-                                            {...its}
-                                            projectId={run.projectId ?? null}
-                                            onNone={ever => {
-                                                if (!now) return;
-                                                if (ever) { unmapped.current = true; setMapped(false); }
-                                                setPicked('islands');
-                                                change(false);
-                                                if (pressed.current || frame.begun) addToast('info', t("The globe cannot be drawn right now."));
-                                            }}
-                                        />
-                                    </Suspense>
+                                    // Its code may not come (the app was updated under this page), and the run is watched on without it.
+                                    <ErrorBoundary
+                                        componentName="CreationGlobe"
+                                        fallback={() => null}
+                                        onError={error => {
+                                            if (isChunkLoadError(error)) { void confirmUnreachable(); void checkFreshness(true); }
+                                            noGlobe(false);
+                                        }}
+                                    >
+                                        <Suspense fallback={null}>
+                                            <CreationGlobe {...its} projectId={run.projectId ?? null} onNone={noGlobe} />
+                                        </Suspense>
+                                    </ErrorBoundary>
                                 ) : (
                                     <CreationScene
                                         {...its}
