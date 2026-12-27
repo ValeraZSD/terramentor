@@ -704,7 +704,7 @@ export function createTalkSession({
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);
-            return 'not' in added ? refuse(added.not) : reply({ result: (added.again ? preparedAlready(made) : preparedNote(added.box, added.less)) + takenOff(added.gone) + stillThere(added.still) });
+            return 'not' in added ? refuse(added.not) : reply({ result: (added.again ? preparedAlready(made) : preparedNote(added.box, added.less)) + takenOff(added.gone, added.alone) + stillThere(added.still) });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -777,14 +777,14 @@ export function createTalkSession({
         });
     }
 
-    /** Told to the model, so English. @param {string} [gone] */
-    const takenOff = (gone) => (gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${gone}. If they want that as well, prepare it again.` : '');
+    /** Told to the model, so English. `alone`: only one of these is drawn under an answer. @param {string} [gone] @param {boolean} [alone] */
+    const takenOff = (gone, alone) => (gone ? ` TAKEN OFF the screen, as you prepared it before they had finished: ${gone}. ${alone ? 'The screen shows one of these under an answer: if they want both, say that the other follows once they have looked at this one.' : 'If they want that as well, prepare it again.'}` : '');
 
     /** One of another thing may be what they took back or one more they asked for: only the tutor heard which. @param {string[]} [still] */
     const stillThere = (still) => (still?.length ? ` ALSO ON the screen, prepared before they had finished: ${still.join('; ')}. If they changed their mind about that, say that it is still there and that nothing happens unless they press it.` : '');
 
     /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, what went to make room for it, what else stands there from before they had finished, or why the page would not show it.
-     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string, still?: string[] } | { not: string }} */
+     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean, gone?: string, alone?: boolean, still?: string[] } | { not: string }} */
     function addPrepared(made) {
         forget();
         // Every change of a setting is given a `ref` of its own.
@@ -841,7 +841,7 @@ export function createTalkSession({
         lately.push({ made: box, at: now(), spoke });
         counts.prepared++;
         // Not stored yet, the earlier one was just taken out.
-        return { box, less: less && !old, gone, still: drawn.filter(p => p !== old && p !== tooEarly && guesses.has(p)).map(p => p.say) };
+        return { box, less: less && !old, gone, alone: !!tooEarly, still: drawn.filter(p => p !== old && p !== tooEarly && guesses.has(p)).map(p => p.say) };
     }
 
     /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */

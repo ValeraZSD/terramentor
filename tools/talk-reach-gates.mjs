@@ -539,7 +539,7 @@ try {
         a = await uses(tool, second);
         says('It is there.');
         told = JSON.stringify(cards(since));
-        ok(`a guess about something else makes room where one is drawn: ${what}`, is.test(told) && !was.test(told) && /TAKEN OFF/.test(a?.response?.result ?? ''), [told, a]);
+        ok(`a guess about something else makes room where one is drawn: ${what}`, is.test(told) && !was.test(told) && /TAKEN OFF/.test(a?.response?.result ?? '') && !/prepare it again/.test(a?.response?.result ?? ''), [told, a]);
     }
     // Where more are drawn it may be one more: both stay, and the tutor knows of the first.
     since = last().id;
