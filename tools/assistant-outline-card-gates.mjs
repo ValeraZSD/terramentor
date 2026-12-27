@@ -82,7 +82,7 @@ const cacheDir = join(repo, 'node_modules', '.cache');
 mkdirSync(cacheDir, { recursive: true });
 const out = join(mkdtempSync(join(cacheDir, 'outline-card-gates-')), 'bundle.cjs');
 await esbuild.build({
-    stdin: { contents: `export * from './src/components/AssistantProposals.tsx';`, resolveDir: repo, loader: 'tsx' },
+    stdin: { contents: `export * from './src/components/AssistantProposals.tsx'; export { useCreationRuns, takeDraft } from './src/components/creation/creationRuns.ts';`, resolveDir: repo, loader: 'tsx' },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
     jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
     packages: 'external',
@@ -91,7 +91,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { OutlineProposals } = require(out);
+const { OutlineProposals, CourseDraftProposals, useCreationRuns, takeDraft } = require(out);
 check('the drawer has an outline card to draw', typeof OutlineProposals === 'function');
 if (typeof OutlineProposals !== 'function') finish();
 
@@ -135,6 +135,20 @@ async function mount(turnKey = `t${++turn}`) {
 const button = (host, label) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === label);
 const press = async (host, label) => { act(() => button(host, label).dispatchEvent(new window.MouseEvent('click', { bubbles: true }))); await wait(40); };
 const stepsShown = (host) => [...host.querySelectorAll('[data-outline-step]')].map(li => `${li.dataset.outlineStep}:${li.dataset.ok}`).join(' ');
+
+console.log('--- 0. a course the assistant drafted ---');
+{
+    // A failed run's text waits for the New course form when the draft is opened.
+    const input = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
+    useCreationRuns.setState({ runs: { old: { key: 'old', status: 'error', taskId: null, input } }, order: ['old'], draft: input, draftOf: 'old' });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(h(CourseDraftProposals, { courses: [{ name: 'Tides', goal: 'The sea', language: null }], onOpen() { } })));
+    act(() => host.querySelector('button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    check('the form gets the drafted course', takeDraft()?.name === 'Tides');
+    check('...and the failed one keeps what was typed for it', useCreationRuns.getState().runs.old?.input === input);
+    act(() => root.unmount()); host.remove();
+}
 
 console.log('--- 1. the preview ---');
 {

@@ -1620,6 +1620,8 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
                 const open = () => {
                     useCreationRuns.setState({
                         draft: { name: c.name, description: c.goal, color: c.color ?? '', icon: c.icon ?? '', language: lang?.code ?? '', documents: [] },
+                        // Not a failed run's text: taking this draft must not dismiss that run.
+                        draftOf: null,
                     });
                     onOpen();
                 };
