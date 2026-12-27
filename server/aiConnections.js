@@ -342,8 +342,12 @@ export function saveKeyFor(key, baseUrl) {
         const ident = identityOf({ ai_provider: 'openai', ai_openai_base_url: base });
         const saved = allRows();
         const held = activeKey();
-        let row = saved.find(r => (key || baseUrl ? matches(r, ident)
-            : held.key && r.key_origin === held.origin && keyOf(r).key === held.key));
+        // Connections may share one key: the one at the address the rows name was
+        // in use, and of two at that address the one used last.
+        const holders = key || baseUrl || !held.key ? [] : saved
+            .filter(r => r.key_origin === held.origin && keyOf(r).key === held.key)
+            .sort((a, b) => String(b.used_at || '').localeCompare(String(a.used_at || '')));
+        let row = key || baseUrl ? saved.find(r => matches(r, ident)) : holders.find(r => matches(r, ident)) || holders[0];
         // On the origin of a saved connection an unfiled key would be taken for
         // that one's, so its own connection is made now.
         if (!row && key && saved.some(r => apiKeyOriginOf(r.base_url) === origin)) row = insertRow(ident, null);

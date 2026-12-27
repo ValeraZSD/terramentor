@@ -1189,6 +1189,16 @@ ai.clearActiveKey();
         conns.saveKeyFor('');
         check('...with two at one address it is the one that was in use', saved(second) === '' && saved(ds) === 'ds-key' && !ai.activeKey().stored, JSON.stringify([saved(ds), saved(second)]));
     }
+    for (const [where, address] of [['two paths of one server', B], ['one address', A]]) {
+        start();
+        const first = conns.addConnection({ kind: 'custom', baseUrl: A, apiKey: 'same-key', model: 'm' });
+        const second = conns.addConnection({ kind: 'custom', baseUrl: address, apiKey: 'same-key', model: 'm' });
+        db.prepare("UPDATE ai_connections SET used_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(first);
+        conns.useConnection(second);
+        local();
+        conns.saveKeyFor('');
+        check(`...with one key for two connections at ${where} too`, saved(second) === '' && saved(first) === 'same-key' && !ai.activeKey().stored, JSON.stringify([saved(first), saved(second)]));
+    }
     for (const plan of [false, true]) {
         start();
         db.prepare('DELETE FROM ai_connections').run();
