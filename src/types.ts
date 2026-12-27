@@ -547,6 +547,8 @@ export interface AssistantCheck {
     reason: string | null;
     /** A link whose page nobody has pressed Save on yet: a preview opens no page. */
     unopened?: boolean;
+    /** Not checked because no model is connected: the app says that in its own language. */
+    noModel?: boolean;
     detail?: { url?: string; title?: string | null; answer?: string; status?: number };
 }
 
