@@ -14,7 +14,7 @@
 //      topic after another; its options are the course's by-sight topics and
 //      nothing else, the photo's own topic always among them; it never puts
 //      two photos of one topic side by side when three topics or more allow
-//      it, and lets mostly two topics run a little, never in strict turns;
+//      it, and lets mostly two topics run a little, not always in strict turns;
 //      nothing that names the answer goes out with
 //      the photo before it is answered (no example name, no credit, no file
 //      page);
