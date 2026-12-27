@@ -27,7 +27,7 @@ const CODES = LANGUAGES.map(l => l.code);
 const SYNONYMS = {
     nl: [['flemish', 'en'], ['vlaams', 'nl'], ['hollands', 'nl'], ['holländisch', 'de'], ['hollandais', 'fr'], ['holandés', 'es'],
         ['holenderski', 'pl'], ['голландский', 'ru'], ['голландська', 'uk']],
-    zh: [['mandarin', 'en'], ['putonghua', 'en'], ['普通话', 'zh'], ['汉语', 'zh'], ['漢語', 'zh'], ['华语', 'zh'], ['中国語', 'ja']],
+    zh: [['mandarin', 'en'], ['putonghua', 'en'], ['普通话', 'zh'], ['汉语', 'zh'], ['漢語', 'zh'], ['华语', 'zh'], ['華語', 'zh-Hant'], ['國語', 'zh-Hant'], ['中国語', 'ja']],
     nb: [['norsk', 'nb'], ['норвежский', 'ru'], ['норвезька', 'uk']],
     sr: [['srpski', 'sr']],
     ja: [['nihongo', 'en']],
@@ -86,12 +86,19 @@ function buildNames() {
     if (namesBuilt) return;
     namesBuilt = true;
     for (const lang of LANGUAGES) {
+        // Traditional Chinese is Chinese in another script, not another
+        // language to learn: under its own name in every locale ("Chinesisch
+        // (Traditionell)") it would make plain "Chinesisch" name two languages.
+        // Only the name in its own characters means this form.
+        if (lang.code === 'zh-Hant') { addName(lang.endonym, lang.code, lang.code); continue; }
         addName(lang.name, lang.code, 'en');
         addName(lang.endonym, lang.code, lang.code);
         for (const locale of CODES) {
             let name = null;
             try { name = new Intl.DisplayNames([locale], { type: 'language' }).of(lang.code === 'nb' ? 'no' : lang.code); } catch { /* an engine without the data */ }
             if (name && name !== lang.code && name !== (lang.code === 'nb' ? 'no' : lang.code)) addName(name, lang.code, locale);
+            // Taiwan writes 德文, Hong Kong 德語: Intl knows the first only.
+            if (locale === 'zh-Hant' && name?.endsWith('文') && name !== '中文') addName(`${name.slice(0, -1)}語`, lang.code, locale);
         }
         for (const [name, locale] of SYNONYMS[lang.code] || []) addName(name, lang.code, locale);
     }
@@ -116,7 +123,7 @@ const VERBS = set(`
     învăța învăț studia exersa
     учить учу выучить выучу изучать изучаю изучить изучение изучения освоить подтянуть научиться учиться практиковать улучшить
     вчити вчу вивчити вивчати вивчаю вивчення опанувати навчитися покращити
-    učit naučit studovat lära plugga lære öğrenmek öğrenmeyi tanulni megtanulni oppia opiskella μάθω μαθαίνω
+    učit naučit studovat lära plugga lære öğrenmek öğrenmeyi tanulni megtanulni oppia opiskella μάθω μαθαίνω ללמוד לומד לומדת
 `);
 /** Words allowed between a verb and the language, at most two ("learn to speak
  *  Dutch", "apprendre le néerlandais", "научиться говорить на нидерландском"). */
@@ -132,7 +139,7 @@ const FILLERS = set(`
     să vorbi limba
     на по свой мой говорить разговаривать читать разговорный
     мою свою говорити
-    se mluvit
+    se mluvit mig att tala prata läsa
 `);
 /** A word for the language itself or a part of it: right after the name
  *  ("Dutch grammar", "английский язык") it says the language is the subject. */
@@ -187,9 +194,9 @@ const EXAM_LANGUAGE = {
 };
 const LEVEL = /^(?:[abc][12]|n[1-5]|hsk[1-9]?|topik|jlpt|ielts|toefl|toeic|delf|dalf|dele|siele|goethe|testdaf|telc|nt2|inburgering|inburgeringsexamen|staatsexamen|celi|cils|plida|tcf|tef|fce|cae|cpe|егэ|огэ|зно|нмт|торфл|трки)$/;
 const CJK_LEVEL = /(?:^|[^a-z0-9])(?:n[1-5]|hsk ?[1-9]|jlpt|topik|[abc][12])(?![a-z0-9])/;
-const CJK_CUE = /学|勉強|習|会話|会话|入門|入门|初級|初级|中級|中级|上級|高级|文法|语法|単語|单词|口语|能力試験|検定|课程|練習|练习|공부|배우|회화|문법|단어|시험/u;
+const CJK_CUE = /学|學|勉強|習|会話|会话|入門|入门|初級|初级|中級|中级|上級|高级|高級|文法|语法|語法|単語|单词|單字|口语|口語|會話|能力試験|検定|课程|課程|練習|练习|공부|배우|회화|문법|단어|시험/u;
 /** "Dutch for beginners", "Нидерландский для русскоговорящих". */
-const FOR_WORDS = set('for voor für pour para per dla для pentru för');
+const FOR_WORDS = set('for voor für pour para per dla для pentru för pro');
 const CONJ = set('and or en of und oder et ou y o e i и или та і й a și sau och eller og');
 /** What may follow "learn Dutch" for it to still be about Dutch: the clause
  *  ends, or it goes on with a purpose, a time, a manner — not with a noun

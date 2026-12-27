@@ -225,6 +225,12 @@ for (const [name, description, want] of [
     ['Cambridge CAE English', '', 'en'],
     ['TCF Français', '', 'fr'],
     ['Français TCF', '', 'fr'],
+    // Traditional Chinese in the catalog leaves the plain names to Chinese.
+    ['Chinesisch', '', 'zh'],
+    ['Čínština pro začátečníky', '', 'zh'],
+    ['Lära mig tyska', '', 'de'],
+    ['ללמוד גרמנית', '', 'de'],
+    ['學習西班牙語', '', 'es'],
 ]) {
     check(`"${name || description}" -> ${want}`, named(name, description) === want, `got ${named(name, description)}`);
 }
@@ -266,6 +272,7 @@ check('a language merely mentioned is offered for confirmation', same(mentions('
 check('...and "French cooking" too', mentions('Learn French cooking').includes('fr'));
 check('two languages to learn: both offered, neither decided', same([...mentions('Learn Dutch and German')].sort(), ['de', 'nl']));
 check('the named language is not also listed as a mention', !mentions('Learn Dutch').includes('nl'));
+check('"traditional" alone names no language', same(mentions('Traditional woodworking'), []), JSON.stringify(mentions('Traditional woodworking')));
 check('no language at all: nothing named, nothing mentioned', same(L.findLearningLanguage({ name: 'Calculus', description: 'Limits and derivatives' }), { named: null, mentioned: [] }));
 check('empty and absent input are safe', same(L.findLearningLanguage({}), { named: null, mentioned: [] }) && same(L.findLearningLanguage(), { named: null, mentioned: [] }));
 

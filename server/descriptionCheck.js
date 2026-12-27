@@ -134,7 +134,7 @@ export function wrongLanguage(text, wanted) {
         const own = count(s.replace(/\P{L}+/gu, ''), SCRIPT_OF[code]);
         // A Chinese, Japanese or Korean word is often two characters
         // ("Photoshop界面"): there one character of the script is enough.
-        const floor = ['zh', 'ja', 'ko'].includes(code) ? 1 : 3;
+        const floor = ['zh', 'zh-Hant', 'ja', 'ko'].includes(code) ? 1 : 3;
         return own < floor && latin >= 8 ? 'Latin letters' : null;
     }
     if (code !== 'sr' && latin < letters * 0.5) return 'another script';
