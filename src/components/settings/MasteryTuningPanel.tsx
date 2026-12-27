@@ -18,20 +18,23 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
     const [status, setStatus] = useState<MasteryModelStatus | null>(null);
     const [busy, setBusy] = useState(false);
     const [last, setLast] = useState<BktFitResult | null>(null);
+    const [wasReset, setWasReset] = useState(false);
     const load = useCallback(async () => {
         try { setStatus(await api.getMasteryModel()); } catch { /* quiet */ }
     }, []);
     useEffect(() => { if (active) load(); }, [active, load]);
 
+    // Gone before the next answer: the same words again are a new answer, and
+    // only a change in the live region is heard.
+    const clearAnswer = () => { setLast(null); setWasReset(false); };
+
     const optimise = async () => {
         if (busy) return;
         setBusy(true);
+        clearAnswer();
         try {
             const r = await api.optimizeMastery();
             setLast(r);
-            addToast('success', r.accepted ? tr("Topic progress tuned") : tr("Defaults kept"), r.accepted
-                ? tr("Learning rate {{p_T}}, slip {{p_S}} — fitted to your own attempts.", { p_T: num(r.params.p_T, { decimals: 2 }), p_S: num(r.params.p_S, { decimals: 2 }) })
-                : (r.reason || ''));
             await load();
         } catch (e: any) {
             addToast('error', tr("Could not update topic progress"), e.message);
@@ -40,11 +43,11 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
         }
     };
     const reset = async () => {
+        clearAnswer();
         try {
             await api.resetMasteryParams();
-            setLast(null);
             await load();
-            addToast('success', tr("Back to the default rates"));
+            setWasReset(true);
         } catch (e: any) {
             addToast('error', tr("Could not reset"), e.message);
         }
@@ -73,6 +76,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                         : tr("Needs {{minAttempts}} recorded attempts — you have {{attempts}}. Keep answering.", { minAttempts: status.minAttempts, attempts: num(status.attempts) })
                     : ''}
             </span>}
+            quietResult={wasReset ? tr("Back to the default rates") : undefined}
             result={last && (
                 <p data-testid="bkt-last-result">
                     {last.accepted
