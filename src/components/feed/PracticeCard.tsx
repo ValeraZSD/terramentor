@@ -54,12 +54,13 @@ type Phase = 'brief' | 'adjust' | 'grading' | 'result' | 'selfmark';
  *    shot is not a wrong answer, and charging the learner's mastery estimate for
  *    a lighting problem would teach them to distrust the whole system. The same
  *    holds for a photo that shows only part of the work: nothing is marked yet,
- *    and the card names the points it could not see (`unread`) and asks for a
- *    clearer photo of those. The server keeps what it read.
+ *    and the card says which places it could not read (`unread`) and asks for a
+ *    clearer photo of them. The server keeps what it read.
  */
 export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
+    const keepUnread = useStore(s => s.keepUnread);
     // The exercise's time on screen, and its time to answer: up to the photo
     // of the work, or to opening the solution to mark it (`utils/answerClock.ts`).
     const clock = useAnswerClock(card.key);
@@ -74,8 +75,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // says nothing about the photo, so it is not shown over the unread points.
     const [photoWhy, setPhotoWhy] = useState<string | null>(null);
     const [unread, setUnread] = useState<PaperUnreadPoint[]>(card.unread ?? []);
-    // The corners a photo was sent with when it could not be read. While they
-    // stand, sending it again would get the same answer.
+    // The corners this photo was sent with when it could not be read, or null for
+    // a photo not sent yet. While they stand, sending it again gets the same answer.
     const [refused, setRefused] = useState<Quad | null>(null);
     const [solution, setSolution] = useState<string | null>(null);
     const [selfMarked, setSelfMarked] = useState<Set<string>>(new Set());
@@ -87,6 +88,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
     const noticeRef = useRef<HTMLDivElement>(null);
+    const submitRef = useRef<HTMLButtonElement>(null);
     const dragging = useRef<number | null>(null);
 
     // Ask once whether marking by photo is even possible here, so the primary
@@ -103,6 +105,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // The notice stands above the photo and the buttons below it, so on a phone
     // the answer to "Scan & submit" would be off screen.
     useEffect(() => { if (refused) noticeRef.current?.focus(); }, [refused]);
+
+    // The button that opened the picker goes with the photo before it.
+    useEffect(() => { if (source) submitRef.current?.focus({ preventScroll: true }); }, [source]);
 
     const totalWeight = useMemo(
         () => card.rubric.reduce((sum, r) => sum + (r.weight || 1), 0),
@@ -125,6 +130,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             const image = await fileToImageData(file);
             clock.input();
             setSource(image);
+            setRefused(null);
             const ix = image.width * DEFAULT_INSET;
             const iy = image.height * DEFAULT_INSET;
             setQuad([
@@ -240,6 +246,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             if (result.status === 'unreadable') {
                 const why = serverText({ error: result.reason, messageKey: result.messageKey }) ?? result.reason;
                 setUnread(result.unread ?? []);
+                keepUnread(card.key, result.unread ?? []);
                 setPhotoWhy(why);
                 setRefused(quad);
                 announce(why);
@@ -302,10 +309,18 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
     // --- Render -------------------------------------------------------------
 
-    const unreadIds = new Map(unread.map(u => [u.id, u.comment]));
-    const taking = phase === 'brief' || phase === 'adjust';
+    // Where to point the camera. The rubric's own wording stands in only when no
+    // place was given: "the value of y is right" reads as a verdict.
+    const places = [...new Set(card.rubric.flatMap(({ id, point }) => unread.filter(u => u.id === id).map(u => u.comment || point)))];
     const sentAsIs = refused !== null && refused === quad;
-    const askAgain = !problem && unread.length > 0 && visionAvailable !== false && !done && taking;
+    // What the last photo did not show is said until another one is chosen.
+    const aboutPhoto = !problem && !done && (phase === 'brief' || (phase === 'adjust' && refused !== null));
+    const askAgain = aboutPhoto && unread.length > 0 && visionAvailable !== false;
+    const retake = (
+        <Button key="retake" variant={sentAsIs ? 'primary' : undefined} onClick={() => fileInputRef.current?.click()} disabled={busy}>
+            {t("Retake photo")}
+        </Button>
+    );
 
     const modeLabel = card.mode === 'document' ? t("Written work") : t("Drawing / construction");
 
@@ -401,26 +416,17 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 )}
 
                 <div ref={noticeRef} tabIndex={-1} className="outline-none">
-                    {(problem || askAgain || (photoWhy && taking)) && (
+                    {(problem || askAgain || (aboutPhoto && photoWhy)) && (
                         <div className="mt-4 flex gap-2">
                             <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                             <div className="min-w-0 text-sm">
                                 <p className="text-warning">{problem ?? photoWhy ?? t("Part of your work could not be read, so it is not marked yet.")}</p>
                                 {askAgain && (
                                     <>
-                                        <ul className="mt-2 space-y-2">
-                                            {card.rubric.filter(point => unreadIds.has(point.id)).map(point => (
-                                                <li key={point.id}>
-                                                    <p className="font-medium text-strong"><MathText content={point.point} /></p>
-                                                    {unreadIds.get(point.id) && (
-                                                        <p className="text-secondary"><MathText content={unreadIds.get(point.id)!} /></p>
-                                                    )}
-                                                </li>
-                                            ))}
+                                        <ul className="mt-2 space-y-2 font-medium text-strong">
+                                            {places.map(place => <li key={place}><MathText content={place} /></li>)}
                                         </ul>
-                                        {(phase === 'brief' || sentAsIs) && (
-                                            <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
-                                        )}
+                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
                                     </>
                                 )}
                             </div>
@@ -469,9 +475,11 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 {/* --- Phase: adjust corners --------------------------------------- */}
                 {phase === 'adjust' && source && quad && (
                     <div className="mt-4">
-                        <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">
-                            {t("Drag the four corners onto the corners of your page.")}
-                        </p>
+                        {!refused && (
+                            <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">
+                                {t("Drag the four corners onto the corners of your page.")}
+                            </p>
+                        )}
                         {/* The photo is not mirrored in right to left: its corners are
                             placed, and moved by arrow keys, in its own left-to-right space. */}
                         <div
@@ -514,12 +522,11 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                             ))}
                         </div>
                         <div className="mt-3 flex flex-wrap gap-2">
-                            <Button variant={sentAsIs ? undefined : 'primary'} onClick={submitScan} disabled={busy || sentAsIs}>
+                            {refused && retake}
+                            <Button ref={submitRef} variant={sentAsIs ? undefined : 'primary'} onClick={submitScan} disabled={busy || sentAsIs}>
                                 {t("Scan & submit")}
                             </Button>
-                            <Button variant={sentAsIs ? 'primary' : undefined} onClick={() => fileInputRef.current?.click()} disabled={busy}>
-                                {t("Retake photo")}
-                            </Button>
+                            {!refused && retake}
                             <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); }}>
                                 {t("Cancel")}
                             </Button>
