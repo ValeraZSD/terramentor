@@ -311,9 +311,9 @@ export function reconcile() {
 
 /**
  * The key typed for the address on screen ('' removes it). The page passes
- * that address, because its save may still be in flight; with none, the hosted
- * address the rows name is meant, also while Ollama answers. Returns the origin
- * the key is bound to.
+ * that address, because its save may still be in flight. With none, a new key is
+ * for the hosted address the rows name, and a removed one is the key the rows
+ * hold, also while Ollama answers. Returns the origin the key is bound to.
  *
  * The rows are filed first, so an address already written has its connection
  * before the key is placed. A key for ANOTHER address never touches the
@@ -341,7 +341,9 @@ export function saveKeyFor(key, baseUrl) {
         // Without the wire format in use: writing an address clears it (settingsWriter.js).
         const ident = identityOf({ ai_provider: 'openai', ai_openai_base_url: base });
         const saved = allRows();
-        let row = saved.find(r => matches(r, ident));
+        const held = activeKey();
+        let row = saved.find(r => (key || baseUrl ? matches(r, ident)
+            : held.key && r.key_origin === held.origin && keyOf(r).key === held.key));
         // On the origin of a saved connection an unfiled key would be taken for
         // that one's, so its own connection is made now.
         if (!row && key && saved.some(r => apiKeyOriginOf(r.base_url) === origin)) row = insertRow(ident, null);

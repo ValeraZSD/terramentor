@@ -1182,6 +1182,26 @@ ai.clearActiveKey();
         check('the hosted key removed while Ollama answers does not come back with its address', at.id === a && saved(a) === '' && !ai.activeKey().stored && saved(b) === 'b-key', JSON.stringify([saved(a), saved(b)]));
     }
     {
+        const { ds } = start();
+        const second = conns.addConnection({ kind: 'deepseek', apiKey: 'ds-two', model: 'm' });
+        conns.useConnection(second);
+        local();
+        conns.saveKeyFor('');
+        check('...with two at one address it is the one that was in use', saved(second) === '' && saved(ds) === 'ds-key' && !ai.activeKey().stored, JSON.stringify([saved(ds), saved(second)]));
+    }
+    for (const plan of [false, true]) {
+        start();
+        db.prepare('DELETE FROM ai_connections').run();
+        ai.clearActiveKey();
+        del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection');
+        const oa = conns.addConnection({ kind: 'openai', apiKey: 'oa-key', model: 'm' });
+        if (plan) conns.useConnection(Number(db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('chatgpt', 'https://api.openai.com/v1', 'm', ?)").run(new Date().toISOString()).lastInsertRowid));
+        else conns.saveKeyFor('');
+        local();
+        conns.saveKeyFor('');
+        check(`a connection never in use keeps its key when the key in use is removed${plan ? ', after a ChatGPT plan too' : ''}`, saved(oa) === 'oa-key', saved(oa));
+    }
+    {
         const { a } = pair();
         local();
         conns.saveKeyFor('c-key', 'https://two.example/c');
