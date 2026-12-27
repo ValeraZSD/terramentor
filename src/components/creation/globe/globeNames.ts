@@ -22,15 +22,16 @@ export function namesOf(tree: ScenePhase[], front: number | null, places: Map<st
         const topics = p.sections.flatMap(s => s.topics), at = topics.map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u);
         return at.length && at.length >= (front === null ? 1 : Math.min(ENOUGH, topics.length)) ? [{ i: p.i, name: p.plain ? p.title : `${p.i + 1}\u00a0${p.title}`, at, course }] : [];
     });
-    // The one before it is named until the next has its places.
-    const phases = (front === null ? there : there.filter(p => p.i <= front).slice(-1)).map(({ i: _, ...part }) => part);
+    // The one before it is named until the next has its places. The rest keep their land from it, or it would move at the end.
+    const now = front === null ? null : there.filter(p => p.i <= front).at(-1);
+    const phases = there.map(({ i, ...part }) => (front === null || i === now?.i ? part : { ...part, unsaid: true }));
     const others = new Map<number, { name: string; topics: number[] }>();
     for (const { projects: [most], topics } of lands) {
         if (!most || most.id === course) continue;
         if (!others.has(most.id)) others.set(most.id, { name: most.name, topics: [] });
         others.get(most.id)!.topics.push(...topics.map(t => t.id));
     }
-    const called = new Set(phases.map(p => p.name));
+    const called = new Set(phases.flatMap(p => ('unsaid' in p ? [] : p.name)));
     return [...phases, ...[...others].filter(([, o]) => !called.has(o.name)).sort((a, b) => b[1].topics.length - a[1].topics.length).map(([id, { name, topics }]) => {
         const step = Math.ceil(topics.length / MOST);
         return { name, course: id, quiet: true, at: topics.filter((_, i) => i % step === 0).map(placeOf).filter((u): u is Vec3 => !!u) };
