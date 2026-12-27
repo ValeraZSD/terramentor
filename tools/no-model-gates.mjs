@@ -440,6 +440,10 @@ try {
     const ai = await import('../server/ai.js');
     const reach = await ai.probeAiReachable({ job: 'questions' });
     check('probeAiReachable (questions, as before a quiz): not ok, the no-model sentence', reach.ok === false && saysNoModel(reach), words(reach));
+    const nodeId = Number(db.prepare("SELECT id FROM nodes WHERE title = 'Hello and goodbye'").get().id);
+    await (await api('/api/ai/quiz/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nodeId, questionCount: 3 }) })).text();
+    const quizRow = (await import('../server/tasks.js')).listTasks().find(task => task.kind === 'quiz' && task.nodeId === nodeId);
+    check('…and a quiz stopped by it says so in its record, which offers Set up AI', quizRow?.failure?.noModel === true && quizRow.failure.messageKey === NO_MODEL, JSON.stringify(quizRow?.failure ?? quizRow));
     const reachMain = await ai.probeAiReachable();
     check('…and for the main model', reachMain.ok === false && saysNoModel(reachMain), words(reachMain));
     check('visionAvailability: no', (await ai.visionAvailability('llava', ai.getAISettings())) === 'no');

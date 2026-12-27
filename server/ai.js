@@ -1828,7 +1828,15 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         } else if (error?.cause?.code === 'ECONNREFUSED') {
             body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
         }
-        return { ok: false, ...body };
+        // What a failure record names the cause and the button by. A 404 stays out,
+        // as before a course (createProject.js): no model was asked for yet.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        return {
+            ok: false, ...body,
+            ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
+            ...(error?.endpoint ? { endpoint: error.endpoint } : {}),
+            ...(error?.final === true ? { final: true, ...(error.noModel === true ? { noModel: true } : {}) } : {}),
+        };
     }
 }
 

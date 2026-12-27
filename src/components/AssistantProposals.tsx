@@ -172,7 +172,8 @@ function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>,
     }, [key, enabled]);
     return ids.map(id => {
         const check = checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined);
-        return check?.noModel ? { ...check, reason: t("No AI model is connected.") } : check;
+        if (check?.noModel) return { ...check, reason: t("No AI model is connected.") };
+        return check?.cause ? { ...check, reason: t(check.cause.messageKey, check.cause.params) } : check;
     });
 }
 

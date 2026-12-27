@@ -547,6 +547,8 @@ export interface AssistantCheck {
     unopened?: boolean;
     /** Not checked because no model is connected: the app says that in its own language. */
     noModel?: boolean;
+    /** Why the checker could not be asked, as a sentence of the app's own. */
+    cause?: { messageKey: string; params?: Record<string, unknown> };
     detail?: { url?: string; title?: string | null; answer?: string; status?: number };
 }
 
