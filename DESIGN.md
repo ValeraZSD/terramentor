@@ -87,7 +87,8 @@ of something floating, `border-strong` an unticked radio or check box (3:1),
 Status, any property: `text-danger`, `bg-danger-soft`, `border-danger-line`;
 `text-warning`, `bg-warning-soft`, `border-warning-line`; `text-success`,
 `bg-success-soft`, `border-success-line`; `text-info`. Status colours mean
-status and nothing else. Focus is always `ring-focus` (the accent), through
+status and nothing else. `bg-marked` is behind words something points at (the
+passage a source was cited for), under `text-strong`. Focus is always `ring-focus` (the accent), through
 `FOCUS_RING` in `ui/vocabulary.ts`.
 
 **The action colour is the accent** (`bg-accent`, `text-accent-fg`): the
