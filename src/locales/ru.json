@@ -5378,7 +5378,7 @@
   "This paper has no clock to take time off": "У этого варианта нет таймера, чтобы вычесть время",
   "This paper has no question {{question}}": "В этом варианте нет вопроса {{question}}",
   "This paper started with no clock.": "Этот вариант начат без таймера.",
-  "This part is no longer kept, so it can't be rated.": "Эта часть больше не хранится, поэтому её нельзя оценить.",
+  "This part is no longer in the course, so it can't be rated.": "Этой части больше нет в курсе, поэтому её нельзя оценить.",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "Этот PDF не открылся: возможно, он повреждён. Откройте его на компьютере, сохраните заново как PDF и добавьте эту копию.",
   "This photo": "Это фото",
   "This photo could not be loaded.": "Не удалось загрузить это фото.",

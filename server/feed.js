@@ -995,7 +995,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             partCount: meta.partCount ?? 1,
                             partTitle: meta.partTitle || null,
                             markdown: row.content,
-                            ...ratingFields(f.nodeId, (row.seq + 1) / 2),
+                            ...ratingFields(f.nodeId, (row.seq + 1) / 2, row.content),
                             degraded: false,
                             source: 'generated',
                             // A topic learned by sight: the photos this part

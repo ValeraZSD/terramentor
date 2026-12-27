@@ -4562,7 +4562,7 @@
   "This paper has no clock to take time off": "この試験には時間を差し引くための時計がありません",
   "This paper has no question {{question}}": "この試験には問題 {{question}} がありません",
   "This paper started with no clock.": "この試験は時計なしで始まりました。",
-  "This part is no longer kept, so it can't be rated.": "このパートはもう保存されていないため、評価できません。",
+  "This part is no longer in the course, so it can't be rated.": "このパートはもうコースにないため、評価できません。",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "この PDF を開けませんでした。破損している可能性があります。パソコンで開き、PDF として保存し直して、そのコピーを追加してください。",
   "This photo": "この写真",
   "This photo could not be loaded.": "この写真を読み込めませんでした。",

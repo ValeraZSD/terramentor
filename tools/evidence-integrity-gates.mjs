@@ -533,6 +533,7 @@ section('a rating of a lesson part: the last tap stands, and a refused one goes 
     const m = globalThis.__mount('lesson', card, () => { });
     const thumb = (label) => m.el.querySelector(`button[aria-label="${label}"]`);
     const chosen = () => ['Yes', 'No'].filter(l => thumb(l)?.getAttribute('aria-pressed') === 'true').join();
+    const live = m.el.querySelector('[role=group] + [aria-live]');
     const reply = async (how, value) => { await act(async () => { calls.at(-1)[how](value); }); await flush(); };
     await click(thumb('Yes')); await click(thumb('No')); await click(thumb('No')); await click(thumb('No'));
     check('four quick taps: shown at once, one request on its way', chosen() === 'No' && calls.length === 1, `${chosen()} ${calls.length}`);
@@ -543,6 +544,7 @@ section('a rating of a lesson part: the last tap stands, and a refused one goes 
     act(() => useStore.setState({ feedCards: [{ ...card, rating: 'good' }] }));
     await reply('resolve', {});
     check('...and it stands over a page loaded meanwhile', chosen() === 'No' && calls.length === 2, `${chosen()} ${calls.length}`);
+    check('...told by a live region that was there before the tap', live?.isConnected && live.contains(button(m.el, 'Report it')));
     check('a part rated down offers its own report dialog', !!button(m.el, 'Report it'), m.el.textContent.slice(0, 200));
     await click(button(m.el, 'Report it'));
     check('...the one its flag opens, and no request', document.querySelectorAll('[role=dialog]').length === 1 && calls.length === 2);
@@ -552,7 +554,7 @@ section('a rating of a lesson part: the last tap stands, and a refused one goes 
     check('a refused tap goes back to the rating that is saved, and says so', chosen() === 'No' && /^Your rating was not saved/.test(errorToasts()[0]?.message), JSON.stringify([chosen(), errorToasts()]));
     await click(thumb('Yes'));
     await reply('reject', Object.assign(new Error('Lesson not found'), { status: 404 }));
-    check('a text no longer kept is not asked about again', !thumb('Yes') && /no longer kept/.test(errorToasts()[1]?.message) && m.el.textContent.includes('Body text.'), JSON.stringify(errorToasts()));
+    check('a part no longer in the course: the saved rating stays, and it does not say to try again', chosen() === 'No' && /no longer in the course/.test(errorToasts()[1]?.message), JSON.stringify([chosen(), errorToasts()]));
     m.unmount();
     useStore.setState({ feedCards: [] });
 }

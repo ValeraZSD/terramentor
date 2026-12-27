@@ -4562,7 +4562,7 @@
   "This paper has no clock to take time off": "这份试卷没有计时，无法扣除时间",
   "This paper has no question {{question}}": "此试卷没有第 {{question}} 题",
   "This paper started with no clock.": "这份试卷开始时没有计时。",
-  "This part is no longer kept, so it can't be rated.": "这一部分已不再保存，因此无法评价。",
+  "This part is no longer in the course, so it can't be rated.": "这一部分已不在课程中，因此无法评价。",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "无法打开此 PDF：它可能已损坏。请在电脑上打开它，重新另存为 PDF，然后添加该副本。",
   "This photo": "这张照片",
   "This photo could not be loaded.": "无法加载这张照片。",

@@ -511,6 +511,16 @@ ok('a part not read yet comes with the record it shows, unrated', streamed.lengt
 await rate(b3?.id, 'good');
 ok('…rated before "Got it": the card says so, and the part is still unread', (await lessonCards('B'))[0]?.rating === 'good' && recordOf('B', 3)?.read_at === null, JSON.stringify(await lessonCards('B')));
 await rate(b3?.id, null);
+// Another copy wrote the part too, and its text took the place: this stream still shows the one it has.
+db.prepare('UPDATE lessons SET superseded_at = ? WHERE id = ?').run(READ_AT, b3.id);
+const b3Other = db.prepare("INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 3, 'Written on another copy.', ?)").run(N.B, READ_AT).lastInsertRowid;
+const b3Shown = (await lessonCards('B'))[0];
+db.prepare('DELETE FROM lessons WHERE id = ?').run(b3.id);
+const b3Unkept = (await lessonCards('B'))[0];
+db.prepare('DELETE FROM lessons WHERE id = ?').run(b3Other);
+db.prepare('INSERT INTO lessons (id, uuid, node_id, part_index, content, created_at) VALUES (?, ?, ?, 3, ?, ?)').run(b3.id, b3.uuid, N.B, B3, b3.created_at);
+ok('a card whose place holds another text is rated by the text it shows', b3Shown?.markdown === B3 && b3Shown.lessonId === b3.id, JSON.stringify([b3Shown?.lessonId, b3.id, b3Other]));
+ok('…and asks for no rating when that text has no record', b3Unkept?.markdown === B3 && b3Unkept.lessonId === undefined, JSON.stringify(b3Unkept?.lessonId));
 db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 5").run(N.B);
 ok('a part deleted before it was read takes its record with it', recordOf('B', 3) == null && same(texts(partsOf('B')), [B2]),
     JSON.stringify([recordOf('B', 3), texts(partsOf('B'))]));

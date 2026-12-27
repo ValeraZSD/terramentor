@@ -194,7 +194,7 @@ request. The rules, per row and column group, against the newest change by
 another device since the line's base: the later edit wins by its time, a tie
 keeps the master's, and an edit dated past the master's clock counts as made now;
 the version that loses is kept in `sync_kept` on the side that gave it up (an
-edit time alone is not kept). A delete for good beats an edit; only a row put
+edit time alone is not kept, nor is a lesson rating). A delete for good beats an edit; only a row put
 back under its uuid after it stands. A delete for good of a row the master never
 held (a master back from a backup) is recorded all the same, so an older copy of
 the row sent later stays out. A setting that stays on its computer is neither
@@ -1385,7 +1385,7 @@ and a route an earlier one answers first.
 | Nodes | `/projects/:projectId/nodes` (the outline: no topic's Overview or notes, a `has_text` flag instead; `?shape=titles` for id, parent, title, kind and position only), `/nodes/:id/text` (one topic's Overview and notes, read when it opens), `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
 | Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
-| Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |
+| Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/feed/lessons/:lessonId/rating`, `/projects/:projectId/ghost-questions` |
 | Mastery | `/nodes/:nodeId/mastery`, `/nodes/:nodeId/mastery/drill`, `/nodes/:nodeId/drill-scores`, `/nodes/:nodeId/mastery-check/draw`, `/projects/:projectId/mastery`, `/projects/:projectId/mastery/mastery-check`, `/mastery/model`, `/mastery/optimize`, `/mastery/params` (a card's evidence has no route; it is written on the rating path, `server/cardEvidence.js`) |
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
 | Cards and decks | `/projects/:projectId/flashcards` (+ `/due`), `/flashcards/due`, `/ai/flashcards*`, `/projects/:projectId/deck` (+ `/queue`, `/settings`), `/srs/status`, `/srs/optimize`, `/srs/params` |

@@ -4562,7 +4562,7 @@
   "This paper has no clock to take time off": "ชุดข้อสอบนี้ไม่มีนาฬิกาให้หักเวลา",
   "This paper has no question {{question}}": "ชุดข้อสอบนี้ไม่มีคำถามข้อ {{question}}",
   "This paper started with no clock.": "ชุดข้อสอบนี้เริ่มโดยไม่มีนาฬิกา",
-  "This part is no longer kept, so it can't be rated.": "ส่วนนี้ไม่ได้ถูกเก็บไว้แล้ว จึงให้คะแนนไม่ได้",
+  "This part is no longer in the course, so it can't be rated.": "ส่วนนี้ไม่ได้อยู่ในคอร์สแล้ว จึงให้คะแนนไม่ได้",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "ไม่สามารถเปิด PDF นี้ได้ ไฟล์อาจเสียหาย เปิดบนคอมพิวเตอร์ของคุณ บันทึกใหม่เป็น PDF แล้วเพิ่มสำเนานั้น",
   "This photo": "รูปภาพนี้",
   "This photo could not be loaded.": "โหลดรูปภาพนี้ไม่ได้",

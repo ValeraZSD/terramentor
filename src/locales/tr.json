@@ -4834,7 +4834,7 @@
   "This paper has no clock to take time off": "Bu sınav kâğıdının süre düşülecek bir saati yok",
   "This paper has no question {{question}}": "Bu sınav kâğıdında {{question}} numaralı soru yok",
   "This paper started with no clock.": "Bu sınav kâğıdı saatsiz başladı.",
-  "This part is no longer kept, so it can't be rated.": "Bu bölüm artık saklanmıyor, bu yüzden değerlendirilemez.",
+  "This part is no longer in the course, so it can't be rated.": "Bu bölüm artık kursta yok, bu yüzden değerlendirilemez.",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "Bu PDF açılamadı: hasarlı olabilir. Bilgisayarınızda açın, yeniden PDF olarak kaydedin ve o kopyayı ekleyin.",
   "This photo": "Bu fotoğraf",
   "This photo could not be loaded.": "Bu fotoğraf yüklenemedi.",

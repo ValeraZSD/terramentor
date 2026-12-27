@@ -4562,7 +4562,7 @@
   "This paper has no clock to take time off": "이 시험지에는 줄일 시간 제한이 없어요",
   "This paper has no question {{question}}": "이 시험지에는 {{question}}번 문제가 없어요",
   "This paper started with no clock.": "이 시험지는 시계 없이 시작했어요.",
-  "This part is no longer kept, so it can't be rated.": "이 부분은 더 이상 보관되지 않아 평가할 수 없습니다.",
+  "This part is no longer in the course, so it can't be rated.": "이 부분은 더 이상 코스에 없어 평가할 수 없습니다.",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "이 PDF를 열지 못했어요. 손상되었을 수 있어요. 컴퓨터에서 열어 PDF로 다시 저장한 뒤 그 사본을 추가해 주세요.",
   "This photo": "이 사진",
   "This photo could not be loaded.": "이 사진을 불러올 수 없습니다.",

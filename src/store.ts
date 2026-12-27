@@ -3057,14 +3057,11 @@ export const useStore = create<AppState>((set, get) => ({
             // A page of the stream loaded meanwhile may have come without it.
             show(stored);
         } catch (e) {
-            if ((e as { status?: number }).status === 404) {
-                // The text on the screen is gone from the library: no tap on it can be saved.
-                set(state => ({ feedCards: state.feedCards.map(c => (c.kind === 'lesson' && c.lessonId === lessonId ? { ...c, lessonId: undefined, rating: null } : c)) }));
-                get().addToast('error', i18n.t("This part is no longer kept, so it can't be rated."));
-                return;
-            }
             show(stored);
-            get().addToast('error', i18n.t("Your rating was not saved. Try again."));
+            // 404: the text is gone, or its topic was deleted (and may be restored).
+            get().addToast('error', (e as { status?: number }).status === 404
+                ? i18n.t("This part is no longer in the course, so it can't be rated.")
+                : i18n.t("Your rating was not saved. Try again."));
         } finally {
             ratingsWanted.delete(lessonId);
         }

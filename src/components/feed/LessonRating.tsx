@@ -20,17 +20,19 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
     const askedId = useId();
     const press = (to: Rating) => void rateLesson(lessonId, rating === to ? null : to);
     const good = rating === 'good', bad = rating === 'not_good';
-    // The chosen thumb is filled and in the accent: a hovered one is grey too,
+    // The chosen thumb is filled, on the accent's tint: a hovered one is grey,
     // and after a refused save the two looked equally chosen.
-    const icon = (on: boolean) => `h-4 w-4 ${on ? 'fill-current text-accent-fg' : ''}`;
+    const icon = (on: boolean) => `h-4 w-4 ${on ? 'fill-current' : ''} ${on && !down ? 'text-accent-fg' : ''}`;
+    const tint = (on: boolean) => (on && !down ? 'bg-accent/15' : undefined);
     return (
         <div>
-            <div role="group" aria-labelledby={askedId} className="flex flex-wrap items-center gap-x-2 text-sm text-secondary">
+            <div role="group" aria-labelledby={askedId} className="flex min-h-10 flex-wrap items-center gap-x-4 text-sm text-secondary">
                 <span id={askedId}>{t("Was this explained well?")}</span>
-                <span className="inline-flex items-center gap-1">
+                {/* Pulled in by the buttons' own inset: on a line of their own the thumbs start where the words do. */}
+                <span className="-ms-2 inline-flex items-center gap-1">
                     <IconButton
                         size="sm"
-                        variant={good ? 'subtle' : 'quiet'}
+                        className={tint(good)}
                         label={t("Yes")}
                         aria-pressed={good}
                         disabled={down}
@@ -39,7 +41,7 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
                     />
                     <IconButton
                         size="sm"
-                        variant={bad ? 'subtle' : 'quiet'}
+                        className={tint(bad)}
                         label={t("No")}
                         aria-pressed={bad}
                         disabled={down}
@@ -49,8 +51,9 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
                 </span>
             </div>
             {/* A mistake is not told by a thumb: the part's own flag is up at
-                its top, off the screen by now, and the next part's is nearer. */}
-            {bad && <ReportLink ask={t("Is something in it wrong?")} />}
+                its top, off the screen by now, and the next part's is nearer.
+                The live region stands before the line comes, or it is not read out. */}
+            <div aria-live="polite">{bad && <ReportLink ask={t("Is something in it wrong?")} />}</div>
         </div>
     );
 }

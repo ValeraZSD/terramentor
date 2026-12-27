@@ -5922,7 +5922,7 @@
   "This paper has no clock to take time off": "لا ساعة لهذه الورقة لخصم الوقت منها",
   "This paper has no question {{question}}": "لا يوجد في هذه الورقة السؤال {{question}}",
   "This paper started with no clock.": "بدأت هذه الورقة بلا ساعة.",
-  "This part is no longer kept, so it can't be rated.": "لم يعد هذا الجزء محفوظًا، لذا لا يمكن تقييمه.",
+  "This part is no longer in the course, so it can't be rated.": "لم يعد هذا الجزء ضمن الدورة، لذا لا يمكن تقييمه.",
   "This PDF could not be opened: it may be damaged. Open it on your computer, save it again as a PDF and add that copy.": "تعذر فتح ملف PDF هذا: قد يكون تالفا. يرجى فتحه على حاسوبك وحفظه من جديد بصيغة PDF ثم إضافة تلك النسخة.",
   "This photo": "هذه الصورة",
   "This photo could not be loaded.": "تعذّر تحميل هذه الصورة.",

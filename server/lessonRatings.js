@@ -53,10 +53,13 @@ export const relinkRatings = (nodeId) => stmt(`UPDATE lesson_ratings SET lesson_
 
 /**
  * What a card needs to show and send a part's rating: the text it shows, by
- * its record, and that text's rating. Empty when the part has no record.
+ * its record, and that text's rating. Found by the text and not by the place:
+ * after a sync the place may hold a text another copy wrote. Empty when the
+ * text has no record.
  */
-export function ratingFields(nodeId, partIndex) {
-    const row = stmt('SELECT id FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL').get(nodeId, partIndex);
+export function ratingFields(nodeId, partIndex, content) {
+    const row = stmt(`SELECT id FROM lessons WHERE node_id = ? AND part_index = ? AND content = ?
+        ORDER BY superseded_at IS NULL DESC, id DESC LIMIT 1`).get(nodeId, partIndex, content);
     return row ? { lessonId: row.id, rating: ratingOf(row.id) } : {};
 }
 
