@@ -2377,6 +2377,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // Those that came while the learner could not see them (the assistant closed or covered, on its list or another
     // conversation): more may have been said since, so the first of them is what opens.
     const missedRef = useRef(new Set<number>());
+    /** Those that were on this conversation with nothing over it: known here, read or not. */
+    const metRef = useRef(new Set<number>());
     /** The newest that was brought up as it came. */
     const followedRef = useRef(0);
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
@@ -2384,7 +2386,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
     // Before the next frame, which looks at what is in view: at the log's old place that may be the newest.
     useLayoutEffect(() => {
-        for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
+        const away = (b: { in: number }) => conversationId !== null && b.in !== conversationId;
+        // One that came in sight is not missed for a dialog over it since (a photo opened from the log).
+        if (!open || showList) metRef.current.clear();
+        for (const b of prepared) {
+            if (away(b) || (!inSight && !metRef.current.has(b.id))) missedRef.current.add(b.id);
+            else metRef.current.add(b.id);
+        }
+        for (const id of metRef.current) if (!prepared.some(b => b.id === id && !away(b))) metRef.current.delete(id);
         if (!open || covered || streaming || loadingHistory || !prepared.length) return;
         if (!preparedHere.length) {
             if (!bringPrepared || talking) return;

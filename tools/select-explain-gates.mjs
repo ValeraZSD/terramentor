@@ -934,7 +934,13 @@ if (C) {
     ok('Escape and Tab in a field outside the lesson stay the field\'s, and the answer stays',
         fieldHeard === 2 && !!bar() && doc.activeElement === field, `heard ${fieldHeard}, bar ${!!bar()}, focus ${doc.activeElement?.tagName}`);
     field.remove();
-    await act(async () => { button('Close')?.click(); });
+    // The same control with its panel shut: Escape is the answer's.
+    const shut = doc.body.appendChild(doc.createElement('div'));
+    shut.innerHTML = '<div data-over-dialogs=""><button>Talk</button></div>';
+    shut.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('...and closes it once that panel is shut', !bar());
+    shut.remove();
     await m.unmount();
 
     // A passage: Explain yes, a card no.

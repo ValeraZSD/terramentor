@@ -119,7 +119,9 @@ export function useTalkOver(): { words: string; of: object | null } {
     const problem = useTalkProblem();
     const over = useTalk(s => (s.phase === 'idle' ? s.over : null));
     const failed = useTalk(s => (s.phase === 'idle' && !s.over ? s.problem : null));
-    return over && end ? { words: end, of: over } : failed ? { words: problem, of: failed } : { words: '', of: null };
+    // What the learner can put right goes before that it ended, as in the assistant.
+    const fixable = useTalk(s => s.problem?.kind === 'server' && (s.problem.reason === 'key' || s.problem.reason === 'quota'));
+    return over && end ? { words: fixable ? problem : end, of: over } : failed ? { words: problem, of: failed } : { words: '', of: null };
 }
 
 /** "8 min", or "under a minute". */

@@ -2047,6 +2047,11 @@ section('a change the tutor prepared, with the assistant closed');
     await grow(2050);
     check('...it is said to a screen reader, whose log is silent', /Nothing changes until you confirm it/.test(said()), said());
     check('a change that comes while the reader is further up moves nobody, nor does the end of the talk', during.join() === '300,64' && log.scrollTop === 300 && left() === '64', [during, log.scrollTop, left()]);
+    // A photo opened from the log, and closed.
+    let photo = null;
+    await p.act(async () => { photo = mountTalk(p.w.document.body.appendChild(p.w.document.createElement('div')), p.w.__gate.Dialog); await settle(); });
+    await p.act(async () => { photo.unmount(); await settle(); }); await frame();
+    check('...nor does a dialog opened over the log and closed again', log.scrollTop === 300 && left() === '64', [log.scrollTop, left()]);
     await scrollTo(1500);
     check('...and is seen once they scroll to it', left() === '', left());
 
@@ -2276,6 +2281,24 @@ section('the talk has one control, over every screen');
     await set(refused()); const back = !!control(p);
     await app({ assistantOpen: true }); await app({ assistantOpen: false });
     check('...until it is put away or read in the assistant', quiet && back && !control(p), [quiet, back]);
+    // The quota ran out in the talk: the server names it, then ends the talk.
+    await set({ over: { why: 'engine-error', liveMs: 90_000, usd: 0.1 }, problem: { kind: 'server', text: '', reason: 'quota' } });
+    check('a talk that ended on a spent quota says that, as the assistant does', /run out of quota/.test(control(p)?.getAttribute('aria-label')), control(p)?.getAttribute('aria-label'));
+    // No microphone was found in a talk the learner then ended, with a change waiting.
+    await set({ over: { why: 'user', liveMs: 90_000, usd: 0.1 }, problem: { kind: 'mic-missing' }, prepared: [{ id: 41, in: 7, n: 1 }] });
+    check('a microphone missing in a talk now over is no warning', !!control(p) && !doc.querySelector('#talk-float .bg-warning'), doc.querySelector('[data-talk-waits]')?.outerHTML);
+    // What opens reads where the keyboard is, to give it back there.
+    const assistant = doc.body.appendChild(doc.createElement('button'));
+    assistant.setAttribute('data-assistant', '');
+    await set({ phase: 'live', over: null, problem: null, prepared: [] });
+    inPanel(p, 'button');
+    p.button(/^Open the talk$/).focus();
+    let from = null;
+    const was = p.useStore.getState().openAssistant;
+    await app({ openAssistant: () => { from = doc.activeElement; } });
+    await p.fire(p.button(/^Open the talk$/), 'click');
+    await app({ openAssistant: was });
+    check('the assistant opened from the panel can give the keyboard back to its own button', from === assistant, from?.outerHTML);
     p.close();
 }
 

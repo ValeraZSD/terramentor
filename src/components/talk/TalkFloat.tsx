@@ -115,6 +115,9 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
     const lost = useTalk(s => s.phase === 'idle' && s.lost.some(lostShown));
     const waits = usePreparedWords();
     const problem = useTalkProblem();
+    const { words: over } = useTalkOver();
+    /** Not for a microphone that was missing in a talk now over. */
+    const warns = lost || (!!problem && (runs || over === problem));
     const box = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -240,9 +243,9 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
                 // A mouse press leaves the keyboard where it is: Space goes on turning the cards under it.
                 onMouseDown={e => e.preventDefault()}
                 className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
-                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost || problem ? 'text-warning' : 'text-accent-fg'}`} />}
+                icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${warns ? 'text-warning' : 'text-accent-fg'}`} />}
             />
-            {(prepared || problem || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost || problem ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
+            {(prepared || problem || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${warns ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
             <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} at={at} way={way} />
         </div>,
         document.body,
@@ -283,7 +286,12 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
     const runs = phase !== 'idle';
     // A line put away takes its button with it: the keyboard stays in the panel.
     useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, runs, prepared, lost, problem]);
-    const toTalk = () => { onClose(); openAssistant(); };
+    const toTalk = () => {
+        // The assistant gives the keyboard back where it was, and this goes as it opens: its own button stays. One out of sight takes no focus.
+        document.querySelectorAll<HTMLElement>('[data-assistant]').forEach(el => el.focus({ preventScroll: true }));
+        onClose();
+        openAssistant();
+    };
     const toOpen = way === 'free' && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
     return (
