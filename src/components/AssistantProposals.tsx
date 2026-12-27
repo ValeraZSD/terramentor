@@ -1858,7 +1858,10 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
             : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
-                : ended === 'owned' ? <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")} {t("Ask for harder words or another topic.")}</ActionState>
+                : ended === 'owned' ? <>
+                    <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
+                    <ActionState plain>{t("Ask for harder words or another topic.")}</ActionState>
+                </>
                     : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
         <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>

@@ -607,8 +607,8 @@ const broughtBack = await touchWhileChoosing(['de deegroller'], (id) => softDele
 db.prepare('UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(broughtBack);
 check('a deck deleted while its words are chosen waits when it is brought back', deck.wordListStatus(broughtBack)?.held === true && deck.wordListStatus(broughtBack).choosing === true, JSON.stringify(deck.wordListStatus(broughtBack)));
 // Another list took the same word while this one was being chosen.
-const lateTwin = await touchWhileChoosing(['de zeef', 'de rasp'], () => deck.createWordListDeck({ name: 'Meanwhile', wordLanguage: 'nl', text: 'de zeef;sieve', examples: false }));
-check('a word another list took meanwhile is left out', same(frontsOf(lateTwin), ['de rasp']), JSON.stringify(frontsOf(lateTwin)));
+const lateTwin = await touchWhileChoosing(['de theepot', 'de pollepel'], () => deck.createWordListDeck({ name: 'Meanwhile', wordLanguage: 'nl', text: 'de theepot;teapot', examples: false }));
+check('a word another list took meanwhile is left out', same(frontsOf(lateTwin), ['de pollepel']), JSON.stringify(frontsOf(lateTwin)));
 const keptOwned = await touchWhileChoosing(['de lepel'], puts['a link']);
 check('...and though the learner has every word: held, its words not chosen', listTasks().find(t => t.projectId === keptOwned)?.errorKey?.startsWith('You already have every word') && isLive(keptOwned) && deck.wordListStatus(keptOwned)?.choosing === true && deck.wordListStatus(keptOwned).held === true);
 const untouched = await touchWhileChoosing(['qqq'], () => { });
