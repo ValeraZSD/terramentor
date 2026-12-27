@@ -6,7 +6,7 @@ import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useSyncState } from '../../hooks/useSyncState';
 import { isAIUsable } from '../../utils/aiStatus';
-import { hostOf, OUR_HOST } from '../settings/SyncSettings';
+import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import LineCard from './LineCard';
 
 const DISMISS_KEY = 'account_offer_dismissed';

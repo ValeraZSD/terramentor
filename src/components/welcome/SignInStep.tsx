@@ -8,7 +8,8 @@ import { k } from '../../i18n';
 import { Button, ButtonLink } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
-import { ConnectProblem, hostOf, OUR_HOST } from '../settings/SyncSettings';
+import { ConnectProblem } from '../settings/SyncSettings';
+import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf } from '../feed/ArrivingCourses';
 import type { SyncBeginRefusal, SyncState } from '../../types';
 

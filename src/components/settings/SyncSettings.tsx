@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ExternalLink, FolderOpen, Loader2 } from 'lucide-react';
+import { ExternalLink, FolderOpen } from 'lucide-react';
 import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
 import { desktopApi } from '../../desktopApi';
@@ -10,6 +10,7 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
 import { uiLocale } from '../../utils/locale';
 import { settingTargetId } from '../../utils/settingTarget';
+import { goesToOf, hostOf, OUR_HOST, OUR_ORIGIN } from '../../utils/syncHost';
 import Modal from '../Modal';
 import QrCode from '../QrCode';
 import Switch from '../ui/Switch';
@@ -19,6 +20,7 @@ import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import SyncComputers from './SyncComputers';
+import { CopyRow, REPLACED_AT_THE_END } from './SyncCopy';
 import { StateRow } from './SettingsParts';
 import SyncKeptList from './SyncKeptList';
 import type { SyncBeginRefusal, SyncLibraryCounts, SyncState } from '../../types';
@@ -44,10 +46,6 @@ export default function SyncSettings({ active }: { active: boolean }) {
     if (!state?.available) return <section className={active ? 'mb-section' : 'hidden'} />;
     return <SyncPanel active={active} state={state} />;
 }
-
-/** The site this project runs. */
-export const OUR_HOST = 'learn.terramentor.com';
-const OUR_ORIGIN = `https://${OUR_HOST}`;
 
 type Pending = null | 'connect' | 'cancel' | 'now' | 'choose' | 'off';
 
@@ -478,36 +476,6 @@ function Counts({ counts }: { counts: SyncLibraryCounts }) {
     return <>{parts.map((p, i) => <span key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{p}</span></span>)}</>;
 }
 
-const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
-
-export function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
-    const { t } = useTranslation();
-    const up = copy.way === 'up';
-    const done = up ? copy.up.total - copy.up.left : copy.down.done;
-    const total = up ? copy.up.total : copy.down.total;
-    const label = up ? t("Putting your library online") : t("Copying your library to this computer");
-    // A share, not "40 of 100 items": nobody knew what an item was. Rounded
-    // down, so it never reads 100% while the last rows still go.
-    const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
-    return (
-        <div className="px-4 py-3">
-            <div role="status">
-            <p className="font-medium text-strong">{label}</p>
-            {/* The bar counts rows. How far the files are is not known: a full
-                bar over them read as done, or as stuck. */}
-            {!copy.files && <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />}
-            <p className="mt-1.5 text-help text-muted">
-                {copy.files && <Loader2 className="me-1.5 inline h-4 w-4 animate-spin align-text-bottom motion-off:animate-none" aria-hidden="true" />}
-                {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
-                {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
-            </p>
-            </div>
-            {/* Outside the live part: read out again at every percent otherwise. */}
-            {copy.replacing && <SettingNote className="mt-1">{t(REPLACED_AT_THE_END)}</SettingNote>}
-        </div>
-    );
-}
-
 function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onConnect, onUpdates, problem }: {
     state: SyncState; host: string; locale: string; press: boolean; pending: Pending; canConnect: boolean;
     onNow: () => void; onConnect: () => void; onUpdates: () => void;
@@ -759,20 +727,6 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
 }
 
 // ---- words for times and sizes -------------------------------------------------------
-
-function urlOf(address: string): URL | null {
-    const raw = address.trim();
-    if (!raw) return null;
-    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
-}
-export const hostOf = (address: string) => urlOf(address)?.host || null;
-/** Where the library would go: the address typed, or this app's own. Null for one that cannot be read. */
-export const goesToOf = (address: string, state: SyncState | null) => (address.trim() ? originOf(address) : originOf(state?.defaultMaster ?? '') ?? OUR_ORIGIN);
-/** Scheme and all: what is promised about our own site holds over https only. */
-const originOf = (address: string) => {
-    const url = urlOf(address);
-    return url && /^https?:$/.test(url.protocol) ? url.origin : null;
-};
 
 /** "just now", "3 minutes ago", "yesterday", in the app's language. */
 function ago(at: number, locale: string, t: (key: string) => string): string {

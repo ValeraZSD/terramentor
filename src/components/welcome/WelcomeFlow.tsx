@@ -19,7 +19,7 @@ import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
 import SignInStep from './SignInStep';
-import { hostOf, OUR_HOST } from '../settings/SyncSettings';
+import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
 
 /**

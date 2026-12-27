@@ -6,7 +6,7 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, useSyncState } from '../../hooks/useSyncState';
 import { uiLocale } from '../../utils/locale';
 import { Button } from '../ui/Button';
-import { CopyRow } from '../settings/SyncSettings';
+import { CopyRow } from '../settings/SyncCopy';
 import type { SyncState } from '../../types';
 
 /** The first copy waits for the person. A round that failed is not here: it is tried again on a clock. */

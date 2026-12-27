@@ -11,7 +11,7 @@ import { arrivalOf } from './ArrivingCourses';
 import { useStore } from '../../store';
 import { useTranslation } from 'react-i18next';
 import { useSyncState } from '../../hooks/useSyncState';
-import { OUR_HOST } from '../settings/SyncSettings';
+import { OUR_HOST } from '../../utils/syncHost';
 
 const DISMISS_KEY = 'ai_setup_dismissed';
 
