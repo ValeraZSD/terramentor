@@ -5,7 +5,7 @@ import ActionLine from '../ui/ActionLine';
 import { Button, IconButton } from '../ui/Button';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useUsd } from '../live/PastSessions';
-import { clearTalkNotice, retryTalk, switchMic, takeOverTalk, useTalk } from './talk';
+import { clearTalkNotice, lostShown, retryTalk, switchMic, takeOverTalk, useTalk } from './talk';
 import { useTalkEnd, useTalkLength } from './useTalkWords';
 
 /** Reasons only Settings can put right. */
@@ -28,7 +28,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     const problem = useTalk(s => s.problem);
     const over = useTalk(s => s.over);
     const phase = useTalk(s => s.phase);
-    const lost = useTalk(s => s.lost.length > 0);
+    const lost = useTalk(s => s.lost.some(lostShown));
     const [busy, setBusy] = useState(false);
 
     // A talk ended before it was heard has no length and no cost worth a line.
