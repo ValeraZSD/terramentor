@@ -249,7 +249,7 @@ console.log('\n--- a real failure keeps the error card ---');
     globalThis.__author.answer = new Error('No model selected — choose or install one in Settings → AI & Models');
     const m = globalThis.__mount(host, { ...base, live: false, autoRepair: false, autoBuild: true });
     await settle(600);
-    check('the model being unreachable is reported as an error', /Couldn't render/.test(text()) && /No model selected/.test(text()), text());
+    check('the model being unreachable is reported as an error', /Couldn't draw this/.test(text()) && /No model selected/.test(text()), text());
     check('with Fix with AI on offer', !!button(/Fix with AI/));
     m.unmount();
 }
@@ -316,7 +316,7 @@ console.log('\n--- an unasked build the server declines ---');
     await settle(600);
     check('a build this model already failed is not run again', globalThis.__widget.calls.filter(c => !c.opts.cacheOnly).length === 1);
     check('…the offer says how it failed last time', /Its last build failed: the build is not an HTML document/.test(text()), text());
-    check('…and offers to try again, not an error card', !!button(/Try again/) && !/Couldn't render/.test(text()), text());
+    check('…and offers to try again, not an error card', !!button(/Try again/) && !/Couldn't draw this/.test(text()), text());
     m.unmount();
 
     globalThis.__widget.calls = [];
@@ -425,8 +425,8 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const plotBase = { kind: 'plot', language: 'plot', live: false, surface: 'assistant' };
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
-    const errorCard = () => /Couldn't render/.test(text());
-    const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
+    const errorCard = () => /Couldn't draw this/.test(text());
+    const footer = () => text().match(/(Rebuilding|Repairing)…/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
         if (!area) return;

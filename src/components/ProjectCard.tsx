@@ -30,6 +30,7 @@ import { countsInCards } from '../utils/projectShape';
 import { sourceOf } from './projects/madeFrom';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
+import { percent } from '../utils/percent';
 
 export default function ProjectCard({ project }: { project: Project }) {
     const { t } = useTranslation();
@@ -341,7 +342,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
                 {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
                     otherwise ended one card's bar a digit later than the next. */}
-                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
+                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{percent(progress)}</span>
                 {/* Outlined, not filled: one filled button per card in the course's
                     colour made a grid of many loud hues whose colour said nothing
                     (a red one read as danger, navy as disabled). The colour stays

@@ -738,7 +738,7 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
                 </p>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                     {t("right answers")}
-                    {result.notAnswered > 0 && ` · ${t("{{n}} not answered", { n: result.notAnswered })}`}
+                    {result.notAnswered > 0 && ` · ${t("{{n}} not answered", { count: result.notAnswered, n: result.notAnswered })}`}
                 </p>
                 <div className="mt-4 space-y-2 text-sm text-slate-700 dark:text-slate-200 max-w-prose">
                     {result.passRight != null && result.passed != null && (

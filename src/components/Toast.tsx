@@ -74,7 +74,7 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                     >
                         <span className="block break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</span>
                         <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
-                            {tr("Click for details")}
+                            {tr("Show details")}
                         </span>
                     </button>
                 ) : (

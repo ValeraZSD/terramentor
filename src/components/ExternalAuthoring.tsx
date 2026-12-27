@@ -5,7 +5,6 @@ import { useStore } from '../store';
 import { announce } from '../utils/a11y';
 import { copyText } from '../utils/clipboard';
 import { listFormat } from '../utils/locale';
-import { usePointerVerb } from '../utils/platform';
 import { TextInput, Select } from './ui/Field';
 import { Button } from './ui/Button';
 import { AuthoringPhase, MaterialMergeResult, OutlineBriefFields } from '../types';
@@ -147,7 +146,6 @@ function ReplyBox({
     const { t: tr } = useTranslation();
     const [text, setText] = useState(initialText ?? '');
     const [parseError, setParseError] = useState('');
-    const verb = usePointerVerb();
 
     const submit = () => {
         setParseError('');
@@ -198,7 +196,7 @@ function ReplyBox({
                 disabled={!text.trim()}
                 trailing={busy ? undefined : <ArrowRight className="w-4 h-4" />}
             >
-                {busy ? tr("Reading it…") : `${verb === 'Tap' ? tr("Tap") : tr("Click")} ${tr("to add it")}`}
+                {busy ? tr("Reading it…") : tr("Add this reply")}
             </Button>
         </div>
     );

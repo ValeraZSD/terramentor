@@ -15,6 +15,7 @@ import { usePhoneNav } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
+import { percent } from '../utils/percent';
 import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
@@ -89,7 +90,7 @@ function progressText(task: AITaskSummary): string {
     if (task.status !== 'running') return i18n.t(taskStateKey(task));
     // running
     const p = task.progress;
-    if (p.percent != null) return `${p.percent}%`;
+    if (p.percent != null) return percent(p.percent);
     return progressWord(p);
 }
 
@@ -341,8 +342,8 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 aria-haspopup="dialog"
                 className={PRESS}
                 aria-label={diagnosed
-                    ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
-                    : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
+                    ? tr("Why this failed: {{label}} ({{kindLabel}})", { label: title, kindLabel })
+                    : tr("Open task: {{label}} ({{kindLabel}}, {{detail}})", { label: title, kindLabel, detail: interrupted ? state : progressText(task) })}
             >
                 <StateIcon task={task} />
                 <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
@@ -407,7 +408,7 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
                         <span className="sr-only">{tr("Running")}</span>
-                        {running.progress.percent != null && <span>{running.progress.percent}%</span>}
+                        {running.progress.percent != null && <span>{percent(running.progress.percent)}</span>}
                     </span>
                 )}
                 {/* In a box of the rows' own button, so it stands in their column. */}

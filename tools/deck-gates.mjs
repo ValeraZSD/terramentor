@@ -863,8 +863,8 @@ rmSync(scratch, { recursive: true, force: true });
     eq('a fully met section with answers says both', keys({ attempts: 76, mastery: 0.99, cards: 86, seen: 86, inCards: true }),
         '{{round}}% · {{attempts}} answered / {{value}} / {{value2}} cards met');
     eq('a course chapter says its topics done, and its cards', keys({ topics: 12, closed: 1, cards: 120, seen: 3 }),
-        '{{done}} / {{total}} topics done / {{value}} / {{value2}} cards met');
-    eq('a chapter with nothing done yet still counts, rather than "Not started"', keys({ topics: 4, closed: 0 }), '{{done}} / {{total}} topics done');
+        '{{done}} / {{total}} topics / {{value}} / {{value2}} cards met');
+    eq('a chapter with nothing done yet still counts, rather than "Not started"', keys({ topics: 4, closed: 0 }), '{{done}} / {{total}} topics');
     eq('a topic with nothing on it is Not started — where that is true', keys({}), 'Not started');
     eq('a topic marked in progress with nothing else says so', keys({ status: 'in_progress' }), 'In progress');
     eq('a closed topic is Proven', keys({ status: 'completed', cards: 10, seen: 2 }), 'Proven');

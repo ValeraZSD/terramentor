@@ -14,7 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { countWords } from '../utils/wordCount';
 import { isSaveShortcut } from '../utils/escapeKey';
 import { explainRegion } from '../utils/lessonSelection';
-import { kindInSentence } from '../utils/inSentence';
 
 /** `false`, or a throw, means the text was NOT written; anything else is a save. */
 type SaveResult = boolean | void;
@@ -45,10 +44,7 @@ interface MarkdownNotesProps {
 type ViewMode = 'preview' | 'edit';
 
 export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle }: MarkdownNotesProps) {
-    const { t: tr, i18n } = useTranslation();
-    // Lower case inside a sentence is English's rule only: German writes the
-    // noun capitalised ("Notizen bearbeiten"), as kindInSentence does for visuals.
-    const lowerLabel = kindInSentence(label, i18n?.resolvedLanguage ?? i18n?.language);
+    const { t: tr } = useTranslation();
     const BadgeChip = badge && (
         <span
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-normal normal-case tracking-normal text-3xs ${badge === 'private'
@@ -174,7 +170,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
             askingRef.current = true;
             const discard = await showConfirm({
                 title: tr("Discard your changes?"),
-                message: tr("What you typed in {{lowerLabel}} since the last save will be lost.", { lowerLabel }),
+                message: tr("What you typed since the last save will be lost."),
                 confirmLabel: tr("Discard"),
                 cancelLabel: tr("Keep editing"),
                 variant: 'warning',
@@ -186,7 +182,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
         setIsDirty(false);
         setSaveFailed(false);
         setMode('preview');
-    }, [localValue, value, showConfirm, tr, lowerLabel]);
+    }, [localValue, value, showConfirm, tr]);
 
     // A native listener so the propagation stop happens before anything on the
     // document hears the key (a dialog this editor sits in closes on Escape).
@@ -295,7 +291,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                             size="sm"
                             variant="quiet"
                             onClick={enterEdit}
-                            title={tr("Edit {{lowerLabel}}", { lowerLabel })}
+                            title={tr("Edit: {{label}}", { label })}
                             icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                         >
                             {tr("Edit")}
@@ -369,7 +365,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
             <div className="flex items-center justify-between px-3 py-2 bg-accent/10 border-b border-accent/30">
                 <div className="flex items-center gap-2">
                     <PenLine className="w-3.5 h-3.5 text-accent-fg" />
-                    <span className="text-xs font-medium text-accent-fg">{tr("Editing {{lowerLabel}}", { lowerLabel })}</span>
+                    <span className="text-xs font-medium text-accent-fg">{tr("Editing: {{label}}", { label })}</span>
                     <span className="text-xs text-slate-500 dark:text-slate-400">· {tr("{{count}} words", { count: wordCount })}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -422,7 +418,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                 onChange={handleChange}
                 readOnly={saving}
                 aria-busy={saving || undefined}
-                placeholder={placeholder || tr("Write your {{lowerLabel}} here…", { lowerLabel })}
+                placeholder={placeholder || tr("Write here…")}
                 rows={8}
                 className="w-full px-4 py-3 bg-transparent text-sm text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none focus:outline-none min-h-[12.5rem]"
                 autoFocus

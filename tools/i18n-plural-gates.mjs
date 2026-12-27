@@ -150,7 +150,7 @@ const SAME_BY_DESIGN = {
     ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
         '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{name}} —',
         '{{rows}} of {{max}} events', '{{times}} times', '{{value}} / {{value2}} cards met',
-        '{{width}} × {{height}} pixels', 'A sitting of {{n}}', 'Busiest day', 'have never been forgotten',
+        '{{width}} × {{height}} pixels', 'A sitting of {{n}}', 'Busiest day',
         'Show them now anyway'],
     // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
     // word after 1 and after 3, so a flat pair there is the language, not a lapse.
@@ -222,9 +222,116 @@ const SAME_SINCE_PLURAL_SWEEP = {
     // väntar, kommer, har), and no noun follows the count.
     sv: ['{{count}} are a kind of file that does not sync', '{{count}} could not be read', '{{count}} needs your choice',
         '{{count}} not taken by the server', '{{count}} wait for room in your account', '{{count}} wait for room on the server',
-        '{{fmt}} more come back after that.', 'have never been forgotten.'],
+        '{{fmt}} more come back after that.'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
+
+/** Counts that name no noun ("3 due", "2 not answered"), and sentences written as
+ *  a label ("Bez odpowiedzi: 3"): each was read in its own language, and the words
+ *  do not change with the number there. A language where they do (es "vista",
+ *  "vistas") is not listed for that key, so it stays checked. */
+const NO_NOUN_AFTER_THE_COUNT = {
+    ar: [
+        '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$', '{{itemsDoneToday}} done$',
+        '{{marks}} marked$', '{{n}} not answered$', '{{photos}} found$',
+        '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$', '• {{removed}} deleted$',
+        '• {{skipped}} skipped$', 'Only the {{length}} I missed$',
+        'Studied on {{studyDays}} of {{days}} days.$', 'Studied on every one of {{days}} days.$',
+        'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$',
+        'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
+    ],
+    cs: [
+        '· {{error}} failed$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '· {{skipped}} already covered$', '{{attempts}} on {{topics}} topics$',
+        '{{itemsDoneToday}} done$', '{{n}} not answered$', '{{photos}} found$', '{{proven}} proven$',
+        '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$',
+        '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
+        'Only the {{length}} I missed$', 'Pass at {{pass}}, which is {{points}} points.$',
+        'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$',
+        'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
+    ],
+    de: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '· {{proven}} proven$', '· {{skipped}} already covered$', '{{itemsDoneToday}} done$',
+        '{{marks}} marked$', '{{n}} not answered$', '{{photos}} found$', '{{proven}} proven$',
+        '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
+        '• {{removed}} deleted$', '• {{skipped}} skipped$',
+    ],
+    en: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '· {{proven}} proven$', '· {{skipped}} already covered$', '{{itemsDoneToday}} done$',
+        '{{marks}} marked$', '{{n}} not answered$', '{{photos}} found$', '{{proven}} proven$',
+        '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
+        '• {{removed}} deleted$', '• {{skipped}} skipped$', 'Only the {{length}} I missed$',
+    ],
+    es: [
+        '· {{error}} failed$', '· {{fmt}} due$', '{{n}} not answered$', '{{untouched}} not started$',
+    ],
+    fr: [
+        '· {{error}} failed$', '· {{fmt}} due$', '{{n}} not answered$',
+    ],
+    he: [
+        '· {{fmt}} due$', '{{n}} not answered$', 'Only the {{length}} I missed$',
+    ],
+    it: [
+        '· {{fmt}} due$', '{{n}} not answered$',
+    ],
+    nl: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '· {{proven}} proven$', '· {{skipped}} already covered$', '{{itemsDoneToday}} done$',
+        '{{marks}} marked$', '{{n}} not answered$', '{{photos}} found$', '{{proven}} proven$',
+        '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
+        '• {{removed}} deleted$', '• {{skipped}} skipped$',
+    ],
+    pl: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '{{earned}} of {{total}} points$', '{{itemsDoneToday}} done$', '{{n}} not answered$',
+        '{{photos}} found$', '{{predicted}} day-level reviews available to fit on.$',
+        '{{proven}} proven$', '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$',
+        '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
+        'At most {{max}} topics at a time. Make the rest afterwards.$', 'Only the {{length}} I missed$',
+        'Pass at {{pass}}, which is {{points}} points.$', 'Studied on {{studyDays}} of {{days}} days.$',
+        'Studied on every one of {{days}} days.$',
+        'The parts add up to {{count}} points, but the paper prints {{printed}}$',
+        'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$',
+        'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
+    ],
+    pt: [
+        '· {{error}} failed$', '· {{fmt}} due$', '{{n}} not answered$',
+    ],
+    ro: [
+        '· {{fmt}} due$', '{{n}} not answered$', 'Studied on {{studyDays}} of {{days}} days.$',
+    ],
+    ru: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{skipped}} already covered$',
+        '{{attempts}} on {{topics}} topics$', '{{itemsDoneToday}} done$', '{{n}} not answered$',
+        '{{photos}} found$', '{{predicted}} day-level reviews available to fit on.$',
+        '{{proven}} proven$', '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$',
+        '{{untouched}} not started$', 'Only the {{length}} I missed$',
+        'Studied on {{studyDays}} of {{days}} days.$', 'Studied on every one of {{days}} days.$',
+        'The parts add up to {{count}} points, but the paper prints {{printed}}$',
+        'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$',
+        'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
+    ],
+    sv: [
+        '· {{error}} failed$', '· {{fmt}} due$',
+    ],
+    uk: [
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{skipped}} already covered$',
+        '{{attempts}} on {{topics}} topics$', '{{itemsDoneToday}} done$', '{{n}} not answered$',
+        '{{photos}} found$', '{{predicted}} day-level reviews available to fit on.$',
+        '{{proven}} proven$', '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$',
+        '{{total}} reviews due in the next {{length}} days, and {{beyond}} after that.$',
+        '{{total}} reviews due in the next {{length}} days.$', '{{untouched}} not started$',
+        'Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.$',
+        'Only the {{length}} I missed$', 'Studied on {{studyDays}} of {{days}} days.$',
+        'Studied on every one of {{days}} days.$',
+        'The parts add up to {{count}} points, but the paper prints {{printed}}$',
+        'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$',
+        'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
+    ],
+};
+for (const [loc, list] of Object.entries(NO_NOUN_AFTER_THE_COUNT)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
 /** Words that are the same after 1 and after 3 in that language, so a flat
  *  pair whose translation counts one of them is the language, not a lapse.

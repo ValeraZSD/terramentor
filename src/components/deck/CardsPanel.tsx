@@ -17,6 +17,7 @@ import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 /** How far a "study ahead" session reaches forward. Matches MAX_AHEAD_DAYS on
  *  the server, which clamps it — long enough to make an empty day studiable,
@@ -366,11 +367,10 @@ export default function CardsPanel({
                             reviews answered correctly and needs a review
                             log this app does not keep — so this says the
                             thing that IS known, with its denominator. */}
-                        {t("Of {{fmt}} cards you have studied,", { count: deck.reviewed, fmt: fmt(deck.reviewed) })}{' '}
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">
-                            {fmt(deck.reviewed - deck.lapsed)}
-                        </span>{' '}
-                        {t("have never been forgotten.", { count: deck.reviewed - deck.lapsed })}
+                        <MarkedText
+                            text={t("Never forgotten: {{kept}} of the {{fmt}} cards you have studied.", { count: deck.reviewed, kept: marked(fmt(deck.reviewed - deck.lapsed)), fmt: fmt(deck.reviewed) })}
+                            className="font-semibold text-slate-700 dark:text-slate-200"
+                        />
                     </p>
                 )}
             </DashboardSection>
@@ -474,11 +474,11 @@ function NewLimit({ deck, editing, draft, onDraft, onEdit, onSave, onCancel, tra
                 onClick={onEdit}
                 icon={<Settings2 className="h-3.5 w-3.5" aria-hidden="true" />}
             >
-                {t("{{fmt}} new cards a day", { fmt: fmt(deck.newPerDay) })}
+                {t("{{fmt}} new cards a day", { count: deck.newPerDay, fmt: fmt(deck.newPerDay) })}
             </Button>
             {deck.introducedToday > 0 && (
                 <span className="text-sm text-slate-500 dark:text-slate-400">
-                    {t("· {{fmt}} met today", { fmt: fmt(deck.introducedToday) })}
+                    {t("· {{fmt}} met today", { count: deck.introducedToday, fmt: fmt(deck.introducedToday) })}
                 </span>
             )}
             {trailing}

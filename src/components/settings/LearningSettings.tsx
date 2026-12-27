@@ -263,7 +263,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                         {!profileFocused && userProfile && (
                             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                                 <span className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface/85 text-xs font-medium text-secondary shadow-sm">
-                                    <Lock className="w-3 h-3" /> {tr("Private — click to view or edit")}
+                                    <Lock className="w-3 h-3" /> {tr("Private — press to view or edit")}
                                 </span>
                             </div>
                         )}

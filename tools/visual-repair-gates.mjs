@@ -4,7 +4,7 @@
 // Run:  node tools/visual-repair-gates.mjs
 //
 // Why this exists: in every built app since Vite 8 the graph renderer itself
-// threw ("Couldn't render this graph: u is not a function"; fixed in #151).
+// threw ("Couldn't draw this: u is not a function"; fixed in #151).
 // VisualBlock sent that error to the model as "fix this spec", so one lesson
 // graph cost a paid repair on every page load, for every learner. The model
 // changed `pow(x,2)` to `(x^2)`, the repair task said "done", the changed spec
@@ -205,7 +205,7 @@ console.log('\n--- a fault in the spec, and a repair that does not draw either -
     check('the spec fault is sent for repair, once', globalThis.__repair.calls.length === 1 && globalThis.__repair.calls[0].code === BAD, JSON.stringify(globalThis.__repair.calls));
     check('the answer that does not draw is NOT written back', written.length === 0, JSON.stringify(written));
     check('the server is told the answer did not draw (the chip then reads failed)', globalThis.__repair.unusable.length === 1 && globalThis.__repair.unusable[0] === 'task-1', JSON.stringify(globalThis.__repair.unusable));
-    check('the card is the error card again', /Couldn't render this graph/.test(text()), text());
+    check('the card is the error card again', /Couldn't draw this/.test(text()), text());
     check('…and says the AI\'s fix did not draw either', /fix did not draw either/i.test(text()), text());
     check('no second repair was started by itself', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
     check('Fix with AI is still on offer to try again by hand', !!button(/Fix with AI/));

@@ -43,7 +43,7 @@ const FC = {
     stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
 };
 const FCARD = { key: 'flashcard:9', kind: 'flashcard', isNew: false, card: FC };
-const ticked = (host) => !!host.querySelector('[aria-label="Done"]');
+const ticked = (host) => !!host.querySelector('[aria-label="Completed"]');
 const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')];
 {
     const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });

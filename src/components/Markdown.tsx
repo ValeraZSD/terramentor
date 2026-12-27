@@ -22,7 +22,7 @@ import { fixMarkdownMathTypography } from '../utils/mathText';
 import { expandTimelineTags } from '../utils/timeline';
 import { expandDetailsTags } from '../utils/details';
 import { Timeline, TimelineEvent } from './Timeline';
-import { getVisualKind, kindInSentence, unwrapWrappedVisualFences, VISUAL_KIND_LABELS } from './visuals/registry';
+import { getVisualKind, unwrapWrappedVisualFences, VISUAL_KIND_LABELS } from './visuals/registry';
 import { DrillLauncher } from './drills/DrillLauncher';
 import { getDrillLang } from './drills/parseDrill';
 import CompareCard from './CompareCard';
@@ -74,11 +74,9 @@ function splitPendingVisual(
 
 /** Header-only placeholder shown while a visual block is still streaming in. */
 const PendingVisual = memo(({ kind, language }: { kind: string; language: string }) => {
-    const { t, i18n } = useTranslation();
+    const { t } = useTranslation();
     const english = PENDING_KIND_LABELS[kind] ?? kind;
     const label = t(english);
-    // English writes the kind mid-sentence in lower case; a translation keeps its own.
-    const inSentence = kindInSentence(label, i18n.resolvedLanguage ?? i18n.language);
     return (
         // `relative`, as the drawn card (VisualBlock): nothing absolute sits
         // inside today, but one added later is placed against this clipping
@@ -90,7 +88,7 @@ const PendingVisual = memo(({ kind, language }: { kind: string; language: string
             </div>
             <div className="flex items-center gap-2 px-4 py-6 text-sm text-slate-500 dark:text-slate-400 justify-center">
                 <Loader2 size={14} className="animate-spin" />
-                {t("Generating {{label}}…", { label: inSentence })}
+                {t("Generating…")}
             </div>
         </div>
     );

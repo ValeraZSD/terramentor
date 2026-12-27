@@ -251,7 +251,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
         if (s.status !== 'done') return t("Not finished");
         if ('source' in s) return t("{{right}} of {{total}} right", { right: fmt(s.right ?? 0), total: fmt(s.total) });
         if (s.grade != null) return t("grade {{grade}}", { grade: fmt(s.grade, { decimals: 1 }) });
-        return t("{{earned}} of {{total}} points", { earned: fmt(s.earned), total: fmt(s.total) });
+        return t("{{earned}} of {{total}} points", { count: s.total, earned: fmt(s.earned), total: fmt(s.total) });
     };
     const discard = async (s: MockListSitting | CourseListSitting) => {
         const id = s.id;

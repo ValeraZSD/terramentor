@@ -9,6 +9,7 @@ import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
 import { uiLocale } from '../../utils/locale';
+import { percent as percentText } from '../../utils/percent';
 import { settingTargetId } from '../../utils/settingTarget';
 import Modal from '../Modal';
 import QrCode from '../QrCode';
@@ -234,7 +235,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                     <ChooseRows choice={state.choice} host={host} disabled={!press || pending !== null} onChoose={(keep, question) => void choose(keep, question)} />
                 )}
 
-                {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} locale={locale} />}
+                {phase === 'copying' && state.firstCopy && <CopyRow copy={state.firstCopy} />}
 
                 {connected && phase !== 'choose' && phase !== 'copying' && (
                     <StatusRow state={state} host={host} locale={locale} press={press} pending={pending}
@@ -473,7 +474,7 @@ function Counts({ counts }: { counts: SyncLibraryCounts }) {
 
 const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
 
-function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
+function CopyRow({ copy }: { copy: NonNullable<SyncState['firstCopy']> }) {
     const { t } = useTranslation();
     const up = copy.way === 'up';
     const done = up ? copy.up.total - copy.up.left : copy.down.done;
@@ -481,7 +482,7 @@ function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; 
     const label = up ? t("Putting your library online") : t("Copying your library to this computer");
     // A share, not "40 of 100 items": nobody knew what an item was. Rounded
     // down, so it never reads 100% while the last rows still go.
-    const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
+    const percent = total > 0 ? percentText(Math.floor((done / total) * 100)) : null;
     return (
         <div className="px-4 py-3">
             <div role="status">

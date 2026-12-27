@@ -141,7 +141,7 @@ export default function DeckDashboard() {
                             {/* JSX drops the newline between these, so the space before each
                                 separator has to be written: "1 828 cards· 27 sections". */}
                             {deck.stages.length > 1 && <>{' '}{t("· {{fmt}} sections", { count: deck.stages.length, fmt: fmt(deck.stages.length) })}</>}
-                            {deck.seen > 0 && <>{' '}{t("· {{fmt}} met so far", { fmt: fmt(deck.seen) })}</>}
+                            {deck.seen > 0 && <>{' '}{t("· {{fmt}} met so far", { count: deck.seen, fmt: fmt(deck.seen) })}</>}
                         </p>
                     </div>
                     <IconButton onClick={() => setReloadKey(k => k + 1)} title={t("Refresh")} label={t("Refresh deck statistics")} icon={<RefreshCw className="h-5 w-5" />} />

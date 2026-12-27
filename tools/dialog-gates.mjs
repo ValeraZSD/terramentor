@@ -747,7 +747,7 @@ section('toasts are announced, and no control sits inside another');
         !!err && !err.querySelector('[role="button"]') && ![...err.querySelectorAll('button')].some(b => b.closest('[role="button"]')));
     const buttons = [...(err?.querySelectorAll('button') ?? [])];
     check('the details are one real button, named by what it says',
-        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Click for details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Show details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
     act(() => globalThis.__setState({ toasts: [] }));
 }
@@ -1352,7 +1352,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
             Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
             reply.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /to add it/.test(b.textContent))?.click(); });
+        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
         await settle();
         check('a phase list that fails to refresh after a merge says so, with Try again',
             /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),

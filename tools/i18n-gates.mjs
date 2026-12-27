@@ -311,6 +311,7 @@ function readdirAll(dir, out = []) {
         : Object.fromEntries(Object.keys(texts).map((c) => [`../locales/${c}.json`, async () => ({ default: texts[c] })])));
     const { default: i18next, setUiLanguage } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
     const NO_BREAK = String.fromCharCode(0xa0);
+    const LTR_MARK = String.fromCharCode(0x200e);
     /** What the app shows for `key`, its slots left as they are, with "_" for a no-break space. */
     const shown = (lng, key) => String(i18next.getResource(lng, 'translation', key)).replaceAll(NO_BREAK, '_');
     const loose = [], other = [];
@@ -321,13 +322,19 @@ function readdirAll(dir, out = []) {
             const got = shown(lng, key);
             // Turkish writes its "%" before the number, so there the space is where a line may break.
             if ((lng !== 'tr' && got.includes(' %')) || (lng === 'fr' && /[^ ] [?!;:»]|« /.test(got))) loose.push(`${lng}: ${got}`);
-            if (got.replaceAll('_', ' ') !== typed.replaceAll(NO_BREAK, ' ').replaceAll('_', ' ')) other.push(`${lng}: ${got}`);
+            if (got.replaceAll('_', ' ').replaceAll(LTR_MARK, '') !== typed.replaceAll(LTR_MARK, '').replaceAll(NO_BREAK, ' ').replaceAll('_', ' ')) other.push(`${lng}: ${got}`);
         }
     }
     check('no text the app shows can begin a line with its "%", nor a French one with "?", "!", ";", ":" or "»"', loose.slice(0, 3), []);
     check('...and nothing else of a text is changed', other.slice(0, 3), []);
     check('a German per cent', shown('de', '{{pct}}%'), '{{pct}}_%');
     check('a Turkish one, which stands before its number, keeps its space', shown('tr', 'Uploading {{percent}}%'), 'Yükleniyor %{{percent}}');
+    // After an Arabic letter a browser puts the sign of a bare "45%" on the
+    // left, and on the right where the number stands alone.
+    for (const lng of ['ar', 'fa']) {
+        const bare = Object.keys(texts[lng]).filter((key) => /\{\{\w+\}\}%/.test(texts[lng][key]) && !shown(lng, key).includes(`${LTR_MARK}{{`));
+        check(`${lng}: every percentage keeps its sign on the same side`, [bare.slice(0, 3), shown(lng, '{{pct}}%').startsWith(LTR_MARK)], [[], true]);
+    }
     check("an extension's text as well", shown('fr', 'Only in an extension'), '{{n}}_%_?');
     check('...while a Turkish one keeps its spaces', shown('tr', 'Only in an extension'), '{{n}} %{{pct}} ?');
     delete globalThis.filesOf;

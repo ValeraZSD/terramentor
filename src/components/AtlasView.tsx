@@ -915,9 +915,9 @@ export default function AtlasView() {
     const progress = (
         <div className="space-y-1.5">
             <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {([['completed', tr("{{proven}} proven", { proven: num(stats.proven) })],
+                {([['completed', tr("{{proven}} proven", { count: stats.proven, proven: num(stats.proven) })],
                     ['in_progress', tr("{{learning}} in progress", { learning: num(stats.learning) })],
-                    ['not_started', tr("{{untouched}} not started", { untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
+                    ['not_started', tr("{{untouched}} not started", { count: stats.untouched, untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
                     <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
                 ))}
             </p>

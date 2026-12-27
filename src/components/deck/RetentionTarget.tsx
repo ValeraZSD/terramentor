@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import i18n from '../../i18n';
+import { percent } from '../../utils/percent';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import type { RetentionForecast } from '../../types';
@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import Radio from '../ui/Radio';
 import { fmt } from './deckPalette';
 
-const pct = (r: number) => i18n.t("{{pct}}%", { pct: Math.round(r * 100) });
+const pct = (r: number) => percent(r * 100);
 /** Reviews a day as said: whole numbers, except under one, where a whole number
  *  reads "about 0" for a course that will still ask for something. */
 const perDayShown = (n: number) => (n > 0 && n < 1 ? Math.round(n * 10) / 10 : Math.round(n));
