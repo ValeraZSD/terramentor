@@ -190,7 +190,6 @@ const button = (re) => [...host.querySelectorAll('button')].find(b => re.test(b.
 const more = () => host.querySelector('button[aria-label="More"]');
 const items = () => [...window.document.querySelectorAll('[role="menu"] [role="menuitem"]')];
 const click = async (el) => { await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); };
-/** What "More" lists, opened and shut again. */
 const inMore = async () => { await click(more()); const names = items().map(b => b.textContent.trim()).join(', '); await click(more()); return names; };
 
 const brief = 'Shows: how a query vector scores every key.\nDraw: a Query token and a row of Key tokens.\nMoves: the Query projects onto each Key.\nNotice: the longest projection wins.';

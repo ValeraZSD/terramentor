@@ -137,16 +137,14 @@ function page() {
         useStore, act, shown, answer, waiting,
         // The computer is gone, and this device has only `kept` of its courses.
         offline: (kept) => {
-            setDeviceReplies((url) => (serverDown() && LIST.test(url)
-                ? Promise.resolve(new Response(JSON.stringify(kept), { headers: { 'content-type': 'application/json', 'x-study-engine': '1' } })) : null));
+            const reply = () => Promise.resolve(new Response(JSON.stringify(kept), { headers: { 'content-type': 'application/json', 'x-study-engine': '1' } }));
+            setDeviceReplies((url) => (serverDown() && LIST.test(url) ? reply() : null));
             noteSilence();
         },
         // Every request matching `pattern` gets no answer at all.
         lose: async (pattern) => {
-            for (const p of pending.filter(q => pattern.test(q.url))) {
-                pending.splice(pending.indexOf(p), 1);
-                await act(async () => { p.no(new TypeError('Failed to fetch')); await settle(); });
-            }
+            const lost = pending.filter(q => pattern.test(q.url)).map(q => pending.splice(pending.indexOf(q), 1)[0]);
+            for (const p of lost) await act(async () => { p.no(new TypeError('Failed to fetch')); await settle(); });
         },
         open: async (id) => { await act(async () => { useStore.getState().loadProjectData(id); if (!r) r = mount(el, onCommit); await settle(); }); },
         mount: async () => { await act(async () => { r = mount(el, onCommit); await settle(); }); },
@@ -284,12 +282,13 @@ section('a hub that cannot load says so');
 // Every copy: the due count asks for the list too, when a course is not in it.
 const answerList = async (s, list) => { let n = 0; while (await s.answer(LIST, list)) n++; return n > 0; };
 const answerNoHub = (s, id) => quiet(async () => { while (await s.answer(HUB(id), { error: 'Course not found', messageKey: 'Course not found' }, { status: 404 })) { /* every copy asked for */ } });
+const answerBoth = async (s, id, list) => { await answerAllHubs(s, id); await answerList(s, list); };
 // One case: a page on this store, with this course opened and its outline answered (null: neither).
 const STALE = { projects: [projects[1]], projectsLoaded: true }, COLD = { projects: [], projectsLoaded: false };
+const reread = (s) => s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); await settle(); });
 const press = (s, name) => s.act(async () => { s.button(name)?.click(); });
 const onPage = async (store, id, nodes, run) => {
-    const s = page();
-    s.useStore.setState(store);
+    const s = page(); s.useStore.setState(store);
     if (id) await s.open(id);
     if (nodes) await s.answer(NODES(id), nodes);
     await run(s); s.close();
@@ -315,7 +314,6 @@ await onPage(COLD, 1, outline(1), async (s) => {
     check('…then the hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
 });
 await onPage(COLD, 9, [], async (s) => {
-    // An old link opened cold: the refusal comes before the list.
     await answerNoHub(s, 9);
     check('a refusal is the answer, with or without the course list', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
 });
@@ -336,7 +334,6 @@ await onPage({}, 1, null, async (s) => {
     check('…nor is it said of the next one opened', s.shown.join(' → ') === 'spinner → gone → spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, outline(1), async (s) => {
-    // Added on another device: this list does not have it yet.
     await answerAllHubs(s, 1);
     check('a course the list does not have yet: the list is read again', await answerList(s, projects));
     check('…and its hub opens, never "Course not found"', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
@@ -366,8 +363,7 @@ await onPage({ projectsLoaded: true }, 1, outline(1), async (s) => {
 await onPage(STALE, 1, outline(1), async (s) => {
     // The hub is the computer's, the list read after it is this device's: only its own courses.
     await s.act(async () => { s.offline([projects[1]]); });
-    await answerAllHubs(s, 1);
-    await answerList(s, [projects[1]]);
+    await answerBoth(s, 1, [projects[1]]);
     check('a list without the course is no proof it is gone', s.shown.join(' → ') === 'spinner → failed', s.shown.join(' → '));
     await s.act(async () => { s.useStore.setState({ projects }); });
     check('…and the hub shows once the list has it', s.shown.at(-1) === 'hub1' && !s.shown.includes('gone'), s.shown.join(' → '));
@@ -376,13 +372,11 @@ await onPage(COLD, 1, null, async (s) => {
     // Opened by its address, and the first list to come lacks the course.
     await answerAllHubs(s, 1);
     await s.act(async () => { s.useStore.setState({ projects: [projects[1]], projectsLoaded: true }); });
-    await answerAllHubs(s, 1);
-    await answerList(s, [projects[1]]);
+    await answerBoth(s, 1, [projects[1]]);
     check('a first list without the course does not leave the page loading', s.shown.join(' → ') === 'spinner → failed' && s.text().includes('Try again'), s.shown.join(' → '));
     check('…and nothing goes on asking', s.waiting(HUB(1)) + s.waiting(LIST) === 0, `${s.waiting(HUB(1))} ${s.waiting(LIST)}`);
 });
 await onPage(STALE, 1, outline(1), async (s) => {
-    // The re-read of the list fails.
     await answerAllHubs(s, 1);
     await quiet(async () => { while (await s.answer(LIST, { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
     const again = s.button('Try again');
@@ -394,39 +388,33 @@ await onPage(STALE, 1, outline(1), async (s) => {
     check('a list that cannot be read again is a failed load, with its reason', s.shown.join(' → ') === 'spinner → failed' && s.text().includes('boom'), `${s.shown.join(' → ')} | ${s.text().slice(0, 120)}`);
 });
 await onPage({ ...STALE, projectsLoadError: new Error('old') }, 1, outline(1), async (s) => {
-    // The list could not be read again earlier, before this course was opened.
-    await s.answer(HUB(1), hub(1));
-    await answerAllHubs(s, 1);
-    await answerList(s, projects);
+    await answerBoth(s, 1, projects);
     check('an old failure of the list is not said of the course being opened', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, null, async (s) => {
     // Three loads of the list, each started while the one before is out.
-    const load = () => s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); await settle(); });
     await answerAllHubs(s, 1);
-    await load();
+    await reread(s);
     while (s.waiting(LIST) > 1) await s.answer(LIST, projects);
-    await load();
+    await reread(s);
     await s.answer(LIST, projects);
     check('a list read replaced twice waits for the last one', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
     await answerList(s, projects);
     check('…and the last one opens the hub', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, outline(1), async (s) => {
-    // The hub fails for a course this list does not have: no proof it is gone.
-    // A 404 without the server's key: a gateway's, not the server's word.
+    // A 404 without the server's key is a gateway's: no proof the course is gone.
     await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 404 })) { /* every copy fails */ } });
     check('a hub that fails for an unlisted course could not load', s.shown.join(' → ') === 'spinner → failed', s.shown.join(' → '));
     await press(s, 'Try again');
-    await answerAllHubs(s, 1);
-    await answerList(s, projects);
+    await answerBoth(s, 1, projects);
     check('…and Try again opens it, never "Course not found"', s.shown.at(-1) === 'hub1' && !s.shown.includes('gone'), s.shown.join(' → '));
 });
 await onPage(COLD, null, null, async (s) => {
     // Opened without the computer: the list has only this device's courses, and not course 1.
     await s.act(async () => { s.offline([projects[1]]); });
     await s.open(1);
-    await s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); await settle(); });
+    await reread(s);
     check("the list is this device's own", s.useStore.getState().projects.length === 1);
     await quiet(() => s.lose(HUB(1)));
     check('offline, a course that is not on this device is waited for, never "not found"', s.shown.join(' → ') === 'spinner → failed' && s.text().includes('Waiting for your study hub'), `${s.shown.join(' → ')} | ${s.text().slice(0, 120)}`);
@@ -440,7 +428,7 @@ await onPage(COLD, null, null, async (s) => {
 await onPage(STALE, 1, outline(1), async (s) => {
     // The re-read fails while a newer load of the list is out: the newer one decides.
     await answerAllHubs(s, 1);
-    await s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); });
+    await reread(s);
     await quiet(async () => { while (s.waiting(LIST) > 1) await s.answer(LIST, { error: 'boom' }, { status: 500 }); });
     check('a list read that fails while a newer one is out says nothing', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
     await answerList(s, projects);
