@@ -36,6 +36,7 @@ import { freeColour } from '../utils/freeColour';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
+import { isolate } from '../utils/direction';
 import type { TFunction } from 'i18next';
 import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
@@ -99,6 +100,9 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
     );
 }
 
+/** A check's reason inside a sentence that brings its own full stop. Often the server's English, so it keeps its own direction. */
+const said = (reason: string | null | undefined) => isolate(reason?.replace(/[.。।]([)）]*)$/, '$1'));
+
 /**
  * What a check said, beside the button it unlocks (alone in the foot when it
  * refused the item). `undefined` is a check still
@@ -119,12 +123,12 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
         return (
             <ActionState tone="warning">
                 {what === 'card' && check.detail?.answer
-                    ? t("Not offered: this answer looks wrong. A second AI, not shown it, answered “{{answer}}”, and when shown both answers it chose that one.", { answer: check.detail.answer })
-                    : t("Not offered: {{reason}}.", { reason: check.reason })}
+                    ? t("Not offered: this answer looks wrong. A second AI, not shown it, answered “{{answer}}”, and when shown both answers it chose that one.", { answer: isolate(check.detail.answer) })
+                    : t("Not offered: {{reason}}.", { reason: said(check.reason) })}
             </ActionState>
         );
     }
-    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: check.reason })}</ActionState>;
+    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: said(check.reason) })}</ActionState>;
 }
 
 /**
@@ -141,6 +145,7 @@ let lastCheckRequest = 0;
 /** Every mounted preview, told when a verdict lands, even one from a request it has moved on from. */
 const checkListeners = new Set<() => void>();
 function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>, enabled: boolean): (AssistantCheck | undefined)[] {
+    const { t } = useTranslation();
     const key = JSON.stringify(ids);
     const [, settled] = useReducer((n: number) => n + 1, 0);
     useEffect(() => { checkListeners.add(settled); return () => { checkListeners.delete(settled); }; }, []);
@@ -165,7 +170,10 @@ function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>,
         // `ask` is rebuilt every render; the ids say what it asks about.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key, enabled]);
-    return ids.map(id => checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined));
+    return ids.map(id => {
+        const check = checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined);
+        return check?.noModel ? { ...check, reason: t("No AI model is connected.") } : check;
+    });
 }
 
 type CardOutcome = NonNullable<ReturnType<typeof outcomes.get>>;
@@ -222,6 +230,9 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
     return { outcome, busy, similar, inactive, add, undo };
 }
 
+/** The line that says which way a pair's card asks ("*English → Dutch*"), which is not its question. */
+const COMPARE_WAY = /^\*(?:\\.|[^*\\\n])+ → (?:\\.|[^*\\\n])+\*\r?\n\r?\n/;
+
 /** What the check said and Add card, then Added and Undo: the foot of every offered card. */
 function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; inset?: boolean }) {
     const { t } = useTranslation();
@@ -234,7 +245,7 @@ function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCard
         <>
             {!outcome && (similar || inactive) && (
                 <div className={cx('space-y-1 text-help text-muted', inset !== false && 'px-3 pb-2')}>
-                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar })}</p>}
+                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: isolate(similar.replace(COMPARE_WAY, '')) })}</p>}
                     {inactive && <p>{t("This course is not active, so the card will not come up in your reviews.")}</p>}
                 </div>
             )}
@@ -290,11 +301,17 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
  * since a cold answer to the front proves only the back (`compareCheck`).
  */
 export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; turnKey: string }) {
-    const { t } = useTranslation();
+    // Mounted per pair: Added and Undo belong to the card that was added, so a
+    // pair that changes in place starts again as a fresh offer.
+    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
+    return <CompareCardOffer key={key} offerKey={key} card={card} labels={labels} />;
+}
+
+function CompareCardOffer({ card, labels, offerKey: key }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; offerKey: string }) {
+    const { t, i18n } = useTranslation();
     const resolved = labels[card.nodeId];
     // `topic: 4:17` names the course too: a node of another course is no card.
     const label = (resolved?.kind === 'topic' || resolved?.kind === 'stage') && resolved.projectId === card.projectId ? resolved : null;
-    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
     const asked = [{ nodeId: card.nodeId, front: card.front, back: card.back }];
     if (card.reverse) asked.push({ nodeId: card.nodeId, ...card.reverse });
     // One request per direction: in one, the checker would read each
@@ -302,18 +319,20 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
     // Keyed by exactly what is asked: a reverse that changes is asked again.
     const checks = useChecks(asked.map(c => `${key}:check:${JSON.stringify(c)}`), () => Promise.all(asked.map(c => api.checkAssistantProposals({ cards: [c] }).then(r => r.cards[0]))), label != null);
     const check = compareCheck(checks, card.reverse !== null, {
-        reverse: why => (why ? t("asked the other way round, {{reason}}", { reason: why }) : t("asked the other way round, a second AI disagreed")),
-        unchecked: why => (why ? t("the translation could not be checked ({{reason}})", { reason: why }) : t("the translation could not be checked")),
+        reverse: why => (why ? t("asked the other way round, {{reason}}", { reason: said(why) }) : t("asked the other way round, a second AI disagreed")),
+        unchecked: why => (why ? t("the translation could not be checked ({{reason}})", { reason: said(why) }) : t("the translation could not be checked")),
     }) as AssistantCheck | undefined;
     const state = useCardAdd(key, card, label);
     if (!label) return null;
+    // The app's own words, so they run the interface's way under an answer
+    // written the other way; the names inside keep theirs.
     return (
-        <div className="not-prose space-y-2">
+        <div dir={i18n.dir?.()} className="not-prose space-y-2">
             <p className="inline-flex max-w-full items-center gap-2 text-help text-muted">
                 <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 truncate" title={`${label.title} · ${label.projectName}`}>
-                    {t("As a card for {{topic}}", { topic: label.title })}
-                    <span> · {label.projectName}</span>
+                    {t("As a card for {{topic}}", { topic: isolate(label.title) })}
+                    <span> · <bdi>{label.projectName}</bdi></span>
                 </span>
             </p>
             <CardAddFoot state={state} check={check} inset={false} />

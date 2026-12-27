@@ -17,7 +17,7 @@ import {
 } from './mapLabels';
 import {
     CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH, JOURNEY_STOP_RADIUS, JOURNEY_STOP_HALO,
-    JOURNEY_HALO_ALPHA, ARROW_MIN_LENGTH, ARROW_SIZE, TRACE_REGION_DIM, LOOK_AHEAD, FIT_AHEAD,
+    JOURNEY_HALO_ALPHA, ARROW_MIN_LENGTH, ARROW_SIZE, TRACE_REGION_DIM, TRACE_VISIT_NAME, LOOK_AHEAD, FIT_AHEAD,
     ZOOM_DEAD_OUT, ZOOM_DEAD_IN, ZOOM_OUT_OMEGA, ZOOM_IN_OMEGA, END_OMEGA, END_ZOOM_OMEGA,
     IDLE_GAP_MS, paintHead,
 } from './journeyStyle';
@@ -35,7 +35,7 @@ import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuil
 import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
-import { nameSpot, type NameSpot } from './countryNames';
+import { STRANGER, nameSpot, nameSpots, type NameSpot } from './countryNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { flatHomeYaw, keepHome, landView, lastHome } from './homeView';
@@ -298,6 +298,8 @@ const NAMED_AT_PX = 160;
 /** …and steps aside for its circles as they are when its cities are this
  *  half-wide on screen, px: out, and their names not yet. */
 const CIRCLES_AT_CITY_PX = 14;
+/** What one of the open course's circles under the name of a country it visits costs that place. */
+const VISIT_COST = 4;
 /** What finding places may take of one frame, ms: the rest wait for the next. */
 const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
@@ -520,8 +522,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const lookedAtRef = useRef<{ of: unknown[]; turn: number }>({ of: [], turn: 0 });
     /** Each country's name: its one place (`countryNames.ts`), what that was
      *  worked out from, how far it has faded in and since when it has had room.
-     *  `next` is a better place found since, taken once nobody is looking. */
-    const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
+     *  `next` is a better place found since, taken once nobody is looking; `hung`,
+     *  that its place may be out over its coast, which only a visited one's is. */
+    const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; others: NameSpot[]; hung: boolean; nextHung: boolean; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
@@ -738,14 +741,27 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         for (const p of tracePlaces.values()) ids.add(p.regionId);
         return ids;
     }, [tracePlaces]);
+    /** Those of them that are mostly another course's: faded with the rest, but for the course's own
+     *  cities. None where most of the course stands in such countries: then they are where it is. */
+    const visited = useMemo(() => {
+        const ids = new Set<number>();
+        if (!tracePlaces) return ids;
+        let away = 0;
+        for (const p of placed) {
+            const its = p.topics.filter(t => tracePlaces.has(t.topic.id)).length;
+            if (its && its * 2 < p.topics.length) { ids.add(p.region.id); away += its; }
+        }
+        if (away * 2 > tracePlaces.size) ids.clear();
+        return ids;
+    }, [placed, tracePlaces]);
 
     const live = useRef({
         placed, terrain, selectedId, matches, colorMode, hues, onSelect, onOpenTopic,
-        trace, journeyStep, tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById,
+        trace, journeyStep, tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById,
     });
     live.current = {
         placed, terrain, selectedId, matches, colorMode, hues, onSelect, onOpenTopic,
-        trace, journeyStep, tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById,
+        trace, journeyStep, tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById,
     };
     /** Canvas pixels per CSS pixel — set by the sizing observer, read by the
      *  draw, so the two can never scale by different numbers. */
@@ -1016,7 +1032,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // frame's reading and the arrow drawn from the next one's.
         const {
             trace: tracing, journeyStep: stepNow, tracePlaces: traceAt,
-            tracedRegions: tracedIn, pace: paceNow,
+            tracedRegions: tracedIn, visited: visits, pace: paceNow,
         } = live.current;
         // A course let go leaves the sheet exactly where it is: camera, scale and middle. The
         // player gives its room back and the phone's list grows, and the lift takes the difference
@@ -1381,6 +1397,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             }
             return known;
         };
+        /** The ground of a topic as in a country of its own course alone: that course's colour, as far as the topic is. */
+        const ownPaint = (topic: AtlasTopic): string => {
+            const share = shareOf(topic), key = `own${topic.projectId}:${share.toFixed(2)}`;
+            let known = groundPaints.get(key);
+            if (!known) groundPaints.set(key, known = groundOf([{ id: topic.id, projectId: topic.projectId, share }],
+                [{ id: topic.projectId, count: 1 }], paint, courseHue, accent, dark));
+            return known.country;
+        };
         const focus = hoverRef.current || pinnedRef.current;
         const carded = pinnedRef.current || focus;
 
@@ -1672,9 +1696,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         /** How present a region is on this frame: search and a traced course
          *  both dim the rest, and multiply rather than replace each other. */
         const presence = new Map<number, number>();
+        const aside = (id: number) => !!tracedIn && (!tracedIn.has(id) || visits.has(id));
         for (const p of all) {
             presence.set(p.region.id, (regionMatches(p.region) ? 1 : 0.16)
-                * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1));
+                * (aside(p.region.id) ? TRACE_REGION_DIM : 1));
         }
 
         // Shallow water: the coastline stroked wide and faint BEFORE the land,
@@ -1796,8 +1821,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const its = cities.get(land.id);
                 if (!its) continue;
                 const { open, lines } = its;
-                // Open for its circles alone: its cities are too small to draw.
-                if (open.borders <= 0.01 && open.ground <= 0.01) continue;
+                const visiting = visits.has(land.id);
+                // Open for its circles alone: its cities are too small to draw, but for those the picked
+                // course has in a country it only visits. Nothing else there says that they are its.
+                if (open.borders <= 0.01 && open.ground <= 0.01 && !visiting) continue;
                 const country = cityMap.get(land.id);
                 const p = byRegion.get(land.id);
                 if (!country || !p || !land.loops.some(facesUs)) continue;
@@ -1816,10 +1843,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
                     const off = !!traceAt && !traceAt.has(c.id);
+                    // A country it only visits is faded as a whole, and its own city stands on that in its own colour.
+                    if (visiting && off) continue;
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
-                    const fill = off ? palette.ground : ground.cities.get(c.id) ?? ground.country;
-                    if (fill === ground.country || !c.loops.some(facesUs)) continue;
+                    const fill = off ? palette.ground : visiting ? ownPaint(topic) : ground.cities.get(c.id) ?? ground.country;
+                    if ((fill === ground.country && !visiting) || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
                         ctx.beginPath();
@@ -1833,7 +1862,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    ctx.globalAlpha = open.ground * here * (off ? 0.75 : 1);
+                    ctx.globalAlpha = visiting ? cityFadeRef.current * (regionMatches(p.region) ? 1 : here) : open.ground * here * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
                 }
@@ -2286,8 +2315,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
-            undimmed: regionMatches(p.region) && (!namedFirst || namedFirst.has(p.region.id)),
-            size: p.region.size,
+            undimmed: regionMatches(p.region) && (!namedFirst || (namedFirst.has(p.region.id) && !visits.has(p.region.id))),
+            // One the course visits comes after its own, and before all it has nothing in.
+            size: p.region.size + (visits.has(p.region.id) ? 1e6 : 0),
         });
         const named = [...visible].sort((a, b) => labelOrder(regionClaim(a.p), regionClaim(b.p)) || a.p.region.id - b.p.region.id);
         // Off means the measure-and-wrap pass does not happen, not that it
@@ -2303,14 +2333,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const lookedFor: { x: number; y: number }[] = [];
         const walked = tracing ? new Set(tracing.journey) : null;
         if (matched || walked) for (const { p } of visible) for (const t of p.topics) {
-            if (!matched?.has(t.topic.id) && !walked?.has(t.topic.id)) continue;
+            if (!matched?.has(t.topic.id) && !walked?.has(t.topic.id) && !(visits.has(p.region.id) && traceAt?.has(t.topic.id))) continue;
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
         // An open course's own land, and whether a box on the screen is anywhere near it. On the sheet
         // that is asked by angle: a pixel there is never more than 1/R of arc (`flatScale` is 1 or more
         // both ways), also over the sheet's cut and along its top, where one box on the screen misses.
-        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops);
+        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => !aside(t.id)).flatMap(t => t.loops);
         const courseBoxes = flat ? [] : courseLoops.map(l => {
             const c = capOnScreen(turn(l.centre), Math.min(l.reach, Math.PI / 2), cx, cy, R, flat), reach = Math.max(c.rx, c.ry) * 1.2;
             return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach, y1: c.y + reach };
@@ -2321,72 +2351,113 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             return !mid || courseLoops.some(l => angleBetween(mid, l.centre) < l.reach + half);
         };
         /** Whether a name's lines, `air` px wider all round, reach onto the open course's land. */
-        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => {
+        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => nearCourse(r.x0 - air, r.y0 - air, r.x1 + air, r.y1 + air)
+            && onLand(r, air, owner => tracedIn!.has(owner) && !visits.has(owner)));
+        const onLand = (r: Box, air: number, whose: (owner: number) => boolean) => {
             const x0 = r.x0 - air, x1 = r.x1 + air, y0 = r.y0 - air, y1 = r.y1 + air;
-            if (!nearCourse(x0, y0, x1, y1)) return false;
             const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
             for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
                 const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
-                if (at && tracedIn!.has(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
+                if (at && whose(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
             }
             return false;
-        });
+        };
+        /** Whether a name's lines lie on their own land, and on no stranger's much more than on it.
+         *  One that is there already may be on a stranger's more, and over water miss its own by a step. */
+        const onItsOwn = (rows: readonly Box[], id: number, there: boolean) => {
+            const on = new Map<number, number>();
+            for (const r of rows) onLand(r, 0, owner => { on.set(owner, (on.get(owner) ?? 0) + 1); return false; });
+            const own = on.get(id) ?? 0;
+            on.delete(OCEAN);
+            return there ? (own > 0 || rows.some(r => onLand(r, NAME_LAND_STEP, owner => owner === id))) && [...on.values()].every(n => n <= own * STRANGER * 2 + 2)
+                : own > 0 && [...on.values()].every(n => n <= own * STRANGER + 1);
+        };
         const namingFrom = performance.now(), frame = nameFrame.current;
+        let placing = 0;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
             if (!showNames && !isSelected) continue;
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
-            const of = [p.region.label, p.topics, scale, terrain];
+            // One the course visits is looked for as the map is now, over its coast too: how much of it the
+            // course's circles take is another thing at every zoom.
+            const visited = visits.has(id), of = [p.region.label, p.topics, scale, terrain, visited && traceAt, visited && Math.round(Math.log2(R) * 3)];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
-            if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
+            if (stale && !capture && placing > 0 && performance.now() - namingFrom > NAMING_MS) fading = true;
             else if (stale) {
+                placing++;
                 const close = CIRCLES_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
-                const spot = nameSpot({
-                    id, u: p.u, cap: p.cap, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close, scale: NAMED_AT_PX,
-                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
+                const per = visited ? R : NAMED_AT_PX;
+                const land = {
+                    id, u: p.u, cap: p.cap, scale: per, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close,
+                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * per), weight: 700 })
                         .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
-                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN,
+                    ownerAt: (at: Vec3) => terrain.ownerNear(at, NAME_GROUND_PX / per), ocean: OCEAN,
+                };
+                const others = !visited ? [] : nameSpots({
+                    // Of the circles there only the course's own are drawn.
+                    ...land, circles: p.topics.filter(t => traceAt?.has(t.topic.id)).map(t => t.u), circle: circleR / R, covered: VISIT_COST, close: R,
+                    keepOff: owner => !!tracedIn?.has(owner) && !visits.has(owner),
                 });
+                const spot = others[0] ?? nameSpot(land);
                 const ours = (s: NameSpot) => terrain.ownerNear(s.u, NAME_GROUND_PX / NAMED_AT_PX) === id;
-                const lost = !name?.spot || !spot || (!ours(name.spot) && ours(spot));
-                if (!name || lost) name = { of, spot, next: null, at: 0, on: false, room: 0, frame: -1 };
+                // One that hangs over its coast is asked for its land where it is drawn.
+                const lost = !name?.spot || !spot || (!visited && !name.hung && !ours(name.spot) && ours(spot));
+                if (!name || lost) name = { of, spot, next: null, others, hung: visited, nextHung: visited, at: 0, on: false, room: 0, frame: -1 };
                 else {
                     // The library changed under a name that is on the map: it stays
                     // where it is, with its new words if it was renamed.
                     if (name.of[0] !== of[0]) name.spot = { u: name.spot!.u, layout: spot!.layout };
                     name.of = of;
                     name.next = spot;
+                    name.nextHung = visited;
+                    name.others = others;
                 }
                 countryNames.set(id, name);
             }
             if (!name?.spot) continue;
             // Back from out of sight: it comes in anew.
             if (name.frame !== frame - 1) { name.at = 0; name.on = false; name.room = 0; }
-            if (name.next && !name.on && !name.at) { name.spot = name.next; name.next = null; }
+            if (name.next && !name.on && !name.at) { name.spot = name.next; name.next = null; name.hung = name.nextHung; }
             name.frame = frame;
-            const at = turn(name.spot.u), facing = flat ? 1 : at[2];
-            const x = cx + at[0] * R, y = cy - at[1] * R;
-            // Smaller as its land turns away, or the names near the rim have no room
-            // beside each other: a picture grows and shrinks without a step.
-            const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
-            const box = labeller.nameBox(name.spot.layout, x, y, size);
-            const rows = labeller.nameRows(name.spot.layout, x, y, size);
-            const more = name.on ? 0 : NAME_ROOM_IN;
-            const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
-            const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
-                && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
-                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
-                && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
-                // A faded country's name stays off the land of the course that faded it. One that comes
-                // in is looked at both ways: the wider look has other points, and can miss what the next
-                // frame's finds, and the name would come and go for ever.
-                && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
+            const more = name.on ? 0 : NAME_ROOM_IN, was = name;
+            /** The name at one of its places, as the map is now, and whether there is room for it. */
+            const look = (spot: NameSpot) => {
+                const at = turn(spot.u), facing = flat ? 1 : at[2];
+                const x = cx + at[0] * R, y = cy - at[1] * R;
+                // Smaller as its land turns away, or the names near the rim have no room
+                // beside each other: a picture grows and shrinks without a step.
+                const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
+                const box = labeller.nameBox(spot.layout, x, y, size);
+                const rows = labeller.nameRows(spot.layout, x, y, size);
+                const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
+                const fits = !cityNamesIn && facing > NAME_LIMB[was.on ? 0 : 1]
+                    && (isSelected || on > MIN_NAMED_RADIUS * (was.on ? 0.92 : 1))
+                    && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
+                    && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
+                    && (was.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
+                    // A faded country's name stays off the land of the course that faded it. One that comes
+                    // in is looked at both ways: the wider look has other points, and can miss what the next
+                    // frame's finds, and the name would come and go for ever.
+                    && (!aside(id) || isSelected || !(onCourseLand(rows, 0) || (!was.on && onCourseLand(rows, NAME_LAND_STEP / 2))))
+                    // Closer in it can come off the coast it hung from, and further out lie on a neighbour. No
+                    // longer visited, it goes, and comes back on its land.
+                    && (visited ? onItsOwn(rows, id, was.on) : !was.hung);
+                return { x, y, size, rows, fits };
+            };
+            let seen = look(name.spot);
+            // Out of sight it takes the first of its places that is free.
+            if (visited && !seen.fits && !name.on && !name.at && !cityNamesIn && (isSelected || on > MIN_NAMED_RADIUS)) for (const spot of name.others) {
+                const there = look(spot);
+                if (there.fits) { name.spot = spot; name.hung = true; seen = there; break; }
+            }
+            const { x, y, size, rows, fits } = seen;
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
+            // Gone from a place it may not stand at any more: the next frame tries its others.
+            if (name.at > 0 && !next.at && (name.hung !== visited || name.others.length)) nameSoon = true;
             name.at = next.at; name.on = next.on;
             if (name.at !== +name.on) nameFading = true;
             if (fits && !name.on) nameSoon = true;
@@ -2400,7 +2471,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // course's own regions stay bright, which is what makes the route
             // legible as a route.
             const alpha = name.at * (regionMatches(p.region) ? 1 : 0.3)
-                * (tracedIn && !tracedIn.has(id) ? TRACE_REGION_DIM : 1);
+                * (visited ? TRACE_VISIT_NAME : aside(id) ? TRACE_REGION_DIM : 1);
             // One on its way out has given its ground up already.
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
             if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
@@ -2770,7 +2841,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // something else happened to move it.
     useEffect(() => { requestDraw(); },
         [placed, terrain, selectedId, matches, colorMode, hues, palette, spinning, trace, journeyStep,
-            tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById, requestDraw]);
+            tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById, requestDraw]);
 
     // The card is on the page a moment after the pointer found its place, and
     // the names under it make room once it is there.

@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, Check, Copy } from 'lucide-react';
 import { IconButton } from './ui/Button';
 import { copyText } from '../utils/clipboard';
+import { useStore } from '../store';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import {
-    compareCard, editOrder, flowOf, langOfLabel, markedWords, sideMarkdown, SIDE_ROLES,
+    addressPieces, compareCard, editOrder, flowOf, langOfLabel, markedWords, sideMarkdown, SIDE_ROLES,
     type CompareBlock, type CompareCardProposal, type CompareSide, type DiffRun, type SideRole,
 } from '../utils/compareBlocks';
 import { k } from '../i18n';
@@ -67,9 +68,11 @@ interface CompareCardProps {
     renderText: (markdown: string) => ReactNode;
     /** A code side, highlighted with no box of its own. */
     renderCode: (language: string, code: string) => ReactNode;
+    /** A web address inside a sentence whose changed words are marked. */
+    renderLink: (address: string) => ReactNode;
 }
 
-const CompareCard = memo(function CompareCard({ block, renderText, renderCode }: CompareCardProps) {
+const CompareCard = memo(function CompareCard({ block, renderText, renderCode, renderLink }: CompareCardProps) {
     const { t, i18n } = useTranslation();
     const ref = useRef<HTMLDivElement>(null);
     // The group names point at the visible words, so they are read once.
@@ -116,7 +119,7 @@ const CompareCard = memo(function CompareCard({ block, renderText, renderCode }:
 
     const body = (side: CompareSide, i: number) => {
         if (diff) {
-            const marked = <MarkedText runs={diff.runs[i]} mark={order === null ? 'mark' : i === order ? 'del' : 'ins'} />;
+            const marked = <MarkedText runs={diff.runs[i]} mark={order === null ? 'mark' : i === order ? 'del' : 'ins'} renderLink={renderLink} />;
             // A translation or gloss written under the sentence keeps its own look.
             return diff.rest[i] ? <>{marked}<div className="mt-2">{renderText(diff.rest[i])}</div></> : marked;
         }
@@ -209,11 +212,15 @@ export function PairSeam({ wide, flow, tallNames = true }: { wide: boolean; flow
 /** A side's own Copy: its text alone, code without the card around it. */
 function CopySide({ side, name }: { side: CompareSide; name: string }) {
     const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
     const [copied, setCopied] = useState(false);
     const copy = async () => {
         // `copyText`: `navigator.clipboard` is undefined over plain http,
         // which is how a phone on the LAN opens this.
-        if (!await copyText(side.kind === 'code' ? side.text : sideMarkdown(side))) return;
+        if (!await copyText(side.kind === 'code' ? side.text : sideMarkdown(side))) {
+            addToast('error', t("Could not copy"));
+            return;
+        }
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
@@ -231,9 +238,9 @@ function CopySide({ side, name }: { side: CompareSide; name: string }) {
  * One version of a sentence with the words the other lacks marked: struck
  * and red on the wrong or earlier side, green on the fix, and one highlight
  * on both when neither is wrong. `<mark>` is announced as highlighted, so it
- * needs no words of its own.
+ * needs no words of its own. With `renderLink` a web address is a link.
  */
-export function MarkedText({ runs, mark }: { runs: DiffRun[]; mark: 'del' | 'ins' | 'mark' }) {
+export function MarkedText({ runs, mark, renderLink }: { runs: DiffRun[]; mark: 'del' | 'ins' | 'mark'; renderLink?: (address: string) => ReactNode }) {
     const { t } = useTranslation();
     const said = mark === 'del' ? t("Removed:") : mark === 'ins' ? t("Added:") : null;
     const Tag = mark;
@@ -242,13 +249,16 @@ export function MarkedText({ runs, mark }: { runs: DiffRun[]; mark: 'del' | 'ins
         : mark === 'ins'
             ? 'no-underline bg-green-100 text-green-900 dark:bg-green-500/25 dark:text-green-50'
             : 'bg-amber-100 text-amber-950 dark:bg-amber-400/25 dark:text-amber-50';
+    const words = (text: string) => (renderLink
+        ? addressPieces(text).map((p, i) => <Fragment key={i}>{p.address ? renderLink(p.text) : p.text}</Fragment>)
+        : text);
     return (
         <p className="mb-0 leading-relaxed whitespace-pre-line">
             {runs.map((r, i) => r.changed ? (
                 <Tag key={i} className={`rounded-sm px-0.5 ${tint}`}>
-                    {said && <span className="sr-only" data-read-skip>{said} </span>}{r.text}
+                    {said && <span className="sr-only" data-read-skip>{said} </span>}{words(r.text)}
                 </Tag>
-            ) : <Fragment key={i}>{r.text}</Fragment>)}
+            ) : <Fragment key={i}>{words(r.text)}</Fragment>)}
         </p>
     );
 }
