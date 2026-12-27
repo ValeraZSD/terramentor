@@ -406,13 +406,13 @@ function liveTarget(p) {
         return { ref: `q:${p.uuid}`, kind: 'question', nodeId: home.nodeId, projectId: projectOf(home.nodeId), item: questionView(home.question), modelWritten: true, parsed: p };
     }
     if (p.type === 'card') {
-        const card = stmt('SELECT id, node_id, front, back, generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId);
+        const card = stmt('SELECT id, node_id, front, back, covers, generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId);
         if (!card) return null;
         return {
             ref: `card:${card.id}`, kind: 'card', nodeId: card.node_id, projectId: projectOf(card.node_id),
             // An imported card is parked like the learner's own, never deleted
             // as the app's: the deck or course file they chose is its source.
-            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
+            item: { front: card.front, back: card.back, ...(card.covers ? { covered: true } : {}) }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
         };
     }
     if (p.type === 'probe') {
