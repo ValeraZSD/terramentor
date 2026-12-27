@@ -653,16 +653,17 @@ ok('...transparent pixels do not count, and an all-transparent photo has no colo
 
 // A card's picture gives up the height its card lacks, down to half its own,
 // so the back's photo is seen whole under its answer instead of under the ratings.
-let fitPicture = null;
+let fitPicture = null, scrollToAnswer = () => null;
 try {
     const out = join(scratch, 'fitPicture.mjs');
     await require('esbuild').build({ entryPoints: [join(SRC, 'utils/fitPicture.ts')], bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent' });
-    fitPicture = (await import(pathToFileURL(out).href)).fitPictureHeight;
+    ({ fitPictureHeight: fitPicture, scrollToAnswer } = await import(pathToFileURL(out).href));
 } catch { fitPicture = null; }
 const fit = (full, over) => (fitPicture ? fitPicture(full, over) : null);
 ok('a card that fits keeps its picture whole; one short by 100 px takes the 100 px from the picture', fit(320, 0) === 320 && fit(320, -40) === 320 && fit(320, 100) === 220,
     JSON.stringify([fit(320, 0), fit(320, -40), fit(320, 100)]));
 ok('...but never below half its height: past that the card scrolls', fit(320, 250) === 160, JSON.stringify(fit(320, 250)));
+ok('...to the answer under it, and no further than where a long answer starts', [[50, 90, 200], [180, 230, 200], [180, 900, 200]].map(a => scrollToAnswer(...a)).join() === '0,30,180');
 
 // ---- 11. where a topic is named next to the card ---------------------------------------
 section('11. a photo card is not served where its topic is named beside it');
