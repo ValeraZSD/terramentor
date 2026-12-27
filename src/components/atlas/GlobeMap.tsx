@@ -153,16 +153,16 @@ export interface GlobeStage {
     inset: number;
     /** Turn slowly for as long as this holds. */
     drift: boolean;
-    /** What the page marks on the planet: no country's name is written over one of these. */
-    lights: () => Vec3[];
+    /** What the page calls a country; one it has no name for is left without. */
+    nameOf: (region: AtlasRegion) => string | null;
     /** What of the page stands over the planet, its buttons and its words: no name is written there. In CSS pixels. */
     covered: () => Box[];
     /** The countries' names go on a canvas of the page's, over whatever it lays on the land. */
     names: () => HTMLCanvasElement | null;
     /** The page still shows the old land over this one: a country that is new has no name before its land is seen. */
     veiled: () => boolean;
-    /** Called at the end of every frame the planet draws. */
-    onPaint: () => void;
+    /** Called at the end of every frame the planet draws, with the lines of every name on it and how far it is there. */
+    onPaint: (names: { rows: Box[]; a: number }[]) => void;
     /** The reader took the planet in hand. */
     onTake: () => void;
 }
@@ -298,8 +298,8 @@ const DRIFT_MS = 4800;
 const DRIFT_EASE_MS = 1600;
 /** …and how long a stage's own turn takes to begin or to come to rest, in seconds. */
 const STAGE_EASE_S = 1.2;
-/** The room a light of the page's keeps from a country's name, in CSS pixels. */
-const LIGHT_CLEAR = 9;
+/** On a stage the circles are the page's lights: a name goes further out of their way than of the map's own. */
+const LIGHT_COST = 2;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -2385,11 +2385,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
-        const lit: { x: number; y: number }[] = [];
-        for (const u of stageRef.current?.lights() ?? []) {
-            const v = turn(u);
-            if (v[2] > 0) lit.push(project(v, cx, cy, R));
-        }
         // An open course's own land, and whether a box on the screen is anywhere near it. On the sheet
         // that is asked by angle: a pixel there is never more than 1/R of arc (`flatScale` is 1 or more
         // both ways), also over the sheet's cut and along its top, where one box on the screen misses.
@@ -2417,11 +2412,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
-            if (!showNames && !isSelected) continue;
+            const label = stageRef.current ? stageRef.current.nameOf(p.region) : p.region.label;
+            if (!label || (!showNames && !isSelected)) continue;
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
-            const of = [p.region.label, p.topics, scale, terrain];
+            const of = [label, p.topics, scale, terrain];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
             if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
@@ -2429,9 +2425,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const close = CIRCLES_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
                 const spot = nameSpot({
                     id, u: p.u, cap: p.cap, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close, scale: NAMED_AT_PX,
-                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
+                    layouts: labeller.layouts(label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
                         .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
-                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN,
+                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN, covered: stageRef.current ? LIGHT_COST : undefined,
                 });
                 const ours = (s: NameSpot) => terrain.ownerNear(s.u, NAME_GROUND_PX / NAMED_AT_PX) === id;
                 const lost = !name?.spot || !spot || (!ours(name.spot) && ours(spot));
@@ -2465,7 +2461,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // A stage's planet has nothing round it: a name that ran over its rim would hang in the air.
                 && (!stageRef.current || rows.every(r => Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && !lit.some(c => rows.some(r => c.x > r.x0 - LIGHT_CLEAR && c.x < r.x1 + LIGHT_CLEAR && c.y > r.y0 - LIGHT_CLEAR && c.y < r.y1 + LIGHT_CLEAR))
                 && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
                 // A faded country's name stays off the land of the course that faded it. One that comes
                 // in is looked at both ways: the wider look has other points, and can miss what the next
@@ -2781,7 +2776,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         drawHead?.();
 
         drawnRef.current = { placed: all, open: opened };
-        stageRef.current?.onPaint();
+        stageRef.current?.onPaint(landNames);
 
         // The card follows whatever it is anchored to, because the thing it is
         // anchored to MOVES: on a turning planet a card that stayed put would

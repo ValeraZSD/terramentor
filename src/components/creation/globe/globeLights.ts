@@ -5,7 +5,7 @@
  * the same memory the islands are drawn from (`sceneState.ts`):
  *
  *  - a planned topic is a small ring at the place its meaning gave it;
- *  - the topic in work is a ring that breathes, with its title;
+ *  - the topic in work is a ring that breathes;
  *  - a written topic is lit: a spark flies to it over the ground from the topic
  *    written before, and its light comes on where the spark lands.
  *
@@ -15,8 +15,6 @@
 import type { GlobeView } from '../../atlas/GlobeMap';
 import { slerp } from '../../atlas/globeFlight';
 import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
-import { contentDirection, isRtl } from '../../../utils/direction';
-import { characters } from '../../answer/charDiff';
 import type { SceneMoment, SceneTopic } from '../sceneState';
 
 /** How long a spark is in the air, in seconds. */
@@ -35,6 +33,9 @@ const TAIL = 14;
 const POOL = 52;
 /** Below this a place is on the rim, and goes out before it is round the back. */
 const LIMB = 0.34;
+/** A light under a name loses this much of itself, from this many pixels beside it on. */
+const UNDER = 0.6;
+const UNDER_PX = 10;
 
 export interface Place {
     u: Vec3;
@@ -52,14 +53,10 @@ export interface LightsLook {
     /** Motion is reduced: nothing flies or breathes, things fade in. */
     still: boolean;
     em: number;
-    font: string;
     accent: [number, number, number];
-    ink: string;
     /** The colour a light stands off the land with. */
     ring: string;
-    /** No title is written above this line: the corner buttons are there. */
-    top: number;
-    /** …nor below this one, where the page's own words begin. */
+    /** Where the page's own words begin. */
     bottom: number;
 }
 
@@ -109,10 +106,11 @@ const STARS = Array.from({ length: 170 }, (_, i) => {
     return { x: r(12.9898), y: r(78.233), s: 0.5 + r(37.719) ** 3 * 1.1, a: 0.16 + 0.5 * r(93.989) ** 2 };
 });
 
+/** A name on the land: its lines, in the picture's pixels, and how far it is there. */
+export interface Named { rows: { x0: number; y0: number; x1: number; y1: number }[]; a: number }
+
 export interface Lights {
-    draw: (g: CanvasRenderingContext2D, view: GlobeView, moment: SceneMoment, places: Map<string, Place>, seen: number) => void;
-    /** Where the title of the topic in work was last written, or null. */
-    title: () => { x0: number; y0: number; x1: number; y1: number } | null;
+    draw: (g: CanvasRenderingContext2D, view: GlobeView, moment: SceneMoment, places: Map<string, Place>, names: Named[]) => void;
 }
 
 export function createLights(look: LightsLook): Lights {
@@ -135,14 +133,14 @@ export function createLights(look: LightsLook): Lights {
     };
 
     /** The air round the planet, and on a dark page the sky behind it. */
-    const sky = (g: CanvasRenderingContext2D, v: GlobeView, seen: number) => {
+    const sky = (g: CanvasRenderingContext2D, v: GlobeView) => {
         if (dark) {
             g.fillStyle = css(mix(accent, [1, 1, 1], 0.8), 1);
             for (const s of STARS) {
                 const x = s.x * w, y = s.y * h;
                 const d = Math.hypot(x - v.cx, y - v.cy) / v.R;
                 if (d < 1.03) continue;
-                g.globalAlpha = s.a * seen * clamp((d - 1.03) / 0.12, 0, 1);
+                g.globalAlpha = s.a * clamp((d - 1.03) / 0.12, 0, 1);
                 g.beginPath();
                 g.arc(x, y, s.s, 0, 7);
                 g.fill();
@@ -150,7 +148,7 @@ export function createLights(look: LightsLook): Lights {
         }
         const air = g.createRadialGradient(v.cx, v.cy, v.R * 0.93, v.cx, v.cy, v.R * 1.17);
         const c = dark ? mix(accent, [0.55, 0.75, 1], 0.45) : mix(accent, [0.45, 0.62, 0.85], 0.5);
-        const a = (dark ? 0.34 : 0.2) * seen;
+        const a = dark ? 0.34 : 0.2;
         air.addColorStop(0, css(c, 0));
         air.addColorStop(0.27, css(c, a * 0.55));
         air.addColorStop(0.3, css(c, a));
@@ -171,61 +169,29 @@ export function createLights(look: LightsLook): Lights {
             g.arc(v.cx, v.cy, v.R, 0, Math.PI * 2);
             g.fill();
         };
-        g.globalAlpha = seen;
+        g.globalAlpha = 1;
         const deep = dark ? [0.01, 0.02, 0.05] : [0.1, 0.2, 0.34];
         ball(-0.34, -0.42, 0.55, 1.62, [[0, css(deep, 0)], [0.45, css(deep, dark ? 0.2 : 0.06)], [1, css(deep, dark ? 0.72 : 0.3)]]);
         ball(-0.42, -0.5, 0, 0.95, [[0, css([1, 1, 1], dark ? 0.13 : 0.34)], [0.5, css([1, 1, 1], dark ? 0.045 : 0.12)], [1, css([1, 1, 1], 0)]]);
     };
 
-    let written: ReturnType<Lights['title']> = null;
-    /** The title of the topic in work, on a slip of its own: the land under it has names too. */
-    const slip = (g: CanvasRenderingContext2D, text: string, x: number, y: number, off: number, a: number) => {
-        if (a <= 0.02) return;
-        const px = 13.5 * em;
-        g.font = `600 ${px}px ${look.font}`;
-        // A title is written in its own direction, whatever the page's is.
-        g.direction = contentDirection(text) ?? (isRtl() ? 'rtl' : 'ltr');
-        const most = Math.min(w * 0.7, 270 * em);
-        let shown = text;
-        if (g.measureText(shown).width > most) {
-            const signs = characters(text);
-            while (signs.length > 4 && g.measureText(`${signs.join('')}…`).width > most) signs.pop();
-            shown = `${signs.join('').trimEnd()}…`;
-        }
-        const wide = g.measureText(shown).width + 18 * em, high = 25 * em;
-        const left = clamp(x - wide / 2, 8, w - wide - 8);
-        const above = y - off - high >= look.top;
-        const top = above ? y - off - high : y + off;
-        if (top + high > look.bottom) return;
-        written = { x0: left - 3, y0: top - 3, x1: left + wide + 3, y1: top + high + 3 };
-        g.globalAlpha = a * 0.94;
-        g.beginPath();
-        g.roundRect(left, top, wide, high, high / 2);
-        const foot = clamp(x, left + high / 2 + 5, left + wide - high / 2 - 5), tip = above ? top + high : top, dir = above ? 5 : -5;
-        g.moveTo(foot - 5, tip - Math.sign(dir) * 0.5);
-        g.lineTo(foot, tip + dir);
-        g.lineTo(foot + 5, tip - Math.sign(dir) * 0.5);
-        g.fillStyle = dark ? css(mix(accent, [0.03, 0.05, 0.09], 0.8), 1) : css([1, 1, 1], 1);
-        g.shadowColor = `rgba(0,0,0,${dark ? 0.5 : 0.22})`;
-        g.shadowBlur = 8;
-        g.fill();
-        g.shadowBlur = 0;
-        g.globalAlpha = a;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillStyle = dark ? css([1, 1, 1], 1) : look.ink;
-        g.fillText(shown, left + wide / 2, top + high / 2 + 0.5);
-    };
-
-    const draw: Lights['draw'] = (g, v, m, places, seen) => {
+    const draw: Lights['draw'] = (g, v, m, places, names) => {
         const now = m.now;
-        written = null;
-        sky(g, v, seen);
+        sky(g, v);
+        // A light that a name lies over is dimmed under it: the name is read, and the light still seen.
+        const under = (x: number, y: number) => {
+            let on = 1;
+            for (const n of names) for (const r of n.rows) {
+                const away = Math.max(r.x0 - x, x - r.x1, r.y0 - y, y - r.y1);
+                on = Math.min(on, 1 - n.a * UNDER * clamp(1 - away / UNDER_PX, 0, 1));
+            }
+            return on;
+        };
         const at = (id: string) => {
             const p = places.get(id);
             if (!p) return null;
             const u = placeAt(p, now), s = v.spot(u, 0.004);
-            return { p, u, x: s.x, y: s.y, on: ease(clamp(s.front / LIMB, 0, 1)) * seen };
+            return { p, u, x: s.x, y: s.y, on: ease(clamp(s.front / LIMB, 0, 1)) * under(s.x, s.y) };
         };
         const zoom = unit * clamp(0.82 + 0.3 * (v.k - 1), 0.82, 1.35);
         const over = m.end === 'complete' && m.said ? now - m.readyAt : -1;
@@ -258,13 +224,13 @@ export function createLights(look: LightsLook): Lights {
             if (glowed < 1 && q.on > 0.01) {
                 // Not written yet: a ring, and the one in work breathes.
                 const breath = active && !still ? 0.5 + 0.5 * Math.sin(now * 3.4) : active ? 1 : 0;
-                const r = (active ? 6.6 + 1.6 * breath : 3.6) * zoom * up;
-                g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : dark ? 0.75 : 0.7);
+                const r = (active ? 6.6 + 1.6 * breath : 4.2) * zoom * up;
+                g.globalAlpha = q.on * up * (1 - glowed) * (active ? 1 : 0.9);
                 g.beginPath();
                 g.arc(q.x, q.y, Math.max(0.1, r), 0, 7);
                 g.fillStyle = look.ring;
                 g.fill();
-                g.lineWidth = (active ? 2.8 : 1.6) * unit;
+                g.lineWidth = (active ? 2.8 : 2) * unit;
                 g.strokeStyle = line;
                 g.stroke();
                 if (active) stamp(g, halo, q.x, q.y, (26 + 12 * breath) * zoom, q.on * (0.45 + 0.3 * breath));
@@ -317,7 +283,7 @@ export function createLights(look: LightsLook): Lights {
                     const e = ease(x);
                     const s = v.spot(span < 0.004 ? q.u : slerp(a0, q.u, e), height * 4 * e * (1 - e));
                     // In the air it is seen a little past the rim of the ground.
-                    const on = clamp((s.front + 0.12) / 0.16, 0, 1) * seen;
+                    const on = clamp((s.front + 0.12) / 0.16, 0, 1);
                     const head = i === 0;
                     const gone = f > 1 ? 1 - (f - 1) / 0.35 : 1;
                     stamp(g, spark, s.x, s.y, (head ? 12 : 7 * (1 - i / (TAIL + 2))) * zoom, on * gone * (head ? 1 : 0.55 * (1 - i / TAIL)));
@@ -326,14 +292,8 @@ export function createLights(look: LightsLook): Lights {
             g.globalCompositeOperation = 'source-over';
         }
 
-        // ---- the topic in work
-        const active = m.end === null ? topics.find(x => x.t.id === m.active?.id) : undefined;
-        if (active && active.q.on > 0.5) {
-            const up = clamp((now - active.q.p.at) / RISE_S, 0, 1);
-            slip(g, active.t.title, active.q.x, active.q.y, 18 * zoom, (active.q.on - 0.5) * 2 * up);
-        }
         g.globalAlpha = 1;
     };
 
-    return { draw, title: () => written };
+    return { draw };
 }

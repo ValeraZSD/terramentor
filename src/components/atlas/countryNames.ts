@@ -34,6 +34,8 @@ export interface Land {
     layouts: readonly NameLayout[];
     ownerAt: (v: Vec3) => number;
     ocean: number;
+    /** What a circle under the name costs, where that is more than usual. */
+    covered?: number;
 }
 
 /** Ground is read on a grid this many steps from the middle to each side… */
@@ -56,7 +58,7 @@ const LINES_COST = [0, 0.4, 1.4];
 const SPRAWL = 0.5;
 
 /** The place on its own land where the name covers least of what is not its own. */
-export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, ownerAt, ocean }: Land): NameSpot | null {
+export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, ownerAt, ocean, covered = COVERED }: Land): NameSpot | null {
     if (!layouts.length) return null;
     // East and north as the screen has them.
     const flat = Math.hypot(u[0], u[1]);
@@ -98,7 +100,7 @@ export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, o
             const ground = sum[y1 * (SIDE + 1) + x1] - sum[y0 * (SIDE + 1) + x1] - sum[y1 * (SIDE + 1) + x0] + sum[y0 * (SIDE + 1) + x0];
             cost += (ground / ((x1 - x0) * (y1 - y0))) * NEXT_DOOR;
             if (cost >= least) continue;
-            for (const [mx, my] of marks) if (Math.abs(mx - x) < nearW && Math.abs(my - y) < nearH) cost += COVERED;
+            for (const [mx, my] of marks) if (Math.abs(mx - x) < nearW && Math.abs(my - y) < nearH) cost += covered;
             if (cost >= least) continue;
             least = cost;
             best = { u: at(x, y), layout };
