@@ -2567,6 +2567,8 @@ export interface AIStatus {
      *  that answers (`available` is the main model's alone), or an extension
      *  holds every model back for now (a spent allowance). */
     coursesNow?: boolean;
+    /** The same for a word list the assistant offers (the `questions` job writes it). */
+    wordsNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;

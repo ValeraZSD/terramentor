@@ -42,7 +42,7 @@ import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction,
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
-import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
+import { canStartWordList, isAIUsable, isAINotConnected } from '../utils/aiStatus';
 import ConnectAIActions from './ConnectAIActions';
 import CopyButton from './CopyButton';
 import ChatTurnError from './ChatTurnError';
@@ -2988,7 +2988,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                             <WordListProposals
                                                 lists={writes.wordLists}
                                                 turnKey={turnKey}
-                                                ready={!status || isAIUsable(status)}
+                                                ready={canStartWordList(status)}
                                                 onOpen={(projectId) => { navigate(`/project/${projectId}`); if (!docked) onClose(); }}
                                             />
                                             {/* A sentence they wrote about themselves,

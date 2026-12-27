@@ -1834,7 +1834,9 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         pressIds.set(cardKey, from);
         try {
             const { translateTo: _said, ...list } = proposal;
-            await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            const { projectId } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            // The deck is there, whether or not the look below gets through.
+            setMade({ projectId, list: { live: true, cards: 0, words: proposal.count, running: true, held: false, choosing: true } });
             wordListsDeclined.delete(cardKey);
             setDeclined(false);
             await refresh(from);

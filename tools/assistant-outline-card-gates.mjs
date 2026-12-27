@@ -93,7 +93,7 @@ const out = join(mkdtempSync(join(cacheDir, 'outline-card-gates-')), 'bundle.cjs
 await esbuild.build({
     stdin: { contents: `export * from './src/components/AssistantProposals.tsx';
         export { default as CardsPanel } from './src/components/deck/CardsPanel.tsx';
-        export { useLeaveGoneProject } from './src/hooks/useLeaveGoneProject.ts';`, resolveDir: repo, loader: 'tsx' },
+        export { useLeaveGoneProject } from './src/hooks/useLeaveGoneProject.ts'; export { useReloadWithTasks } from './src/hooks/useReloadWithTasks.ts';`, resolveDir: repo, loader: 'tsx' },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
     jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
     packages: 'external',
@@ -447,10 +447,10 @@ console.log('--- 7. a word list ---');
 
     // No stored id for the answer: its deck can still be asked about.
     deck = null; posts = [];
-    const fresh = await show('-5');
+    const fresh = await show('-5'); const edits = globalThis.__api.getAssistantEdit; globalThis.__api.getAssistantEdit = async () => { throw new Error('offline'); };
     await press(fresh.host, 'Make the deck');
-    check('an answer with no stored id still sends a place its deck is found by', posts.length === 1 && /^press:.+/.test(posts[0].source) && /Making the deck/.test(fresh.host.textContent), JSON.stringify(posts));
-    fresh.done();
+    globalThis.__api.getAssistantEdit = edits;
+    check('an answer with no stored id still sends a place its deck is found by, and the deck shows though no look at it got through', posts.length === 1 && /^press:.+/.test(posts[0].source) && /Making the deck/.test(fresh.host.textContent) && !!button(fresh.host, 'Open'), JSON.stringify(posts)); fresh.done();
 
     deck = null; posts = [];
     globalThis.__api.makeAssistantWordList = async () => { throw new Error('Failed to fetch'); };
@@ -510,16 +510,16 @@ console.log('--- 8. the page of that deck ---');
 
 console.log('--- 9. a project that is gone ---');
 {
-    const { useLeaveGoneProject } = require(out);
-    let closed = 0;
-    const close = () => { closed++; };
-    const Page = ({ id, listed }) => { useLeaveGoneProject(id, listed, close); return null; };
+    const { useLeaveGoneProject, useReloadWithTasks } = require(out);
+    let closed = 0, reads = 0, task = '';
+    const close = () => { closed++; }; globalThis.__setState({ loadProjects: () => { reads++; } });
+    const Page = ({ id, listed }) => { useLeaveGoneProject(id, listed, close); useReloadWithTasks(task); return null; };
     const root = createRoot(document.createElement('div'));
     const at = (id, listed) => act(() => root.render(h(Page, { id, listed })));
     at(1, false); at(1, true); at(2, false); at(2, true); at(1, true);
-    check('a project not in the list yet stays open, and so does the one switched to', closed === 0);
-    at(1, false);
-    check('one that leaves the list closes its page, once', closed === 1);
+    check('a project not in the list yet stays open, and so does the one switched to', closed === 0 && reads === 0);
+    task = 't:running'; at(1, false); task = ''; at(1, false);
+    check('one that leaves the list closes its page, once; a task that is gone from the list has it read again', closed === 1 && reads === 2, `${closed} ${reads}`);
     act(() => root.unmount());
 }
 
