@@ -25,7 +25,7 @@ import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
 import { cachedNamesFor, scheduleRegionNaming, nameModelFor, USER_MODEL } from './regionNaming.js';
-import { capsFor, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
+import { capsFor, gatherCourses, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
 import {
     dot, normalizeInto, powerIteration, deflate, nearestNeighbours,
     INK_SHARE, LAYOUT_NEIGHBOURS, LAYOUT_ANCHOR as ANCHOR, LAYOUT_BUDGET,
@@ -1175,6 +1175,7 @@ async function layoutAfresh(topics, threshold) {
         r.off = new Map(r.members.map((m, k) => [m.id, [(packed[k].x - at.x) / radius, (packed[k].y - at.y) / radius]]));
         if (i % 8 === 7) await nextTick();
     }
+    await gatherCourses(regions);
     return { regions, threshold, seedCapped };
 }
 

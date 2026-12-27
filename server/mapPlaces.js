@@ -19,7 +19,8 @@
 // one takes nearly all of that push.
 //
 // The whole layout is drawn again in two cases only: the learner asks for it
-// (`redraw`), or the embedding model changed and the old places mean nothing.
+// (`redraw`), or the embedding model changed and the old places mean nothing. A course's
+// lands are kept together there too (`gatherCourses`).
 //
 // The functions down to `growMap` are arithmetic without a database. `atlas.js`
 // hands its own layout functions in, so this module does not import it back.
@@ -30,7 +31,7 @@ import { regionSignature, nameModelFor, RENAME_GROWTH, USER_MODEL } from './regi
 import { dot, normalizeInto } from './vectors.js';
 import { k, learnerError } from './clientError.js';
 import {
-    CAP_GAP, angleBetween, capRadius, fibonacciSphere, moveAlong, scaleCaps, shortOfPole,
+    CAP_GAP, angleBetween, capRadius, faceTheReader, fibonacciSphere, moveAlong, scaleCaps, shortOfPole,
     spareTangent, tangentToward, worstOverlap,
 } from './globe.js';
 
@@ -65,6 +66,10 @@ const OWN_SLACK = 0.12;
 const APART = 8;
 /** Two regions lie side by side when their middles are at most this many times as far apart as they would be touching. */
 const BESIDE = 1.5;
+/** Two lands of a course are one place when the sea between them is at most this wide, in radians. */
+const NEXT_TO = 0.1;
+/** How often a whole layout is asked for lands that lie away from their course. */
+const GATHER_ROUNDS = 3;
 /** The share of the library that may still wait for a vector when a whole layout is stored. */
 const MAX_WAITING = 0.1;
 const SEPARATE_PASSES = 400;
@@ -236,17 +241,23 @@ async function settle(region, isNew) {
 
 /**
  * Free ground for a new region: beside the three it is most like and the lands of its own
- * course, off its neighbours, in the middle latitudes.
+ * course (`own`), off its neighbours, in the middle latitudes.
  */
-function findSpot(regions, made) {
+function findSpot(regions, made, own = null) {
     if (regions.length === 0) return [0, 1, 0];
     const known = regions.filter(r => r.centroid && r.u);
     const pull = pullOf(known, r => dot(r.centroid, made.centroid));
-    const own = ownLands(ownersOf(known), ownersOf([made]).get(made), made.centroid);
+    own ??= ownLands(ownersOf(known), ownersOf([made]).get(made), made.centroid);
     let best = null, least = Infinity;
     for (const p of SPOTS) {
         let cost = 0;
         for (const { item, w } of pull) cost += (w / pull[0].w) * angleBetween(p, item.u);
+        // First, as it rules out most of the globe.
+        if (own.length) {
+            let gap = Infinity;
+            for (const r of own) gap = Math.min(gap, angleBetween(p, r.u) - r.cap - made.cap);
+            cost += APART * Math.max(0, gap);
+        }
         cost += Math.max(0, shortOfPole(Math.asin(p[2]), made.cap)) * 12;
         // Far north and south the flat map stretches land and the globe turns it away from the
         // reader. The fourth power, as the whole layout weighs it (`poleLoad`): nothing at the middle.
@@ -255,11 +266,6 @@ function findSpot(regions, made) {
             if (cost >= least) break;
             const over = (r.cap + made.cap) * CAP_GAP + 0.02 - angleBetween(p, r.u);
             if (over > 0) cost += over * 12;
-        }
-        if (own.length && cost < least) {
-            let gap = Infinity;
-            for (const r of own) gap = Math.min(gap, angleBetween(p, r.u) - r.cap - made.cap);
-            cost += APART * Math.max(0, gap);
         }
         if (cost < least) { least = cost; best = p; }
     }
@@ -441,6 +447,79 @@ async function separateRegions(regions) {
         if (!moved) return;
         if (pass % 4 === 3) await nextTick();
     }
+}
+
+const nextTo = (a, b) => angleBetween(a.u, b.u) - a.cap - b.cap <= NEXT_TO;
+
+/** The largest place among a course's `lands`: those that lie next to each other. */
+function largestPlace(lands) {
+    const left = new Set(lands);
+    let home = [], most = 0;
+    for (const first of lands) {
+        if (!left.delete(first)) continue;
+        const place = [first];
+        for (const r of place) for (const o of left) {
+            if (nextTo(r, o)) { left.delete(o); place.push(o); }
+        }
+        const topics = place.reduce((n, r) => n + r.members.length, 0);
+        if (topics > most) { most = topics; home = place; }
+    }
+    return new Set(home);
+}
+
+/**
+ * Bring each land that lies away from its course's largest place there, to the ground a new
+ * one would get (`findSpot`), where the course is about as like it as any other land
+ * (`ownLands`). A land nobody owns stays. Returns whether any moved.
+ */
+async function bringHome(regions, owners) {
+    const lands = new Map();
+    for (const [r, course] of owners) if (course != null) lands.set(course, [...(lands.get(course) ?? []), r]);
+    let away = [];
+    const homes = new Map();
+    for (const [course, own] of lands) {
+        const home = largestPlace(own);
+        homes.set(course, home);
+        away.push(...own.filter(r => !home.has(r)));
+    }
+    away.sort((a, b) => b.members.length - a.members.length);
+    let any = false;
+    // One that has come home may be the land another is like: those left are asked again.
+    for (let before = -1; before !== away.length;) {
+        before = away.length;
+        const still = [];
+        for (const r of away) {
+            await breathe();
+            const others = regions.filter(o => o !== r), course = owners.get(r), home = homes.get(course);
+            // Another of its lands that is away as well is no reason to stay away.
+            const asked = others.filter(o => owners.get(o) !== course || home.has(o));
+            const own = ownLands(new Map(asked.map(o => [o, owners.get(o)])), course, r.centroid);
+            if (!own.length) { still.push(r); continue; }
+            r.u = findSpot(others, r, own);
+            // Where there was no room beside them, the next is not to come to it.
+            if (own.some(o => nextTo(r, o))) home.add(r);
+            any = true;
+        }
+        away = still;
+    }
+    return any;
+}
+
+/**
+ * The course rule on a map just laid out whole, so that drawing it again keeps together what a
+ * course's arrival put together. Moves lands (`u`) only: which topics a land holds is by meaning.
+ */
+export async function gatherCourses(regions) {
+    const total = regions.reduce((n, r) => n + r.members.length, 0);
+    for (const r of regions) { r.cap = capRadius(r.members.length, total); r.loose = new Set(); }
+    const owners = ownersOf(regions);
+    let any = false;
+    // Making room pushes some of them off again.
+    for (let round = 0; round < GATHER_ROUNDS && await bringHome(regions, owners); round++) {
+        await separateRegions(regions);
+        any = true;
+    }
+    if (any) faceTheReader(regions.map(r => r.u), regions.map(r => r.cap)).forEach((u, i) => { regions[i].u = u; });
 }
 
 /** Every region's cap for the number of topics it holds: one common scale, the largest at which none overlap. */
@@ -746,7 +825,8 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
     // Drawn without them, a map would lose the places of every topic still to come.
     const refuse = () => { throw Object.assign(learnerError(k('Some topics are not mapped yet. Redraw the map once they are.')), { status: 409 }); };
     if (redraw && early()) refuse();
-    // Archived topics never shape the map: they are seated on it.
+    // Archived topics never shape the map: they are seated on it, and a land they make larger
+    // pushes its neighbours a little.
     const active = topics.filter(t => !t.archived);
     const shaping = active.length ? active : topics;
 
