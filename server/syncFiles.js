@@ -57,11 +57,24 @@ export const STALE_PART_MS = 7 * 24 * 3_600_000;
 
 /** Refusals that are about the master's room, not the file: asked again next round. */
 export const HELD_FILE_REASONS = Object.freeze(['over_plan', 'library_full']);
-/** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
+/** Refusals that keep a file on this computer until a whole recheck (`fileRound`): the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 
 const STORES = ['vault', 'media'];
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * How often a desktop rechecks (`fileRound`). A master that went back to a
+ * backup taken between a row and its file holds every row this copy knows, so
+ * nothing but asking again finds the file missing there.
+ */
+export const RECHECK_EVERY_MS = 24 * 3_600_000;
+
+/** Whether the last whole recheck is a day ago, or dated ahead of this clock, or never was. */
+export function recheckDue(db, now = Date.now()) {
+    const at = Number(cached(db, "SELECT value FROM sync_meta WHERE name = 'files_rechecked'").pluck().get() ?? NaN);
+    return !(now >= at && now - at < RECHECK_EVERY_MS);
+}
 
 /** What a store holds, from a file's first bytes. */
 export function fileKindOk(store, head) {
@@ -290,8 +303,11 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * yet, or not yet named on the master) or kept `local`.
  * `recheck` looks again at every file marked as on both sides: one still
  * here is asked about again (the master's files may have gone back to an
- * older backup than its rows), one lost here is fetched (a start of the app
- * may ask it; a round after an edit need not). `fault(point)` is for the simulator ('part'): it
+ * older backup than its rows), one lost here is fetched. The driver asks for
+ * it once a day (`recheckDue`), as `'settled'`: only those files, not the ones
+ * kept here or refused, whose bytes would be read or fetched whole again
+ * (`true` takes those too; the driver never asks for that).
+ * `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
  * `stopped` is asked at every pause in the first look, which can last minutes:
  * true ends the round there, as it ends one between two requests.
@@ -312,6 +328,7 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         }
     })();
 
+    const all = recheck === true;
     const up = [], down = [];
     const turns = turnsFor(stopped);
     for (const [k, f] of named) {
@@ -327,16 +344,16 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             // Lost here since: unmarked, so every round fetches it until it is back.
             cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
         }
-        // Kept here, or refused when fetched: looked at again on a recheck
+        // Kept here, or refused when fetched: looked at again on a whole recheck
         // (the file mended, or a build that takes more kinds).
-        if (m?.state === 'local' && !HELD_FILE_REASONS.includes(m.reason) && !recheck) { tally.local++; continue; }
+        if (m?.state === 'local' && !HELD_FILE_REASONS.includes(m.reason) && !all) { tally.local++; continue; }
         const store = stores[f.store];
         const size = store.size(f.hash);
-        if (m?.state === 'refused' && !recheck && size == null) { tally.waiting++; continue; }
+        if (m?.state === 'refused' && !all && size == null) { tally.waiting++; continue; }
         if (size == null) { down.push(f); continue; }
         // Held for room only: judged when it was first held, and by the master
         // when it takes it, so its bytes are not read again every round.
-        const reason = m?.state === 'local' && !recheck ? null : judgeBytes(f.store, f.hash, size, (o, n) => store.readRange(f.hash, o, n));
+        const reason = m?.state === 'local' && !all ? null : judgeBytes(f.store, f.hash, size, (o, n) => store.readRange(f.hash, o, n));
         if (reason) { mark(db, f, 'local', reason, at); tally.local++; continue; }
         up.push({ ...f, size });
     }
@@ -367,6 +384,11 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         }
     }
     for (const f of down) await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
+    // Written at the end: a recheck cut short is due again.
+    if (recheck) {
+        cached(db, `INSERT INTO sync_meta (name, value) VALUES ('files_rechecked', ?)
+            ON CONFLICT (name) DO UPDATE SET value = excluded.value`).run(String(now));
+    }
     return tally;
 }
 
@@ -413,7 +435,7 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         // only be wrong: the next round starts the file again.
         if (offset > 0 && (res?.refused === 'bad_value' || (sizeOk(size) && offset > size))) store.dropPart(f.hash);
         // Larger than this computer takes (a bundle brings originals up to
-        // twice the cap): refused until a recheck, not asked for every round.
+        // twice the cap): refused until a whole recheck, not asked for every round.
         if (sizeOk(size) && size > FILE_CAPS[f.store]) {
             store.dropPart(f.hash);
             mark(db, f, 'refused', 'too_large', at);
@@ -439,7 +461,7 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         if (offset + data.length < size) { fault?.('part'); continue; }
         const reason = judgeBytes(f.store, f.hash, size, (o, n) => store.readPartRange(f.hash, o, n));
         if (reason) {
-            // Not fetched again every round: the next recheck asks again.
+            // Not fetched again every round: a whole recheck asks again.
             store.dropPart(f.hash);
             mark(db, f, 'refused', reason, at);
             tally.waiting++;
@@ -455,8 +477,9 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
 /**
  * What a Sync screen counts: files the rows name, how many are here, how many
  * wait (named, not here: their rows show a placeholder), the files kept on
- * this computer with why, and the files whose bytes from the master this
- * computer refused (`refused`, among the waiting). `stopped` as in `fileRound`.
+ * this computer with why, the files whose bytes from the master this
+ * computer refused (`refused`, among the waiting), and which of the waiting
+ * may still come (`toCome`). `stopped` as in `fileRound`.
  */
 export async function fileState(db, stores, { stopped = () => false } = {}) {
     const named = namedFiles(db);
@@ -464,11 +487,15 @@ export async function fileState(db, stores, { stopped = () => false } = {}) {
         ? cached(db, 'SELECT store, hash, reason, at FROM sync_files WHERE state = ? ORDER BY at DESC').all(state)
             .filter(m => named.has(keyOf(m.store, m.hash)))
         : []);
+    const refused = marked('refused');
+    const never = new Set(refused.map(m => keyOf(m.store, m.hash)));
+    const toCome = [];
     let here = 0;
     const turns = turnsFor(stopped);
-    for (const f of named.values()) {
+    for (const [k, f] of named) {
         if (turns.due()) await turns.give();
         if (stores[f.store]?.exists(f.hash)) here++;
+        else if (!never.has(k)) toCome.push(k);
     }
-    return { named: named.size, here, waiting: named.size - here, local: marked('local'), refused: marked('refused') };
+    return { named: named.size, here, waiting: named.size - here, local: marked('local'), refused, toCome };
 }
