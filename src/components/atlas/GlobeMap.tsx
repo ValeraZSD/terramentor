@@ -2412,8 +2412,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
+            if (!showNames && !isSelected) continue;
             const label = stageRef.current ? stageRef.current.nameOf(p.region) : p.region.label;
-            if (!label || (!showNames && !isSelected)) continue;
+            if (!label) continue;
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
