@@ -2962,7 +2962,7 @@
   "Passwords do not match.": "รหัสผ่านไม่ตรงกัน",
   "Past sessions": "เซสชันที่ผ่านมา",
   "Past the limit of {{limit}} words_other": "เกินขีดจำกัด {{limit}} คำ",
-  "Past the limit of {{limit}} words, with {{more}} more_other": "เกินขีดจำกัด {{limit}} คำ โดยเกินมาอีก {{more}} คำ",
+  "Past the limit of {{limit}} words, with {{more}} more_other": "เกินขีดจำกัด {{limit}} คำ และยังมีอีก {{more}} คำ",
   "Paste a key made in the new region.": "วางคีย์ที่สร้างจากภูมิภาคใหม่",
   "Paste a link": "วางลิงก์",
   "Paste a manifest instead": "วาง manifest แทน",

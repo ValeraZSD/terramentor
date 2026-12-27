@@ -2962,7 +2962,7 @@
   "Passwords do not match.": "Kata sandi tidak cocok.",
   "Past sessions": "Sesi sebelumnya",
   "Past the limit of {{limit}} words_other": "Melebihi batas {{limit}} kata",
-  "Past the limit of {{limit}} words, with {{more}} more_other": "Melebihi batas {{limit}} kata, dengan kelebihan {{more}} kata",
+  "Past the limit of {{limit}} words, with {{more}} more_other": "Melebihi batas {{limit}} kata, dan masih ada {{more}} kata lagi",
   "Paste a key made in the new region.": "Tempel kunci yang dibuat di wilayah baru.",
   "Paste a link": "Tempel tautan",
   "Paste a manifest instead": "Tempel manifest saja",

@@ -1950,7 +1950,7 @@
   "In 6 months": "6か月後",
   "in all": "合計",
   "In and Out are dollars per million tokens — what the model reads, and what it writes. Uptime is the last half hour.": "「入力」と「出力」は100万トークンあたりのドル額で、モデルが読む分と書く分です。「稼働率」は直近30分のものです。",
-  "In Anki: {{menu}}. Leave “Include scheduling information” ticked to keep your review history. Your pictures and audio come across too.": "Ankiで：{{menu}}。「スケジュール情報を含める」にチェックを入れたままにすると、復習履歴が保持されます。写真や音声も引き継がれます。",
+  "In Anki: {{menu}}. Leave “Include scheduling information” ticked to keep your review history. Your pictures and audio come across too.": "Ankiで：{{menu}}。「スケジュール情報を含める」にチェックを入れたままにすると、復習履歴が保持されます。画像や音声も引き継がれます。",
   "In General, with the larger buttons.": "「一般」の、ボタンを大きくする設定と同じ場所にあります。",
   "In learning": "学習中",
   "In progress": "進行中",

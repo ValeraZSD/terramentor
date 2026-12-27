@@ -2962,7 +2962,7 @@
   "Passwords do not match.": "Mật khẩu không khớp.",
   "Past sessions": "Các phiên trước",
   "Past the limit of {{limit}} words_other": "Vượt quá giới hạn {{limit}} từ",
-  "Past the limit of {{limit}} words, with {{more}} more_other": "Vượt quá giới hạn {{limit}} từ, thừa {{more}} từ",
+  "Past the limit of {{limit}} words, with {{more}} more_other": "Vượt quá giới hạn {{limit}} từ, còn {{more}} từ nữa",
   "Paste a key made in the new region.": "Dán khóa được tạo ở khu vực mới.",
   "Paste a link": "Dán liên kết",
   "Paste a manifest instead": "Hoặc dán tệp kê khai (manifest)",
