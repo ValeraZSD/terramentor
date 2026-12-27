@@ -204,8 +204,8 @@ const onAnswers = (how) => (r) => (r.id ? how : 'pass');
 // ---- fixtures ------------------------------------------------------------------
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
-/** How long to look for what a page writes by itself: a write that takes over four seconds is given up, and made again after a rest. */
-const REWRITTEN_MS = 45_000;
+/** How long to look for what a page writes by itself: a write that takes over four seconds is given up, and made again after a rest of a minute. */
+const REWRITTEN_MS = 75_000;
 const pid = Number(db.prepare("INSERT INTO projects (name) VALUES ('Fixture: waiting answers')").run().lastInsertRowid);
 let made = 0;
 const topic = () => Number(db.prepare('INSERT INTO nodes (project_id, title) VALUES (?, ?)').run(pid, `Topic ${++made}`).lastInsertRowid);
