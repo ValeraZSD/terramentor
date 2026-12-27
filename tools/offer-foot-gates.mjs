@@ -173,7 +173,7 @@ console.log('--- a card the assistant offers ---');
     const m = await card({ verdict: 'unchecked', reason: 'no second model is set up' });
     const row = rowOf(m.host, 'Add card');
     check('a card the check could not reach: Add card is live and the row says it was not checked',
-        !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled && /Not checked: no second model is set up\./.test(row?.textContent ?? ''), m.host.textContent);
+        !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled && /Not checked: \u2068no second model is set up\u2069\./.test(row?.textContent ?? ''), m.host.textContent);
     m.done();
 }
 
@@ -232,7 +232,7 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     const rows = addButtons(m.host).map(b => footOf(b)?.textContent ?? '');
     check('the two-card request fails: the card it alone asked about says it was not checked, the first keeps the verdict it was given',
         addButtons(m.host).length === 2 && addButtons(m.host).every(b => !b.disabled)
-        && /^Add card$/.test(rows[0]) && /Not checked: the server is down\./.test(rows[1]), JSON.stringify(rows));
+        && /^Add card$/.test(rows[0]) && /Not checked: \u2068the server is down\u2069\./.test(rows[1]), JSON.stringify(rows));
     m.done();
 }
 {
@@ -244,7 +244,7 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     await m.render(h(CardProposals, { cards: [coffee, tea], labels, turnKey }));
     await q.fail(1, 'the server is down');
     check('both requests out, the two-card one fails: both cards say they were not checked',
-        m.host.textContent.split('Not checked: the server is down.').length === 3, m.host.textContent);
+        m.host.textContent.split('Not checked: \u2068the server is down\u2069.').length === 3, m.host.textContent);
     // Nothing renders the parent again: the late answer alone must reach the preview.
     await q.answer(0, [{ verdict: 'disputed', reason: 'x', detail: { answer: 'A tea, please' } }]);
     check('...then the one-card request disputes the first card: it is refused at once, with no other render',
@@ -276,7 +276,7 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     check('a second link is not lent the first link\'s look-up: its Save link is held while its own is out, the first stays live',
         saves.length === 2 && !saves[0].disabled && saves[1].disabled, saves.map(x => x.disabled).join());
     await q.answer(1, [{ verdict: 'ok' }, { verdict: 'disputed', reason: 'the page does not exist' }]);
-    check('...and its own look-up refuses it', /Not offered: the page does not exist\./.test(m.host.textContent), m.host.textContent);
+    check('...and its own look-up refuses it', /Not offered: \u2068the page does not exist\u2069\./.test(m.host.textContent), m.host.textContent);
     m.done();
 }
 
@@ -305,7 +305,7 @@ async function link(found) {
 {
     const m = await link({ verdict: 'disputed', reason: 'the page does not exist' });
     check('a link to a missing page: no Save link, only the refusal',
-        !button(m.host, 'Save link') && /Not offered: the page does not exist\./.test(m.host.textContent) && m.host.textContent.split('Not offered').length === 2, m.host.textContent);
+        !button(m.host, 'Save link') && /Not offered: \u2068the page does not exist\u2069\./.test(m.host.textContent) && m.host.textContent.split('Not offered').length === 2, m.host.textContent);
     m.done();
 }
 
