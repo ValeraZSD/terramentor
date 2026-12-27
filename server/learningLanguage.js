@@ -89,8 +89,8 @@ function buildNames() {
         // Traditional Chinese is Chinese in another script, not another
         // language to learn: under its own name in every locale ("Chinesisch
         // (Traditionell)") it would make plain "Chinesisch" name two languages.
-        // Only the name in its own characters means this form.
-        if (lang.code === 'zh-Hant') { addName(lang.endonym, lang.code, lang.code); continue; }
+        // Only the name in Chinese characters, of either script, means this form.
+        if (lang.code === 'zh-Hant') { for (const n of [lang.endonym, '繁体中文']) addName(n, lang.code, lang.code); continue; }
         addName(lang.name, lang.code, 'en');
         addName(lang.endonym, lang.code, lang.code);
         for (const locale of CODES) {
@@ -332,11 +332,12 @@ function readField(text) {
     const flat = String(text || '').toLowerCase().normalize('NFC');
     let left = flat;   // a longer name found takes its characters: 繁體中文 is not also 中文
     for (const [name, code] of CJK_NAMES) {
-        if (!left.includes(name)) continue;
+        const found = [...left.matchAll(new RegExp(name, 'g'))];
+        if (!found.length) continue;
         left = left.replaceAll(name, ' '.repeat(name.length));
         if (!named.includes(code)) named.push(code);
         const bare = flat.replace(/\s+/g, '').replace(new RegExp(CJK_LEVEL.source, 'g'), '');
-        const asMedium = [...flat.matchAll(new RegExp(name, 'g'))].every(m =>
+        const asMedium = found.every(m =>
             /^(?:で|로|으로)/.test(flat.slice(m.index + name.length)) || /[用以]$/.test(flat.slice(0, m.index)));
         if (asMedium && bare !== name) continue;
         if (CJK_CUE.test(flat) || CJK_LEVEL.test(flat) || bare === name) strong.add(code);
