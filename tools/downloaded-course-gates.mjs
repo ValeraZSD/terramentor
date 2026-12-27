@@ -3463,7 +3463,8 @@ const fromHome = () => {
     if (!is('justOpened')) { const now = performance.now.bind(performance); performance.now = () => now() + 4_000; }
     if (is('saveData')) Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
     if (is('firefox')) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0' });
-    StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
+    // A blank page has none.
+    if (globalThis.StorageManager) StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies' && is('full')) throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
 };
