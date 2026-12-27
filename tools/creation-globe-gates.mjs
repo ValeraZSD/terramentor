@@ -1,6 +1,5 @@
 // tools/creation-globe-gates.mjs — a course being written, on the learner's globe: which topics are lit and
 // where the planet looks (src/components/creation/globe), and the land traced beside the page (atlas/landBuild.ts).
-// Its places are checked in map-places-gates.mjs, the switch in creation-run-screen-gates.mjs.
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,7 +13,7 @@ const check = (label, cond, extra = '') => {
 mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
 const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
 await createRequire(import.meta.url)('esbuild').build({
-    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'atlas/landBuild'].map(f => `export * from './src/components/${f}';`).join('\n')
+    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild'].map(f => `export * from './src/components/${f}';`).join('\n')
         + "export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', outfile: join(dir, 'globe.mjs'), logLevel: 'silent',
 });
@@ -34,19 +33,23 @@ rmSync(dir, { recursive: true, force: true });
         return d * Math.cos(lat) + u[2] * Math.sin(lat) > 0.34 && Math.abs(x * look.k) < room.right && y < room.up && -y < room.down;
     };
     const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
-    const near = (u) => (a, b) => Math.hypot(...a.map((v, i) => v - u[i])) - Math.hypot(...b.map((v, i) => v - u[i]));
-    let look = null, moves = 0, lost = 0;
-    path.forEach((u, i) => {
-        const next = G.lookFor({ key: '', places: path.slice(0, i + 1).sort(near(u)), main: u }, room, look);
+    const off = (a, u) => Math.hypot(...a.map((v, i) => v - u[i]));
+    let look = null, moves = 0, lost = 0; path.forEach((u, i) => {
+        const next = G.lookFor({ key: '', places: path.slice(0, i + 1).sort((a, b) => off(a, u) - off(b, u)), main: u }, room, look);
         if (next) { look = next; moves++; }
         if (!inside(u, look) || (i < 60 && !path.slice(0, i + 1).every(v => inside(v, look)))) lost++;
     });
     check('a growing course stays in view while it fits, the topic in work always, without a turn at every topic', lost === 0 && moves > 2 && moves < 30, `${lost} lost, ${moves} turns`);
+    const four = G.lookFor({ key: '', places: [on(2, 0), on(6, 3), on(9, -2), on(95, 0)], main: on(2, 0) }, room, null);
+    check('the first topics are what is looked at, without the one far from them', four.k > 1.5 && four.middle[1] > 0.98, `${four.k} ${four.middle}`);
+    const tree = ['A', 'B'].map(title => ({ title, sections: [0, 1].map(i => ({ title: title + i })) })), nodes = ['p0s0t0', 'p0s0t1', 'p0s1t0', 'p0s1t1', 'p0s1t2', 'p1s0t0'].map((path, id) => ({ id, path }));
+    const of = (signature, ids, project = 7) => ({ signature, label: 'x', projects: [{ id: project }], topics: ids.map(id => ({ id })) });
+    const names = G.nameLands([of('a', [2, 3, 4]), of('b', [0, 1]), of('c', [5], 8)], 7, nodes, tree, new Map()), later = G.nameLands([of('b', [0, 1, 2, 3]), of('d', [5])], 7, nodes, tree, names);
+    check('a land is called by its phase, a second one by its section, no other course\'s, and it keeps its name', JSON.stringify([[...names], [...later]]) === '[[["a","A"],["b","A0"]],[["b","A0"],["d","B"]]]', JSON.stringify([[...names], [...later]]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;
     globalThis.Worker = class {
-        constructor() { left++; }
-        terminate() { left--; }
+        constructor() { left++; } terminate() { left--; }
         postMessage(s) {
             const { ownerAt, ownerNear, ...lines } = G.buildTerrain(structuredClone(s));
             setTimeout(() => (broken ? this.onerror(new Error('x')) : this.onmessage({ data: structuredClone({ land: lines }) })));
@@ -54,8 +57,7 @@ rmSync(dir, { recursive: true, force: true });
     };
     await G.prepareLand(land);
     check('a land worker that fails is ended, and the map traces its land itself', G.tracedLand(seeds) === undefined && left === 0, left);
-    broken = false;
-    await G.prepareLand(land);
+    broken = false; await G.prepareLand(land);
     const own = G.buildTerrain(seeds), given = G.buildTerrain(seeds, undefined, G.tracedLand(seeds));
     const lines = ({ territories, borders, coasts, waterlines }) => JSON.stringify([territories, borders, coasts, waterlines]);
     const asks = Array.from({ length: 300 }, (_, i) => G.unit3([Math.sin(i), Math.cos(i * 1.7), Math.sin(i * 0.3 + 1)]));
