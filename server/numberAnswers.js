@@ -150,7 +150,8 @@ const NUMBER = new RegExp(String.raw`^([+-]?)\s*(?:(\d+)\s+(\d+)\s*/\s*(\d+)(?![
 function readDigits(raw) {
     const s = raw.replace(/[ '’]/g, '');
     const seps = s.match(/[.,]/g) || [];
-    if (!seps.length) return { value: Number(s), decimals: 0 };
+    // Past 2^53 two whole numbers can read as one value.
+    if (!seps.length) return Number.isSafeInteger(Number(s)) ? { value: Number(s), decimals: 0 } : null;
     if (seps.length === 1) {
         const [whole, part] = s.split(/[.,]/);
         const read = { value: Number(`${whole || 0}.${part}`), decimals: part.length };
@@ -163,6 +164,7 @@ function readDigits(raw) {
     const whole = mixed ? s.slice(0, s.lastIndexOf(last ?? '')) : s;
     if (seps.slice(0, mixed ? -1 : undefined).some(x => x !== grouping)) return null;
     if (!/^\d{1,3}(?:[.,]\d{3})+$/.test(whole)) return null;
+    if (!Number.isSafeInteger(Number(whole.replace(/[.,]/g, '')))) return null;
     const part = mixed ? s.slice(s.lastIndexOf(last ?? '') + 1) : '';
     return { value: Number(whole.replace(/[.,]/g, '') + (part ? `.${part}` : '')), decimals: part.length };
 }
@@ -428,8 +430,11 @@ function stemNames(stem, unit) {
 /** The value an answer ends on. @param {Quantity} q */
 const lastOf = (q) => q.values[q.values.length - 1];
 
-/** @param {number} a @param {number} b */
-const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+/**
+ * The same value, give or take what binary fractions lose; whole numbers to the last digit (2147483647 is not 2147483648).
+ * @param {number} a @param {number} b
+ */
+const near = (a, b) => a === b || !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b));
 /**
  * `numericWindow` without its fixed part, which half a picometre in metres would fall inside.
  * @param {number} a @param {number} b @param {number} slack
