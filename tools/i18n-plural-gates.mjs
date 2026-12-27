@@ -213,8 +213,8 @@ const SAME_SINCE_PLURAL_SWEEP = {
     // one form for one and many ("vrátí"), or a count after a colon.
     cs: ['{{count}} could not be read', '{{count}} kept, because you studied or edited them',
         '{{count}} not taken by the server', '{{fmt}} more come back after that.'],
-    // Hebrew "פי 3": a multiplier, not a counted noun.
-    he: ['{{times}} times the standard speed'],
+    // Hebrew "פי 3": a multiplier, not a counted noun; the button names no noun.
+    he: ['{{times}} times the standard speed', 'Show them now anyway'],
     // Romanian: a present-tense verb is the same for one and for many
     // ("necesită", "așteaptă"), and no noun follows the count.
     ro: ['{{count}} needs your choice', '{{count}} wait for room in your account', '{{count}} wait for room on the server'],
