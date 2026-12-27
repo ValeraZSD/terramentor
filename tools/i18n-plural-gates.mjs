@@ -241,9 +241,10 @@ const NO_NOUN_AFTER_THE_COUNT = {
         'You would need {{after}} topics a week. In your best weeks you did {{best}}.$',
     ],
     cs: [
-        '· {{error}} failed$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
+        '· {{error}} failed$', '· {{fmt}} due$', '· {{fmt}} met so far$', '· {{fmt}} met today$',
         '· {{skipped}} already covered$', '{{attempts}} on {{topics}} topics$',
         '{{itemsDoneToday}} done$', '{{n}} not answered$', '{{photos}} found$', '{{proven}} proven$',
+        '{{predicted}} day-level reviews available to fit on.$',
         '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$',
         '{{undated}} proven with no date, so not on the path$', '{{untouched}} not started$',
         'Only the {{length}} I missed$', 'Pass at {{pass}}, which is {{points}} points.$',
