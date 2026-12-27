@@ -46,7 +46,7 @@ const RUN_ON = 40;
 const CELL_MAX = 200;
 /** A row this wide is a stray cell at a sheet's far edge. */
 const COLUMNS_MAX = 100;
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
 
 interface Cell { text: string; at: number }
 interface Row { cells: Cell[]; from: number; to: number; rule: boolean; closed: boolean }
@@ -159,14 +159,16 @@ function tablesOf(text: string): Row[][] {
             const joined = !blank || apart;
             const above = joined ? rows.length : 0;
             const wide = joined ? widths : NONE;
-            let cells = rule ? [] : cellsOf(line, isRuled(), above, wide);
+            let cells = rule ? [] : cellsOf(line, isRuled() && joined, above, wide);
             // A row with only its first cell filled names the rows under it.
             // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row, which has a blank line after it.
             const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '', false, above, wide) : null;
             const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
-            // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
-            if (!cells || (blank && last && !last.rule && !rule && !group && last.cells.length !== cells.length)) close();
+            // A sheet leaves out a row's empty last cells; across a blank line a different width is another table,
+            // and after rows with none between them, a sentence with a bar in it is a sentence.
+            const ended = rows.length > 1 && !gapped && cells?.length === 2 && /[.!?]\s*$/.test(line);
+            if (!cells || (blank && last && !last.rule && !rule && !group && (ended || last.cells.length !== cells.length))) close();
             if (cells && rows.length && blank) gapped = true;
             if (cells) {
                 rows.push({ cells, from, to, rule, closed: isClosed(line) });
@@ -235,7 +237,7 @@ export function layOutPassage(content: string, start: number, end: number, first
     /** Paragraphs of a stretch; `printed` for a PDF's, whose lines are the page's. */
     const paragraphs = (text: string, at: number, printed: boolean) => {
         let from = 0;
-        for (const m of [...text.matchAll(/\n[ \t]*\n\s*/g), null]) {
+        for (const m of [...text.matchAll(/\n[ \t\r]*\n\s*/g), null]) {
             const to = m ? m.index : text.length;
             const para = text.slice(from, to);
             if (printed) add('text', para, at + from, reflow(para));
