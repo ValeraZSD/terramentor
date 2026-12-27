@@ -2,8 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { motionReduced } from '../../utils/accessibility';
 
-/** Between a problem brought into view and the row, or the window's edge: clear of the arrow's strip. */
-const SAID_GAP = 40;
+/**
+ * Between a problem brought into view and the row, or the window's edge, in rem:
+ * clear of the arrow's strip, which "Larger text and buttons" makes 2.75rem tall.
+ */
+const SAID_GAP = 3.5;
 
 /**
  * Why a press did nothing, brought into view: a step says it in its own text,
@@ -18,10 +21,11 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
         if (!problem || !said.current || !row) return;
         const at = said.current.getBoundingClientRect();
         if (!at.height) return;
+        const gap = SAID_GAP * parseFloat(getComputedStyle(document.documentElement).fontSize);
         // Not pinned, the row can be further down than the window goes.
         const floor = Math.min(row.getBoundingClientRect().top, window.innerHeight);
-        const under = at.bottom + SAID_GAP - floor;
-        const above = at.top - SAID_GAP;
+        const under = at.bottom + gap - floor;
+        const above = at.top - gap;
         // One too tall for the space starts at its first line.
         if (under > 0) window.scrollBy({ top: Math.min(under, above) });
         else if (at.top < 0) window.scrollBy({ top: above });
@@ -41,9 +45,10 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * The strip with an arrow on its top edge says that more text runs under it.
  * A fade or a bare line was missed: at large text the cut often falls in an
  * empty gap, and the page looked finished. A press on it scrolls on; it is for
- * a pointer only, a keyboard reaches what is below by itself. The empty element after the row stays at the
- * card's foot, one card padding above its edge: out of sight, the row is held
- * over text; in sight, over the gap above it at most.
+ * a pointer only, a keyboard reaches what is below by itself. The empty
+ * element after the row stays at the card's foot, one card padding above its
+ * edge: out of sight, the row is held over text; in sight, over the gap above
+ * it at most.
  *
  * A window too short to give up a row (a phone on its side, a page zoomed far
  * in, a browser whose keyboard shrinks the page) leaves it at the card's

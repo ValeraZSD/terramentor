@@ -2238,10 +2238,10 @@ body > div[id^="dvisual-mermaid-"] {
    a field reached with Tab or typed in stops above them, never under them. */
 @media not all and (max-height: 30rem) {
   html:has([data-step-bar]) {
-    scroll-padding-bottom: calc(10rem + var(--safe-bottom));
+    scroll-padding-bottom: calc(12.5rem + var(--safe-bottom));
   }
   /* The row's own buttons are on screen already: focus on one scrolls nothing. */
   [data-step-bar] * {
-    scroll-margin-bottom: calc(-10rem - var(--safe-bottom));
+    scroll-margin-bottom: calc(-12.5rem - var(--safe-bottom));
   }
 }
