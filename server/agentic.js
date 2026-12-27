@@ -446,13 +446,33 @@ function queryLanguageRule(lang) {
     return `\nThe learner reads ${readerLanguage(lang)}: write the queries in ${lang.name} so the results are pages they can read. Keep proper nouns and established technical terms in their standard form.${taught}`;
 }
 
+/** The longest goal a link call reads; the rest of the app cuts it there too. */
+const GOAL_MAX_CHARS = 600;
+/** What the learner wants from the course, as one line, or '' when it says no more than the name. */
+function goalLine(goal, courseName = '') {
+    const line = String(goal || '').replace(/\s+/g, ' ').trim();
+    if (!line || line.toLowerCase() === String(courseName || '').trim().toLowerCase()) return '';
+    return line.slice(0, GOAL_MAX_CHARS).trim();
+}
+
+/**
+ * The goal for a call that writes search queries. They leave the computer, so
+ * only what the subject needs may: the learner typed the goal for the course,
+ * not for a search engine.
+ */
+function queryGoalRule(goal) {
+    if (!goal) return '';
+    return `\nWhat the learner wants from the course: """${goal}"""
+Use it only to aim a query: the level, the exam or the use of the subject it names, where that finds better pages. A query holds subject words and never anything about the learner: no name, age, place, school, employer, health, feelings, dates or plans.`;
+}
+
 /**
  * Two search queries for every topic of one section, in ONE model call (a call
  * per topic was the largest cost). Returns one array of queries per topic in
  * order, or null when the reply lacks that shape (each topic then plans its
  * own).
  */
-export async function planSectionQueries(sectionTitle, topics, signal, lang = null, courseName = '') {
+export async function planSectionQueries(sectionTitle, topics, signal, lang = null, courseName = '', goal = '') {
     if (!Array.isArray(topics) || topics.length === 0) return null;
     const list = topics.map((t, i) => `${i + 1}. ${t.title}${t.description ? ` — ${String(t.description).slice(0, 160)}` : ''}`).join('\n');
     // The course's name too: a section called "Articles" or "Basics" says
@@ -461,7 +481,7 @@ export async function planSectionQueries(sectionTitle, topics, signal, lang = nu
 Its topics:
 ${list}
 
-For EACH topic, write 2 concise, keyword-based web search queries that would find a page teaching that topic (an explanation, a reference page or an exercise) — not the section in general.${queryLanguageRule(lang)}
+For EACH topic, write 2 concise, keyword-based web search queries that would find a page teaching that topic (an explanation, a reference page or an exercise) — not the section in general.${queryGoalRule(goalLine(goal, courseName))}${queryLanguageRule(lang)}
 Output ONLY a raw JSON array with one entry per topic, in the same order, each an array of 2 strings. No markdown, no explanation.
 Example for two topics: [["rust ownership rules", "rust borrow checker explained"], ["rust lifetimes tutorial", "rust lifetime annotations"]]`;
     try {
@@ -486,7 +506,7 @@ export function parseSectionQueries(parsed, n) {
 /**
  * Falls back to default queries if the model fails.
  */
-async function generateSmartQueries(subElementTitle, elementTitle, signal, lang = null) {
+async function generateSmartQueries(subElementTitle, elementTitle, signal, lang = null, goal = '') {
     const fallbackQueries = [
         `${subElementTitle} ${elementTitle}`,
         `${subElementTitle}`,
@@ -494,7 +514,7 @@ async function generateSmartQueries(subElementTitle, elementTitle, signal, lang 
 
     try {
         const queryPrompt = `Generate exactly 3 concise, keyword-based search queries to find educational resources for the topic: "${subElementTitle}".
-Context: ${elementTitle}.${queryLanguageRule(lang)}
+Context: ${elementTitle}.${queryGoalRule(goal)}${queryLanguageRule(lang)}
 Output ONLY a raw JSON array of strings. No markdown, no explanation. Example: ["rust borrow checker", "rust ownership memory"]`;
 
         const response = await generateResponse(queryPrompt, '', [], {
@@ -520,12 +540,13 @@ Output ONLY a raw JSON array of strings. No markdown, no explanation. Example: [
  * probe of an unfound address.
  */
 export async function searchAndCurateResources(
-    projectName, projectSummary, categoryTitle, elementTitle,
+    projectName, projectGoal, categoryTitle, elementTitle,
     subElementTitle, subElementDescription, signal, lang = null, queries = null, answered = undefined
 ) {
+    const goal = goalLine(projectGoal, projectName);
     const planned = Array.isArray(queries) && queries.length
         ? queries
-        : await generateSmartQueries(subElementTitle, elementTitle, signal, lang);
+        : await generateSmartQueries(subElementTitle, elementTitle, signal, lang, goal);
     // Counts, never the queries or the title: they name what the learner
     // studies, and this console ends up in a log file (logText.js).
     console.log(`[Resources] ${planned.length} queries for a topic of ${textTag(subElementTitle)}`);
@@ -548,7 +569,7 @@ export async function searchAndCurateResources(
             .join('\n\n');
         const { system, user } = AI_PROMPTS.find_resources(subElementTitle, candidateList, {
             course: projectName, section: elementTitle, phase: categoryTitle,
-            description: subElementDescription, lang,
+            description: subElementDescription, goal, lang,
         });
         const response = await generateResponse(user, system, [], { signal, temperature: 0.1, job: 'courses', answered, callId: 'create.links' });
         curated = resourceArray(parseJsonWithRepair(response));

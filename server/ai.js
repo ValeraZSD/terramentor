@@ -4304,6 +4304,12 @@ function coursePlanBlock(plan, current) {
     return `\n\nCOURSE PLAN (every phase, in order):\n${lines.join('\n')}`;
 }
 
+/** The topics of this phase that already have their sub-elements (a creation continued after a stop). */
+function writtenTopicsBlock(written) {
+    if (!written?.length) return '';
+    return `\n\nTOPICS OF THIS PHASE THAT ARE ALREADY WRITTEN (do not expand them, and do not repeat what they have):\n${written.map(s => `  - ${s.title}: ${s.topics.join('; ')}`).join('\n')}`;
+}
+
 /** The sections the earlier phases already have, by phase. */
 function earlierSectionsBlock(earlier) {
     const rows = (earlier || []).filter(p => p?.sections?.length);
@@ -5900,7 +5906,7 @@ ${timeRule(time, { fewest: SHORT_TOPICS[0], phases: false })}${DESCRIPTION_PROMI
     // routes/createProject.js falls back to the per-element prompt for any topic this call
     // comes back empty for, so a model that fumbles the wider schema degrades to
     // the old behaviour instead of leaving a topic childless.
-    generate_sub_elements_batch: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, elements, { lang = null, sources = null, size = null, earlier = null } = {}) => ({
+    generate_sub_elements_batch: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, elements, { lang = null, sources = null, size = null, earlier = null, written = [] } = {}) => ({
         system: `Create detailed sub-elements (leaf topics) for EVERY topic in one learning phase.
 
 CRITICAL RULES:
@@ -5914,7 +5920,7 @@ CRITICAL RULES:
         user: `FULL PROJECT CONTEXT:
   Project: ${projectName} — ${projectSummary}
   Description: ${projectDescription}
-  Learning Phase: ${categoryTitle} — ${categoryDescription}${earlierSectionsBlock(earlier)}
+  Learning Phase: ${categoryTitle} — ${categoryDescription}${writtenTopicsBlock(written)}${earlierSectionsBlock(earlier)}
 
 TOPICS TO EXPAND (copy each title exactly):
 ${elements.map((e, i) => `${i + 1}. ${e.title}${e.description ? ` — ${e.description}` : ''}`).join('\n')}${sources?.user || ''}`
@@ -5923,7 +5929,7 @@ ${elements.map((e, i) => `${i + 1}. ${e.title}${e.description ? ` — ${e.descri
     // section around it, what the topic covers, and who reads it. A curator
     // shown only a topic title cannot tell "Articles" in Dutch grammar from
     // articles in a newspaper.
-    find_resources: (subElementTitle, candidateList, { course = '', phase = '', section = '', description = '', lang = null } = {}) => ({
+    find_resources: (subElementTitle, candidateList, { course = '', phase = '', section = '', description = '', goal = '', lang = null } = {}) => ({
         system: `You choose study links for one topic of a course. The candidates are real pages found by web search; you pick the ones a learner should open while studying THIS topic.
 
 A good pick:
@@ -5941,6 +5947,7 @@ Rules:
 5. Output ONLY a JSON array, no markdown, no explanation: [{ "title": "...", "url": "https://...", "type": "..." }]`,
         user: [
             course && `Course: "${course}"`,
+            goal && `What the learner wants from the course: """${goal}""" Prefer pages at that level and for that use; it never widens the topic.`,
             phase && `Phase: "${phase}"`,
             section && `Section: "${section}"`,
             `Topic: "${subElementTitle}"`,

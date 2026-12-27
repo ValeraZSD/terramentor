@@ -92,7 +92,9 @@ other limits.
     (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
     the model writes from each topic's *title* (and, while a course is being created, the
-    one-line description the AI has just written for it), never your notes or documents, to
+    one-line description the AI has just written for it), aimed by the course's goal (the
+    level, the exam or the use it names; the model is told to put nothing about you in a
+    query), never from your notes or the text of your documents, to
     DuckDuckGo, Wikipedia and GitHub, plus your own SearXNG if you configured one, plus any
     hosted search engine whose API key you saved in Settings (Tavily, Brave, Jina: see "Web
     search for answers"; a host is reached only if its key is saved).
