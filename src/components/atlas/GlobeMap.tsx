@@ -601,6 +601,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  `next` is a better place found since, taken once nobody is looking. */
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
+    /** The stage's names there was no room for, each with what was on the picture then. */
+    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>() });
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
     /**
@@ -2527,6 +2529,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // A name on its way out is gone before another phase's comes.
             const going = [...pinned].some(([name, it]) => it.at > 0 && !parts.some(p => p.name === name));
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
+            if (missedRef.current.of !== parts) missedRef.current = { of: parts, at: new Map() };
+            const cam = camRef.current, missed = missedRef.current.at;
+            const scene = [parts.length, circles.length, settled, w, h, ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
             for (const name of new Set([...parts.map(p => p.name), ...pinned.keys()])) {
                 const part = parts.find(p => p.name === name), own = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
@@ -2534,7 +2539,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y)
                     && !(part?.quiet && circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2));
                 let it = pinned.get(name);
-                if (it && !settled) it.last = false;
+                if (it && !settled) it.last = it.leaves = false;
                 // What was put somewhere before the end, and is not seen now, is placed for good.
                 else if (it && !it.last && !it.on && !it.at) it = undefined;
                 let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
@@ -2547,20 +2552,26 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
                     const best = search();
                     it.last = true;
-                    it.leaves = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH;
+                    it.leaves = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY;
                 }
                 fits &&= !it?.leaves;
                 // It comes back where it was, and looks for another place only when that one is taken or gone.
                 if (!fits && !it?.on && !it?.at) {
                     if (!own.length) continue;
                     if (!calm || (going && !part?.quiet)) { nameSoon = true; continue; }
+                    // Where there was no room is looked at again when the view or the names on it are others.
+                    if (missed.get(name) === scene) continue;
                     const found = search(), u = found && worldAt(found.x, found.y);
-                    if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) continue;
+                    if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) { missed.set(name, scene); continue; }
+                    missed.delete(name);
                     pinned.set(name, it = { u, layout: found.layout, at: 0, on: false, last: settled });
                     at = turn(u); spot = project(at, cx, cy, R); fits = true;
                 }
                 if (!it || !spot) continue;
+                const had = it.on || it.at > 0;
                 Object.assign(it, arrive(it.at, it.on, fits && (it.on || calm) ? 1 : 0, step));
+                // Gone now: another place is looked for on the next frame.
+                if (had && !it.on && !it.at && own.length) nameFading = true;
                 if (it.at !== +it.on) nameFading = true;
                 if (fits && !it.on) nameSoon = true;
                 labeller.placeName(it.layout, spot.x, spot.y, { size, weight, alpha: it.at * (part?.quiet ? STAGE_QUIET : 1) }, it.on);

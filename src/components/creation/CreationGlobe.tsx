@@ -136,6 +136,10 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     /** It covers land that has come since. */
     const veiled = useRef(false);
     const taken = useRef(false);
+    /** The end of the run whose last places are here. */
+    const complete = useRef<number | null>(null);
+    /** The run is over and the planet has turned to the whole of it: every phase is named, each once. */
+    const whole = useRef(false);
     const began = useRef<number | null>(null);
     /** The planet's first frame is drawn before its entrance starts: until then nobody sees it. */
     const [entered, setEntered] = useState(false);
@@ -324,6 +328,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     await show(got);
                     asked = answered(wanted, has, end, missing.length);
                 }
+                complete.current = end && m ? m.endedAt : null;
                 // Never over: a run that ended can be continued on this same screen.
                 await pause(missing.length ? AGAIN_MS : 400);
             }
@@ -413,6 +418,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 if (!resumed) openedAt.current = began.current;
                 readPlaces(false);
                 opening.current = places.current.size > 0;
+                // Seen to its end before, it has its names already.
+                whole.current = m.end !== null && [...pinsOf(memory).values()].some(p => p.last);
                 setEntered(true);
                 const el = live.current.replaces ? null : host.current;
                 live.current.onDrawn();
@@ -425,6 +432,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (!stands || !holding.current) built = stands;
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
+            if (m.end === null) whole.current = false;
+            else if (!whole.current && !holding.current && complete.current === m.endedAt) { whole.current = true; g.redraw(); }
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
             if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
@@ -476,14 +485,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         covered: () => covered,
         parts: () => {
             // The land that is seen has other places than the one that comes: its names wait for them.
-            const m = memory.current, front = !m || m.end ? null : m.front ?? m.tree.reduce((at, p, i) => p.sections.some(s => s.topics.some(t => t.doneAt !== null)) ? i : at, 0);
+            const m = memory.current, front = !m || whole.current ? null : m.front ?? m.tree.reduce((at, p, i) => p.sections.some(s => s.topics.some(t => t.doneAt !== null)) ? i : at, 0);
             const key = `${readings.current}|${m?.tree.length}|${projectId}|${front}`;
             if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(m?.tree ?? [], front, places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
             return parts.current.list;
         },
         pins: pinsOf(memory),
         marks: () => [...places.current.values()].map(p => p.u),
-        settled: () => !!memory.current?.end,
+        settled: () => whole.current,
         names: () => names.current,
         veiled: () => veiled.current,
         onPaint: (now: Named[]) => { written.current = now; turn.current.painted = turn.current.frame; painter.current(); },

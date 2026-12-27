@@ -2509,8 +2509,8 @@ console.log('\n--- the planet draws what shows ---');
 console.log('\n--- the planet behind a page ---');
 {
     const el7 = window.document.body.appendChild(window.document.createElement('div'));
-    let taken = 0;
-    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => [], pins: new Map(), marks: () => [], settled: () => false, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    let taken = 0, parts = [];
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => parts, pins: new Map(), marks: () => [], settled: () => true, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
     const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
     const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
     globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
@@ -2523,6 +2523,12 @@ console.log('\n--- the planet behind a page ---');
     at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453); const pressed = taken;
     at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
     check('a press does not take it in hand, a drag does, and the keyboard does not stop at it', pressed === 0 && taken === 1 && !land.hasAttribute('tabindex'), `${pressed} ${taken}`);
+    // The same name, now of other places, on a planet that stands: it goes, and nothing but itself asks for the frame it comes back on.
+    globalThis.__act(() => map.face(u, 1, { instant: true }));
+    const spots = atlas.regions.flatMap(r => r.topics.map(t => ({ at: [map.placeOf(t.id)], course: r.projects[0].id }))).filter(p => map.view().spot(p.at[0]).front > 0.8).sort((p, q) => map.view().spot(p.at[0]).x - map.view().spot(q.at[0]).x);
+    const where = p => { parts = [{ name: 'Zenith', ...p }]; map.redraw(); flush(200); reset(); map.redraw(); flush(1); return snapshot().texts.find(t => t.t === 'Zenith'); };
+    const [a, b] = [spots[0], spots.at(-1)].map(where);
+    check('a name whose places are elsewhere now goes there', a && b?.a === 1 && Math.hypot(a.x - b.x, a.y - b.y) > 30, JSON.stringify([spots.length, a, b]));
     globalThis.__act(() => { g.root.unmount(); el7.remove(); });
 }
 

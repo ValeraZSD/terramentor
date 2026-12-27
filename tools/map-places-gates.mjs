@@ -850,7 +850,7 @@ console.log('\n--- a library of one course, and one that is being written ---');
     const topics = [3, 2, 1, 0].map(i => add(section, `Part ${i}`, i)).reverse();
     const came = await mapArrivals(course);
     check('its topics have a place while it is written, under the names the screen has for them',
-        came.ready && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
+        came.ready && movesOf(alone, came.atlas).at(-1) < 8 && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
     check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
     naming(false);
 }
