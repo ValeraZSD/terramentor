@@ -314,7 +314,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 </Button>
                             )}
                             {/* Why the step has no button yet: a second row of
-                                the step, in the label's column, so the circle
+                                the step, from the label's column on, so the circle
                                 stays level with the label. The (?) beside the
                                 label is taller than its text (a finger's
                                 target), hence the pull up; a label with a note

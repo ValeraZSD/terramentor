@@ -245,7 +245,7 @@ export default function WelcomeFlow() {
                 {/* Wraps: in large text the row is wider than a small phone, and a page
                     wider than the window puts the buttons held to its bottom off screen. */}
                 <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
-                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
+                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
                         {/* The cut follows the app icon setting, as the assistant's
                             header does; the default is the detailed one. */}
                         <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
@@ -253,7 +253,7 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11">
+                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
