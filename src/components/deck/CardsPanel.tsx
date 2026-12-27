@@ -312,9 +312,10 @@ export default function CardsPanel({
             {writing && (
                 <ContentLang projectId={projectId}>
                     <NewCard
-                        places={deck.stages.map(s => ({ id: s.nodeId, title: s.title }))}
+                        places={deck.stages.filter(s => s.leaf).map(s => ({ id: s.nodeId, title: s.title }))}
                         startAt={deck.currentStageId}
                         draftKey={`deck.${projectId}`}
+                        note={deck.project.name}
                         onAdded={() => { wrote.current = true; }}
                         onRemoved={() => { wrote.current = true; }}
                         onClose={() => {
@@ -381,7 +382,7 @@ export default function CardsPanel({
             <DashboardSection
                 icon={Layers}
                 title={t("Your cards")}
-                action={deck.stages.length > 0 && (
+                action={deck.stages.some(s => s.leaf) && (
                     <Button size="sm" onClick={() => setWriting(true)} icon={<Plus className="h-4 w-4" aria-hidden="true" />}>{t("New card")}</Button>
                 )}
             >

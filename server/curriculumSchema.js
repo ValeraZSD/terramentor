@@ -507,6 +507,23 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
 const MEDIA_SIDES = ['front', 'back'];
 export const CARD_MEDIA_KINDS = ['image', 'audio'];
 
+/**
+ * Take out the cards a missing file left with a blank side, and say how many.
+ * `files`: what arrived, by name; null for a file that carries none.
+ */
+export function dropBlankCards(nodes, files, warnings) {
+    let dropped = 0;
+    const walk = (list) => list.forEach(n => {
+        const whole = n.flashcards.filter(c => MEDIA_SIDES.every(s => c[s] || c.media?.[s]?.some(m => files?.has(m.name))));
+        dropped += n.flashcards.length - whole.length;
+        n.flashcards = whole;
+        walk(n.children);
+    });
+    walk(nodes);
+    if (dropped) warnings.push(`${dropped} card(s) were left out: one side is only a picture or a sound, and that file did not come along.`);
+    return dropped;
+}
+
 function normalizeCardMedia(raw, where, warnings) {
     if (raw == null) return null;
     if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -573,7 +590,9 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
         }
         const front = side(raw.front);
         const back = side(raw.back);
-        if (!front || !back) {
+        const media = normalizeCardMedia(raw.media, where, warnings);
+        // A side may be a picture or a sound alone.
+        if ((!front && !media?.front) || (!back && !media?.back)) {
             warnings.add(`Dropped a flashcard at ${where}: it needs both a front and a back.`);
             continue;
         }
@@ -588,7 +607,6 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
             continue;
         }
         const card = { front, back, extra: extra || null, extra_front: extraFront || null };
-        const media = normalizeCardMedia(raw.media, where, warnings);
         if (media) card.media = media;
         // What the card says aloud (server/speechMarks.js), checked against its
         // own lines and the language the file says the course teaches.

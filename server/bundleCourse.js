@@ -4,7 +4,7 @@
 import { isSupportedLanguage } from './language.js';
 import { MAX_MEDIA_BYTES, storeMediaBuffer } from './ankiMedia.js';
 import { readZipEntry } from './extract.js';
-import { ImportError, normalizeImportProject, normalizeImportTree } from './curriculumSchema.js';
+import { ImportError, dropBlankCards, normalizeImportProject, normalizeImportTree } from './curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from './courseFiles.js';
 import { KeyedError, publicMessage } from './clientError.js';
 import { isRoomError } from './storageRoom.js';
@@ -124,5 +124,6 @@ export async function restoreCardMedia(zip, nodes, charge, warnings) {
         if (missing) warnings.push(`${missing} card media file(s) named by the course are not in the bundle — those cards were imported without them.`);
         if (refused) warnings.push(`${refused} card media file(s) were refused (not a supported image or audio type, or too large) — those cards were imported without them.`);
     }
+    dropBlankCards(nodes, mediaByName, warnings);
     return mediaByName;
 }

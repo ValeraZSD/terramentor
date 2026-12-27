@@ -1821,13 +1821,15 @@ export const api = {
      * topic had this very card already. Rejects with `same`, the card that is
      * there, when only the answer differs; `again` adds it all the same.
      */
-    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[]): Promise<{ card: Flashcard; existed: boolean }> => {
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
         const form = new FormData();
         form.append('data', JSON.stringify(card));
         for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
-        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form });
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
         if (res.ok) return res.json();
-        const said = await res.json().catch(() => null) as { same?: Flashcard } | null;
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
         throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
     },
 

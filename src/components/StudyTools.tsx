@@ -553,6 +553,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                 variant="neutral"
                                 label={t("More cards")}
                                 busy={generating === 'cards'}
+                                disabled={generating !== null}
                                 onClick={() => setCardMenu(o => !o)}
                                 onKeyDown={menuTriggerKeys(() => setCardMenu(true))}
                                 aria-haspopup="menu"
@@ -561,7 +562,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                             />
                         </span>
                         <MenuPopover open={cardMenu} onClose={() => setCardMenu(false)} anchorRef={cardMenuRef} label={t("More cards")} align="end">
-                            <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); if (generating === null) void handleGenerateFlashcards(); }}>{t("Write cards about this topic")}</MenuItem>
+                            <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); void handleGenerateFlashcards(); }}>{t("Write cards about this topic")}</MenuItem>
                         </MenuPopover>
                     </>
                 ), runnable.length > 0
@@ -664,6 +665,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 <NewCard
                     places={[{ id: nodeId, title: topicTitle }]}
                     draftKey={`topic.${nodeId}`}
+                    note={topicTitle}
                     onAdded={card => {
                         noteWrite('cards');
                         setFlashcards(prev => [...prev.filter(f => f.id !== card.id), card]);

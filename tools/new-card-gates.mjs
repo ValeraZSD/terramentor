@@ -3,10 +3,8 @@
  * tools/new-card-gates.mjs: a card the learner writes is kept, once, with its files.
  *
  *   node tools/new-card-gates.mjs
- *
- * The server's half over HTTP on a scratch library, then the dialog in a page
- * of the real app (tools/lib/answerPage.mjs): what was typed survives a failed
- * send, a close and a reload, and leaves the form only for a saved card.
+ * The server's half over HTTP, then the dialog in the real app page: what was
+ * typed leaves the form only for a saved card.
  */
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -52,9 +50,11 @@ console.log('--- the server ---');
     check('...the same question with another answer is asked about first', other.status === 409 && other.same?.id === words.card.id && cards().length === 1, JSON.stringify(other));
     check('...and added when the learner says so', (await send({ front: 'where?', back: 'Here', again: true })).card?.back === 'Here' && cards().length === 2);
 
-    const full = await send({ front: '', back: 'Fiets' }, { front_image: [PNG, 'fiets.png'], back_audio: [MP3, 'fiets.mp3'] });
+    const sendFull = () => send({ front: '', back: 'Fiets' }, { front_image: [PNG, 'fiets.png'], back_audio: [MP3, 'fiets.mp3'] });
+    const full = await sendFull();
     const media = JSON.parse(full.card?.media ?? '{}');
     check('a picture can be the whole question, and nothing reads its name out', media.front?.[0]?.kind === 'image' && media.front[0].prompt === true, full.card?.media ?? JSON.stringify(full));
+    check('...it stays beside the answer, and the card sent twice is still one', media.back?.some(m => m.hash === media.front[0].hash && !m.prompt) && (await sendFull()).existed === true, full.card?.media);
     const served = await Promise.all([media.front[0].hash, media.back[0].hash].map(h => fetch(`${base}/media/${h}`)));
     check('...both files are served', served.map(r => r.headers.get('content-type')).join() === 'image/png,audio/mpeg', served.map(r => r.status).join());
 
@@ -102,8 +102,7 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
         sent().map(s => `${s.front}=${s.back}`).join() === 'one=een,two=twee' && !field(0).value && !field(1).value && p.w.document.activeElement === field(0), JSON.stringify(sent()));
     check('...and the topic lists both', /one/.test(c.host.textContent) && /twee/.test(c.host.textContent));
     p.typeInto(field(0), 'Canberra was founded in 1913.');
-    field(0).setSelectionRange(24, 28);
-    await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
+    field(0).setSelectionRange(24, 28); await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
     p.typeInto(field(0), field(0).value);
     field(0).setSelectionRange(2, 2);
     await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
@@ -116,26 +115,28 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     await press(field(0), { ctrlKey: true });
     check('a side left empty is said and nothing is sent', !!dialog().querySelector('[role="alert"]') && p.sent(ROUTE).length === 0);
     p.typeInto(field(1), 'written');
-    p.net.mode = 'gone';
-    await press(field(1));
+    p.net.mode = 'gone'; await press(field(1));
     check('a failed send says so and keeps every word', !!dialog().querySelector('[role="alert"]') && field(0).value === 'half' && field(1).value === 'written');
     await p.g.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     await p.wait();
     const storage = p.storageCopy();
     check('fixture: Escape closed it', !dialog());
     p.close();
-    const later = await open({ routes: saves(), storage });
+    // The send that got no answer had arrived: the server says the card is there.
+    const card = { id: 7, node_id: 5, front: 'half', back: 'written', media: null };
+    const later = await open({ routes: { ...LISTS, [ROUTE]: () => json({ card, existed: true }), '/api/assistant/cards/7': () => json({ removed: true }) }, storage });
     check('...and a reload later it is there again', later.field(0).value === 'half' && later.field(1).value === 'written');
     await later.press(later.field(1));
-    check('...until it is added', later.sent().length === 1 && !Object.keys(later.p.storageCopy()).some(k => k.includes('newCard')));
+    check('...until it is added, also when the lost send had arrived', later.sent().length === 1 && !later.field(0).value && !Object.keys(later.p.storageCopy()).some(k => k.includes('newCard')));
+    await later.p.click(later.p.buttons(later.p.w.document, 'Undo')[0]);
+    check('Undo takes the card back into the form', later.field(0).value === 'half' && !/half/.test(later.c.host.textContent));
     later.p.close();
 }
 {
     const same = { id: 9, node_id: 5, front: 'Where?', back: 'There', media: null };
     const taken = (init) => (JSON.parse(init.body.get('data')).again ? saves()[ROUTE](init) : json({ error: 'taken', same }, 409));
     const { p, dialog, field, press, sent } = await open({ routes: { ...LISTS, [ROUTE]: taken } });
-    p.typeInto(field(0), 'Where?');
-    p.typeInto(field(1), 'Here');
+    p.typeInto(field(0), 'Where?'); p.typeInto(field(1), 'Here');
     await press(field(1));
     check('a question the topic has shows the card that is there, and offers no press that would fail again',
         /There/.test(dialog().querySelector('[role="alert"]')?.textContent) && !p.buttons(p.w.document, 'Add card').length);

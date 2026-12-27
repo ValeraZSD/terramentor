@@ -23,6 +23,8 @@ export interface CardDraft {
     back: string;
     /** At most one of each kind on each side. */
     files: Record<CardSide, CardFile[]>;
+    /** Sent once and never answered: the card may be there already. */
+    unsure?: boolean;
 }
 
 export const EMPTY_DRAFT: CardDraft = { front: '', back: '', files: { front: [], back: [] } };
@@ -41,7 +43,11 @@ export function draftMedia(d: CardDraft): CardMediaSides {
         ...(f.kind === 'audio' && d[s].trim() ? { at: d[s].trim() } : {}),
         ...(f.kind === 'image' && s === 'front' && !d.front.trim() ? { prompt: true } : {}),
     }));
-    return { front: side('front'), back: side('back') };
+    const [front, back] = [side('front'), side('back')];
+    // The question's picture stays beside the answer, as the saved card keeps it (server/newCard.js).
+    const asked = front.find(m => m.kind === 'image');
+    if (asked && !back.some(m => m.kind === 'image')) back.push({ ...asked, prompt: undefined });
+    return { front, back };
 }
 
 // ---- kept until it is added --------------------------------------------------
@@ -58,6 +64,7 @@ export function readDraft(place: string): CardDraft {
         front: typeof words.front === 'string' ? words.front : '',
         back: typeof words.back === 'string' ? words.back : '',
         files: keptFiles.get(place) ?? EMPTY_DRAFT.files,
+        unsure: words.unsure === true,
     };
 }
 
@@ -65,7 +72,7 @@ export function keepDraft(place: string, d: CardDraft) {
     keptFiles.set(place, d.files);
     try {
         if (isUntouched(d)) localStorage.removeItem(storageKey(place));
-        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back }));
+        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back, unsure: d.unsure }));
     } catch { /* storage full or refused: the words stay in the form */ }
 }
 

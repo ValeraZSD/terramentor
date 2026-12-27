@@ -16,7 +16,7 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { invalidateProjectLanguage } from '../language.js';
 import { assertZipSafe } from '../extract.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
-import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
+import { ImportError, dropBlankCards, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
 import { answerRoomError, importsInTurn, keepWhole } from '../storageRoom.js';
@@ -81,7 +81,9 @@ async function readUpload(file, { withMedia = false } = {}) {
     try {
         const header = normalizeImportProject(body?.project, { isSupportedLanguage });
         const tree = normalizeImportTree(body?.nodes, { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
-        return { project: header.project, nodes: tree.nodes, exportedAt: body?.exported_at, bundle: false, mediaByName: null, warnings: [...header.warnings, ...tree.warnings] };
+        const warnings = [...header.warnings, ...tree.warnings];
+        dropBlankCards(tree.nodes, null, warnings);
+        return { project: header.project, nodes: tree.nodes, exportedAt: body?.exported_at, bundle: false, mediaByName: null, warnings };
     } catch (err) {
         if (err instanceof ImportError) throw new UpdateRefusal(err.message);
         throw err;

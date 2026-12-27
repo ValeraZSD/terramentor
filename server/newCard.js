@@ -6,6 +6,7 @@ import { keepFile } from './storageRoom.js';
 import { sniffMediaType } from './fileKinds.js';
 import { CARD_SIDE_MAX, cardTopic } from './assistantWrites.js';
 import { statusError } from './clientError.js';
+import { freeMediaFiles } from './vaultBlobs.js';
 
 /** The most one attached picture or sound may take. */
 export const CARD_FILE_BYTES = 20 * 1024 * 1024;
@@ -40,7 +41,8 @@ const plain = (text) => String(text ?? '').normalize('NFC').trim().replace(/\s+/
  * with the same question and another answer is refused with 409 and `same`, the
  * card that is there, unless `again` says the learner saw it.
  *
- * Nothing is written, no file either, before every check has passed.
+ * Nothing is written, no file either, before every check has passed, and a
+ * failure after that takes back the files it wrote.
  */
 export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
     const words = { front: String(front ?? '').trim(), back: String(back ?? '').trim() };
@@ -52,6 +54,9 @@ export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
         throw Object.assign(new Error(`A card side is limited to ${CARD_SIDE_MAX} characters.`), { status: 400 });
     }
     const topic = cardTopic(nodeId);
+    // The answer is read beside the picture it is about, as on a photo card (server/photoCards.js).
+    const asked = kept.find(f => f.side === 'front' && f.kind === 'image');
+    if (asked && !has('back', 'image')) kept.push({ ...asked, side: 'back' });
 
     const hashes = (side) => kept.filter(f => f.side === side).map(f => f.hash).sort().join();
     const same = db.prepare('SELECT * FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id').all(topic.id)
@@ -62,7 +67,6 @@ export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
         throw Object.assign(statusError(409, 'This topic already has a card with this question.'), { same: same[0] });
     }
 
-    for (const f of kept) f.size = keepFile('media', f.buffer).size;
     const entry = (f) => ({
         hash: f.hash, kind: f.kind, name: f.name,
         // The line it belongs to: its button stands beside those words.
@@ -73,12 +77,24 @@ export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
     const media = kept.length
         ? JSON.stringify({ front: kept.filter(f => f.side === 'front').map(entry), back: kept.filter(f => f.side === 'back').map(entry) })
         : null;
-    const id = db.transaction(() => {
+    const insert = db.transaction(() => {
         const file = db.prepare('INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, ?, ?, ?)');
         for (const f of kept) file.run(topic.project_id, f.hash, f.name, f.mime, f.kind, f.size);
         // Every card starts new (next_review NULL): the scheduler decides when it is first shown.
         return Number(db.prepare('INSERT INTO flashcards (node_id, front, back, media) VALUES (?, ?, ?, ?)')
             .run(topic.id, words.front, words.back, media).lastInsertRowid);
-    })();
-    return { card: db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id), existed: false };
+    });
+    const written = [];
+    try {
+        for (const f of kept) {
+            const { size, fresh } = keepFile('media', f.buffer);
+            f.size = size;
+            if (fresh) written.push(f.hash);
+        }
+        return { card: db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(insert()), existed: false };
+    } catch (e) {
+        // No room for the second file, or no row: the first one goes too.
+        freeMediaFiles(written);
+        throw e;
+    }
 }

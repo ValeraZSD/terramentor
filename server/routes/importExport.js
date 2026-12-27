@@ -5,7 +5,7 @@ import { logActivity } from '../activityLog.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { learnersSearchWords, scheduleSearchWords, setSearchWords } from '../searchWords.js';
 import { projectTeaches, setProjectTeaches } from '../nodeRole.js';
-import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
+import { ImportError, dropBlankCards, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
     IMPORT_QUESTION_DEPS, insertImportedTree, newPerDaySetting, provenanceModel,
@@ -100,9 +100,10 @@ app.post('/api/import', (req, res) => {
     try {
         const header = normalizeImportProject(req.body?.project, { isSupportedLanguage });
         const tree = normalizeImportTree(req.body?.nodes, { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
+        const warnings = [...header.warnings, ...tree.warnings];
         normalized = {
-            project: header.project, nodes: tree.nodes, questionCount: tree.questionCount, cardCount: tree.cardCount,
-            warnings: [...header.warnings, ...tree.warnings],
+            project: header.project, nodes: tree.nodes, questionCount: tree.questionCount,
+            cardCount: tree.cardCount - dropBlankCards(tree.nodes, null, warnings), warnings,
         };
     } catch (err) {
         if (err instanceof ImportError) return res.status(400).json(errorBody(err, 400));

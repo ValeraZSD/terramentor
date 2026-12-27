@@ -11,6 +11,7 @@ import {
 } from '../src/utils/srs.ts';
 import { cardState, MATURE_DAYS } from './deckStructure.js';
 import { IN_DAY, dayBounds, studyDay } from './studyDay.js';
+import { LEAF_NODE } from './today.js';
 
 /** Anki's default for new cards per day. */
 export const DEFAULT_NEW_PER_DAY = 20;
@@ -346,7 +347,7 @@ export function deckStages(projectId, { now = new Date() } = {}) {
     const gate = gateOf(projectId, { now });
     const nodes = db.prepare(`
         SELECT n.id, n.title, n.description, n.position, n.status, n.parent_id,
-               p.title AS parent_title
+               p.title AS parent_title, (${LEAF_NODE}) AS leaf
         FROM live_nodes n
         LEFT JOIN live_nodes p ON p.id = n.parent_id
         WHERE n.project_id = ? AND n.is_note = 0
@@ -379,6 +380,8 @@ export function deckStages(projectId, { now = new Date() } = {}) {
         out.push({
             nodeId: n.id,
             title: n.title,
+            // A deck above others keeps its own cards but takes no new ones (`cardTopic`).
+            leaf: !!n.leaf,
             description: n.description || '',
             parentTitle: n.parent_id ? n.parent_title : null,
             status: n.status,
