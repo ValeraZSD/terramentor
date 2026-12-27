@@ -14,10 +14,10 @@ import { cardCode } from './feed/feedCards';
 /**
  * What the app frame opens over a page: the assistant, the mastery check,
  * placement, the Anki import, Explain on selected text, the day's activity, the
- * preview of a course's update.
+ * preview of a course's update, the record of a task.
  *
- * All but the last draw course text, so each brings Markdown and KaTeX, and none is on
- * the first screen of a visit. Their code is fetched in the first idle moment
+ * None is on the first screen of a visit, and most draw course text, so they
+ * bring Markdown and KaTeX. Their code is fetched in the first idle moment
  * (`preloadOverlays`), and here each keeps its own name and props, so a place
  * that mounts one reads as it would with the component itself. The same reason
  * as `ScheduleModalHost`, for what the frame mounts directly.
@@ -30,6 +30,7 @@ type Anki = typeof import('./AnkiImportModal')['default'];
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
 type CourseUpdate = ComponentType<{ open: boolean; onClose: () => void }>;
+type TaskDetail = typeof import('./TaskDetailModal')['default'];
 
 /** The panel once KaTeX's faces are here too, so a formula in it does not change
  *  width a moment after it is drawn (`feed/feedCards.tsx` does the same). */
@@ -46,6 +47,7 @@ const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
 const courseUpdate = onDemand<CourseUpdate>(async () => (await import('./CourseUpdateModal')).default);
+const taskDetail = onDemand<TaskDetail>(() => import('./TaskDetailModal').then(m => m.default));
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
@@ -86,6 +88,7 @@ export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => (
 export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 const CourseUpdateOverPage = overlay(courseUpdate, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 /** Opened by the import doors through the store, so it is asked for there too. */
@@ -119,5 +122,5 @@ export function SelectionExplain() {
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki, courseUpdate, taskFailure].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, anki, courseUpdate, taskDetail, taskFailure].map(o => o.preload()));
 }
