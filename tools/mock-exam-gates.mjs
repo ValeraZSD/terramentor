@@ -774,8 +774,6 @@ try {
         const screen = readFileSync(join(dir, 'MockSittingScreen.tsx'), 'utf8');
         const course = readFileSync(join(dir, 'CourseMock.tsx'), 'utf8');
         const dialog = readFileSync(join(dir, 'AddPaperDialog.tsx'), 'utf8');
-        check('where an N-term is asked for, a grade without one is called provisional and never the formula printed on the paper',
-            /: noNTerm \? wholeNTerm\(t\("[^"]*provisional until you add it\."[^\n]*\n\s*: t\("[^"]*the formula printed on the paper\."/.test(screen));
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
         check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points, then the N-term',

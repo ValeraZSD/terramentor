@@ -11,7 +11,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { serverText } from '../../utils/serverText';
 import { NTermField, useDutchExams } from './NTerm';
-import { MAX_N_TERM, readNTerm, wholeNTerm } from './nTermText';
+import { MAX_N_TERM, NO_N_TERM, readNTerm, wholeNTerm } from './nTermText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 
@@ -161,8 +161,8 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
                         </Field>
                     </div>
                     {dutch && (tenScale || nTermText.trim() !== '') && <div className="mt-4"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
-                    {/* A Dutch central exam prints no formula: with no N-term, the field's own words cover it. */}
-                    {!(dutch && tenScale && nTerm == null) && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                    {/* A Dutch central exam prints no formula: with none, or with 1.0 (which has no limits), the field's own words cover it. */}
+                    {!(dutch && tenScale && (nTerm == null || nTerm === NO_N_TERM)) && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                         {nTerm != null && tenScale
                             ? wholeNTerm(t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) }))
                             : t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
