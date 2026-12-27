@@ -336,6 +336,33 @@ console.log('--- deletes ---');
     check('...and the new topic\'s Restore brings it back', [w.master, d1, d2].map(c => c.one('SELECT deleted_at FROM flashcards WHERE uuid = ?', C).deleted_at), [null, null, null]);
     w.close();
 }
+{
+    // The drawing of a covered picture is on each of its cards, so moving one part writes to the others too.
+    // The picture editor's own writes: a heading is the card's words alone, a new name is in the drawing as well.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { C } = course(d1);
+    const drawing = (x, name = 'Aorta') => JSON.stringify({ ask: 1, hide: 'all', w: 800, h: 600, shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.2, 0.2], name }, { n: 2, kind: 'box', at: [x, 0.5, 0.9, 0.9], name: 'Septum' }] });
+    const at = (c) => c.one("SELECT front, back, json_extract(covers, '$.shapes[1].at[0]') AS x FROM flashcards WHERE uuid = ?", C);
+    d1.stamp(() => d1.run('UPDATE flashcards SET covers = ?, cover_set = ? WHERE uuid = ?', drawing(0.5), w.sim.rng.uuid(), C));
+    await w.settle();
+    w.later(); d1.stamp(() => d1.run("UPDATE flashcards SET front = 'The heart', back = 'The aorta', covers = ? WHERE uuid = ?", drawing(0.5, 'The aorta'), C));
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET covers = ? WHERE uuid = ?', drawing(0.6), C));
+    await w.settle();
+    check('a card renamed on one computer and drawn on another keeps both', [w.master, d1, d2].map(at), Array(3).fill({ front: 'The heart', back: 'The aorta', x: 0.6 }));
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET covers = ? WHERE uuid = ?', drawing(0.7), C));
+    w.later(); d1.stamp(() => d1.run("UPDATE flashcards SET front = 'A heart' WHERE uuid = ?", C));
+    await w.settle();
+    check('...a heading changed after the drawing too', [w.master, d1, d2].map(at), Array(3).fill({ front: 'A heart', back: 'The aorta', x: 0.7 }));
+    const drawings = () => [w.master, d1, d2].map(c => kept(c).filter(k => k.tbl === 'flashcards' && k.grp === 'drawing').length);
+    check('...with only the drawing before the move listed, where it was replaced', drawings(), [1, 0, 0]);
+    w.later(); d2.stamp(() => d2.run('UPDATE flashcards SET covers = ? WHERE uuid = ?', drawing(0.8, 'The aorta'), C));
+    w.later(); d1.stamp(() => d1.run("UPDATE flashcards SET back = 'Aortic arch', covers = ? WHERE uuid = ?", drawing(0.7, 'Aortic arch'), C));
+    await w.settle();
+    check('two drawings of one picture: the later one, whole, and the name with it', [w.master, d1, d2].map(at), Array(3).fill({ front: 'A heart', back: 'Aortic arch', x: 0.7 }));
+    check('...and the earlier one is listed on the computer it was made on', drawings(), [1, 0, 1]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- settings and study time ---');

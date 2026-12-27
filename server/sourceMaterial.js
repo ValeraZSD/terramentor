@@ -41,6 +41,9 @@ const KIND_WORDS = {
     page: 'web page', video: 'video transcript, [m:ss] marks the time',
 };
 
+/** Whether a file has text a model can be shown: a scan may hold page marks alone. */
+export const hasText = (row) => !!withoutPageMarks(row.content).trim();
+
 /**
  * The staged files of one creation, numbered.
  *
@@ -52,7 +55,7 @@ export function creationSources(rows = []) {
     const sections = [];
     // A scan with no text layer is still claimed into the project, but there is
     // nothing in it to show a model; it is left out of the blocks.
-    rows.filter(row => withoutPageMarks(row.content).trim()).forEach((row, i) => {
+    rows.filter(hasText).forEach((row, i) => {
         const n = i + 1;
         const text = String(row.content || '');
         const map = row.map || { title: '', method: 'none', pages: null, sections: [] };

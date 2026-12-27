@@ -125,12 +125,11 @@ export default function SyncKeptList({ active, press, count, changes, locale, pr
     const dismiss = async (item: SyncKeptItem, place: number) => {
         // Asked wherever text goes, also where the course has it as well: that was
         // true when the list was read, and this may be the only copy by now.
-        if (item.fields.length > 0 && !(await showConfirm({
-            title: t("Delete the kept text?"),
-            message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }),
-            confirmLabel: t("Delete"),
-            variant: 'danger',
-        }))) return;
+        // A card of pictures and sounds has no text, and goes for good all the same.
+        const ask = item.fields.length > 0
+            ? { title: t("Delete the kept text?"), message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }) }
+            : item.table === 'flashcards' && (item.restore === 'ready' || item.restore === 'topic_first') ? { title: t("Delete this card?"), message: t("This cannot be undone.") } : null;
+        if (ask && !(await showConfirm({ ...ask, confirmLabel: t("Delete"), variant: 'danger' }))) return;
         const key = keyOf(item);
         pressed.current = true;
         setGone(s => new Set(s).add(key));
