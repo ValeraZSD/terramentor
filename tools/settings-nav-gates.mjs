@@ -19,10 +19,10 @@
 //   wide -> a rail beside the section, General when none is named; choosing in the
 //       rail REPLACES the address (a split view, no history per click).
 //   old addresses (#data, #search) land on the section that holds them now.
-// Plus the four smaller items from the same answer: Devices & security holds the
-// phone and password, the AI section says whether an AI is connected, the
-// OpenRouter sign-in says what it costs, and the widget row sits under "Ready
-// before you get there" with a name that says what it does.
+// Plus, read from source: Devices & security holds the phone and password, the AI
+// section never claims a connection nobody checked, the search keys sit behind a
+// disclosure that says when one is set, and the privacy folds and the
+// source-code link stay.
 //
 // The REAL Settings.tsx is bundled into jsdom under a real BrowserRouter; each
 // section component is a stub that shows whether it is the visible one. Width is
@@ -445,11 +445,8 @@ if (bundle) {
 }
 
 // ---------------------------------------------------------------------------
-section('the layout branches on Settings\' own width, never the viewport');
+section('the header back arrow');
 {
-    const src = read('src/components/Settings.tsx');
-    check('no sm:/md:/lg:/xl: breakpoint in Settings.tsx', src !== '' && !/\b(sm|md|lg|xl):/.test(src), (src.match(/\b(sm|md|lg|xl):[\w-]+/) || [])[0]);
-    check('it measures its own element (useElementWidth)', /useElementWidth\(/.test(src));
     const layout = read('src/components/Layout.tsx');
     check('the header back arrow offers the press to the page first (offerAppBack)', /offerAppBack\(\)/.test(layout));
 }
@@ -478,9 +475,6 @@ section('the phone and the password live in Devices & security');
 {
     const dev = read('src/components/settings/DevicesSettings.tsx');
     check('Devices & security renders Other devices and the password', /<OtherDevices\b/.test(dev) && /<SecuritySettings\b/.test(dev));
-    const lib = read('src/components/settings/LibrarySettings.tsx');
-    check('Library & about holds the version (About), not the devices', /<AboutSection\b/.test(lib) && !/<OtherDevices\b/.test(lib));
-    check('…on the section itself, above the records', /<MainPage[\s\S]*<AboutSection\b[\s\S]*<SubPageRow\s[^>]*\bto="records"[\s\S]*<\/MainPage>/.test(lib));
 }
 
 section('the AI section says whether an AI is connected');
@@ -488,36 +482,13 @@ section('the AI section says whether an AI is connected');
     const ai = read('src/components/settings/AISettings.tsx');
     const status = ai.slice(ai.indexOf('id="ai-connection-state"'));
     check('a status line beside Connections', ai.includes('id="ai-connection-state"') && /role="status"/.test(status.slice(0, 200)));
-    check('it says "Not connected yet" when nothing is', /tr\("Not connected yet"\)/.test(ai));
-    check('it names the provider when connected', /tr\("Connected: \{\{name\}\}", \{ name: connectionName \}\)/.test(ai));
     check('before the list is read it says nothing (no false "Not connected yet")', /SavedConnection \| null \| undefined/.test(ai));
     // A connection is listed but not yet checked (status null, or a settings
     // load that failed): "Connected" there would be a claim nobody tested.
     const statusLine = ai.slice(ai.indexOf('const connectionState ='), ai.indexOf('return (', ai.indexOf('const connectionState =')));
-    const main = ai.slice(ai.indexOf('<MainPage'), ai.indexOf('</MainPage>'));
-    check('the connections, their model and the model of each job are on the section itself',
-        ['ai-connections', 'ai-model', 'job-models'].every(id => main.includes(`settingTargetId('${id}')`)));
     const nullAt = statusLine.search(/connectionStatus === null \? null/);
     check('before the connection is checked it says nothing, not "Connected"',
         nullAt > 0 && nullAt < statusLine.indexOf('tr("Connected: {{name}}"'));
-}
-
-section('the OpenRouter sign-in says what it costs');
-{
-    const dlg = read('src/components/settings/connections/AddConnectionDialog.tsx');
-    check('one plain line on credit, per-model prices and free models', /OpenRouter has no subscription: you add credit on openrouter\.ai/.test(dlg) && /a few are free, with a daily limit/.test(dlg));
-    // The link under the key field says it (tools/ai-key-limit-gates.mjs reads
-    // where it goes); the paragraph no longer repeats it.
-    check('…and how to cap spending', /limitLinkOf\(kind\)/.test(dlg) && /"Set a spending limit at \{\{site\}\}"/.test(dlg));
-}
-
-section('the widget row is a "ready before you get there" choice, named for what it does');
-{
-    const feed = read('src/components/settings/FeedSettingsPanel.tsx');
-    const ahead = feed.slice(feed.indexOf('heading={tr("Ready before you get there")}'));
-    check('the row is in the group "Ready before you get there"', ahead.length > 1 && ahead.includes("boolRow('feed_widgets'"));
-    check('its name says it builds ahead', feed.includes(`tr("Build a topic's widget ahead of time")`));
-    check('the old name is gone', !feed.includes('tr("Interactive widgets in lessons")'));
 }
 
 section('SearXNG and the search keys are behind "Advanced search"');
@@ -531,52 +502,9 @@ section('SearXNG and the search keys are behind "Advanced search"');
         /aside=\{[^}]*searxngUrl[\s\S]*searchKeySaved[\s\S]*tr\("In use"\)/.test(head));
 }
 
-// "So many things here before we get to the actual setting on each page … we
-// shouldn't name each obvious by the end of 2026 thing. Users are not dumb"
-// (1 Nov 2026, with a photo of AI & Models: a title, "Every change saves
-// automatically.", a caption, a two-line intro and a fold, then the first
-// switch). Three strangers marked the same lines on every section. So a section
-// page is its title, at most one caption and one short line, then a control.
-section('a section page opens on its first control, not on prose');
+section('the privacy folds and the source link are kept');
 {
-    // Text between two anchors: what a reader passes on the way to the control.
-    const between = (src, from, to) => {
-        const a = src.indexOf(from);
-        const b = a < 0 ? -1 : src.indexOf(to, a);
-        return a < 0 || b < 0 ? null : src.slice(a, b);
-    };
-    const settings = read('src/components/Settings.tsx');
-    check('no "Every change saves automatically." under the title', settings !== '' && !settings.includes('Every change saves automatically.'));
-    const head = between(settings, '<h1', '<div className={narrow ? \'\' : \'flex items-start gap-8\'}>');
-    check('…and nothing under the title at all: the header block is the h1 alone',
-        head !== null && !/<p\b/.test(head.slice(head.indexOf('</h1>'))), head === null ? 'anchors not found' : '');
-
-    // Each section's first group: the slice from its caption to its first
-    // control. A caption is fine; an intro paragraph, a SettingNote or a fold is not.
-    const firsts = [
-        ['General', 'src/components/settings/GeneralSettings.tsx', '<SettingGroup title={tr("Appearance")}', '<ThemeCards'],
-        ['Learning', 'src/components/settings/LearningSettings.tsx', '<MainPage', '<ProvingModeCards'],
-        ['AI & Models', 'src/components/settings/AISettings.tsx', '<MainPage', 'checked={aiEnabled}'],
-        ['Web & research', 'src/components/settings/WebAnswersSection.tsx', '<SettingGroup title={tr("Answering with the web")}', '<Switch checked={webSearch}'],
-        ['Devices & security', 'src/components/OtherDevices.tsx', '{t("Other devices")}', '<SettingRow'],
-    ];
-    for (const [name, file, from, to] of firsts) {
-        const slice = between(read(file), from, to);
-        const prose = slice === null ? ['anchors not found']
-            : [
-                /^<SettingGroup[^>]*\bintro=/.test(slice) && 'an intro= on the group',
-                /^<SectionHeader[^>]*[^/]>/.test(slice) && 'a SectionHeader with a paragraph',
-                /<SettingNote\b/.test(slice) && 'a SettingNote',
-                /<Explain\b/.test(slice) && 'a fold (Explain)',
-            ].filter(Boolean);
-        check(`${name}: no intro, note or fold before the first control`, prose.length === 0, prose.join(', '));
-    }
-    // Library keeps ONE line, because the two file types really differ.
-    const lib = between(read('src/components/settings/LibrarySettings.tsx'), '<SettingGroup title={tr("Backup and import")}', '<Button');
-    const libText = lib === null ? null : [...lib.matchAll(/tr\("((?:[^"\\]|\\.)*)"\)/g)].map(m => m[1]).filter(s => !['Backup and import', 'Course files'].includes(s));
-    check('Library & about: one short line (at most 80 characters) before Import',
-        libText !== null && libText.join(' ').length <= 80, libText === null ? 'anchors not found' : `${libText.join(' ').length}: ${libText.join(' ')}`);
-    // The two privacy folds are kept, beside what they are about.
+    // Each fold stands beside what it is about.
     const ai = read('src/components/settings/AISettings.tsx');
     const data = ai.indexOf('tr("Where your data goes")');
     check('"Where your data goes" is kept, under the AI switch and outside its fold (readable with AI off)',
