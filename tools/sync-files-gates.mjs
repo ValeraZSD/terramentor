@@ -358,6 +358,11 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('a recheck that finds a settled file gone from the master and is cut: an ordinary round resumes it',
         [cut3 instanceof S.Fault, puts2, holds(w.master, files.picture)], [true, [2 * MB, 4 * MB], true]);
 
+    check('a recheck cut short is still due; one that ended is not, for a day', [
+        F.recheckDue(d1.db, w.sim.now), (await w.files(d1, { recheck: true })).waiting, F.recheckDue(d1.db, w.sim.now),
+        F.recheckDue(d1.db, w.sim.now + F.RECHECK_EVERY_MS), F.recheckDue(d1.db, w.sim.now - 60_000),
+    ], [true, 0, false, true, true]);
+
     // A fetch cut after its first part resumes there too.
     await w.rows(d2);
     parts = 0;
@@ -406,6 +411,9 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('bytes from the master that do not hash to their name are dropped', [lied.fetched, d3.stores.media.exists(files.picture.hash), d3.stores.media.partSize(files.picture.hash)], [0, false, 0]);
     const liedAgain = await F.fileRound(d3.db, d3.stores, liar, { now: w.sim.now });
     check('...and not fetched again every round', [liedAgain.requests, (await F.fileState(d3.db, d3.stores)).refused.length > 0], [0, true]);
+    let fetches = 0;
+    await F.fileRound(d3.db, d3.stores, { ...liar, get: (r) => { fetches++; return liar.get(r); } }, { now: w.sim.now, recheck: 'settled' });
+    check('...nor by the daily look', fetches, 0);
     await F.fileRound(d3.db, d3.stores, w.net, { now: w.sim.now, recheck: true });
     check('...a recheck asks the master again', holds(d3, files.picture), true);
     // A master holding an original over this computer's cap (a bundle takes
@@ -443,6 +451,13 @@ console.log('--- on this computer only ---');
     check('a damaged file and files over the plan stay on this computer, with why', [r.sent, r.local, marks(d1)],
         [1, 2, ['both', 'local:damaged', 'local:over_plan']]);
     check('...listed for the Sync screen', (await F.fileState(d1.db, d1.stores)).local.map(l => l.reason).sort(), ['damaged', 'over_plan']);
+    // The daily look is only for files on both sides.
+    const { vault } = d1.stores, read = [];
+    const readRange = vault.readRange;
+    vault.readRange = function (hash, ...rest) { read.push(hash); return readRange.call(this, hash, ...rest); };
+    await w.files(d1, { recheck: 'settled' });
+    delete vault.readRange;
+    check('...and the daily look does not read the damaged one whole again', [read.includes(files.photo.hash), marks(d1)], [false, ['both', 'local:damaged', 'local:over_plan']]);
     w.opts.allow = null;
     const r2 = await w.files(d1);
     check('the master has room again: the file over the plan goes up next round, the damaged one never', [r2.sent, marks(d1)],
