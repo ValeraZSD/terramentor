@@ -419,7 +419,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         await dutch.run('install');
         check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
 
-        for (const [had, brings] of [['zh-Hant-0z', 'zh-Hant-1a'], ['zh-0z', 'zh-1a']]) {
+        for (const [had, brings] of [['zh-Hant-0z', 'zh-Hant-1a'], ['zh-0z', 'zh-1a'], ['zh-Abcd-efg', 'zh-1a']]) {
             const chinese = device({ 'terramentor-old': ['/', `/assets/${had}.js`] }, fine);
             await chinese.run('install');
             check(`...of the two Chinese files, the one it uses (${brings})`, chinese.files(CACHE).filter((p) => /\/(nl|ja|zh)-/.test(p)), [`/assets/${brings}.js`]);
