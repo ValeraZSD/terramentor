@@ -378,7 +378,6 @@ function SideField({ label, files, disabled, aside, hint, onFiles, onRemove, chi
     children: (id: string) => ReactNode;
 }) {
     const { t } = useTranslation();
-    const group = useId();
     const [over, setOver] = useState(false);
     const pickers = { image: useRef<HTMLInputElement>(null), audio: useRef<HTMLInputElement>(null) };
 
@@ -400,32 +399,31 @@ function SideField({ label, files, disabled, aside, hint, onFiles, onRemove, chi
     );
     return (
         <div
-            role="group"
-            aria-label={label}
-            id={group}
-            className={`space-y-2 rounded-lg ${over ? 'ring-2 ring-accent ring-offset-4 ring-offset-surface' : ''}`}
+            className={`rounded-lg ${over ? 'ring-2 ring-accent ring-offset-4 ring-offset-surface' : ''}`}
             onPaste={paste}
             onDragOver={e => { if (holdsFiles(e)) { e.preventDefault(); setOver(true); } }}
             onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) setOver(false); }}
             onDrop={e => { if (!holdsFiles(e)) return; e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}
         >
-            <Field label={label} aside={aside}>{children}</Field>
-            {files.map(f => (
-                <div key={f.id} className="flex items-center gap-3">
-                    {f.kind === 'image'
-                        ? <img src={heldFileUrl(f.id)} alt="" className="h-12 w-16 shrink-0 rounded-lg bg-hover object-cover" />
-                        : <span className="flex h-12 w-16 shrink-0 items-center justify-center rounded-lg bg-hover text-muted"><Volume2 className="h-5 w-5" aria-hidden="true" /></span>}
-                    <span className="min-w-0 flex-1 truncate text-help text-normal" dir="auto">{f.name}</span>
-                    <IconButton size="sm" disabled={disabled} label={t("Remove {{name}}", { name: f.name })} icon={<X className="h-4 w-4" />} onClick={() => onRemove(f)} />
-                </div>
-            ))}
-            {files.length < 2 && (
-                <div className="flex flex-wrap gap-2">
-                    {picker('image', t("Picture"), <ImagePlus className="h-4 w-4" aria-hidden="true" />)}
-                    {picker('audio', t("Sound"), <Music className="h-4 w-4" aria-hidden="true" />)}
-                </div>
-            )}
-            {hint}
+            <div role="group" aria-label={label} className="space-y-2">
+                <Field label={label} aside={aside}>{children}</Field>
+                {files.map(f => (
+                    <div key={f.id} className="flex items-center gap-3">
+                        {f.kind === 'image'
+                            ? <img src={heldFileUrl(f.id)} alt="" className="h-12 w-16 shrink-0 rounded-lg bg-hover object-cover" />
+                            : <span className="flex h-12 w-16 shrink-0 items-center justify-center rounded-lg bg-hover text-muted"><Volume2 className="h-5 w-5" aria-hidden="true" /></span>}
+                        <span className="min-w-0 flex-1 truncate text-help text-normal" dir="auto">{f.name}</span>
+                        <IconButton size="sm" disabled={disabled} label={t("Remove {{name}}", { name: f.name })} icon={<X className="h-4 w-4" />} onClick={() => onRemove(f)} />
+                    </div>
+                ))}
+                {files.length < 2 && (
+                    <div className="flex flex-wrap gap-2">
+                        {picker('image', t("Picture"), <ImagePlus className="h-4 w-4" aria-hidden="true" />)}
+                        {picker('audio', t("Sound"), <Music className="h-4 w-4" aria-hidden="true" />)}
+                    </div>
+                )}
+                {hint}
+            </div>
         </div>
     );
 }

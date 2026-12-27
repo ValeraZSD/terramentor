@@ -120,7 +120,7 @@ await require('esbuild').build({
                 // fields import them, and a stub missing a named export fails the build.
                 contents: `export const useStore = Object.assign((sel) => sel(globalThis.__store), { getState: () => globalThis.__store, setState: () => {}, subscribe: () => () => {} });
 export const themeKeyOf = (theme, tint) => theme + ':' + tint;
-export const isDarkTheme = (t) => t === 'dark';`,
+export const isDarkTheme = (t) => t === 'dark';export const refreshCourse = async () => {};`,
                 loader: 'js',
             }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
