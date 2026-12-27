@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, ChevronUp, CirclePause, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
-import TaskFailureModal from './TaskFailureModal';
+import TaskFailure from './TaskFailure';
 import TaskDetailModal from './TaskDetailModal';
 import { useCreationRuns } from './creation/creationRuns';
 import { useTyping } from './PhoneNavBar';
@@ -676,7 +676,7 @@ export default function TaskDock() {
     // would be the containing block of anything `fixed` inside it) never
     // reaches them. See tools/dock-harness/run.mjs.
     const dialogs = readTask && (reading.what === 'failure' && readTask.failure
-        ? <TaskFailureModal failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} onRetry={retryOf(readTask)} />
+        ? <TaskFailure failure={readTask.failure} onClose={() => setReading(null)} onOpenOrigin={() => goTo(readTask)} onRetry={retryOf(readTask)} />
         : <TaskDetailModal task={readTask} onClose={() => setReading(null)} onOpen={() => goTo(readTask)} onDismiss={beginExit} />);
 
     if (!shown) return <>{dialogs}</>;

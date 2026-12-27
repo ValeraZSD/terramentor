@@ -16,7 +16,7 @@ import { Project } from '../types';
 import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
-import TaskFailureModal from './TaskFailureModal';
+import TaskFailure from './TaskFailure';
 import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
@@ -432,7 +432,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <MaterialPassPanel projectId={project.id} />
             </Modal>
 
-            {showWhy && why && <TaskFailureModal failure={why} onClose={() => setShowWhy(false)} onRetry={() => { setShowWhy(false); void retry(); }} />}
+            {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={() => { setShowWhy(false); void retry(); }} />}
 
             <ExportProjectModal
                 isOpen={showExport}
