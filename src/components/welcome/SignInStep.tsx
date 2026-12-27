@@ -9,6 +9,7 @@ import { Button, ButtonLink } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { ConnectProblem } from '../settings/SyncSettings';
+import StepBar from './StepBar';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf, useArrivalState } from '../feed/ArrivingCourses';
 import type { SyncBeginRefusal } from '../../types';
@@ -211,7 +212,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                 </div>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+            <StepBar>
                 {heading === 'ask' || heading === 'checking' ? <Button variant="quiet" edge onClick={() => void back()} disabled={busy || checking} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>{t("Back")}</Button>
                     : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
@@ -225,7 +226,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                         : heading === 'here' && !courses ? <Button variant="primary" onClick={() => void otherAccount()} busy={busy}>{t("Use another account")}</Button>
                         : <Button variant={heading === 'copying' ? 'neutral' : 'primary'} onClick={() => onDone(true)}>{t("Continue")}</Button>}
                 </div>
-            </div>
+            </StepBar>
         </div>
     );
 }

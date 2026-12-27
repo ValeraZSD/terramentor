@@ -18,6 +18,7 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
+import StepBar from './StepBar';
 import SignInStep from './SignInStep';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
@@ -309,12 +310,12 @@ export default function WelcomeFlow() {
                                 </div>
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
-                            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                            <StepBar>
                                 {canSignIn
                                     ? <Button variant="neutral" onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>
                                     : <span />}
                                 <Button variant="primary" className="ms-auto" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
-                            </div>
+                            </StepBar>
                         </div>
                     )}
 
@@ -390,11 +391,11 @@ export default function WelcomeFlow() {
 function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+        <StepBar>
             {onBack
                 ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
-        </div>
+        </StepBar>
     );
 }

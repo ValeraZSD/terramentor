@@ -2233,3 +2233,9 @@ body > div[id^="dvisual-mermaid-"] {
     outline-offset: -2px;
   }
 }
+
+/* The welcome's buttons hold to the bottom of the window (welcome/StepBar.tsx):
+   a field reached with Tab or typed in stops above them, never under them. */
+html:has([data-step-bar]) {
+  scroll-padding-bottom: 8rem;
+}
