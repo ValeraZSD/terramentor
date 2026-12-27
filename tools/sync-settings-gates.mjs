@@ -1538,6 +1538,19 @@ if (bundle) {
             check('…and does once the account was asked', s.text().includes('Create your first course'), s.text());
             s.close();
         }
+        {
+            const refused = { paused: { refused: 'other', side: 'sender' } };
+            const s = await open('today', early('paused', refused));
+            const button = s.button('Try again');
+            await s.press(button);
+            await s.now(early('checking'));
+            check('Today, Try again pressed: the same button, busy, while the account is asked', !!button && s.button('Try again') === button && button.getAttribute('aria-busy') === 'true' && s.text().includes('Your courses are not here yet'), s.text());
+            await s.now(early('paused', refused));
+            check('…and free again after the same answer', s.button('Try again')?.getAttribute('aria-busy') !== 'true', s.text());
+            await s.now(early('paused', { ...refused, onComputer: false, mayPress: false }));
+            check('…a device that may only look: the state, and no button it would be refused', !s.button('Try again') && s.text().includes('Your courses are not here yet'), s.text());
+            s.close();
+        }
         for (const [phase, more, title, way] of [['paused', { paused: { refused: 'other', side: 'sender' } }, 'Your courses are not here yet', 'Try again'], ['offline', { offline: 'offline' }, 'Your courses are on their way', 'Continue']]) {
             const s = await open('welcome', { ...base });
             await s.press(s.button('I already have an account'));

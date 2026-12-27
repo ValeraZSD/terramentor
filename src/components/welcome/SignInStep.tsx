@@ -3,15 +3,15 @@ import { ArrowLeft, BookOpen, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
-import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
+import { refreshSyncState, takeSyncState } from '../../hooks/useSyncState';
 import { k } from '../../i18n';
 import { Button, ButtonLink } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { ConnectProblem } from '../settings/SyncSettings';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
-import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf } from '../feed/ArrivingCourses';
-import type { SyncBeginRefusal, SyncState } from '../../types';
+import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf, useArrivalState } from '../feed/ArrivingCourses';
+import type { SyncBeginRefusal } from '../../types';
 
 // Why the browser came back without a connection, said beside this step's own button.
 const AGAIN_TEXT: Record<string, string> = {
@@ -48,14 +48,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
     onChoose: () => void;
 }) {
     const { t } = useTranslation();
-    const now = useSyncState(true);
-    // Asked again (a retry, by itself or pressed), an account that has not
-    // answered yet passes through "checking": what the reader has in front of
-    // them, and its button, stay until there is something else to say.
-    const [held, setHeld] = useState<SyncState | null>(null);
-    const asking = !!now?.connection && !!now.awaiting && now.phase !== 'waiting' && !arrivalOf(now, true);
-    const state = asking && held ? held : now;
-    useEffect(() => { if (!asking) setHeld(now?.awaiting && arrivalOf(now, true) ? now : null); }, [now, asking]);
+    const state = useArrivalState(true);
     const projects = useStore(s => s.projects);
     const courses = projects.length;
     const [busy, setBusy] = useState(false);
@@ -223,12 +216,15 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                     : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
                     : heading === 'choose' || heading === 'stopped' ? <Button variant="quiet" edge onClick={() => onDone(true)}>{t("Not now")}</Button> : <span />}
-                {heading === 'checking' ? unread >= LIST_TRIES && <Button variant="neutral" onClick={() => onDone(true)}>{t("Continue")}</Button> : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
-                    ? phase === 'waiting' ? state?.handover?.page && <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
-                    : <Button variant="primary" onClick={() => void signIn()} busy={busy} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the sign-in page")}</Button>
-                    // A wrong account costs more than one press too many: its courses would be made in it.
-                    : heading === 'here' && !courses ? <Button variant="primary" onClick={() => void otherAccount()} busy={busy}>{t("Use another account")}</Button>
-                    : <Button variant={heading === 'copying' ? 'neutral' : 'primary'} onClick={() => onDone(true)}>{t("Continue")}</Button>}
+                {/* Its own group, as in the other steps (`StepActions`): not one row of like buttons with Back. */}
+                <div className="ms-auto flex flex-wrap justify-end gap-2">
+                    {heading === 'checking' ? unread >= LIST_TRIES && <Button variant="neutral" onClick={() => onDone(true)}>{t("Continue")}</Button> : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
+                        ? phase === 'waiting' ? state?.handover?.page && <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
+                        : <Button variant="primary" onClick={() => void signIn()} busy={busy} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the sign-in page")}</Button>
+                        // A wrong account costs more than one press too many: its courses would be made in it.
+                        : heading === 'here' && !courses ? <Button variant="primary" onClick={() => void otherAccount()} busy={busy}>{t("Use another account")}</Button>
+                        : <Button variant={heading === 'copying' ? 'neutral' : 'primary'} onClick={() => onDone(true)}>{t("Continue")}</Button>}
+                </div>
             </div>
         </div>
     );

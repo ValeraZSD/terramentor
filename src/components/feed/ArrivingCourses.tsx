@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
@@ -24,6 +24,19 @@ export function arrivalOf(state: SyncState | null, inWelcome = false): 'copying'
     if (state.firstCopy ? state.firstCopy.way !== 'down' : !state.awaiting) return null;
     if (STOPPED.has(phase)) return 'stopped';
     return state.firstCopy || phase === 'offline' || phase === 'error' || !inWelcome ? 'copying' : null;
+}
+
+/**
+ * The state to show. Asked again (a retry, by itself or pressed), an account
+ * that has not answered yet passes through "checking": what the reader has in
+ * front of them, and its button, stay until there is something else to say.
+ */
+export function useArrivalState(watching = false): SyncState | null {
+    const now = useSyncState(watching);
+    const [held, setHeld] = useState<SyncState | null>(null);
+    const asking = !!now?.connection && !!now.awaiting && now.phase !== 'waiting' && !arrivalOf(now, true);
+    useEffect(() => { if (!asking) setHeld(now?.awaiting && arrivalOf(now, true) ? now : null); }, [now, asking]);
+    return asking && held ? held : now;
 }
 
 export function ArrivalTitle({ arrival }: { arrival: 'copying' | 'stopped' }) {
@@ -66,6 +79,8 @@ export function ArrivalAction({ state, onSettings }: { state: SyncState; onSetti
     const phase = useSyncState()?.phase;
     const asking = pressed && (phase === 'checking' || phase === 'syncing');
     if (state.phase !== 'paused' || state.paused?.refused === 'update_needed') return <Button variant="primary" onClick={onSettings}>{t("Open Settings")}</Button>;
+    // A device that may only look: the server would refuse the press.
+    if (!state.mayPress) return null;
     const again = async () => {
         setBusy(true);
         setPressed(true);
@@ -80,7 +95,7 @@ export function ArrivalAction({ state, onSettings }: { state: SyncState; onSetti
 export default function ArrivingCourses({ children }: { children: ReactNode }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
-    const state = useSyncState();
+    const state = useArrivalState();
     const arrival = arrivalOf(state);
     if (!state || !arrival) return <>{children}</>;
     return (
