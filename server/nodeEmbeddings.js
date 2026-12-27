@@ -215,14 +215,15 @@ function markFailed(nodes, status, model) {
 async function runSync({ force = false, only = null } = {}) {
     if (!vecAvailable || !embeddingReady()) return { skipped: 'unavailable', embedded: 0, removed: 0 };
 
-    // Its first batch would drop every vector of the space before: then all of them are due.
-    if (only !== null && storedSpaceIsStale()) { only = null; force = true; }
+    // Its first batch would drop every vector of the space before: then all of them are due, after its own.
+    const whole = only !== null && storedSpaceIsStale();
     const removed = dropStaleRows();
-    const pending = pendingNodes({ force }).filter(n => only === null || n.project_id === only);
+    const due = pendingNodes({ force: force || whole }), its = due.filter(n => n.project_id === only);
+    const pending = only === null ? due : whole ? [...its, ...due.filter(n => n.project_id !== only)] : its;
     if (pending.length === 0) return { embedded: 0, removed, pending: 0 };
 
     const model = getEmbeddingConfig().model;
-    const handle = only !== null ? null : tasks.registerExternal({
+    const register = () => tasks.registerExternal({
         kind: 'embed',
         label: `Mapping ${pending.length} topic${pending.length === 1 ? '' : 's'}`,
         labelKey: 'Mapping {{count}} topics',
@@ -230,11 +231,14 @@ async function runSync({ force = false, only = null } = {}) {
         origin: { surface: 'app', job: 'index_topics' },
         cancel: () => { },
     });
+    let handle = only === null ? register() : null;
 
     let embedded = 0;
     try {
-        for (let i = 0; i < pending.length; i += NODE_BATCH) {
-            const batch = pending.slice(i, i + NODE_BATCH);
+        while (embedded < pending.length) {
+            // No text of another course in a batch of its own.
+            const end = embedded < its.length ? Math.min(its.length, embedded + NODE_BATCH) : embedded + NODE_BATCH;
+            const batch = pending.slice(embedded, end);
             const vectors = await embedBatch(batch.map(n => nodeEmbedText(n)));
             const dim = vectors[0]?.length;
             if (!dim) throw new Error('embedding model returned empty vectors');
@@ -254,6 +258,8 @@ async function runSync({ force = false, only = null } = {}) {
                 });
             })();
             embedded += batch.length;
+            // The model answers, so the long rest is said once.
+            if (whole && embedded < pending.length) handle ??= register();
             const percent = Math.round((embedded / pending.length) * 100);
             handle?.update({ progress: percent, percent });
         }
@@ -261,7 +267,8 @@ async function runSync({ force = false, only = null } = {}) {
         return { embedded, removed, pending: pending.length };
     } catch (err) {
         const status = isUnavailable(err) ? 'unavailable' : 'error';
-        markFailed(pending.slice(embedded), status, model);
+        // While nothing has been stored the other courses still have their vectors.
+        markFailed(whole && !embedded ? its : pending.slice(embedded), status, model);
         if (status === 'unavailable') {
             console.warn(`[VEC] topic mapping paused — no embedding model: ${err.message}`);
             handle?.finish();

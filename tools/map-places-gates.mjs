@@ -46,7 +46,7 @@ const { buildAtlas, invalidateAtlas, redrawAtlas } = await import(B + 'atlas.js'
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
 const { capsFor, gatherCourses, growMap, offer, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
 const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
-const { mapArrivals } = await import(B + 'atlasArrivals.js');
+const { mapArrivals } = await import(B + 'atlasArrivals.js'); const { listTasks } = await import(B + 'tasks.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
 let pass = 0, fail = 0;
@@ -852,8 +852,8 @@ console.log('\n--- a library of one course, and one that is being written ---');
         came.ready && movesOf(alone, came.atlas).at(-1) < 8 && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
     await settled(); check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
     vectorsFor = (input) => input.map((_, index) => ({ index, embedding: topicOf(S[10]) })); const guests = addProject('Guests'), waits = async (...more) => { for (const t of more) db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(guests, t, 0); return (await mapArrivals(guests)).nodes.map(n => !!n.waits).join(); }, two = await waits('A', 'B'), three = await waits('C'); db.prepare('UPDATE map_places SET loose = 1 WHERE node_id = (SELECT MAX(id) FROM nodes WHERE project_id = ?)').run(guests); const own = await waits();
-    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false); db.prepare("UPDATE settings SET value = ? WHERE key = ?").run('gone:model', 'embedding_space'); await waits('D'); const whole = await buildAtlas();
-    check('vectors of another model are made anew for the whole library, not for the new course alone', [...only.ids, ...topics].every(id => homeOf(whole, id)), whole.stats.mapped);
+    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false); db.prepare("UPDATE settings SET value = ? WHERE key = ?").run('gone:model', 'embedding_space'); const answers = vectorsFor, sent = [], failed = () => db.prepare("SELECT COUNT(*) c FROM node_embeddings e JOIN nodes n ON n.id = e.node_id WHERE e.status != 'indexed' AND n.project_id != ?").get(guests).c, told = listTasks().length; vectorsFor = () => []; await waits('D'); await waits(); const away = `${failed()}, ${listTasks().length - told}`; vectorsFor = (input) => { sent.push(input.join()); return answers(input); }; await waits(); const whole = await buildAtlas();
+    check('...a model that is away costs the other courses nothing, and then the new course is first', away === '0, 0' && sent[0] === 'A,B,C,D' && sent.length > 1, JSON.stringify([away, sent[0]])); check('vectors of another model are made anew for the whole library, not for the new course alone', [...only.ids, ...topics].every(id => homeOf(whole, id)), whole.stats.mapped);
 }
 
 console.log('\n--- one at a time ---');
