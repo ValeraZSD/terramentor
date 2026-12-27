@@ -136,6 +136,11 @@ section('6b. high contrast fills only the chosen segment and the armed rating');
     const loose = takeovers.flatMap(sel => sel.split(',').map(s => s.trim()))
         .filter(s => !/^button\[data-segment\]|^button\[data-rating\]\[data-armed\]|^\[role="switch"\]/.test(s));
     check('no colour takeover on a bare aria-pressed or radio', takeovers.length > 0 && loose.length === 0, loose.join(' | '));
+    // The at-rest rules spare the focused control, and come before the state
+    // rules, or they erase the focus outline or the current and chosen marks.
+    const atRest = ['.outline-none:where(:not(:focus-visible))', 'button[data-segment]:where(:not(:focus-visible))'].map(s => block.indexOf(s));
+    check('at rest the outline is quiet, never on the focused control nor over a state mark',
+        atRest.every(i => i !== -1 && i < block.indexOf('[aria-current="page"]')));
     check('a segmented row gets one frame (track) or one per chip',
         /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
         && /data-segmented=\{track && !wrapped \? 'track' : 'chips'\}/.test(read('src/components/ui/SegmentedControl.tsx')));

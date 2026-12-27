@@ -53,6 +53,17 @@ for (const [name, list] of LISTS) {
         'two identical chips are two ways to pick one colour');
 }
 
+// Every palette can be reached: the Colours card draws all three, and the icon's
+// cut and corners with its own.
+{
+    const chooser = (read('src/components/settings/ColourFields.tsx').match(/export function ColourChooser\(\)[\s\S]*?\r?\n\}\r?\n/) || [''])[0]
+        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    for (const [target, fields] of [['page', ['ThemeTintField']], ['accent', ['AccentField']], ['icon', ['AppIconColour', 'AppIconShape']]]) {
+        const branch = new RegExp(`target === '${target}' && ([^}]*)\\}`).exec(chooser)?.[1] ?? '';
+        ok(`the Colours card draws the ${target} controls`, fields.every((f) => branch.includes(`<${f} />`)), branch);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // THE WORDS FOR THEM. The assistant can be asked for an accent by name, and
 // the model is handed that list of names in its prompt. Both are mirrors of

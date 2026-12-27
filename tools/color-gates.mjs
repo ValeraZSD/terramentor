@@ -69,7 +69,7 @@ const solid = (hex) => accentSolidTriplet(hex).split(' ').map(Number);
 // ---------------------------------------------------------------------------
 // 1. ONE picker.
 // ---------------------------------------------------------------------------
-ok('the swatch grid lives in exactly one component',
+ok('the picker exports the project and accent palettes',
     PROJECT_COLORS && ACCENT_COLORS,
     'src/components/ui/ColorField.tsx must export PROJECT_COLORS and ACCENT_COLORS');
 

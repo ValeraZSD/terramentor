@@ -371,6 +371,18 @@ for (const [name, file, held] of [
     check(`${name}: the badge is drawn only while held and projected`, /\{held && projectedDepth !== null && \(/.test(text));
 }
 
+// Without these classes nothing shows what is being dragged, or where it will go.
+for (const [file, moving, target] of [
+    ['src/components/TreeItemRow.tsx', /\bheld\s*\?\s*'drag-ring\b/, /isDropParent\s*\?\s*'[^']*\bdrop-target\b/],
+    ['src/components/Sidebar.tsx', /\bheld\s*\?\s*'drag-ring\b/, /isDropParent\s*\?\s*'[^']*\bdrop-target\b/],
+    ['src/components/CategoryCard.tsx', /isDragging \? '[^']*\bdrag-ring\b/, /rowTarget \? '[^']*\bdrop-target\b/],
+    ['src/components/NodeTree.tsx', /\{activeCategory && \((?:(?!<\/DragOverlay>)[\s\S])*\bdrag-ring\b/],
+    ['src/components/projects/ReorderList.tsx', /isDragging && 'drag-ring\b/],
+]) {
+    check(`${file}: what is dragged carries the ring`, moving.test(src(file)));
+    if (target) check(`${file}: the place it will go inside is marked`, target.test(src(file)));
+}
+
 // ── The stylesheet ────────────────────────────────────────────────────────────
 console.log('\nthe stylesheet: the drag ring carried on by the drop, inside the edge, kept under reduced motion');
 const css = src('src/index.css');
@@ -389,6 +401,10 @@ const ruleOf = (selector) => {
 };
 const keyframesAt = css.indexOf('@keyframes drop-flash');
 const keyframes = keyframesAt > -1 ? css.slice(keyframesAt, css.indexOf('\n}', keyframesAt) + 2) : '';
+// The flash is exempt from reduced motion, so it may not move or hide the item.
+const props = [...keyframes.matchAll(/([a-z-]+)\s*:/g)].map(m => m[1]);
+check('the keyframes animate the ring (box-shadow) and nothing else',
+    props.length > 0 && props.every(p => p === 'box-shadow'), props.join(', '));
 // Each frame: the same 2px ring drawn INSIDE the edge, only its alpha moving.
 // An outer ring would be clipped by a scrolling list and overlap neighbours;
 // a ring that changed width would look like the item twitching.
