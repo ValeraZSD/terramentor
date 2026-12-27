@@ -720,6 +720,8 @@ scenario('the courses not kept here are listed while the computer cannot save an
     c.check('back, and it cannot save the answer: the others are listed all the same', await until(async () => (await listed()).includes(other.id), 15_000), await listed());
     c.check('fixture: the answer still waits', (await tab.run(inPage.waiting)) === 1, await tab.run(inPage.waiting));
     c.check('…and the one kept here still counts it', (await met()) === 1, await met());
+    await tab.run(() => t.useStore.getState().loadProjects());
+    c.check('…also when the list is read once more', (await met()) === 1 && (await listed()).includes(other.id), [await met(), await listed()]);
     db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Renamed there', mine.id);
     g.rule = UP;
     await tab.run(() => { dispatchEvent(new Event('online')); });

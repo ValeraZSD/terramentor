@@ -37,7 +37,7 @@ import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnk
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
-import { fromDevice } from './offline/fromDevice';
+import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -2759,9 +2759,9 @@ export const useStore = create<AppState>((set, get) => ({
                 return;
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
-            const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
+            const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
             // The computer does not count the answers that still wait; the rows shown from this device do, so they stay until those are sent.
-            const shown = !here && fromHere.courses && answersToSend() ? new Map(get().projects.map(p => [p.id, p])) : null;
+            const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
             set(state => ({
                 projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))]
