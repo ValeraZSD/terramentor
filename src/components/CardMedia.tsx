@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Play, Pause, Square, Volume2, ImageOff } from 'lucide-react';
 import { onActivateKey } from '../utils/a11y';
 import { currentSpeaker, localVoicesFor, speak, stopSpeaking, subscribeSpeaking, watchVoices } from '../utils/readAloud';
@@ -10,7 +10,8 @@ import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
 import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
-import { fitPictureHeight } from '../utils/fitPicture';
+import { fitPictureHeight, scrollToAnswer } from '../utils/fitPicture';
+import { heldFileUrl } from '../utils/unsavedFiles';
 
 /**
  * The pictures and audio attached to one side of a flashcard.
@@ -91,7 +92,7 @@ export function parseCardMedia(raw: unknown): CardMediaSides {
     return { front: parseMediaList(obj?.front), back: parseMediaList(obj?.back) };
 }
 
-const srcFor = (hash: string) => `/api/media/${hash}`;
+const srcFor = (hash: string) => heldFileUrl(hash) ?? `/api/media/${hash}`;
 
 // A file's stored description, looked up once per file per page load; what is
 // kept and what is asked again is `utils/mediaDescriptions.ts`.
@@ -479,6 +480,39 @@ function useFitInCard(img: HTMLImageElement | null, on: boolean) {
             img.style.maxHeight = '';
         };
     }, [img, on]);
+}
+
+/** Room kept around an answer that was scrolled to, in px. */
+const ANSWER_GAP = 16;
+
+/**
+ * An answer under the question's picture may be below the end of a short
+ * plate, even with the picture at its smallest: scroll the plate to it when the
+ * card turns, and back to the start when it leaves. `card` names the card, for
+ * a surface that keeps its face mounted from one to the next.
+ */
+export function useAnswerInView(answer: RefObject<HTMLElement | null>, on: boolean, card: string) {
+    useLayoutEffect(() => {
+        const line = answer.current;
+        const plate = line?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !line || !plate) return;
+        let frame = 0;
+        const show = () => {
+            const box = line.getBoundingClientRect();
+            const start = plate.getBoundingClientRect().top - plate.scrollTop;
+            plate.scrollTop = scrollToAnswer(box.top - start - ANSWER_GAP, box.bottom - start + ANSWER_GAP, plate.clientHeight);
+        };
+        // After the picture was fitted (useFitInCard), which a load does a frame later.
+        const next = (then: () => void) => { cancelAnimationFrame(frame); frame = requestAnimationFrame(then); };
+        const loaded = () => next(() => next(show));
+        next(show);
+        plate.addEventListener('load', loaded, true);
+        return () => {
+            cancelAnimationFrame(frame);
+            plate.removeEventListener('load', loaded, true);
+            plate.scrollTop = 0;
+        };
+    }, [answer, on, card]);
 }
 
 function CardImage({ item, size, title }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview'; title?: string }) {
