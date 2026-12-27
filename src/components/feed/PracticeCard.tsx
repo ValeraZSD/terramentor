@@ -426,7 +426,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                         <ul className="mt-2 space-y-2 font-medium text-strong">
                                             {places.map(place => <li key={place}><MathText content={place} /></li>)}
                                         </ul>
-                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
+                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part.")} {t("The rest is read and kept.")}</p>
                                     </>
                                 )}
                             </div>
@@ -477,7 +477,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                     <div className="mt-4">
                         {!refused && (
                             <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">
-                                {t("Drag the four corners onto the corners of your page.")}
+                                {unread.length > 0 && `${t("The rest is read and kept.")} `}{t("Drag the four corners onto the corners of your page.")}
                             </p>
                         )}
                         {/* The photo is not mirrored in right to left: its corners are
