@@ -924,8 +924,9 @@ function mergeFeedPage(
  */
 let readFeedFront: () => string | null = () => null;
 let feedOpen = false;
-/** What of this is on screen as a downloaded course has it (`fromDevice`): read again once the computer is back (`readAgain`). */
-const fromHere = { settings: false, nodes: false, feed: false };
+/** What of this is on screen as a downloaded course has it (`fromDevice`): read again once the computer is back (`readAgain`).
+ *  `courses`: the list has only those this device keeps, as the page has not been told of the others yet. */
+const fromHere = { settings: false, courses: false, nodes: false, feed: false };
 /** The feed page registers how to read its reader's front (`readFeedFront`), and clears it on leaving. */
 export function setFeedReaderFront(read: (() => string | null) | null) {
     readFeedFront = read ?? (() => null);
@@ -2757,6 +2758,7 @@ export const useStore = create<AppState>((set, get) => ({
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
             if (!here) { noteLibrary(projects); coursesListed(projects); }
+            fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
             set(state => ({
                 projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))] : projects,
                 projectsLoaded: true, projectsLoadError: null, loading: false,
@@ -4313,7 +4315,7 @@ onWaitingSent(() => {
     // Also said after a round that did not get them all there: what is on the
     // screen counts the rest, the computer does not. It is said once more when none is left.
     const waits = answersToSend();
-    if (!waits || !useStore.getState().projectsLoaded) void askForCourses();
+    if (!waits || fromHere.courses || !useStore.getState().projectsLoaded) void askForCourses();
     if (!waits || !fromHere.nodes) void useStore.getState().refreshNodes().catch(() => { /* gone again: so it is asked at the next return */ });
 });
 onServerReachChange(() => {
