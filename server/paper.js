@@ -369,7 +369,7 @@ function fillIn(first, second) {
     const results = first.results.map((r, i) => (r.skipped ? second.results[i] : r));
     // The words that go with the rulings: the second answer's only when it agrees with all of them.
     const { feedback, nextAction } = results.every((r, i) => r.met === second.results[i].met && !r.unread === !second.results[i].unread) ? second : first;
-    return { ...first, results, ...totals(results), feedback, nextAction };
+    return { ...first, transcription: first.transcription || second.transcription, results, ...totals(results), feedback, nextAction };
 }
 
 /**
