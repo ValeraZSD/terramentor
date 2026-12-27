@@ -10,8 +10,8 @@
 //
 // Nothing here is clever. It is the classic four-point transform: order the
 // corners, solve the homography that maps them onto a rectangle, inverse-sample
-// every output pixel, then (for written work only) flatten the lighting with an
-// adaptive threshold.
+// every output pixel, then (for written work only) take the page's own light and
+// shadow out.
 
 import i18n from '../../i18n';
 
@@ -192,22 +192,30 @@ export function warpQuad(
 }
 
 /**
- * Flatten a photo of written work to near-black-on-white.
+ * Turn a photo of written work into dark ink on white paper.
  *
- * Adaptive (local-mean) rather than a global threshold, because a phone photo of
- * a page is never evenly lit — there is a hand shadow down one side and a bright
+ * Each pixel is compared with the mean around it, not with one level for the
+ * whole page, because a phone photo of a page is never evenly lit — there is a hand shadow down one side and a bright
  * patch under the lamp, and any single global cutoff turns one of those into a
  * solid block. The local mean is computed from a summed-area table so the window
  * size costs nothing.
  *
- * `C` biases against the mean: pencil is much lower-contrast than pen, and
- * without the bias faint pencil strokes get read as paper noise and vanish.
+ * Tones, never pure black and white: a hard cut-off erased what the camera got
+ * wrong. A blurred line and a page photographed in the dark both came out as
+ * clean paper, and the marker took the work for missing. Here a blur stays a
+ * grey smear and a dark page comes back up, noise included.
+ *
+ * `PAPER` and `INK` are how much darker than its surroundings a pixel is, as a
+ * share of their light: up to `PAPER` it is white, from `INK` on it is black.
+ * Pencil is much lower-contrast than pen, which is why `INK` is so low.
  *
  * ONLY for `document` mode. Running this on a drawing destroys exactly what is
  * being marked — shading, tone, line weight — which is why the mode is chosen by
  * the model that authored the exercise rather than guessed at here.
  */
-export function adaptiveThreshold(image: ImageData, windowFrac = 0.125, C = 10): ImageData {
+export function inkOnWhite(image: ImageData, windowFrac = 0.125): ImageData {
+    const PAPER = 0.02;
+    const INK = 0.14;
     const { width: w, height: h, data } = image;
 
     // Grayscale first (Rec. 601 luma), into a plain array for the SAT.
@@ -242,7 +250,8 @@ export function adaptiveThreshold(image: ImageData, windowFrac = 0.125, C = 10):
                 - sat[(y1 + 1) * (w + 1) + x0]
                 + sat[y0 * (w + 1) + x0];
             const mean = sum / area;
-            const value = gray[y * w + x] < mean - C ? 0 : 255;
+            const darker = (mean - gray[y * w + x]) / Math.max(1, mean);
+            const value = 255 * (1 - Math.min(1, Math.max(0, (darker - PAPER) / (INK - PAPER))));
             const o = (y * w + x) * 4;
             out.data[o] = value;
             out.data[o + 1] = value;
@@ -295,7 +304,7 @@ export function autoLevels(image: ImageData): ImageData {
 
 /** Run the mode's finishing pass over a warped page. */
 export function finishForMode(warped: ImageData, mode: ScanMode): ImageData {
-    return mode === 'document' ? adaptiveThreshold(warped) : autoLevels(warped);
+    return mode === 'document' ? inkOnWhite(warped) : autoLevels(warped);
 }
 
 // --- Canvas / File plumbing ------------------------------------------------
