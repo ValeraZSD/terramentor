@@ -145,10 +145,11 @@ const dateOf = (s) => String(s || '').slice(0, 10);
 
 /**
  * The whole state as plain text for the model. Null when there is no such project.
+ * `spoken`: for an answer said aloud, which writes no markers and still needs the ids.
  * `markers: false` drops the closing line about the assistant's markers, for a
  * reader that has none (an outside agent over MCP, server/agentReads.js).
  */
-export function projectStateText(projectId, { markers = true } = {}) {
+export function projectStateText(projectId, { markers = true, spoken = false } = {}) {
     const p = db.prepare('SELECT id, name, status, start_date, deadline, study_days, icon, color, description FROM live_projects projects WHERE id = ?').get(projectId);
     if (!p) return null;
     const today = studyToday();
@@ -296,7 +297,8 @@ export function projectStateText(projectId, { markers = true } = {}) {
         lines.push('', 'Most recent tests:');
         for (const t of tests) lines.push(`- ${dateOf(t.created_at)} ${name[t.type] || t.type} on "${t.title}" (nodeId ${t.nodeId}): ${Math.round(t.score)}/${t.total}`);
     }
-    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
+    if (spoken) lines.push('', 'Every id above is real. Use one only in a tool call, never aloud.');
+    else if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
     return lines.join('\n');
 }
 

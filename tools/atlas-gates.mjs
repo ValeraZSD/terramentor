@@ -19,9 +19,11 @@
 // embeddings are at grouping real curricula.
 
 import http from 'node:http';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'atlas-gates-'));
@@ -57,10 +59,12 @@ const orthoVec = (t) => {
     v[i] = 1;
     return v;
 };
+const namesAsked = [];    // when a model was asked to name a region
 const stub = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
+        if (body.includes('You name a region on a map')) namesAsked.push(Date.now());
         const { input } = JSON.parse(body || '{}');
         const texts = Array.isArray(input) ? input : [input];
         res.setHeader('content-type', 'application/json');
@@ -173,6 +177,46 @@ check('the baking region is single-project',
     atlas.regions.find(r => r.topics.some(t => /Kneading/.test(t.title))).crossProject === false);
 check('topics are ordered by how representative they are',
     waves.topics.every((t, i, a) => i === 0 || a[i - 1].centrality >= t.centrality));
+
+// The server draws the map 25 s after it starts. An extension's quiet start asks no model
+// by itself, so the names wait there for whoever opens the map.
+console.log('\n--- the map drawn at start-up ---');
+for (const quiet of [false, true]) {
+    const dir = mkdtempSync(join(scratch, 'start-')), file = (name) => join(dir, name);
+    await db.backup(file('test.db'));
+    const copy = new db.constructor(file('test.db'));
+    copy.prepare("INSERT INTO settings (key, value) VALUES ('ai_provider', 'ollama'), ('ai_model', 'stub-chat') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    copy.close();
+    writeFileSync(file('quiet.mjs'), 'export default { quietStart: true };\n');
+    writeFileSync(file('sooner.mjs'), 'const wait = setTimeout; globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms === 25000 ? 500 : ms, ...rest);\n');
+    namesAsked.length = 0;
+    const env = { ...process.env, DB_PATH: file('test.db'), VAULT_ROOT: file('vault'), DATA_DIR: dir, SECRETS_PATH: file('secrets.json'), PORT: String(40000 + process.pid % 9000), PORT_FALLBACK: '1', HOST: '127.0.0.1', NODE_ENV: 'production', TERRAMENTOR_EXTENSION: quiet ? file('quiet.mjs') : '' };
+    const child = spawn(process.execPath, ['--import', pathToFileURL(file('sooner.mjs')).href, fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    process.once('exit', () => child.kill());    // also when a line below throws
+    let out = '';
+    for (const pipe of [child.stdout, child.stderr]) pipe.setEncoding('utf8').on('data', (c) => { out += c; });
+    const until = async (seen, ms) => { for (const end = Date.now() + ms; !seen() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50)); return seen(); };
+    const port = await until(() => out.match(/Server running at \S+:(\d+)/)?.[1], 60_000);
+    if (!quiet) check('a normal start has a model name the regions', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    else {
+        await until(() => namesAsked.length, 7000);
+        const early = namesAsked.length, opened = Date.now();
+        const open = async () => (await fetch(`http://127.0.0.1:${port}/api/atlas`)).json();
+        const live = new db.constructor(file('test.db'));
+        const mapping = (on) => live.prepare("INSERT INTO settings (key, value) VALUES ('embedding_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on);
+        mapping('false');
+        const none = await open();
+        await new Promise((r) => setTimeout(r, 1500));
+        check('a map that cannot be drawn asks for no names', none.available === false && namesAsked.length === early, `available ${none.available}, ${namesAsked.length} asked`);
+        mapping('true');
+        live.close();
+        const map = await open();
+        check('a quiet start draws the map and asks no model for names', Date.parse(map.builtAt) < opened && early === 0, `${early} asked, built ${map.builtAt}`);
+        check('...and they are asked for once the map is opened', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    }
+    child.kill();
+    await new Promise((r) => (child.exitCode !== null || child.signalCode ? r() : child.once('exit', r)));
+}
 
 console.log('\n--- the numbers add up ---');
 const s = atlas.stats;
@@ -1366,7 +1410,7 @@ arc = false;
 // are exact by construction, so the placement rules are checked as arithmetic.
 console.log('\n--- names land somewhere readable ---');
 const names = await bundleTs('src/components/atlas/countryNames.ts', scratch,
-    { what: 'where a country\'s name stands', needs: ['nameSpot'] });
+    { what: 'where a country\'s name stands', needs: ['nameSpot', 'nameSpots'] });
 const sphere = await bundleTs('src/components/atlas/globeProjection.ts', scratch,
     { what: 'the screen a country is seen on', needs: ['rotate', 'unrotate', 'faceOn'] });
 if (names && sphere) {
@@ -1374,7 +1418,7 @@ if (names && sphere) {
     // projection at 1000 px to the radian. The ground is told by where it is on
     // SCREEN, so a place on the wrong side of the country shows. A name is 120
     // by 14 in one line and 60 by 28 in two.
-    const { nameSpot } = names, { rotate, unrotate, faceOn } = sphere;
+    const { nameSpot, nameSpots } = names, { rotate, unrotate, faceOn } = sphere;
     const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w, h: 14 * n, lineH: 14 });
     const layouts = [layout(1, 120), layout(2, 60)], SCALE = 1000, OCEAN = -1;
     const unit = (x, y, z) => { const n = Math.hypot(x, y, z); return [x / n, y / n, z / n]; };
@@ -1403,6 +1447,14 @@ if (names && sphere) {
         check('…one full of circles keeps it near its middle', Math.hypot(amid.x, amid.y) < 60, JSON.stringify(amid));
         const narrow = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 38 && Math.abs(y) < 200 ? 1 : 2; } }));
         check('…a tall narrow one takes two lines', narrow.layout === layouts[1] && Math.abs(seen(narrow.u).x) < 12, JSON.stringify(boxOf(narrow)));
+        // A small island with the open course's circles over it, that course's own land above it.
+        const isle = top => v => { const { x, y } = seen(v); return y < top ? 3 : Math.abs(x) < 70 && Math.abs(y) < 45 ? 1 : OCEAN; };
+        const full = []; for (let px = -55; px <= 55; px += 27) for (let py = -30; py <= 20; py += 25) full.push([px, py]);
+        const hangs = (top, circles, keepOff) => nameSpots(ask({ cap: 0.08, ownerAt: isle(top), circles: circles.map(m => spotOn(...m)), covered: 4, keepOff })).map(boxOf);
+        const hung = hangs(-60, full, o => o === 3), low = full.map(([px, py]) => [px, py + 35]);
+        check('…one with no free ground hangs its name from its coast, off the circles', hung.length > 1 && full.every(m => !covers(hung[0], m)) && hung[0].y0 < 45 && hung[0].y1 > 45, JSON.stringify(hung[0]));
+        const off = hangs(-30, low, o => o === 3), over = hangs(-30, low, () => false), reach = b => Math.round(Math.min(...b.map(x => x.y0)));
+        check('…and stays off the open course\'s land, but for a step of the grid', off.length > 1 && reach(off) > -34 && reach(over) < -34, `${reach(off)} ${reach(over)}`);
     }
     const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
     check('a country too thin to be found on the grid is named at its middle', thin.u.join() === '0,1,0');
