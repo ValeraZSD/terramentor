@@ -186,12 +186,13 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
     check('...and Hong Kong', run({ languages: ['zh-HK'] }), 'zh-Hant');
     check('...and a tag naming the script, whatever the region', run({ languages: ['zh-Hant-CN'] }), 'zh-Hant');
     check('a Simplified script tag in Taiwan reads Simplified', run({ languages: ['zh-Hans-TW'] }), 'zh');
+    check('a private part of a tag names no script and no region', [run({ languages: ['zh-Hans-x-hant'] }), run({ languages: ['zh-CN-x-tw'] })].join(','), 'zh,zh');
     check('mainland and plain Chinese read Simplified', [run({ languages: ['zh-CN'] }), run({ languages: ['zh'] })].join(','), 'zh,zh');
     check('a cached zh-Hant is kept', run({ languages: ['en'] }, 'zh-Hant'), 'zh-Hant');
     {
         // The boot repeats server/interfaceCode.js (it runs before any module): the same file for every tag.
         const { interfaceCodeOf } = await import('../server/interfaceCode.js');
-        const tags = ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-CN', 'zh-Hans-TW', 'zh-CN', 'zh-SG', 'zh', 'iw-IL', 'he', 'pt_BR', 'DE-AT'];
+        const tags = ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-CN', 'zh-Hans-TW', 'zh-CN', 'zh-SG', 'zh', 'zh-Hans-x-hant', 'zh-CN-x-tw', 'zh-TW-u-co-stroke', 'iw-IL', 'he', 'pt_BR', 'DE-AT'];
         const differ = tags.filter((t) => { const want = interfaceCodeOf(t); return run({ languages: [t] }) !== (bootCodes.includes(want) ? want : 'en'); });
         check('the boot maps a browser tag to a file as server/interfaceCode.js does', differ.join(', '), '');
     }

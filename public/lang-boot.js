@@ -21,6 +21,8 @@
         var parts = String(tag || '').trim().toLowerCase().split(/[-_]/);
         if (parts[0] === 'iw') return 'he';
         if (parts[0] !== 'zh') return parts[0];
+        // An extension or private part (zh-Hans-x-hant) names no script and no region.
+        for (var i = 1; i < parts.length; i++) if (parts[i].length === 1) parts.length = i;
         if (parts.indexOf('hant') >= 0) return 'zh-Hant';
         if (parts.indexOf('hans') >= 0) return 'zh';
         return parts.indexOf('tw') >= 0 || parts.indexOf('hk') >= 0 || parts.indexOf('mo') >= 0 ? 'zh-Hant' : 'zh';

@@ -16,7 +16,9 @@
  * @returns {string} a lower-case language code, or `zh-Hant`
  */
 export function interfaceCodeOf(tag) {
-    const parts = String(tag || '').trim().toLowerCase().split(/[-_]/);
+    // What follows a one-letter subtag is an extension or private (`zh-Hans-x-hant`): no script, no region.
+    const parts = String(tag || '').trim().toLowerCase().split(/[-_]/)
+        .filter((p, i, all) => !all.slice(1, i + 1).some((q) => q.length === 1));
     const base = parts[0];
     if (base === 'iw') return 'he';
     if (base !== 'zh') return base;
