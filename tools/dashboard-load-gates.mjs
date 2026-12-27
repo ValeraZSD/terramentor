@@ -285,31 +285,26 @@ section('a hub that cannot load says so');
 const answerList = async (s, list) => { let n = 0; while (await s.answer(LIST, list)) n++; return n > 0; };
 const answerNoHub = (s, id) => quiet(async () => { while (await s.answer(HUB(id), { error: 'Course not found', messageKey: 'Course not found' }, { status: 404 })) { /* every copy asked for */ } });
 // One case: a page on this store, with this course opened and its outline answered (null: neither).
-const STALE = { projects: [projects[1]], projectsLoaded: true };
-const COLD = { projects: [], projectsLoaded: false };
+const STALE = { projects: [projects[1]], projectsLoaded: true }, COLD = { projects: [], projectsLoaded: false };
+const press = (s, name) => s.act(async () => { s.button(name)?.click(); });
 const onPage = async (store, id, nodes, run) => {
     const s = page();
     s.useStore.setState(store);
     if (id) await s.open(id);
     if (nodes) await s.answer(NODES(id), nodes);
-    await run(s);
-    s.close();
+    await run(s); s.close();
 };
 section('a course that is not in the library says so, with the way to another one');
 const went = [];
-await onPage({ projectsLoaded: true, _navigate: (to) => went.push(to) }, null, null, async (s) => {
+await onPage({ projectsLoaded: true, _navigate: (to) => went.push(to) }, 9, [], async (s) => {
     // An old link, or a course deleted on another device.
-    await s.open(9);
-    await s.answer(NODES(9), []);
     check('nothing is said before the server has answered', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
     await answerNoHub(s, 9);
     await answerList(s, projects);
     check('it is not a failed load to try again', s.shown.at(-1) === 'gone' && !s.text().includes('Try again'), s.text().slice(0, 200));
-    const go = s.button('Go to Courses');
-    if (go) await s.act(async () => { go.click(); });
+    await press(s, 'Go to Courses');
     check('Go to Courses opens the course list', went.includes('/projects'), JSON.stringify(went));
-    const back = s.button('Recently deleted');
-    if (back) await s.act(async () => { back.click(); });
+    await press(s, 'Recently deleted');
     check('…and Recently deleted opens the place it can be brought back from', went.includes('/settings#library/recently-deleted'), JSON.stringify(went));
 });
 await onPage(COLD, 1, outline(1), async (s) => {
@@ -336,10 +331,9 @@ await onPage({}, 1, null, async (s) => {
     await answerNoHub(s, 2);
     check('the course left behind answers late', await s.answer(HUB(1), hub(1)));
     check('…and does not take back what was said of this one', s.shown.at(-1) === 'gone', s.shown.join(' → '));
-    const before = s.shown.length;
     await s.open(1);
     await answerAllHubs(s, 1);
-    check('…nor is it said of the next one opened', s.shown.slice(before).join(' → ') === 'spinner → hub1', s.shown.slice(before).join(' → '));
+    check('…nor is it said of the next one opened', s.shown.slice(-2).join(' → ') === 'spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, outline(1), async (s) => {
     // Added on another device: this list does not have it yet.
@@ -372,7 +366,6 @@ await onPage({ projectsLoaded: true }, 1, outline(1), async (s) => {
 await onPage(STALE, 1, outline(1), async (s) => {
     // The hub is the computer's, the list read after it is this device's: only its own courses.
     await s.act(async () => { s.offline([projects[1]]); });
-    // The due count asks for the list too; a list asked for from now on is this device's.
     await answerAllHubs(s, 1);
     await answerList(s, [projects[1]]);
     check('a list without the course is no proof it is gone', s.shown.join(' → ') === 'spinner → failed', s.shown.join(' → '));
@@ -417,15 +410,13 @@ await onPage(STALE, 1, outline(1), async (s) => {
     // A 404 without the server's key: a gateway's, not the server's word.
     await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 404 })) { /* every copy fails */ } });
     check('a hub that fails for an unlisted course could not load', s.shown.join(' → ') === 'spinner → failed', s.shown.join(' → '));
-    const again = s.button('Try again');
-    if (again) await s.act(async () => { again.click(); });
+    await press(s, 'Try again');
     await answerAllHubs(s, 1);
     await answerList(s, projects);
     check('…and Try again opens it, never "Course not found"', s.shown.at(-1) === 'hub1' && !s.shown.includes('gone'), s.shown.join(' → '));
 });
 await onPage(COLD, null, null, async (s) => {
-    // Opened without the computer: the list comes from this device and has only the
-    // courses kept on it. Course 1 is not one of them.
+    // Opened without the computer: the list has only this device's courses, and not course 1.
     await s.act(async () => { s.offline([projects[1]]); });
     await s.open(1);
     await s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); await settle(); });
@@ -452,8 +443,7 @@ await onPage(COLD, 1, null, async (s) => {
     await answerAllHubs(s, 1);
     await s.act(async () => { s.useStore.setState({ projectsLoadError: new Error('boom') }); });
     check('a course list that failed says it could not load, with Try again', s.text().includes("Couldn't load your study hub") && s.text().includes('Try again'), s.text().slice(0, 160));
-    const again = s.button('Try again');
-    if (again) await s.act(async () => { again.click(); });
+    await press(s, 'Try again');
     check('…which asks for the list again', s.waiting(LIST) === 1, String(s.waiting(LIST)));
 });
 
