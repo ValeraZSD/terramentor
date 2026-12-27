@@ -1898,7 +1898,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                 {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
             </div>
             <ActionFoot state={state}>
-                {!deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
+                {ready && !deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
                 {failed && deck && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
                 {/* One button that becomes Open or Try again, so the focus stays on
                     it; the second press of a double-click never opens the deck. */}

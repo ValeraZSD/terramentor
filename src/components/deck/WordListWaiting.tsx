@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
@@ -10,6 +10,9 @@ import { fmt } from './deckPalette';
 
 /** A line of its own above the deck's sections. */
 const TOP = 'rounded-2xl border border-line bg-surface px-gutter py-3 shadow-sm sm:px-6';
+
+/** The deck whose line just left the page with the focus in it. */
+let leftFocused: number | null = null;
 
 /**
  * What a deck made from a word list still waits for: its words, where the
@@ -36,6 +39,18 @@ export default function WordListWaiting({ projectId, status, place, cards = 0, o
     const addToast = useStore(s => s.addToast);
     const [busy, setBusy] = useState(false);
     const saidRef = useRef<HTMLParagraphElement>(null);
+    // The first cards move this line from the page's middle to above them: a
+    // new element, which takes over the focus the old one had.
+    useLayoutEffect(() => {
+        const said = saidRef.current;
+        if (leftFocused === projectId) said?.focus({ preventScroll: true });
+        leftFocused = null;
+        return () => {
+            if (!said || said !== document.activeElement) return;
+            leftFocused = projectId;
+            queueMicrotask(() => { leftFocused = null; });
+        };
+    }, [projectId, place]);
     if (status.running && !place) return null;
 
     // Neither running nor stopped by the learner: choosing the words failed.

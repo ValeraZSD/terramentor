@@ -459,7 +459,7 @@ console.log('--- 7. a word list ---');
     check('a request that fails is said, and the button can be pressed again', toasts.length === 1 && toasts[0][0] === 'error' && button(offline.host, 'Make the deck')?.disabled === false, JSON.stringify(toasts));
     offline.done();
     const noModel = await show('704', { ready: false });
-    check('with no model the button is off and the card says why', button(noModel.host, 'Make the deck')?.disabled === true && /needs an AI connection/.test(noModel.host.textContent));
+    check('with no model the button is off, the card says why and there is nothing to decline', !button(noModel.host, 'Not now') && button(noModel.host, 'Make the deck')?.disabled === true && /needs an AI connection/.test(noModel.host.textContent));
     noModel.done();
 }
 
@@ -483,9 +483,10 @@ console.log('--- 8. the page of that deck ---');
     const move = async (deck, status = 'running') => { now = deck; await act(async () => { globalThis.__setState({ aiTasks: [{ id: 't', kind: 'flashcards', projectId: 77, status, progress: { percent: ++step } }] }); }); await wait(40); };
     await draw(77); await wait(40);
     check('with no card and no words the page says choosing them failed, and offers it again', /No cards yet/.test(host.textContent) && /could not be chosen/.test(host.textContent) && !!button(host, 'Try again') && !/Done for today/.test(host.textContent), host.textContent);
+    host.querySelector('p[role="status"]').focus();
     await move(data(20, { words: 10, running: true }));
     const before = (a, b) => host.textContent.includes(a) && host.textContent.indexOf(a) < host.textContent.indexOf(b);
-    check('while cards are written it counts them, above the cards that are there', before('Writing the cards: 20 of 30', 'Cards today'), host.textContent.slice(0, 200));
+    check('while cards are written it counts them, above the cards that are there, and keeps the focus', document.activeElement === host.querySelector('p[role="status"]') && before('Writing the cards: 20 of 30', 'Cards today'), host.textContent.slice(0, 200));
     await move(data(20, { words: 10, held: true }), 'cancelled');
     check('a deck made in part says so above its cards, with Continue', before('10 words do not have a card yet.', 'Cards today') && !!button(host, 'Continue'), host.textContent.slice(0, 200));
     const limit = [...host.querySelectorAll('button')].find(b => /new cards? a day/.test(b.textContent));
