@@ -358,6 +358,11 @@ console.log('--- the bar: wrong bytes, resume, placeholder ---');
     check('a recheck that finds a settled file gone from the master and is cut: an ordinary round resumes it',
         [cut3 instanceof S.Fault, puts2, holds(w.master, files.picture)], [true, [2 * MB, 4 * MB], true]);
 
+    check('a recheck cut short is still due; one that ended is not, for a day', [
+        F.recheckDue(d1.db, w.sim.now), (await w.files(d1, { recheck: true })).waiting, F.recheckDue(d1.db, w.sim.now),
+        F.recheckDue(d1.db, w.sim.now + F.RECHECK_EVERY_MS), F.recheckDue(d1.db, w.sim.now - 60_000),
+    ], [true, 0, false, true, true]);
+
     // A fetch cut after its first part resumes there too.
     await w.rows(d2);
     parts = 0;

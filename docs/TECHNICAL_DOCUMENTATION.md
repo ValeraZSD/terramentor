@@ -321,7 +321,12 @@ reason, for bytes from the master this computer would not store. `local` and
 `refused` files are looked at again on a recheck (`fileRound(..., { recheck })`,
 which also asks the master again about every `both` file, in case its files
 went back to an older backup than its rows, and fetches a file lost from this
-disk). A restored master clears the
+disk). The driver makes the first round of each day a recheck (`recheckDue`), and
+starts one when a day passed without a round: a master that went back to a backup
+taken between a row and its file moved no number, so nothing else tells. A row can
+also come before its file is up, and no news tells when it is: while a file is
+waiting the driver tries again after 1, 5, 15 and 60 minutes, then every 6 hours. A
+restored master clears the
 `both` and `refused` marks. A part on the master already as long as its file
 (a rename that failed) is judged and stored at the next ask. A row whose file has not arrived is counted as waiting
 (`fileState`) and its route answers 404, which the card shows as its

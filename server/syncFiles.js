@@ -63,6 +63,19 @@ const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 const STORES = ['vault', 'media'];
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+/**
+ * How often a desktop rechecks (`fileRound`). A master that went back to a
+ * backup taken between a row and its file holds every row this copy knows, so
+ * nothing but asking again finds the file missing there.
+ */
+export const RECHECK_EVERY_MS = 24 * 3_600_000;
+
+/** Whether the last whole recheck is a day ago, or dated ahead of this clock, or never was. */
+export function recheckDue(db, now = Date.now()) {
+    const at = Number(cached(db, "SELECT value FROM sync_meta WHERE name = 'files_rechecked'").pluck().get() ?? NaN);
+    return !(now >= at && now - at < RECHECK_EVERY_MS);
+}
+
 /** What a store holds, from a file's first bytes. */
 export function fileKindOk(store, head) {
     if (store === 'media') return !!sniffMediaType(head);
@@ -290,8 +303,8 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * yet, or not yet named on the master) or kept `local`.
  * `recheck` looks again at every file marked as on both sides: one still
  * here is asked about again (the master's files may have gone back to an
- * older backup than its rows), one lost here is fetched (a start of the app
- * may ask it; a round after an edit need not). `fault(point)` is for the simulator ('part'): it
+ * older backup than its rows), one lost here is fetched. The driver asks for
+ * it once a day (`recheckDue`). `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
  * `stopped` is asked at every pause in the first look, which can last minutes:
  * true ends the round there, as it ends one between two requests.
@@ -367,6 +380,11 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         }
     }
     for (const f of down) await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
+    // Written at the end: a recheck cut short is due again.
+    if (recheck) {
+        cached(db, `INSERT INTO sync_meta (name, value) VALUES ('files_rechecked', ?)
+            ON CONFLICT (name) DO UPDATE SET value = excluded.value`).run(String(now));
+    }
     return tally;
 }
 

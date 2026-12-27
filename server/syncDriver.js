@@ -33,7 +33,7 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRound, roundState, setFirstCopy, syncRound } from './syncDevice.js';
-import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
+import { HELD_FILE_REASONS, RECHECK_EVERY_MS, fileRound, fileState, recheckDue } from './syncFiles.js';
 import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
@@ -64,6 +64,8 @@ export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
 const ACCOUNT_EVERY_MS = 5 * 60_000;
 export const ACCOUNT_AGAIN_MS = 70_000;
 export const HELD_RETRY_MS = 5 * 60_000;
+/** A row can come before its file is up, and no news tells when it is: asked for again after these, the last one repeating. */
+const FILE_WAIT_MS = Object.freeze([60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000]);
 const FOCUS_GAP_MS = 15_000;
 const COMPUTERS_TIMEOUT_MS = 10_000;
 const COMPUTERS_MAX = 200;
@@ -130,6 +132,10 @@ export function createSyncDriver(deps) {
         // Lines or files the account had no room for: tried again on this
         // clock, since no edit or news may come to start a round when room is made.
         heldRetryAt: null,
+        // The next round for files alone: one still waiting for its bytes, else the daily recheck.
+        filesAt: null,
+        filesWaited: 0,
+        filesTries: 0,
         lastAttemptAt: null,
         lastRound: null,
         // Rounds that brought rows from the account, counted for as long as
@@ -271,8 +277,12 @@ export function createSyncDriver(deps) {
         } else if (step === 'up' && !s.notices.has('library_full')) setFirstCopy(db, 'up-files');
         const heldBefore = overPlan(s.files);
         const stopped = () => s.stopping;
-        const files = await fileRound(db, stores, master, { now: now(), stopped });
+        const files = await fileRound(db, stores, master, { now: now(), stopped, recheck: recheckDue(db, now()) });
         s.files = await fileState(db, stores, { stopped });
+        const waiting = filesToCome(s.files);
+        s.filesTries = waiting && waiting === s.filesWaited ? s.filesTries + 1 : 0;
+        s.filesWaited = waiting;
+        s.filesAt = now() + (waiting ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS);
         // A file the plan just refused: the storage bar is asked again now, or
         // it shows room beside "waits for room" until the 5-minute refresh.
         const planRefused = overPlan(s.files) > heldBefore;
@@ -307,6 +317,8 @@ export function createSyncDriver(deps) {
         } catch (err) { log(`[sync] could not free files: ${err.message}`); }
     }
 
+    /** Files named here that may still come: those whose bytes were refused are not asked for. */
+    const filesToCome = (files) => Math.max(0, files.waiting - files.refused.length);
     const overPlan = (files) => (files ? files.local.filter(f => f.reason === 'over_plan').length : 0);
 
     /** The counts a person reads, without the master's id. */
@@ -740,6 +752,7 @@ export function createSyncDriver(deps) {
             return;
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
+        if (s.filesAt && t >= s.filesAt) { s.filesAt = null; kick('files'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             ask(checkNews);
@@ -876,7 +889,7 @@ export function createSyncDriver(deps) {
             keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
-                named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
+                named: s.files.named, here: s.files.here, waiting: filesToCome(s.files),
                 local: s.files.local.length, localReasons: countBy(s.files.local.map(f => f.reason)),
             } : null,
             clockWarning: s.clockWarning,

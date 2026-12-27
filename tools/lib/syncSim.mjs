@@ -57,7 +57,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF && process.argv[2] === 
 const { enableSync } = await import(B + 'syncChanges.js');
 const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound } = await import(B + 'syncDevice.js');
-const { FILE_HOLDERS, fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
+const { FILE_HOLDERS, RECHECK_EVERY_MS, fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles, recheckDue } = await import(B + 'syncFiles.js');
 const { freeUnnamed, unnamedFiles } = await import(B + 'syncFreed.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
@@ -564,7 +564,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), studied: new Map(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), filesBehind: false, studied: new Map(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -621,7 +621,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             }
             if (r.paused) return r;
             // Then the files the rows name, as a desktop's round goes on.
-            const f = await fileRound(d.db, d.stores, transport(null), { now: d.time() });
+            const f = await fileRound(d.db, d.stores, transport(null), { now: d.time(), recheck: recheckDue(d.db, d.time()) });
             if (f.paused) problems.push(`${d.name} files paused: ${JSON.stringify(f.paused)}`);
             counts.files = (counts.files ?? 0) + f.sent + f.fetched;
             free(d);
@@ -667,6 +667,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             // Where every copy had deleted it for good since, none has the file any more.
             for (const f of namedFiles(master.db).values()) {
                 if (!live.has(keyOfFile(f)) && !held(f)) sim.lostFiles.set(keyOfFile(f), f);
+                else if (!master.stores[f.store].exists(f.hash)) sim.filesBehind = true;
             }
             // The same for a stretch deleted for good since: the longest length a copy, this backup
             // included, still holds is all there is to bring back.
@@ -786,6 +787,9 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Rows made while a copy's clock was more than a day ahead wait on that copy
     // until their date comes (syncDevice.js `refusedAbsent`): it comes.
     sim.now += Math.max(0, ...desktops.map(d => d.offset));
+    // A master whose files went back further than its rows is found out by the daily recheck. Only
+    // then does a day pass here: a file missing for any other reason must not need one.
+    if (sim.filesBehind) sim.now += RECHECK_EVERY_MS;
     const neverBack = (f) => sim.lostFiles.has(keyOfFile(f)) && !held(f);
     // Everyone syncs until nothing moves.
     let settled = false;
