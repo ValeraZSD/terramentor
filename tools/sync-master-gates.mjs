@@ -19,7 +19,10 @@
 //     delete to the bin and an edit both stand, the row stays deleted; a delete
 //     for good beats an edit, which is kept; a card added under a topic another
 //     copy deleted is stored deleted and comes back with the topic's Restore;
-//     settings travel per key; study time per device;
+//     settings travel per key; study time per device, two stretches in one
+//     clock hour adding up when a copy came back from a backup between them;
+//     a topic moved out of a section keeps its cards, answers and time when
+//     the section is removed for good;
 //   * faults: a master that falls over before it commits leaves nothing, and
 //     the line is sent again; a master restored from a backup is noticed, and
 //     the desktops send their libraries again;
@@ -356,6 +359,246 @@ console.log('--- settings and study time ---');
     await w.settle();
     check('study time in one hour on two computers: one row each, both counted', w.master.all('SELECT device, active_ms FROM study_time WHERE hour = ? ORDER BY device', hour).map(r => r.active_ms), [600000, 600000]);
     w.close();
+}
+
+// ============================================================================
+console.log('--- study time in one clock hour, after a copy came back from a backup ---');
+{
+    const MINUTE = 60_000;
+    const study = (c, X, ms, activity = 'reading') => c.stamp(() => {
+        const id = idOf(c, 'nodes', X), hour = c.iso().slice(0, 13);
+        const had = c.one('SELECT uuid FROM study_time WHERE node_id = ? AND hour = ? AND activity = ? AND device = ?', id, hour, activity, c.device);
+        if (had) { c.run('UPDATE study_time SET active_ms = active_ms + ? WHERE uuid = ?', ms, had.uuid); return had.uuid; }
+        const uuid = c.sim.rng.uuid();
+        c.run('INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, ?, ?, ?)', uuid, id, hour, activity, ms, c.device);
+        return uuid;
+    });
+    const minutes = (c) => c.one('SELECT COALESCE(SUM(active_ms), 0) AS ms FROM study_time').ms / MINUTE;
+    const everywhere = (w) => [w.master, ...w.ds].map(minutes);
+    const waiting = (w) => w.ds.map(d => d.one('SELECT COUNT(*) AS n FROM sync_inbox').n);
+    const keptTime = (w) => [w.master, ...w.ds].flatMap(c => kept(c)).filter(k => k.tbl === 'study_time').length;
+    const backTo = (c, buf) => { c.db.close(); c.db = new Database(buf); c.db.pragma('foreign_keys = ON'); };
+
+    // Measured on the master, which then loses that hour and measures it again.
+    {
+        const w = world();
+        const [d1, d2] = w.ds;
+        const { X } = course(d1);
+        await w.settle();
+        const backup = w.master.db.serialize();
+        w.later(); study(w.master, X, 10 * MINUTE);
+        await w.settle();
+        backTo(w.master, backup);
+        w.later(); study(w.master, X, 5 * MINUTE);
+        w.later(); await w.sync(d1);
+        const relayed = w.pushes.at(-1);
+        check('two stretches measured on the master in one hour, a restore between them: both count, on every copy', [await w.settle(), everywhere(w), w.same()], [true, [15, 15, 15], [0, 0]]);
+        check('...no row waits in an inbox, and none is listed as kept', [waiting(w), keptTime(w)], [[0, 0], 0]);
+        const before = logCount(w);
+        for (let i = 0; i < 2; i++) masterPush(w.master.db, relayed, { now: w.sim.now });
+        check('...the same rows sent again count once, with no new number', [minutes(w.master), logCount(w)], [15, before]);
+        w.later(); study(w.master, X, 2 * MINUTE);
+        check('...and the hour goes on being measured', [await w.settle(), everywhere(w), w.same()], [true, [17, 17, 17], [0, 0]]);
+        w.close();
+    }
+
+    // The same twice in one hour, one desktop away for the first of them.
+    {
+        const w = world();
+        const [d1, d2] = w.ds;
+        const { X } = course(d1);
+        await w.settle();
+        const backup = w.master.db.serialize();
+        for (const ms of [10, 5]) {
+            w.later(); study(w.master, X, ms * MINUTE);
+            w.later(); await w.sync(d1);
+            if (ms === 10) await w.sync(d2);
+            backTo(w.master, backup);
+        }
+        w.later(); study(w.master, X, 3 * MINUTE);
+        check('three stretches with two restores between them, sent up by two copies: all three count once', [await w.settle(), everywhere(w), w.same()], [true, [18, 18, 18], [0, 0]]);
+        check('...no row waits in an inbox, and none is listed as kept', [waiting(w), keptTime(w)], [[0, 0], 0]);
+        w.close();
+    }
+
+    // A desktop restored from its own backup measures the hour again.
+    {
+        const w = world();
+        const [d1] = w.ds;
+        const { X } = course(d1);
+        await w.settle();
+        const backup = d1.db.serialize();
+        w.later(); study(d1, X, 10 * MINUTE);
+        await w.settle();
+        backTo(d1, backup);
+        w.later(); study(d1, X, 5 * MINUTE);
+        check('a desktop back from its own backup, the hour measured again there: both count', [await w.settle(), everywhere(w), w.same()], [true, [15, 15, 15], [0, 0]]);
+        w.later(); study(d1, X, 1 * MINUTE);
+        check('...and the hour goes on being measured there', [await w.settle(), everywhere(w), w.same(), waiting(w), keptTime(w)], [true, [16, 16, 16], [0, 0], [0, 0], 0]);
+        w.close();
+    }
+
+    // The hour is full of another topic's time: an hour is what one device can fill.
+    {
+        const w = world();
+        const [d1] = w.ds;
+        const { X, Y } = course(d1);
+        await w.settle();
+        const backup = w.master.db.serialize();
+        w.later(); study(w.master, X, 40 * MINUTE);
+        await w.settle();
+        backTo(w.master, backup);
+        w.later(); study(w.master, Y, 30 * MINUTE);
+        check('time on two topics that together pass the hour, a restore between them: both reach every copy', [await w.settle(), everywhere(w), w.same(), waiting(w)], [true, [70, 70, 70], [0, 0], [0, 0]]);
+        const line = (device) => ({ t: 'study_time', k: w.sim.rng.uuid(), g: 'new', base: null, at: w.sim.now && S.isoOf(w.sim.now),
+            v: { node_id: X, hour: S.isoOf(w.sim.now).slice(0, 13), activity: 'cards', active_ms: 31 * MINUTE, device } });
+        const push = (lines) => masterPush(w.master.db, { protocol: WIRE_PROTOCOL, device: d1.device, lines }, { now: w.sim.now }).answers.map(a => a.reason ?? a.s);
+        check('a desktop\'s own time past an hour in one hour is refused as before', [push([line(d1.device)]), push([{ ...line(d1.device), v: { ...line(d1.device).v, activity: 'checks' } }])], [['accepted'], ['bad_value']]);
+        const same = line(d1.device), first = w.master.one("SELECT uuid FROM study_time WHERE activity = 'cards'").uuid;
+        const before = minutes(w.master);
+        check('...also under the same activity, whose place its first row holds, and so is that row sent with a length below zero',
+            [push([{ ...same, k: w.sim.rng.uuid() }]), push([{ ...same, k: first, v: { ...same.v, active_ms: -1 } }]), minutes(w.master) - before], [['bad_value'], ['bad_value'], 0]);
+        w.close();
+    }
+
+    // One row that two copies hold at two lengths: study time only grows.
+    {
+        const w = world({ offsets: [0, 2 * S.HOUR] });
+        const [d1, d2] = w.ds;
+        const { X } = course(d1);
+        await w.settle();
+        const backup = w.master.db.serialize();
+        w.later(); const U = study(d1, X, 5 * MINUTE);
+        await w.settle();
+        w.later(); study(d1, X, 7 * MINUTE);
+        w.later(); await w.sync(d1);
+        backTo(w.master, backup);
+        w.later(); await w.sync(d1);
+        w.later(); await w.sync(d2);
+        check('a copy that holds an older length of a row, its clock ahead, does not shorten it', [await w.settle(), everywhere(w), w.same(), keptTime(w)], [true, [12, 12, 12], [0, 0], 0]);
+        w.later(); study(d1, X, 1 * MINUTE);
+        await w.settle();
+        check('...the row is still the one row, and grows', w.master.all('SELECT uuid, active_ms FROM study_time'), [{ uuid: U, active_ms: 13 * MINUTE }]);
+        w.close();
+    }
+}
+
+// ============================================================================
+console.log('--- a topic moved out of a section that is then removed for good ---');
+{
+    // What hangs off topic X on a copy: its cards, answers, claims, estimate and study time.
+    const under = (c, X) => {
+        const id = idOf(c, 'nodes', X) ?? 0;
+        return ['flashcards', 'mastery_evidence', 'mastery_claims', 'node_mastery', 'study_time'].map(t => c.one(`SELECT COUNT(*) AS n FROM ${t} WHERE node_id = ?`, id).n);
+    };
+    const filled = async () => {
+        const w = world();
+        const [d1, d2] = w.ds;
+        const { P, X, Y } = course(d1);
+        w.later(); move(d1, X, Y);
+        d1.stamp(() => {
+            const id = idOf(d1, 'nodes', X);
+            S.answerHere(d1, id, 1, 1);
+            S.claimHere(d1, id, true);
+            d1.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', 60000, ?)", w.sim.rng.uuid(), id, d1.iso().slice(0, 13), d1.device);
+        });
+        await w.settle();
+        return { w, d1, d2, P, X, Y };
+    };
+    const newSection = (c, P) => c.stamp(() => {
+        const N = c.sim.rng.uuid();
+        c.run("INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, 'New section', 2, ?, ?)", N, idOf(c, 'projects', P), c.iso(), c.iso());
+        return N;
+    });
+    const removeForGood = (c, uuid) => c.stamp(() => { S.softDeleteRow(c, 'nodes', idOf(c, 'nodes', uuid)); S.purgeRow(c, 'nodes', idOf(c, 'nodes', uuid)); });
+
+    {
+        const { w, d1, d2, P, X, Y } = await filled();
+        const local = idOf(d2, 'nodes', X);
+        w.later(); const N = newSection(d1, P);
+        await w.sync(d1);
+        w.later(); move(d1, X, N);
+        await w.sync(d1);
+        // The new section changes last, so the other copy hears of it after the move.
+        w.later(); rename(d1, N, 'Renamed section');
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later(); await w.sync(d2);
+        check('topic moved into a section named after it, the old one removed for good: its cards, answers, claims, estimate and time stay', under(d2, X), [1, 1, 1, 1, 1]);
+        check('...in the same row, and every copy reads the same', [idOf(d2, 'nodes', X), w.same()], [local, [0, 0]]);
+        w.close();
+    }
+
+    // The same removal while the topic was moved here during the round.
+    for (const bare of [false, true]) {
+        const { w, d1, d2, P, X: full, Y } = await filled();
+        w.later(); const N = newSection(d1, P), X = bare ? newSection(d1, P) : full;
+        await w.settle();
+        w.later(); move(d1, full, N);
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later();
+        // Between this copy's push and its pull: the topic is dragged under the section that is gone, studied and answered there.
+        const local = idOf(d2, 'nodes', X);
+        const more = () => d2.stamp(() => {
+            S.answerHere(d2, local, 1, 1);
+            d2.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', 60000, ?)", w.sim.rng.uuid(), local, d2.iso().slice(0, 13), d2.device);
+        });
+        let moved = false;
+        const net = { ...w.net, pull: (req) => { if (!moved) { moved = true; move(d2, X, null); move(d2, X, Y); if (!bare) more(); } return w.net.pull(req); } };
+        await syncRound(d2.db, net, { now: d2.time(), pageRows: 5 });
+        check(`a topic ${bare ? 'with nothing under it' : 'with cards and answers'}, dragged into a section while a round brings the section's removal, stays with what was added meanwhile`,
+            [await w.settle(), idOf(d2, 'nodes', X), under(d2, X), idOf(d2, 'nodes', Y), w.same()], [true, local, bare ? [0, 0, 0, 0, 0] : [1, 2, 1, 1, 2], undefined, [0, 0]]);
+        check('...and nothing of it is listed as removed', kept(d2).filter(k => k.reason === 'gone' && k.tbl !== 'nodes').length, 0);
+        w.close();
+    }
+
+    // A new row the master puts off and says it does not have (an `over_plan` answer, made up here) does not hold the removal.
+    {
+        const { w, d1, d2, Y } = await filled();
+        w.later(); const T = newSection(d2, uuidOf(d2, 'projects', '1 = 1')); move(d2, T, Y);
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later();
+        const full = { ...w.net, push: (req) => {
+            const out = w.net.push({ ...req, lines: req.lines.filter(l => l.k !== T) });
+            const answers = req.lines.map(l => (l.k === T ? { s: 'refused', reason: 'over_plan', gone: true } : out.answers.shift()));
+            return { ...out, answers };
+        } };
+        await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 });
+        check('a topic the plan has no room for, in a section removed elsewhere: the section goes at once, the topic is listed as kept',
+            [idOf(d2, 'nodes', Y), idOf(d2, 'nodes', T), kept(d2).filter(k => k.data?.title === 'New section').map(k => k.reason)], [undefined, undefined, ['gone']]);
+        w.close();
+    }
+
+    // A full server judges nothing: a topic it holds, moved here into the section, stays until it can.
+    {
+        const { w, d1, d2, X, Y } = await filled();
+        w.later(); move(d1, X, null);
+        await w.settle();
+        const local = idOf(d2, 'nodes', X);
+        w.later(); removeForGood(d1, Y);
+        await w.sync(d1);
+        w.later(); move(d2, X, Y);
+        const full = { ...w.net, push: (req) => ({ ...w.net.push({ ...req, lines: [] }), answers: req.lines.map(() => ({ s: 'refused', reason: 'library_full' })) }) };
+        for (let i = 0; i < 2; i++) { w.later(); await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 }); }
+        check('a topic moved into a section removed elsewhere, while the server is full: it stays with all that hangs off it', [idOf(d2, 'nodes', X), under(d2, X)], [local, [1, 1, 1, 1, 1]]);
+        check('...and once there is room the section goes, the topic stays, on every copy',
+            [await w.settle(), idOf(d2, 'nodes', X), under(d2, X), idOf(d2, 'nodes', Y), w.same()], [true, local, [1, 1, 1, 1, 1], undefined, [0, 0]]);
+
+        // The same with a topic made here whose first answer was lost on the way: the server has it, this copy does not know.
+        w.later(); const S1 = newSection(d1, uuidOf(d1, 'projects', '1 = 1'));
+        await w.settle();
+        w.later(); const T = newSection(d2, uuidOf(d2, 'projects', '1 = 1'));
+        d2.stamp(() => S.answerHere(d2, idOf(d2, 'nodes', T), 1, 1));
+        try { await w.sync(d2, { fault: (at) => { if (at === 'pushed') throw new S.Fault(at); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+        w.later(); removeForGood(d1, S1);
+        await w.sync(d1);
+        w.later(); move(d2, T, S1);
+        w.later(); await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 });
+        check('...so does a topic made here that the server took without this copy hearing of it', [!!idOf(w.master, 'nodes', T), await w.settle(), !!idOf(d2, 'nodes', T), idOf(d2, 'nodes', S1), w.same()], [true, true, true, undefined, [0, 0]]);
+        w.close();
+    }
 }
 
 // ============================================================================
@@ -1545,6 +1788,9 @@ console.log('--- the simulator, a short seeded run ---');
     const r = await S.runSeeds(template, { first: 1, seeds, steps, log: (m) => console.log(m.slice(0, 3000)) });
     const ms = Date.now() - t0;
     check('every seed ends with every copy the same as the master, whole, nothing lost unseen', [r.seeds, r.failed.map(f => f.seed)], [seeds, []]);
+    // One seed alone may have no topic for them.
+    if (seeds >= 6) check('...and the seeds meet both races: topics dragged into a section as its removal comes, hours studied twice around a restore',
+        [r.drags > 0, r.hoursTwice > 0, r.secondNames > 0], [true, true, true]);
     console.log(`  simulator: ${r.seeds} seeds x ${steps} steps, ${r.copies} copies (2 to 4 a seed), ${r.moves} moves, ${r.rounds} rounds `
         + `(${r.faults} cut short), ${r.restores} masters restored, ${r.merged} merged, ${r.refused} refused, ${r.files} files moved, ${(ms / 1000).toFixed(1)} s`);
 }

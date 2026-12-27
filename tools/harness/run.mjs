@@ -1926,8 +1926,9 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
     Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
     const boxOf = window.Element.prototype.getBoundingClientRect;
-    let sw = { x: 0, w: 0, bottom: 0 };
+    let sw = { x: 0, w: 0, bottom: 0 }, strip = 0;
     window.Element.prototype.getBoundingClientRect = function () {
+        if (this.id !== 'a-switch' && strip && this.closest('[data-map-chrome]')) return { ...boxOf.call(this), y: frameBox.h - strip, top: frameBox.h - strip, bottom: frameBox.h - strip };
         return this.id === 'a-switch' ? { x: sw.x, y: 0, left: sw.x, right: sw.x + sw.w, top: 0, bottom: sw.bottom, width: sw.w, height: sw.bottom, toJSON() { } } : boxOf.call(this);
     };
     const children = globalThis.__h('div', { id: 'a-switch' }, 'switch');
@@ -1956,6 +1957,25 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     check('…at the same size', Math.abs(span(clear) / span(free) - 1) < 0.02, `${span(free).toFixed(1)} px tall, then ${span(clear).toFixed(1)}`);
     const again = its();
     check('…and asked for again', Math.abs(span(again) / span(clear) - 1) < 0.01 && behind(again) === 0, `${span(clear).toFixed(1)} px tall, then ${span(again).toFixed(1)}`);
+    // Asked for again before the map has got there. In a wide, low map its size goes by the height.
+    const seen = sw;
+    for (const [w, h] of [[390, 564], [900, 420]]) {
+        const open = () => { renderWith({ trace: null, journeyStep: null, children }); flush(120); home(); renderWith({ trace, journeyStep: null, children }); };
+        sw = { x: 0, w: 0, bottom: 0 };
+        resizeTo(w, h); open();
+        const top = its().reduce((m, p) => (p.y < m.y ? p : m));
+        sw = { x: top.x - 60, w: 120, bottom: top.y + 20 };
+        resizeTo(w, h + 1); resizeTo(w, h); open();
+        const once = its();
+        open();
+        globalThis.__act(() => handle.ref.current.frameOnCourse(trace)); flush(3);
+        const twice = its();
+        check(`…also on its way there, in a map of ${w} by ${h}`, behind(once) === 0 && Math.abs(span(twice) / span(once) - 1) < 0.01, `${behind(once)} behind; ${span(once).toFixed(1)} px tall, then ${span(twice).toFixed(1)}`);
+    }
+    sw = seen;
+    renderWith({ trace: null, journeyStep: null, children }); resizeTo(390, 565); resizeTo(390, 564); flush(120); home();
+    renderWith({ trace, journeyStep: null, children });
+    its();
     // Another course picked and the map taken in hand before it goes there: nothing slides.
     const others = atlas.regions.flatMap(r => r.projects).find(p => p.id !== trace.projectId);
     const stands = () => foot(landColours(shown()).flatMap(f => f.pts));
@@ -1964,10 +1984,36 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     check('…and another course picked, but not gone to, moves nothing', Math.abs(stands() - stood) < 1, `${stood.toFixed(1)}, then ${stands().toFixed(1)}`);
     renderWith({ trace, journeyStep: null, children }); flush(120);
     // The list pulled up over the map takes the room under the course, so it stands no lower there.
+    resizeTo(390, 544); flush(120);
+    check('…a little shorter with room to spare, it stays clear of the switch', behind(now()) === 0, `${behind(now())} points behind it`);
+    resizeTo(390, 564); flush(120);
     resizeTo(390, 340); flush(120);
     const low = foot(now());
     resizeTo(390, 564); flush(120);
     check('a map that gets shorter takes the course up again', low < lowFree + 2 && behind(now()) === 0, `its foot at ${low.toFixed(1)} of 340, ${lowFree.toFixed(1)} with no switch; ${behind(now())} behind it after`);
+    // With the player along the bottom: the end of a replay shows the whole course above it, and
+    // one whose player grows makes room for it. In the wide map this course is taller than the box
+    // above the player and starts over the map's top edge: no place there is clear of the switch.
+    const player = globalThis.__h('div', null, 'player');
+    for (const [w, h, tall] of [[390, 564, 120], [900, 420, 120]]) {
+        const fresh = () => { renderWith({ trace: null, journeyStep: null, children, player: undefined }); resizeTo(w, h + 1); resizeTo(w, h); flush(120); home(); renderWith({ trace, journeyStep: null, children, player }); };
+        sw = { x: 0, w: 0, bottom: 0 }; strip = tall; fresh();
+        const plain = its(), top = plain.reduce((m, p) => (p.y < m.y ? p : m));
+        fresh();
+        globalThis.__act(() => handle.ref.current.frameOnCourse(trace)); flush(3);
+        const twice = its();
+        check(`picked again on its way there, above a player, it is the size it was, in a map of ${w} by ${h}`, Math.abs(span(twice) / span(plain) - 1) < 0.01, `${span(plain).toFixed(1)} px tall, then ${span(twice).toFixed(1)}`);
+        sw = { x: top.x - 60, w: 120, bottom: top.y + 20 }; fresh(); its();
+        globalThis.__act(() => handle.ref.current.endJourney(trace)); flush(200);
+        const end = now();
+        check(`the end of a replay stands above the player, in a map of ${w} by ${h}`, foot(end) < h - tall && (behind(end) === 0 || top.y < 0), `its foot at ${foot(end).toFixed(1)}, the player at ${h - tall}, ${behind(end)} behind the switch`);
+        const stood_ = foot(end);
+        strip = tall + 60; resizeTo(w, h + 1); resizeTo(w, h); flush(120);
+        const grown = foot(now());
+        check('...and when the player grows it makes room', grown < stood_ && grown < h - strip, `its foot at ${stood_.toFixed(1)}, then ${grown.toFixed(1)}, the player at ${h - strip}`);
+    }
+    strip = 0;
+    renderWith({ trace: null, journeyStep: null, player: undefined });
     window.Element.prototype.getBoundingClientRect = boxOf;
     if (was) Object.defineProperty(proto, 'offsetParent', was);
     else delete proto.offsetParent;

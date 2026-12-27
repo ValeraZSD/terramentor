@@ -421,6 +421,16 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     const landed = { status: 'done', finishedAt: ago(0) };
     const lessons = own('l1', 'feed', 'feed', MUSIC), map = own('m1', 'embed', 'index_topics'), words = own('s1', 'search_words', 'search_words');
     const show = async (list) => { globalThis.__pushTasks(list); await settle(); };
+    // The bar looks at the clock twice a second: a wait is the clock put forward.
+    const later = async (ms) => {
+        const real = Date.now;
+        Date.now = () => real() + ms;
+        await act(async () => { await new Promise(r => setTimeout(r, 1600)); });
+        Date.now = real;
+        await settle();
+    };
+    /** Nothing to do for long enough: a course just written is no news any more. */
+    const forget = async () => { await show([]); await later(25000); };
     const button = () => summary() ?? $$('[data-task-open]')[0];
     /** What goes to the lesson, while the bar says there is one. */
     const study = () => $$('[data-task-study]')[0] ?? null;
@@ -429,7 +439,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     const tint = () => button().parentElement.style.getPropertyValue('--accent-rgb');
     firstLessons.clear();
 
-    await show([]);
+    await forget();
     await show([write('c1', MUSIC), lessons]);
     check('while it is being written the bar speaks of the writing', [said().includes('2 AI tasks'), said().includes('study now')], [true, false]);
 
@@ -444,12 +454,12 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await click(summary());
     check('...and a press opens every task, each with how far it has got', [chips().length, lines() > 0, said()], [4, true, '4 AI tasks']);
     await click(summary());
-    globalThis.__pushTasks([]);
+    await forget();
     globalThis.__pushTasks([own('x', 'visual', 'feed', { projectColor: null })]);
     const appTint = tint();
     globalThis.__pushTasks([own('x', 'visual', 'feed')]);
     check('...in the colour of the app, not of the course', [readyTint === appTint, tint() === appTint], [true, false]);
-    await show([]);
+    await forget();
 
     // The finished row clears itself, then the small jobs end.
     await show([write('c1', MUSIC, landed), lessons, map]);
@@ -462,9 +472,44 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     // The lesson writer lets the small jobs go first and looks again seconds later: nothing runs in between.
     const ended = (t, id) => ({ ...t, id, ...landed });
     await show([ended(words, 's2'), ended(map, 'm2')]);
+    check('...and the bar goes on saying it meanwhile', said(), 'You can study nowMusic theory');
     await show([{ ...lessons, id: 'l2' }, ended(words, 's2')]);
     check('a moment in which nothing runs does not end it: the lesson writer comes back to the same course',
         said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    // Their rows can clear themselves before it is back.
+    await show([]);
+    await later(9000);
+    await show([{ ...lessons, id: 'l3' }, map]);
+    check('...nor does an empty list in between', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    await show([ended(map, 'm3')]);
+    check('...and one finished row says it too, with the way to the lesson', [said(), !!study()], ['You can study nowMusic theory', true]);
+    check('...and no second way, to what that job made', $$('[data-task-bar] button').some(b => b.textContent === 'Open'), false);
+    // The dock clears a finished row by itself, unless a pointer is on the bar.
+    const point = (type) => $$('[data-task-bar]')[0].dispatchEvent(new window.PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
+    point('pointerover');
+    await later(25000);
+    check('...for as long as a pointer keeps it there', [said(), !!study()], ['You can study nowMusic theory', true]);
+    point('pointerout');
+    // Two pauses are two, however long together.
+    const real = Date.now;
+    await show([]);
+    await later(12000);
+    Date.now = () => real() + 12000;
+    await show([map]);
+    await show([]);
+    await later(12000);
+    Date.now = () => real() + 24000;
+    await show([map, words]);
+    Date.now = real;
+    check('two pauses that are together longer than one may last are still two', said(), 'You can study nowMusic theory');
+    // A tab nobody looks at is woken once a minute: the pause is measured all the same.
+    await show([ended(map, 'm4'), { ...ended(words, 's4'), status: 'error', error: 'x' }]);
+    check('a failure beside a finished job is spoken of', said().includes('study now'), false);
+    await show([]);
+    { const real = Date.now; Date.now = () => real() + 25000; globalThis.__pushTasks([map, words]); Date.now = real; }
+    await settle();
+    check('a longer pause ends it, also where no timer ran meanwhile', said().includes('2 AI tasks'), true);
+    await show([write('c1', MUSIC, landed), lessons, map]);
     await show([map, words]);
     check('with only small jobs left it still says so, by the name the course was written under', said(), 'You can study nowMusic theory');
     act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
@@ -544,14 +589,6 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     const card = () => $$('[data-task-bar]')[0];
     const wide = () => card().className.includes('w-[22rem]');
     const corner = () => !card().className.includes('left-1/2') && card().style.transform === '' && card().style.insetInlineEnd !== '';
-    // The bar looks at the clock twice a second: a wait is the clock put forward.
-    const later = async (ms) => {
-        const real = Date.now;
-        Date.now = () => real() + ms;
-        await act(async () => { await new Promise(r => setTimeout(r, 1600)); });
-        Date.now = real;
-        await settle();
-    };
     const DASH = '/project/7/dashboard', ELSE = '/project/70/dashboard';
     const roomFor = () => ['--task-dock-h', '--phone-task-h'].map(v => dom.window.document.documentElement.style.getPropertyValue(v));
     const keyOn = (on) => act(() => { if (on) summary().focus(); else summary().blur(); });
@@ -595,7 +632,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
 
     // While it is written, and until its first lesson is there, its pages do speak of it.
     await at('/');
-    await show([]);
+    await forget();
     const SONG = { projectId: 11, projectName: 'Songwriting' }, first = { ...lessons, ...SONG }, OWN = '/project/11/dashboard';
     await at(OWN);
     await show([write('c6', SONG), first]);
@@ -681,7 +718,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await later(20000);
     check('...and is gone', !!card(), false);
 
-    await show([]);
+    await forget();
     await show([write('c1', MUSIC, landed), lessons, map]);
     await show([lessons, map]);
     await at('/project/70/dashboard');
@@ -700,6 +737,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([lessons, words, cut]);
     check('what an earlier run of the app left unfinished is no failure: it waits in the list', said().includes('You can study now'), true);
     await show([cut]);
+    await later(25000);
     await show([lessons, words, cut]);
     check('...and with nothing beside it the course is no longer a new one', said().includes('study now'), false);
     await show([write('c1b', MUSIC, landed), lessons, words]);
@@ -721,12 +759,12 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     firstLessons.delete(7);
     await show([{ ...lessons, progress: { ...lessons.progress, message: 'a later topic' } }, map]);
     check('a later topic without its lesson is not called the first lesson', said(), 'Preparing more lessons and practiceMusic theory');
-    await show([]);
+    await forget();
     noAnswer.add(9);
     const ART = { projectId: 9, projectName: 'Drawing' };
     await show([write('c4', ART, landed), { ...lessons, ...ART }, map]);
     check('while nobody knows whether the first lesson is there, neither is said', said(), 'Preparing more lessons and practiceDrawing');
-    await show([]);
+    await forget();
 
     // A course that is deleted while the work on it still runs.
     const POETRY = { projectId: 10, projectName: 'Poetry' };
@@ -746,18 +784,24 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...and is not, from the moment it is deleted', [said().includes('study now'), said().includes('3 AI tasks')], [false, true]);
     await show([{ ...lessons, ...POETRY }, map]);
     check('...nor while its last work runs on', said().includes('2 AI tasks'), true);
-    list();
+    list(8, 10);
+    await show([write('c5b', POETRY, landed), { ...lessons, ...POETRY }, map]);
     await show([]);
+    list(8);
+    await show([map, words]);
+    check('...also when it was deleted in a pause', said().includes('2 AI tasks'), true);
+    list();
+    await forget();
 
     // It ends with the work it is about.
-    await show([]);
+    await forget();
     await show([lessons, map]);
     check('when that work is over, the next is a task like any other', said().includes('2 AI tasks'), true);
-    await show([]);
+    await forget();
     await show([write('c3', MUSIC)]);
     await show([write('c3', MUSIC, { status: 'cancelled', finishedAt: ago(0) }), lessons]);
     check('a course whose writing was stopped is not called ready', said().includes('study now') || said().includes('first lesson'), false);
-    await show([]);
+    await forget();
 }
 
 console.log('\n--- a row says each thing once --------------------------------------');

@@ -12,13 +12,18 @@ import { SettingNote } from '../ui/SettingRow';
  * on the block's own text edge; a hairline only parts the facts from what
  * follows them. On a narrow card the action goes under its precondition and
  * fills that line (`ActionLine`).
+ *
+ * `result` is the only answer a press gets, so its place is always there and
+ * is a live region: a screen reader hears what lands in it. `quietResult` is
+ * for a press whose answer the facts above already show.
  */
-export function TuningBlock({ title, note, actions, hint, result, children }: {
+export function TuningBlock({ title, note, actions, hint, result, quietResult, children }: {
     title: React.ReactNode;
     note: React.ReactNode;
     actions: React.ReactNode;
     hint: React.ReactNode;
     result?: React.ReactNode;
+    quietResult?: string;
     children: React.ReactNode;
 }) {
     return (
@@ -32,7 +37,11 @@ export function TuningBlock({ title, note, actions, hint, result, children }: {
                 <p className={`${ACTION_LINE_TEXT} text-sm text-muted`}>{hint}</p>
                 <ActionLine>{actions}</ActionLine>
             </div>
-            {result && <div className="mt-2 text-sm text-secondary">{result}</div>}
+            <div role="status" className="relative">
+                {result
+                    ? <div className="mt-2 text-sm text-secondary">{result}</div>
+                    : quietResult && <p className="sr-only">{quietResult}</p>}
+            </div>
         </section>
     );
 }

@@ -833,7 +833,8 @@ export default function TaskDock() {
                 first={first}
                 ready={only ? ready : null}
                 onStudy={only ? onStudy : null}
-                canOpen={task.status === 'done' && !!taskPlace(task) && !isHere(taskPlace(task))}
+                // A row that says "You can study now" has its own way on: that one is not where this job's result is.
+                canOpen={!(only && ready) && task.status === 'done' && !!taskPlace(task) && !isHere(taskPlace(task))}
                 onDetails={() => setReading({ id: task.id, what: task.status === 'error' && task.failure ? 'failure' : 'record' })}
                 onOpen={() => goTo(task)}
                 onStop={() => void stop(task)}
