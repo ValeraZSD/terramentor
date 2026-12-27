@@ -380,6 +380,23 @@ console.log('\n--- dropUnseen takes out what is still to come ---');
     s.unmount();
 }
 
+console.log('\n--- letGo takes out what can no longer be asked ---');
+{
+    const h = mountQueue(5);
+    const letGo = (gone, keep = null) => { let out; h.act(q => { out = q.letGo(i => gone.includes(i), keep); }); return [...out].join(); };
+    h.act(q => q.advance(Date.now() + 5 * MIN));
+    check('the card on the screen is kept when asked to', letGo([1], 1) === '' && h.q.index === 1);
+    check('...and else the next is served; of the one on a ladder nothing is owed', letGo([0, 1, 2]) === '1,2' && h.q.index === 3 && h.q.pendingCount === 0, `index ${h.q.index}, pending ${h.q.pendingCount}`);
+    check('a second time there is nothing more to let go', letGo([0, 1, 2]) === '');
+    h.act(q => q.advance());
+    h.act(q => q.advance());
+    check('the session ends without them', h.q.isComplete);
+    h.act(q => q.back()); h.act(q => q.back()); h.act(q => q.back());
+    check('the last rating of the one on a ladder can still be taken back', h.q.index === 0 && !h.q.isReviewed(0) && !h.q.isComplete && !h.q.canGoBack, `index ${h.q.index}`);
+    check('...and turned over it stays', letGo([0]) === '' && h.q.index === 0);
+    h.unmount();
+}
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

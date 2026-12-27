@@ -2,8 +2,9 @@
 // in a download, so a card whose question is one waits until they can be shown
 // (server/cardFiles.js, by which the device's own lists leave them out). This is
 // for the cards a page has in hand already.
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import { asksWithFile } from '../../server/cardFiles.js';
+import type { ReviewQueue } from '../hooks/useReviewQueue';
 import { useServerDown } from '../hooks/useServerDown';
 import type { Flashcard } from '../types';
 import { serverDown } from '../utils/serverReach';
@@ -23,9 +24,21 @@ const inWords = (card: Flashcard) => !asksWithFile(card);
 /** `askedNow`, live. The same function for as long as the answer is. */
 export const useAskedNow = (): (card: Flashcard) => boolean => (useFilesAway() ? inWords : everyCard);
 
-/** Tells a run under way that the computer has gone: what it still has to ask with a picture or a sound leaves it. */
-export function useCardsLeftBehind(leave: (gone: (card: Flashcard) => boolean) => void): void {
+/**
+ * A run under way lets go of the cards that ask with a picture or a sound for as
+ * long as the computer is gone: also of one that a ladder or an undo brings back.
+ * The card on the screen as it goes stays: its picture is there. `busy`: an
+ * answer is on its way, and the queue moves once it is.
+ */
+export function useCardsLeftBehind(queue: ReviewQueue, cards: readonly Flashcard[], busy: boolean, left: (unanswered: number[]) => void): void {
     const away = useFilesAway();
-    const tell = useEffectEvent(() => leave(asksWithFile));
-    useEffect(() => { if (away) tell(); }, [away]);
+    const wasHere = useRef(false), shown = useRef<number | null>(null);
+    useEffect(() => {
+        if (!away) { wasHere.current = cards.length > 0; shown.current = null; return; }
+        if (wasHere.current) { wasHere.current = false; shown.current = queue.index; }
+        if (shown.current !== queue.index) shown.current = null;
+        if (busy) return;
+        const unanswered = queue.letGo(i => asksWithFile(cards[i]), shown.current);
+        if (unanswered.size) left([...unanswered]);
+    });
 }

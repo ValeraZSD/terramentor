@@ -14,6 +14,7 @@ import type { FeedCard, FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
 import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
+import { useAskedNow } from '../../offline/cardsAsked';
 import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
 import { KeptNote } from '../AnswerNotes';
@@ -91,6 +92,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
     // A rated card the feed mounts again shows its answer: there is no turning it any more.
     const flipped = turned || (locked && !holds && !deleted);
+    // Its picture or sound stayed on the computer. One turned already is on the screen with it.
+    const waitsForFile = !useAskedNow()(fc) && !flipped && !locked;
 
     // The flip takes away the Reveal button that held focus, so focus moves to
     // the ratings, and back to Reveal answer when the card is turned back from
@@ -234,12 +237,16 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- a pointer shortcut; Reveal answer is the control */}
             <div
                 data-card-plate
-                {...(locked ? {} : plateTap)}
-                className={`min-h-[120px] p-5 rounded-xl border-2 transition-colors duration-300 bg-slate-50 dark:bg-slate-900/40 ${locked ? '' : 'cursor-pointer'} ${flipped
+                {...(locked || waitsForFile ? {} : plateTap)}
+                className={`min-h-[120px] p-5 rounded-xl border-2 transition-colors duration-300 bg-slate-50 dark:bg-slate-900/40 ${locked || waitsForFile ? '' : 'cursor-pointer'} ${flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'}`}
             >
-                <div className="flex flex-col items-center justify-center text-center min-h-[80px]">
+                {waitsForFile ? (
+                    <p className="flex min-h-[80px] items-center justify-center text-center text-sm text-muted">
+                        {t("Cards that ask with a picture or a sound wait for your computer.")}
+                    </p>
+                ) : <div className="flex flex-col items-center justify-center text-center min-h-[80px]">
                     <span className="text-xs text-slate-500 dark:text-slate-400 mb-2">
                         {flipped ? t("Answer") : t("Question")}
                     </span>
@@ -269,13 +276,13 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             size="feed"
                         />
                     </div>
-                </div>
+                </div>}
             </div>
 
             {/* Before the flip, Reveal answer covers the row the ratings will
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
-            {!locked && (
+            {!locked && !waitsForFile && (
                 <div data-rating-row className="relative mt-3">
                 {!flipped && (
                     <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setTurned(true)}

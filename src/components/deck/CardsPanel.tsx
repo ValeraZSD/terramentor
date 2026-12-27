@@ -240,7 +240,9 @@ export default function CardsPanel({
     const nothingOwed = (
         <>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-                {nothingLeftEver
+                {deck.behind > 0
+                    ? t("Cards that ask with a picture or a sound wait for your computer.")
+                    : nothingLeftEver
                     ? t("Nothing is due and there are no new cards left to meet. The forecast below says when the deck comes back.")
                     : deck.introducedToday > 0
                         ? t("{{n}} new cards met today, and nothing else is due. Come back tomorrow.", { count: deck.introducedToday, n: fmt(deck.introducedToday) })
@@ -314,7 +316,7 @@ export default function CardsPanel({
                 20px one beside its title. */}
             <DashboardSection
                 icon={owed > 0 ? BookOpen : CheckCircle2}
-                title={owed > 0 ? t("Cards today") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
+                title={owed > 0 ? t("Cards today") : deck.behind > 0 ? t("No more cards here for now") : nothingLeftEver ? t("Every card is in rotation") : t("Done for today")}
             >
                 {owed > 0 ? (
                     <>

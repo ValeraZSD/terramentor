@@ -352,8 +352,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setFromCopy(fromDevice(due));
         setStillDue(new Set(due.map(c => c.id)));
     };
-    const leaveOut = (those: (index: number) => boolean) => {
-        const gone = queue.dropUnseen(those);
+    const leaveOut = (out: Iterable<number>) => {
+        const gone = new Set(out);
         // Not a step back to one of them either: only a skip leaves such a step.
         const left = undoSteps.current.filter(s => !gone.has(s.index));
         const skips = undoSteps.current.length - left.length;
@@ -362,11 +362,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setPassed(prev => [...prev, ...gone]);
     };
     const filesAway = useFilesAway();
-    useCardsLeftBehind(gone => leaveOut(i => gone(cards[i])));
+    useCardsLeftBehind(queue, cards, loading || saving || undoing || editing || moreOpen || listing, leaveOut);
     useEffect(() => {
         if (!stillDue || saving || undoing) return;
         setStillDue(null);
-        leaveOut(i => !stillDue.has(cards[i].id));
+        leaveOut(queue.dropUnseen(i => !stillDue.has(cards[i].id)));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `leaveOut` is made of the same
     }, [stillDue, saving, undoing, queue, cards]);
     // With no card on screen there is none to keep: the computer may have some.

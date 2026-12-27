@@ -35,7 +35,6 @@ import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useServerDown } from '../../hooks/useServerDown';
-import { useAskedNow } from '../../offline/cardsAsked';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
@@ -421,12 +420,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     // written is drawn as "Writing the lesson" in place of its Overview, and
     // its course's later topics wait under it (`streamWait`).
     const wait = useMemo(() => streamWait(studying ? [] : feedCards, lessonWrites), [studying, feedCards, lessonWrites]);
-    const askedNow = useAskedNow();
     const shownCards = useMemo(() => {
         const upTo = roundAt < 0 ? feedCards : feedCards.slice(0, roundAt + 1);
-        // A card whose picture stayed on the computer is not asked without it; one rated already stays where it was.
-        return upTo.filter(c => !wait.hidden.has(c.key) && (c.kind !== 'flashcard' || !!feedDone[c.key] || askedNow(c.card)));
-    }, [feedCards, roundAt, wait, feedDone, askedNow]);
+        return wait.hidden.size ? upTo.filter(c => !wait.hidden.has(c.key)) : upTo;
+    }, [feedCards, roundAt, wait]);
     // A course's Study that opens on such a topic is that wait and nothing
     // else, as a topic's own page is: there is nothing to read above it yet.
     const leadCard = courseStudying ? shownCards.find(c => c.kind !== 'notice') : undefined;
@@ -613,10 +610,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                     <div className="text-center max-w-sm px-6">
                         <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                         <p className="text-lg font-medium text-slate-700 dark:text-slate-200">
-                            {studying ? tr("Nothing to study here yet") : tr("Nothing to study in this course yet")}
+                            {topicCards?.behind ? tr("No more cards here for now") : studying ? tr("Nothing to study here yet") : tr("Nothing to study in this course yet")}
                         </p>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
-                            {studying
+                            {topicCards?.behind ? tr("Cards that ask with a picture or a sound wait for your computer.") : studying
                                 ? tr("This topic has no overview, notes, saved questions or cards yet. With an AI model on, its lessons are being written now — they appear here as they are ready.")
                                 : tr("No topic in this course has an overview, notes, saved questions or cards yet. With an AI model on, its lessons are being written now — they appear here as they are ready.")}
                         </p>

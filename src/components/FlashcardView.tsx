@@ -133,9 +133,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         queue.drop(...cards);
     };
     // Not done and not deleted: its day is what it was.
-    useCardsLeftBehind(gone => {
-        const left = [...queue.dropUnseen(i => gone(flashcards[i]))];
-        if (!left.length) return;
+    useCardsLeftBehind(queue, flashcards, saving || undoing || editing || listing, left => {
         undoSteps.current = undoSteps.current.filter(s => !left.includes(s.index));
         setRemoved(prev => [...prev, ...left]);
         setUncounted(prev => [...prev, ...left.map(i => flashcards[i].id)]);

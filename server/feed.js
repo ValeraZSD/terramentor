@@ -588,10 +588,12 @@ function topicCardsLeft(nodeIds, onPage) {
         FROM live_flashcards f
         WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${inTheStream()} AND (f.next_review IS NULL OR f.next_review < ?)
     `).all(day.start, day.end, ...nodeIds, PARKED_UNTIL);
+    const behind = db.prepare(`SELECT COUNT(*) FROM live_flashcards f WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND NOT (${askableSql('f')})`).pluck().get(...nodeIds);
     return {
         nodeIds, total: rows.length,
         waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length,
         missed: rows.filter(r => r.missed).map(r => r.id),
+        ...(behind && { behind }),
     };
 }
 

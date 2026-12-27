@@ -990,11 +990,12 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         const p = page({ storage, routes: { '/api/ai/flashcards/9': () => json(FC) } });
         const cards = [picture(41), FC].map(card => ({ key: `fc-${card.id}`, kind: 'flashcard', isNew: false, card }));
         p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats: STATS, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6' }] });
-        const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } })), plates = () => f.host.querySelectorAll('[data-card-plate]').length;
+        const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } })), plates = () => p.buttons(f.host, 'Reveal answer').length;
         await p.wait();
         const seen = [plates()];
         await p.goAway();
         seen.push(plates());
+        check('...and says what it waits for, in its place', NEED.test(f.host.querySelectorAll('[data-card-plate]')[0].textContent), f.host.textContent.slice(0, 200));
         await p.comeBack();
         seen.push(plates());
         check('a feed page that holds a picture card: it is not asked while the computer is gone', seen.join() === '2,1,2', seen.join());
@@ -1017,6 +1018,34 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         await p.click(ratingButtons(body)[2]);
         await p.wait(200);
         check('the computer goes in a run of pictures alone: the card on the screen is rated, and the run ends', before === 4 && after === 4 && /Session complete/.test(body.textContent) && p.kept().length === 1, `${before} ${after}; ${body.textContent.slice(0, 200)}`);
+        p.close();
+    }
+    for (const view of ['FlashcardView', 'GlobalFlashcardReview']) for (const [what, run, first] of [
+        ['as a rating is on its way', [FC, picture(71), { ...FC, id: 72, front: 'de trein' }], 2],
+        ['with a missed picture still to come back', [picture(71), FC, { ...FC, id: 72, front: 'de trein' }], 0],
+    ]) {
+        const ladder = { ...picture(71), state: 3, lapses: 1, last_reviewed: new Date().toISOString(), next_review: new Date(Date.now() + 60_000).toISOString() };
+        let fail = null;
+        const routes = Object.fromEntries(run.map(c => [`/api/ai/flashcards/${c.id}`, () => json(c.id === 71 ? ladder : c)]));
+        if (first === 2) routes['/api/ai/flashcards/9'] = () => new Promise((_, no) => { fail = () => no(new TypeError('Failed to fetch')); });
+        const p = page({ storage, routes });
+        p.mount(p.h(p.g.M[view], { flashcards: run, fetchCards: async () => run, onClose() { }, onDelete() { } }));
+        await p.wait(300);
+        const body = p.w.document.body, asked = [];
+        const rate = async (n) => {
+            asked.push(run.find(c => c.front && body.textContent.includes(c.front))?.id ?? 71);
+            await p.click(p.buttons(body, 'Reveal answer')[0] ?? body.querySelector('[data-card-plate]'));
+            await p.wait();
+            await p.click(ratingButtons(body)[n]);
+            await p.wait(200);
+        };
+        await rate(first);
+        await p.goAway();
+        fail?.();
+        for (let i = 0; i < 100 && !ratingButtons(body).some(b => !b.disabled) && !p.buttons(body, 'Reveal answer').length && !/Session complete/.test(body.textContent); i++) await p.wait(100);
+        await p.wait(300);
+        for (let i = 0; i < 6 && !/Session complete/.test(body.textContent); i++) await rate(2);
+        check(`${view}: the computer goes ${what}, and no picture is asked`, asked.join() === (first ? '9,72' : '71,9,72') && /Session complete/.test(body.textContent), `${asked}; ${body.textContent.slice(0, 200)}`);
         p.close();
     }
     for (const [what, fetched, wants] of [['of nothing', [], 0], ['with one picture card missed', [picture(61)], 1]]) {

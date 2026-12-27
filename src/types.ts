@@ -35,6 +35,8 @@ export interface DeckData {
     newAvailable: number;
     newRemaining: number;
     newPerDay: number;
+    /** New or due, but the picture or sound they ask with stayed on the computer (a downloaded course). */
+    behind: number;
     introducedToday: number;
     reviewed: number;
     /** Studied cards forgotten at least once. Not "retention": true retention
@@ -2167,6 +2169,8 @@ export interface TopicCards {
     waiting: number;
     /** The cards answered Again today. */
     missed: number[];
+    /** Of a downloaded course: those whose picture or sound stayed on the computer. */
+    behind?: number;
     /** On a course's stream: the topic's name. */
     title?: string;
 }

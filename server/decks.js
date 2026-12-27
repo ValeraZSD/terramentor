@@ -211,7 +211,7 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     const gate = gateOf(projectId, { now });
     const cards = loadCards(projectId);
     const totals = { cards: cards.length, new: 0, learning: 0, young: 0, mature: 0 };
-    let dueReviews = 0, newHere = 0;
+    let dueReviews = 0, newHere = 0, behind = 0;
     let reviewed = 0, lapsed = 0;
 
     for (const c of cards) {
@@ -219,6 +219,7 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
         totals[state]++;
         if (state !== 'new' && c.askable && isDueNow(c, nowIso, gate)) dueReviews++;
         if (state === 'new' && c.askable) newHere++;
+        if (!c.askable && (state === 'new' || isDueNow(c, nowIso, null))) behind++;
         if (c.review_count > 0) {
             reviewed++;
             if ((Number(c.lapses) || 0) > 0) lapsed++;
@@ -252,6 +253,8 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
         totals,
         dueReviews,
         newAvailable: Math.min(newHere, newRemaining),
+        /** New or due, and their picture or sound is not here (cardFiles.js). */
+        behind,
         newRemaining,
         newPerDay: perDay,
         introducedToday,
