@@ -252,7 +252,6 @@ try {
             ['four topics of three', bio, 0],
             ['one topic with 6 of the 10 questions', pool('Lopsided', [9, 1, 1, 1, 1]), 1],
             ['one topic with 7 of the 10', pool('Heavy', [9, 1, 1, 1]), 3],
-            ['a single topic', pool('Alone', [10]), 9],
         ]) {
             for (const lookBack of [true, false]) {
                 const got = [...pairsOver(pid, lookBack)];

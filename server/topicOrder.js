@@ -11,18 +11,24 @@
 // paper, which keeps its own order.
 
 /**
- * Lay out one list per topic as one random order in which two neighbours share
- * a topic only when that cannot be avoided: max(0, largest - rest - 1) times.
- * Each list keeps its own order.
+ * Lay out one list per topic (in a photo round, per kind shown) as one random
+ * order in which two neighbours come from one list only when that cannot be
+ * avoided: max(0, largest - rest - 1) times. Each list keeps its own order.
+ * @template T
+ * @param {T[][]} groups
+ * @returns {T[]}
  */
 export function spreadTopics(groups) {
     const lists = groups.map(g => [...g]).filter(g => g.length);
     let left = lists.reduce((n, l) => n + l.length, 0);
+    /** @type {T[]} */
     const out = [];
+    /** @type {T[] | null} */
     let last = null;
     // The neighbours no order can avoid once `next` is placed. A topic with c of
     // the n still to come has the n - c others to stand between and around,
     // which makes n - c + 1 places, one fewer when it was the last one placed.
+    /** @param {T[]} next */
     const unavoidable = (next) => lists.reduce((worst, l) => {
         const c = l.length - (l === next ? 1 : 0);
         return Math.max(worst, 2 * c - (left - 1) - (l === next ? 0 : 1));
@@ -35,7 +41,7 @@ export function spreadTopics(groups) {
         // Drawn by how much each topic has left, as a shuffle would.
         let at = Math.random() * fit.reduce((n, l) => n + l.length, 0);
         const next = fit.find(l => (at -= l.length) < 0) ?? fit[fit.length - 1];
-        out.push(next.shift());
+        out.push(...next.splice(0, 1));
         last = next;
         left--;
     }
