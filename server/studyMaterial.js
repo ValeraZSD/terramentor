@@ -316,11 +316,14 @@ const numbersIn = (text) => (text.match(/\p{Nd}+(?:[.,]\p{Nd}+)*/gu) ?? []).sort
 /** The same words with the same answer. */
 const sameTask = (a, b) => stemOf(a) === stemOf(b) && JSON.stringify(a?.template ?? null) === JSON.stringify(b?.template ?? null) && plainKey(a) === plainKey(b);
 
+/** A short key is a symbol, where a capital counts: "Co" is not "CO". @param {string} k */
+const foldKey = (k) => (k.length > 3 ? k.toLowerCase() : k);
+
 /** Does one question ask what the other asked: the same task, or nearly its words again with the same numbers and answer? */
 function asksAgain(a, b) {
     if (sameTask(a, b)) return true;
     const [x, y] = [a, b].map(q => ({ question: `${q?.question ?? ''} ${typeof q?.template === 'string' ? q.template : JSON.stringify(q?.template ?? '')}` }));
-    return plainKey(a).toLowerCase() === plainKey(b).toLowerCase() && numbersIn(x.question) === numbersIn(y.question) && sameWords(x, y);
+    return foldKey(plainKey(a)) === foldKey(plainKey(b)) && numbersIn(x.question) === numbersIn(y.question) && sameWords(x, y);
 }
 
 /**

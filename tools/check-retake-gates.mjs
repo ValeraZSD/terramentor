@@ -253,6 +253,7 @@ check('...within one reply too', kept([], [HALF, HALF_TEX]).length === 1);
 const CO = sum('Which of these is it?', 'Co', 'CO2', 'C', 'O');
 check('...but keys that differ in a capital or a sign are two questions', kept([], [CO, sum('Which of these is it?', 'CO', 'CO2', 'C', 'O')]).length === 2
     && kept([], [sum('Which sign fits?', ',', '!', '?', ':'), sum('Which sign fits?', ';', '!', '?', ':')]).length === 2);
+check('...also against a question the topic has', kept([CO], [sum('Which of these is it?', 'CO', 'CO2', 'C', 'O')]).length === 1);
 const FIVE = sum('What is 2 + 3?', '5', '6', '7', '8');
 const FIVE_AGAIN = sum('What is 4 + 1?', '5', '6', '7', '8');
 check('the same sentence with other numbers is another case', kept([FIVE], [FIVE_AGAIN]).length === 1);
