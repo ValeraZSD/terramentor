@@ -42,10 +42,10 @@ rmSync(dir, { recursive: true, force: true });
     check('a growing course stays in view while it fits, the topic in work always, without a turn at every topic', lost === 0 && moves > 2 && moves < 30, `${lost} lost, ${moves} turns`);
     const four = G.lookFor({ key: '', places: [on(2, 0), on(6, 3), on(9, -2), on(95, 0)], main: on(2, 0) }, room, null);
     check('the first topics are what is looked at, without the one far from them', four.k > 1.5 && four.middle[1] > 0.98, `${four.k} ${four.middle}`);
-    const tree = ['A', 'B'].map(title => ({ title, sections: [0, 1].map(i => ({ title: title + i })) })), nodes = ['p0s0t0', 'p0s0t1', 'p0s1t0', 'p0s1t1', 'p0s1t2', 'p1s0t0'].map((path, id) => ({ id, path }));
+    const tree = ['A', 'B'].map(title => ({ title, sections: [0, 1].map(i => ({ title: title + i })) })), nodes = ['p0s0t0', 'p0s0t1', 'p0s1t0', 'p0s1t1', 'p0s1t2', 'p1s0t0', 'p1s0t1'].map((path, id) => ({ id, path }));
     const of = (signature, ids, project = 7) => ({ signature, label: 'x', projects: [{ id: project }], topics: ids.map(id => ({ id })) });
-    const names = G.nameLands([of('a', [2, 3, 4]), of('b', [0, 1]), of('c', [5], 8)], 7, nodes, tree, new Map()), later = G.nameLands([of('b', [0, 1, 2, 3]), of('d', [5])], 7, nodes, tree, names);
-    check('a land is called by its phase, a second one by its section, no other course\'s, and it keeps its name', JSON.stringify([[...names], [...later]]) === '[[["a","A"],["b","A0"]],[["b","A0"],["d","B"]]]', JSON.stringify([[...names], [...later]]));
+    const names = G.nameLands([of('a', [2, 3, 4]), of('b', [0, 1, 5, 6]), of('c', [5], 8)], 7, nodes, tree, new Map()), later = G.nameLands([of('b', [0, 1, 2, 3]), of('d', [5])], 7, nodes, tree, names), early = G.nameLands([of('a', [0, 1])], 7, nodes, [{ title: 'A', sections: [0, 1, 2] }], new Map());
+    check('a land is called by a phase, each phase once, no other course\'s, and it keeps its name; a phase that has just begun names none', early.size === 0 && JSON.stringify([[...names], [...later]]) === '[[["a","A"],["b","B"]],[["b","B"]]]', JSON.stringify([[...names], [...later]]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;
     globalThis.Worker = class {
