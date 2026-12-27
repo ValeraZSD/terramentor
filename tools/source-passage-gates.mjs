@@ -606,6 +606,9 @@ const kinds = (bs) => bs.map(b => b.kind).join();
         check(`${name} without a fence are no table`, !kinds(tableOf(text, 'this')).includes('table'));
     const t0 = performance.now(); tableOf(`this\n${' '.repeat(100000)}y`, 'this');
     check('a long run of spaces is read at once', performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
+    const t1 = performance.now(); tableOf(`${'a | b | c\n\n'.repeat(60000)}this | b | c`, 'this');
+    check('...and so is a Word table of 60,000 rows', performance.now() - t1 < 3000, `${performance.now() - t1} ms`);
+    for (const text of ['Mon | Tue | Wed\nB | 6 | 7\nC | 6 |', 'Item | Qty |\n---|---|\nA | 1 |']) check('a file written on Windows has the same cells', cellsIn(tableOf(text.replace(/\n/g, '\r\n'), '6')[0]) === cellsIn(tableOf(text, '6')[0]), cellsIn(tableOf(text.replace(/\n/g, '\r\n'), '6')[0]));
     {
         const shape = (text, words) => { const bs = tableOf(text, words); return kinds(bs) + (bs[0].kind === 'table' ? ' ' + bs[0].rows.length : ''); };
         check('a formula in a cell does not cut its table', shape('Formula | Meaning | Unit\nI | current | A\nF = ma | force | N\nU | voltage | V', 'force') === 'table 4', shape('Formula | Meaning | Unit\nI | current | A\nF = ma | force | N\nU | voltage | V', 'force'));

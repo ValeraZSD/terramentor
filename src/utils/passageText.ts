@@ -55,21 +55,25 @@ interface Row { cells: Cell[]; from: number; to: number; rule: boolean; closed: 
 const isClosed = (line: string) => /^\|.*\|\s*$/.test(line);
 
 /** The `|---|:-:|` line under a markdown table's headings. */
-const isRule = (line: string) => line.includes('|') && line.trim().replace(/^\||\|$/g, '').split('|')
-    .every(c => (isClosed(line) ? /^:?-+:?$/ : /^(?:-{2,}|:-+:?|-+:)$/).test(c.trim()));
+const isRule = (line: string) => {
+    if (!line.includes('|')) return false;
+    const dashes = isClosed(line) ? /^:?-+:?$/ : /^(?:-{2,}|:-+:?|-+:)$/;
+    return line.trim().replace(/^\||\|$/g, '').split('|').every(c => dashes.test(c.trim()));
+};
 
 /** `-- | --` under no names is a row of values left out. */
 const isLeftOut = (line: string, last?: Row) => /^\s*--(?: \| --)+\s*$/.test(line) && (!last || last.cells.some(c => /^\d/.test(c.text)));
+
+const NONE: ReadonlySet<number> = new Set();
 
 /** Two commands joined by a bar: the second is a filter, or has an option. */
 const PIPED = /^[^|]*\s\|\s(?:(?:grep|awk|sed|xargs|wc|jq)\s|[a-z]+ --?[a-z])[^|]*$/;
 
 /**
  * A line written `a | b`, or `| a | b |`, as its cells, each with its place in the line; null for any other line.
- * `above`: the rows it would join. Under a row as wide, a formula or a long note is a cell like any other.
+ * `above`: how many rows it would join, and `widths` their numbers of cells. Under a row as wide, a formula or a long note is a cell like any other.
  */
-function cellsOf(line: string, ruled = false, above: Row[] = []): Cell[] | null {
-    const joins = (n: number) => above.some(r => r.cells.length === n);
+function cellsOf(line: string, ruled = false, above = 0, widths: ReadonlySet<number> = NONE): Cell[] | null {
     // Code: one choice of a list to a line (`  | 'a'`), a name given a value (`type A = B | C`), or commands.
     if (/^(?:\t| {2})\s*\|\s/.test(line) || (!ruled && PIPED.test(line))) return null;
     const given = !ruled && /^[^|]*\s(?:=|=>|->|:{1,2}=)\s/.test(line);
@@ -89,7 +93,7 @@ function cellsOf(line: string, ruled = false, above: Row[] = []): Cell[] | null 
         at += raw.length + bar.length;
         return cell;
     });
-    if (cells.length > COLUMNS_MAX || (given && !joins(cells.length))) return null;
+    if (cells.length > COLUMNS_MAX || (given && !widths.has(cells.length))) return null;
     if (cells.length > 2 || closed) return cells;
     // One bar alone may be a sentence's or a command's. `P(A | B)` and `{x | x > 0}` are not two cells; `1) Wash` is one.
     // The brackets count together: `[0, 50)` is whole.
@@ -98,7 +102,7 @@ function cellsOf(line: string, ruled = false, above: Row[] = []): Cell[] | null 
     // A bracket opened before the bar and closed after it: the bar is the sentence's.
     if (cut(cells[0].text) && !cut(line)) return null;
     // A long meaning stands beside its short name; a paragraph with a bar near its end does not.
-    return (above.length > 1 && joins(2) && cells[0].text.length <= CELL_MAX)
+    return (above > 1 && widths.has(2) && cells[0].text.length <= CELL_MAX)
         || cells.every(c => c.text.length <= CELL_MAX && c.text.split('(').length <= c.text.split(')').length) ? cells : null;
 }
 
@@ -107,8 +111,11 @@ function tablesOf(text: string): Row[][] {
     const tables: Row[][] = [];
     let rows: Row[] = [];
     let blank = false;
-    // Whether these rows have a blank line between them somewhere: kept, not looked for again at every line of a long sheet.
+    // Whether these rows have a blank line between them somewhere, and how wide they are: kept, not looked for again at every line of a long sheet.
     let gapped = false;
+    let widths = new Set<number>();
+    // A rule is only ever the first row or the second.
+    const isRuled = () => rows.slice(0, 2).some(r => r.rule);
     let fence = '';
     const close = () => {
         // Bars at both ends are a table's only with the line under its headings: `|x| + |y|` has them too.
@@ -126,11 +133,14 @@ function tablesOf(text: string): Row[][] {
         }
         rows = [];
         gapped = false;
+        widths = new Set();
     };
-    const lines = text.split('\n');
+    const whole = text.split('\n');
+    // A file written on Windows ends its lines in `\r`: no part of a cell, but it keeps its place.
+    const lines = whole.map(l => (l.endsWith('\r') ? l.slice(0, -1) : l));
     let from = 0;
     lines.forEach((line, i) => {
-        const to = from + line.length;
+        const to = from + whole[i].length;
         const mark = FENCE.exec(line)?.[1] ?? '';
         const last = rows[rows.length - 1];
         if (!line.trim()) blank = true;
@@ -142,21 +152,26 @@ function tablesOf(text: string): Row[][] {
             blank = false;
         } else {
             // Another line of headings with a rule under it, after a blank one: the next table.
-            if (blank && rows.some(r => r.rule) && isRule(lines[i + 1] ?? '') && !isLeftOut(lines[i + 1])) close();
+            if (blank && isRuled() && isRule(lines[i + 1] ?? '') && !isLeftOut(lines[i + 1])) close();
             const rule = rows.length < 2 && !last?.rule && isRule(line) && !isLeftOut(line, last);
             // Across a blank line it joins only rows that have blank lines between them too, or one row of headings.
             const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : gapped;
-            const above = blank && !apart ? [] : rows;
-            let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule), above);
+            const joined = !blank || apart;
+            const above = joined ? rows.length : 0;
+            const wide = joined ? widths : NONE;
+            let cells = rule ? [] : cellsOf(line, isRuled(), above, wide);
             // A row with only its first cell filled names the rows under it.
             // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row, which has a blank line after it.
-            const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '', false, above) : null;
+            const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '', false, above, wide) : null;
             const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
             if (!cells || (blank && last && !last.rule && !rule && !group && last.cells.length !== cells.length)) close();
             if (cells && rows.length && blank) gapped = true;
-            if (cells) rows.push({ cells, from, to, rule, closed: isClosed(line) });
+            if (cells) {
+                rows.push({ cells, from, to, rule, closed: isClosed(line) });
+                widths.add(cells.length);
+            }
             blank = false;
         }
         from = to + 1;
