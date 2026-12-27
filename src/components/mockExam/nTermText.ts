@@ -22,3 +22,7 @@ export function readNTerm(text: string): number | null | undefined {
 
 /** A sentence whose "N-term" never breaks at its hyphen. */
 export const wholeNTerm = (sentence: string) => sentence.replace(/N-term/g, 'N\u2011term');
+
+/** A paper whose grades were worked out without the N-term it could have, where one is asked for. */
+export const usesNoNTerm = (paper: { nTerm: number | null; gradeMin: number | null; gradeMax: number | null }, dutch: boolean) =>
+    dutch && paper.nTerm == null && paper.gradeMin === 1 && paper.gradeMax === 10;

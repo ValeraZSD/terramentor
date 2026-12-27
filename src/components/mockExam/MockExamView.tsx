@@ -13,7 +13,7 @@ import MockSittingScreen from './MockSittingScreen';
 import { CourseStartPanel } from './CourseMock';
 import { Panel } from './Panel';
 import { NTermDialog, useDutchExams } from './NTerm';
-import { NO_N_TERM } from './nTermText';
+import { NO_N_TERM, usesNoNTerm, wholeNTerm } from './nTermText';
 import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
@@ -185,9 +185,9 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
         <Panel>
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("This mock exam")}</h3>
             <div className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
-                <Row label={t("Paper")}>
+                <Row label={t("The paper")}>
                     {data.papers.length > 1 ? (
-                        <Select value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("Paper")}>
+                        <Select wrap value={String(paper.id)} onChange={v => setPaperId(Number(v))} aria-label={t("The paper")}>
                             {data.papers.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                         </Select>
                     ) : <span className="text-sm text-slate-900 dark:text-white">{paper.title}</span>}
@@ -266,10 +266,11 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
     const fmt = useNumberFormat();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const dutch = useDutchExams(data.papers[0]?.projectId ?? 0);
     const rows = useMemo(() => [
-        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title }))),
-        ...data.courseSittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: s.lookBack ? t("Look back") : t("From this course") })),
-    ].sort((a, b) => b.s.startedAt.localeCompare(a.s.startedAt)), [data, t]);
+        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title, noNTerm: s.grade != null && usesNoNTerm(p, dutch) }))),
+        ...data.courseSittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: s.lookBack ? t("Look back") : t("From this course"), noNTerm: false })),
+    ].sort((a, b) => b.s.startedAt.localeCompare(a.s.startedAt)), [data, t, dutch]);
     const dateFmt = useMemo(() => new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short' }), []);
     if (rows.length === 0) return null;
 
@@ -302,7 +303,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
         <Panel>
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("Earlier mock exams")}</h3>
             <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
-                {rows.map(({ s, title }) => (
+                {rows.map(({ s, title, noNTerm }) => (
                     <li key={s.id} className="flex items-center gap-2">
                         <button
                             type="button"
@@ -312,7 +313,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
                         >
                             <span className="flex-1 min-w-0 text-sm text-slate-900 dark:text-white">
                                 {dateFmt.format(new Date(s.startedAt))}
-                                <span className="text-slate-500 dark:text-slate-400"> · {title}{s.question ? ` · ${t("Question {{q}}", { q: s.question })}` : ''}</span>
+                                <span className="text-slate-500 dark:text-slate-400"> · {title}{s.question ? ` · ${t("Question {{q}}", { q: s.question })}` : ''}{noNTerm && ` · ${wholeNTerm(t("no N-term entered"))}`}</span>
                             </span>
                             <span className="shrink-0 text-sm tabular-nums text-slate-700 dark:text-slate-200">
                                 {s.status === 'done' ? outcome(s) : pending(s)}

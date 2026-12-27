@@ -18,7 +18,7 @@ import { PractiseWeakest } from './PractiseWeakest';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { isCourseDetail, type CourseMockDetail, type MockDetail } from './mockExamTypes';
 import { NTermDialog, useDutchExams } from './NTerm';
-import { NO_N_TERM, wholeNTerm } from './nTermText';
+import { NO_N_TERM, usesNoNTerm, wholeNTerm } from './nTermText';
 
 /** One mock, whichever moment it is at: writing, marking or done. */
 export default function MockSittingScreen({ sittingId, onClose }: { sittingId: number; onClose: () => void }) {
@@ -33,6 +33,10 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
     // A re-read when the page shows again: a failure (a phone waking with no
     // signal) keeps the screen and its last reading; only the first load closes.
     const refresh = useCallback(() => { api.getMock(sittingId).then(setDetail).catch(() => {}); }, [sittingId]);
+    // After an N-term was saved here: the old grade is still on screen, so a failure is said.
+    const reread = useCallback(() => {
+        api.getMock(sittingId).then(setDetail).catch(() => addToast('error', t("Saved, but the new grade could not be loaded. Open this mock exam again to see it.")));
+    }, [sittingId, addToast, t]);
 
     // While the exam itself runs it holds the whole window (ExamFrame): the
     // course mock's questions, and the past paper's clock on the desk.
@@ -57,7 +61,7 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
                 ) : (
                     <>
                         {detail?.sitting.status === 'marking' && <MarkingScreen detail={detail} onChange={setDetail} />}
-                        {detail?.sitting.status === 'done' && <ResultScreen detail={detail} reload={load} onDone={onClose} />}
+                        {detail?.sitting.status === 'done' && <ResultScreen detail={detail} reload={reread} onDone={onClose} />}
                     </>
                 )}
             </div>
@@ -465,7 +469,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
     };
     // Where the N-term is asked for, a grade without one says what it was worked
     // out with: a central exam prints no formula, and its grade can still change.
-    const noNTerm = useDutchExams(paper.projectId) && graded && paper.nTerm == null && paper.gradeMin === 1 && paper.gradeMax === 10;
+    const noNTerm = usesNoNTerm(paper, useDutchExams(paper.projectId)) && graded;
     const [addingNTerm, setAddingNTerm] = useState(false);
     // The button that adds it goes once it is there: the keyboard lands on the heading, above the new grade.
     const heading = useRef<HTMLHeadingElement>(null);
@@ -477,6 +481,15 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
     }, [paper.nTerm]);
     const one = fmt(NO_N_TERM, { decimals: 1 });
     const span = paper.gradeMax != null && paper.gradeMin != null ? fmt(paper.gradeMax - paper.gradeMin) : '';
+
+    // How the number was reached: beside it, or under what is said first when no N-term was entered.
+    const workedOut = (
+        <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
+            {result.gradeRule || noNTerm ? wholeNTerm(nTermLine()) : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
+            {(result.gradeRule || noNTerm) && ` ${t("Rounded to one decimal.")}`}
+            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
+        </p>
+    );
 
     return (
         <div className="space-y-4">
@@ -498,11 +511,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                             <p className="text-5xl font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(result.grade!, { decimals: 1 })}</p>
                             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t("{{earned}} of {{total}} points", { earned: fmt(result.earned), total: fmt(result.total) })}</p>
                         </div>
-                        <p className="max-w-sm text-sm text-slate-600 dark:text-slate-300">
-                            {result.gradeRule || noNTerm ? wholeNTerm(nTermLine()) : t("grade = {{earned}} / {{total}} × {{span}} + {{min}}, the formula printed on the paper.", { earned: fmt(result.earned), total: fmt(result.total), span, min: fmt(paper.gradeMin!) })}
-                            {(result.gradeRule || noNTerm) && ` ${t("Rounded to one decimal.")}`}
-                            {result.passPoints != null && ` ${t("Pass at {{pass}}, which is {{points}} points.", { pass: fmt(paper.passGrade!, { decimals: 1 }), points: fmt(result.passPoints) })}`}
-                        </p>
+                        {!noNTerm && workedOut}
                     </div>
                 ) : (
                     <div>
@@ -512,6 +521,15 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                         </p>
                     </div>
                 )}
+                {noNTerm && (<>
+                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <p className="min-w-[min(100%,14rem)] flex-1 text-sm text-body">
+                            {wholeNTerm(t("No N-term is entered, so {{one}} is used. A central exam's grade and pass line stay provisional until you add it.", { one }))}
+                        </p>
+                        <Button size="sm" onClick={() => setAddingNTerm(true)}>{wholeNTerm(t("Add the N-term"))}</Button>
+                    </div>
+                    <div className="mt-4">{workedOut}</div>
+                </>)}
                 {addingNTerm && (
                     <NTermDialog paper={paper} onClose={() => setAddingNTerm(false)} onSaved={() => { setAddingNTerm(false); reload(); }} />
                 )}
@@ -524,14 +542,6 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                             : t("That is {{points}} points short of the pass line.", { count: result.passPoints - result.earned, points: fmt(result.passPoints - result.earned) })}
                         {' '}{t("One paper, graded by you: a guide, not a forecast.")}
                     </p>
-                )}
-                {noNTerm && (
-                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <p className="min-w-[min(100%,14rem)] flex-1 text-sm text-secondary">
-                            {wholeNTerm(t("No N-term is entered, so {{one}} is used. A central exam's grade and pass line stay provisional until you add it.", { one }))}
-                        </p>
-                        <Button size="sm" onClick={() => setAddingNTerm(true)}>{wholeNTerm(t("Add the N-term"))}</Button>
-                    </div>
                 )}
                 {result.unmarked > 0 && (
                     <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{t("{{count}} parts were not graded and count as 0.", { count: result.unmarked })}</p>
