@@ -449,7 +449,7 @@ export const MOVES = {
         return true;
     },
     rate(c) {
-        const f = c.pick('SELECT id, review_count FROM flashcards WHERE deleted_at IS NULL ORDER BY uuid');
+        const f = c.pick('SELECT id, uuid, review_count FROM flashcards WHERE deleted_at IS NULL ORDER BY uuid');
         if (!f) return false;
         const rating = 1 + c.sim.rng.int(4);
         const days = rating === 1 ? 0 : rating * 2;
@@ -457,6 +457,7 @@ export const MOVES = {
             VALUES (?, ?, ?, ?, 2, 1, ?, 1, 5, ?, 5)`, c.made('review_log', c.sim.rng.uuid()), f.id, c.iso(), rating, days, days + 1);
         c.run(`UPDATE flashcards SET state = 2, stability = ?, fsrs_difficulty = 5, review_count = review_count + 1, last_reviewed = ?, next_review = ?
             WHERE id = ?`, days + 1, c.iso(), isoOf(c.time() + days * 24 * HOUR), f.id);
+        if (c.offset > 24 * HOUR) c.sim.ratedAhead.set(f.uuid, (c.sim.ratedAhead.get(f.uuid) ?? 0) + 1);
         return true;
     },
     cards(c) {
@@ -564,7 +565,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), behind: new Map(), recheck: false, studied: new Map(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), ratedAhead: new Map(), behind: new Map(), recheck: false, studied: new Map(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -795,7 +796,11 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Rows made while a copy's clock was more than a day ahead wait on that copy
     // until their date comes (syncDevice.js `refusedAbsent`): it comes.
     sim.now += Math.max(0, ...desktops.map(d => d.offset));
-    const neverBack = (f) => sim.lostFiles.has(keyOfFile(f)) && !held(f);
+    // Removed for good while one copy had only its row, and that row brought back by a restored
+    // master: every copy that held the file had freed it by then, and none has it to send.
+    const onlyRemoved = (f) => copies.every(c => FILE_HOLDERS.filter(h => h.store === f.store).every(({ table, column }) =>
+        c.db.prepare(`SELECT uuid FROM ${table} WHERE ${column} = ?`).pluck().all(f.hash).every(uuid => sim.goneEver.has(uuid))));
+    const neverBack = (f) => !held(f) && (sim.lostFiles.has(keyOfFile(f)) || (counts.restores > 0 && onlyRemoved(f)));
     // Lost by a restore that a desktop holding it could not notice: found out by the daily recheck.
     const waitsForDay = (f) => !sim.recheck && !!sim.behind.get(keyOfFile(f))?.size && !master.stores[f.store].exists(f.hash);
     // Everyone syncs until nothing moves.
@@ -856,10 +861,15 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Every count here comes from a rating (+1 and a review row) or an undo
     // (-1, the row gone), so on the master a card's review_count is its rows,
     // however the ratings and undos of two copies crossed. Not after a restored
-    // master: its compare takes each card whole from one copy (plan 5.5).
+    // master: its compare takes each card whole from one copy (plan 5.5). Nor a
+    // card rated on a clock more than a day ahead: the master's schedule stands,
+    // that computer lists the refused one as kept, and the review follows on its date,
+    // never counted: as many may be missing as were rated there.
     if (!counts.restores) {
+        const refusedAhead = new Set(desktops.flatMap(d => d.db.prepare("SELECT row_key FROM sync_kept WHERE tbl = 'flashcards' AND grp = 'schedule' AND reason = 'too_far_ahead'").pluck().all()));
         const off = master.db.prepare(`SELECT f.uuid, f.review_count AS n, (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id) AS rows
-            FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all();
+            FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all()
+            .filter(o => !(refusedAhead.has(o.uuid) && o.n < o.rows && o.rows - o.n <= (sim.ratedAhead.get(o.uuid) ?? 0)));
         if (off.length) {
             problems.push(`${off.length} cards count other than their reviews on the master: ${off.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.rows}`).join(', ')}`
                 + `\n    ${sim.log.filter(l => l.includes(off[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
