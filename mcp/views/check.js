@@ -302,11 +302,11 @@
         ];
     }
 
-    // An ordering's arrows point the way its steps are read.
+    // An ordering's arrows point the way its steps are read, on lines of its own so its label does not cut in.
     const shown = (v) => {
         if (!Array.isArray(v)) return own(String(v ?? ''));
         const dir = dirOf(v.join(' ')) || document.documentElement.dir;
-        return h('bdi', { dir }, v.map((step, i) => [i ? (dir === 'rtl' ? ' ← ' : ' → ') : null, own(step)]));
+        return h('bdi', { class: 'order', dir }, v.map((step, i) => [i ? (dir === 'rtl' ? ' ← ' : ' → ') : null, own(step)]));
     };
 
     function reviewList(r) {

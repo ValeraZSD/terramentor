@@ -574,7 +574,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         </p>
                                     ) : (
                                         <p className="text-sm text-muted mb-2">
-                                            <MarkedText as="code" className="text-xs" text={tr("Name of the embedding model on the embedding provider above, for example {{model}}. For Ollama, pull it first: {{command}}.", { model: marked('nomic-embed-text'), command: marked('ollama pull nomic-embed-text') })} />
+                                            <MarkedText as="code" className="text-xs whitespace-nowrap" text={tr("Name of the embedding model on the embedding provider above, for example {{model}}. For Ollama, pull it first: {{command}}.", { model: marked('nomic-embed-text'), command: marked('ollama pull nomic-embed-text') })} />
                                         </p>
                                     )}
                                     {/* The endpoint's own EMBEDDING list when it

@@ -215,6 +215,7 @@ textarea.field { resize: vertical; }
 .is-right .mark { color: var(--tm-good); }
 .is-wrong .mark { color: var(--tm-bad); }
 .label { color: var(--tm-muted); }
+.order { display: block; }
 .explanation { color: var(--tm-muted); white-space: pre-wrap; }
 
 /* ---- the card */
