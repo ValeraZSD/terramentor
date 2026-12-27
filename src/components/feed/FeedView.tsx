@@ -19,6 +19,8 @@ import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
 import AboutYouCard from './AboutYouCard';
+import AccountCard from './AccountCard';
+import ArrivingCourses from './ArrivingCourses';
 import BreakCard from '../breaks/BreakCards';
 import type { useBreaks } from '../breaks/useBreaks';
 import StartHereCard from './StartHereCard';
@@ -636,6 +638,25 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     // A day off is the page below, with cards or without: its card is how the
     // learner ends it.
     if (feedCards.length === 0 && feedHeader && !resting) {
+        const startHereStep = (
+            <>
+                <div className="flex-[2]" aria-hidden="true" />
+                <StartHereCard writing={writingCourse} />
+                <div className="flex-[3]" aria-hidden="true" />
+            </>
+        );
+        const noCourses = (
+            <div className="text-center max-w-sm mx-auto px-6 py-8">
+                <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active courses yet")}</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
+                    {tr("Create a course and your feed will fill itself.")}
+                </p>
+                <Button variant="primary" onClick={() => setView('projects')}>
+                    {tr("Go to Courses")}
+                </Button>
+            </div>
+        );
         return (
             // The first run is THIS screen. A new library is empty (no seeded
             // tutorial project, which could only ever be English whatever
@@ -662,23 +683,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                     {/* One next step, not a checklist of five: make a course, or
                         wait for the one being written (composeFeed sends no
                         "nothing to study" notice while it is). */}
-                    {!scoped && startHere && (
-                        <>
-                            <div className="flex-[2]" aria-hidden="true" />
-                            <StartHereCard writing={writingCourse} />
-                            <div className="flex-[3]" aria-hidden="true" />
-                        </>
-                    )}
-                    {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
-                        <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
-                        <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active courses yet")}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
-                            {tr("Create a course and your feed will fill itself.")}
-                        </p>
-                        <Button variant="primary" onClick={() => setView('projects')}>
-                            {tr("Go to Courses")}
-                        </Button>
-                    </div>}
+                    {!scoped && writingCourse != null && startHereStep}
+                    {!scoped && writingCourse == null && <ArrivingCourses>{startHere ? startHereStep : noActiveCourse && noCourses}</ArrivingCourses>}
+                    {scoped && noCourses}
                 </div>
             </div>
         );
@@ -813,6 +820,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                     the checklist. The lesson's own card replaces it. */}
                 {resting ? null : !scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} atTop={() => !scrollerRef.current?.scrollTop} />}
                 {!scoped && !resting && <AboutYouCard />}
+                {!scoped && !resting && <AccountCard />}
                 {resting ? null : scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {

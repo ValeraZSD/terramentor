@@ -338,7 +338,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     return (
         <div ref={runRef} className="p-4 space-y-4 h-full flex flex-col [@media(max-height:44rem)]:space-y-2 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:space-y-1 [@media(max-height:30rem)]:py-1">
             <div className="flex items-center justify-between">
-                <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
+                <Button size="sm" variant="quiet" edge onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
                     {t("Exit")}
                 </Button>
                 <div className="flex items-center gap-3">

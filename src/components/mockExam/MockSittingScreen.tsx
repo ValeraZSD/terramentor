@@ -45,7 +45,7 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
         <div className="flex-1 overflow-auto">
             <div className="mx-auto w-full max-w-4xl px-4 py-6 space-y-4">
                 <div>
-                    <Button variant="quiet" size="sm" icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} onClick={onClose}>
+                    <Button variant="quiet" edge size="sm" icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} onClick={onClose}>
                         {t("Mock exams")}
                     </Button>
                 </div>
