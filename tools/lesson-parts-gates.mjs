@@ -10,7 +10,8 @@
  *      visits (`readBefore`) plus in this stream, across every chapter of the
  *      topic, and nothing for a one-part lesson;
  *   2. the stream hands that count to every chapter, and the header announces
- *      a change of it politely.
+ *      a change of it politely;
+ *   3. a part that is not the last ends on the part to come.
  *
  *   node tools/lesson-parts-gates.mjs
  */
@@ -99,9 +100,12 @@ console.log('\nWhat the screen says');
 {
     const group = readFileSync(chapterGroup, 'utf8');
     check('each segment is filled for its own part, and the count announced politely when it changes',
-        !/value=\{i < read/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
+        /value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
     const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
     check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));
+    const card = readFileSync(join(root, 'src', 'components', 'feed', 'LessonCard.tsx'), 'utf8');
+    check('a part that is not the last says the next one is coming, never a bare "Read"',
+        /card\.partIndex < card\.partCount\s*\?\s*t\("Part \{\{n\}\} of \{\{total\}\} read\. Part \{\{next\}\} is next\."/.test(card));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
