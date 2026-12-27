@@ -2020,6 +2020,25 @@ console.log('\n--- a framed course stands clear of the surface switch ---');
     renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
 }
 
+console.log('\n--- a country the open course only visits ---');
+// One topic in another course's country says little about that country. It is faded with the rest,
+// name and all, and the topic's own ground is what stands out on it.
+{
+    const strong = (snap) => { const all = landColours(snap), most = Math.max(...all.map(f => f.a)); return all.filter(f => f.a > most - 0.01).length; };
+    const far = atlas.regions.find(r => r.topics.length >= 4 && !r.topics.some(t => trace.points.has(t.id)));
+    const point = [...trace.points.values()][0], one = far.topics[0].id;
+    const see = (points) => { renderWith({ trace: { ...trace, points }, journeyStep: null }); return home(); };
+    const cities = (snap) => { const land = landColours(snap), depth = Math.min(...land.map(f => f.clips)); return snap.fills.filter(f => f.rule === 'evenodd' && f.clips > depth && f.a > 0.5).length; };
+    const without = see(new Map(trace.points)), visited = see(new Map([...trace.points, [one, point]]));
+    check('a country with one topic of the course is faded like one with none', strong(without) > 0 && strong(visited) === strong(without), `${strong(without)} countries at full strength, then ${strong(visited)}`);
+    check('...and that topic has its own ground at full strength', cities(visited) === cities(without) + 1, `${cities(without)} cities, then ${cities(visited)}`);
+    const nameOf = (snap) => Math.max(0, ...snap.texts.filter(t => t.weight >= 700 && far.label.includes(t.t)).map(t => t.a));
+    check('...and its name can be read, behind the course\'s own', nameOf(without) < 0.35 && nameOf(visited) > 0.6 && nameOf(visited) < 0.8, `${nameOf(without)}, then ${nameOf(visited)}`);
+    const alone = see(new Map([[one, point]]));
+    check('a course that is nowhere at home has the countries it visits', strong(alone) === 1, `${strong(alone)} at full strength`);
+    renderWith({ trace: null, journeyStep: null }); home();
+}
+
 console.log('\n--- a faded country\'s name stays off the open course ---');
 // While a course is open the other countries stay, faded, and so do their names. One that runs out
 // past its own country must not be printed across the course's land, which is what is being read.
