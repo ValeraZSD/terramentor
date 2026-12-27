@@ -17,8 +17,10 @@
  * Lay out one list per topic (in a photo round, per kind shown) as one random
  * order. Three topics or more: two neighbours come from one list only when that
  * cannot be avoided, max(0, largest - rest - 1) times. Two topics: up to two in
- * a row are fine. A list too long for that is spread, so its longest run is as
- * short as the set allows. Each list keeps its own order.
+ * a row are fine, more only when that cannot be avoided. A list that must repeat
+ * among two others or more is spread: no run is more than one longer than the
+ * set needs (the shortest runs alone would fall into a fixed beat). Each list
+ * keeps its own order.
  * @template T
  * @param {T[][]} groups
  * @returns {T[]}
@@ -29,7 +31,8 @@ export function spreadTopics(groups) {
     const two = lists.length === 2;
     const largest = Math.max(0, ...lists.map(l => l.length));
     // The others leave `left - largest + 1` places for the largest topic.
-    const longest = Math.max(two ? 2 : 1, Math.ceil(largest / (left - largest + 1)));
+    const needed = Math.ceil(largest / (left - largest + 1));
+    const longest = two ? Math.max(2, needed) : needed > 1 ? needed + 1 : 1;
     /** @type {T[]} */
     const out = [];
     /** @type {T[] | null} */
