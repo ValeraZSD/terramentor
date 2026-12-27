@@ -2509,6 +2509,22 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// What a creation in phases read that its project does not hold, kept while the
+// course is unfinished so a continued run asks with the same context
+// (server/creationContext.js). `files` and `parts` are JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS creation_context (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    size TEXT,
+    phases INTEGER,
+    files TEXT,
+    parts TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+`);
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
