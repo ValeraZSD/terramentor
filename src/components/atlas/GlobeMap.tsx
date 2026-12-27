@@ -2531,13 +2531,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
             if (missedRef.current.of !== parts) missedRef.current = { of: parts, at: new Map() };
             const cam = camRef.current, missed = missedRef.current.at;
-            const scene = [parts.length, circles.length, settled, w, h, ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
+            const scene = [parts.length, circles.length, settled, w, h, Math.round(cx), Math.round(cy), Math.round(R), ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
             for (const name of new Set([...parts.map(p => p.name), ...pinned.keys()])) {
                 const part = parts.find(p => p.name === name), own = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
                 const near = (layout: NameLayout, x: number, y: number) => own.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
                 const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y)
-                    && !(part?.quiet && circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2));
+                    && !(part?.quiet && circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2))
+                    && Math.hypot(x - cx, y - cy) < R * Math.sqrt(1 - NAME_LIMB[0] ** 2);
                 let it = pinned.get(name);
                 if (it && !settled) it.last = it.leaves = false;
                 // What was put somewhere before the end, and is not seen now, is placed for good.
@@ -2562,7 +2563,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // Where there was no room is looked at again when the view or the names on it are others.
                     if (missed.get(name) === scene) continue;
                     const found = search(), u = found && worldAt(found.x, found.y);
-                    if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) { missed.set(name, scene); continue; }
+                    if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
+                        missed.set(name, scene);
+                        // The better place is taken: the old one will do.
+                        if (it?.leaves) { it.leaves = false; nameFading = true; }
+                        continue;
+                    }
                     missed.delete(name);
                     pinned.set(name, it = { u, layout: found.layout, at: 0, on: false, last: settled });
                     at = turn(u); spot = project(at, cx, cy, R); fits = true;

@@ -93,6 +93,9 @@ const NONE: AtlasRegion[] = [];
 const PINS = new WeakMap<RefObject<SceneMemory | null>, StagePins>();
 const pinsOf = (run: RefObject<SceneMemory | null>) => PINS.get(run) ?? PINS.set(run, new Map()).get(run)!;
 
+/** The end each run was named at, for a planet that is shown again after it. */
+const NAMED = new WeakMap<RefObject<SceneMemory | null>, number>();
+
 export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
     /** `performance.now()` at the scene's second 0; moved to its first frame. */
@@ -252,7 +255,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         };
 
         let failed = 0;
-        const later = () => pause(FAILED_MS[Math.min(failed, FAILED_MS.length) - 1]);
+        // An end is not slept through.
+        const unlessEnded = (ms: number, was = memory.current?.end) => until(() => memory.current?.end !== was, ms);
+        const later = () => unlessEnded(FAILED_MS[Math.min(failed, FAILED_MS.length) - 1]);
 
         const run = async () => {
             const course = projectId;
@@ -321,6 +326,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
                         if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
+                        // Named with the places there are: the others may be long in coming.
+                        if (end && m) complete.current = m.endedAt;
                         atEnd = end ? atEnd + 1 : 0;
                         if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; gaveUp = true; }
                         await later();
@@ -332,9 +339,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 }
                 complete.current = end && m ? m.endedAt : null;
                 // Never over: a run that ended can be continued on this same screen.
-                // The end is not slept through.
-                if (missing.length) await until(() => memory.current?.end !== m?.end, AGAIN_MS);
-                else await pause(400);
+                await unlessEnded(missing.length ? AGAIN_MS : 400, m?.end);
             }
         };
         void run();
@@ -423,7 +428,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 readPlaces(false);
                 opening.current = places.current.size > 0;
                 // Seen to its end before, it has its names already.
-                whole.current = m.end !== null && [...pinsOf(memory).values()].some(p => p.last);
+                whole.current = m.end !== null && NAMED.get(memory) === m.endedAt;
                 setEntered(true);
                 const el = live.current.replaces ? null : host.current;
                 live.current.onDrawn();
@@ -437,7 +442,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
             if (m.end === null) whole.current = false;
-            else if (!whole.current && !holding.current && complete.current === m.endedAt) { whole.current = true; g.redraw(); }
+            else if (!whole.current && !holding.current && complete.current === m.endedAt) { whole.current = true; NAMED.set(memory, m.endedAt); g.redraw(); }
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
             if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
