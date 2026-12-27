@@ -293,9 +293,7 @@ copyFileSync(DB_PATH, OLD);
     // Triggers first: one that names a row by its parent's uuid reads another table's column.
     const later = UUID_TABLES.filter(x => !FIRST_UUID_TABLES.includes(x));
     for (const t of later) old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP TRIGGER IF EXISTS ${t}_uuid_au;`);
-    for (const t of later) {
-        old.exec(`DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
-    }
+    for (const t of later) old.exec(`DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
     old.exec(`
         DELETE FROM study_time WHERE device <> '${LOCAL_DEVICE}';
         CREATE TABLE study_time_old (node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, hour TEXT NOT NULL,

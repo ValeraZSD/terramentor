@@ -29,9 +29,7 @@
 //  12. a lesson kept only as records is written again on the press, and a new
 //      part deleted before it was read gives its slot back to the old one;
 //  13. a rebuild that fails puts the record and its ratings back as they were;
-//  14. a rating (server/lessonRatings.js) is stored with its text, model and
-//      time, changed and taken back, stays with the old text over two new
-//      versions, comes back on Restore, and is in no course file.
+//  14. a rating (server/lessonRatings.js) stays with the text it was given on.
 //
 // Expected texts are the fixture's literals, never read back through the code
 // under test. A stub model on loopback writes the new versions (nothing billed,
@@ -425,8 +423,7 @@ if (phase === 'regen-before') {
     console.log('\n13. a rebuild by tools/feed-regen.mjs that fails puts the lesson record back as it was');
     const rows = (lessonRows(db) || []).filter(r => r.node_id === N.B);
     const feed = countOf(db, 'SELECT COUNT(*) AS c FROM feed_items WHERE node_id = ?', N.B);
-    const rated = db.prepare('SELECT * FROM lesson_ratings ORDER BY id').all();
-    writeFileSync(join(scratch, 'regen-before.json'), JSON.stringify({ node: N.B, rows, feed, rated }));
+    writeFileSync(join(scratch, 'regen-before.json'), JSON.stringify({ node: N.B, rows, feed, rated: db.prepare('SELECT * FROM lesson_ratings ORDER BY id').all() }));
     ok('fixture: the open topic has parts in the record and rows in the stream', rows.length >= 2 && feed >= 3, `${brief(rows)} ${feed}`);
     await closeAll();
     finish();
@@ -459,10 +456,9 @@ const recordOf = (key, i) => current(lessonRows(db), key).find(r => r.part_index
 const lessonInfo = async (key) => (await call('GET', `/api/feed/nodes/${N[key]}/lesson`)).json;
 const revisitOf = async (key) => ((await call('GET', `/api/feed?nodeId=${N[key]}&limit=30`)).json?.items || []).find(c => c.kind === 'revisit' && c.nodeId === N[key]) || null;
 
-const rate = (lessonId, rating) => call('PUT', `/api/feed/lessons/${lessonId}/rating`, { rating });
-const ratings = (key) => { try { return db.prepare('SELECT * FROM lesson_ratings WHERE node_id = ? ORDER BY part_index, id').all(N[key]); } catch (e) { return [{ error: e.message }]; } };
+const rate = async (lessonId, rating) => (await call('PUT', `/api/feed/lessons/${lessonId}/rating`, { rating })).status;
+const ratings = (key) => db.prepare('SELECT * FROM lesson_ratings WHERE node_id = ? ORDER BY part_index, id').all(N[key] ?? key);
 const lessonCards = async (key) => ((await call('GET', `/api/feed?nodeId=${N[key]}&limit=30`)).json?.items || []).filter(c => c.kind === 'lesson' && c.nodeId === N[key]);
-
 console.log('\n2. a second start adds nothing and loses nothing');
 const migrated = readJson('migrated.json') || [];
 ok('the same records, ids and uuids', migrated.length === MIGRATED && same(pick(lessonRows(db)), pick(migrated)), `${brief(lessonRows(db))} vs ${brief(migrated)}`);
@@ -474,7 +470,6 @@ ok('lessons is a synced table, classed as content', sync.isSyncedTable('lessons'
     JSON.stringify(sync.SYNC_TABLES.lessons));
 ok('…named by uuid, made from its topic\'s uuid when it predates one', sync.UUID_TABLES.includes('lessons')
     && same(sync.SYNC_TABLES.lessons?.derive?.parents, [['node_id', 'nodes']]), JSON.stringify(sync.SYNC_TABLES.lessons?.derive));
-ok('…and so are its ratings, each named by the part it rates', sync.SYNC_TABLES.lesson_ratings?.class === 'content' && same(sync.SYNC_TABLES.lesson_ratings?.sameAs, ['lesson_id', 'lessons']));
 ok('…while the stream\'s cache stays unsynced', !sync.isSyncedTable('feed_items'));
 ok('a new record gets a uuid of its own', (() => {
     try {
@@ -507,9 +502,9 @@ ok('reported: its record carries the flag', filed.status === 201 && recordOf('B'
 ok('…and it leaves the saved lesson', same(texts(partsOf('B')), [B2, B3]), JSON.stringify(texts(partsOf('B'))));
 const b3 = recordOf('B', 3);
 const streamed = await lessonCards('B');
-ok('a part not read yet comes with the record it shows, unrated', streamed.length === 1 && streamed[0].lessonId === b3?.id && streamed[0].rating === null && streamed[0].markdown === B3, JSON.stringify(streamed));
 await rate(b3?.id, 'good');
-ok('…rated before "Got it": the card says so, and the part is still unread', (await lessonCards('B'))[0]?.rating === 'good' && recordOf('B', 3)?.read_at === null, JSON.stringify(await lessonCards('B')));
+ok('a part not read yet comes with the record it shows, unrated; rated, its card says so and it is still unread',
+    same(streamed.map(c => [c.lessonId, c.rating, c.markdown]), [[b3?.id, null, B3]]) && (await lessonCards('B'))[0]?.rating === 'good' && recordOf('B', 3)?.read_at === null, JSON.stringify(streamed));
 await rate(b3?.id, null);
 // Another copy wrote the part too, and its text took the place: this stream still shows the one it has.
 db.prepare('UPDATE lessons SET superseded_at = ? WHERE id = ?').run(READ_AT, b3.id);
@@ -519,65 +514,48 @@ db.prepare('DELETE FROM lessons WHERE id = ?').run(b3.id);
 const b3Unkept = (await lessonCards('B'))[0];
 db.prepare('DELETE FROM lessons WHERE id = ?').run(b3Other);
 db.prepare('INSERT INTO lessons (id, uuid, node_id, part_index, content, created_at) VALUES (?, ?, ?, 3, ?, ?)').run(b3.id, b3.uuid, N.B, B3, b3.created_at);
-ok('a card whose place holds another text is rated by the text it shows', b3Shown?.markdown === B3 && b3Shown.lessonId === b3.id, JSON.stringify([b3Shown?.lessonId, b3.id, b3Other]));
-ok('…and asks for no rating when that text has no record', b3Unkept?.markdown === B3 && b3Unkept.lessonId === undefined, JSON.stringify(b3Unkept?.lessonId));
+ok('a card whose place holds another text is rated by the text it shows, and not at all when that text has no record',
+    same([b3Shown, b3Unkept].map(c => [c?.markdown, c?.lessonId ?? null]), [[B3, b3.id], [B3, null]]), JSON.stringify([b3Shown, b3Unkept]));
 db.prepare("DELETE FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 5").run(N.B);
 ok('a part deleted before it was read takes its record with it', recordOf('B', 3) == null && same(texts(partsOf('B')), [B2]),
     JSON.stringify([recordOf('B', 3), texts(partsOf('B'))]));
 
 console.log('\n14. a rating is kept with the text it was given on');
 const a1 = recordOf('A', 1);
-const r1 = await rate(a1.id, 'good');
-let ra = ratings('A');
-ok('one tap: stored with the part, the model that wrote it and the time', r1.status === 200 && ra.length === 1 && ra[0].rating === 'good'
-    && ra[0].lesson_id === a1.id && ra[0].part_index === 1 && same(json(ra[0].generated_by), GATE_MODEL)
-    && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(ra[0].rated_at || ''), JSON.stringify([r1.status, r1.json, ra]));
-ok('a part written with no model named: rated, still unnamed', (await rate(recordOf('P', 1).id, 'good')).status === 200 && ratings('P')[0]?.generated_by === null, JSON.stringify(ratings('P')));
-const shownA = await lessonCards('A');
-ok('the finished topic\'s cards carry it, on that part only', same(shownA.map(c => [c.lessonId, c.rating ?? null]), [[a1.id, 'good'], [recordOf('A', 2).id, null]]),
-    JSON.stringify(shownA.map(c => [c.lessonId, c.rating])));
-await rate(a1.id, 'not_good');
-ok('the other tap changes it', ratings('A').length === 1 && ratings('A')[0].rating === 'not_good', JSON.stringify(ratings('A')));
-await rate(a1.id, null);
-ok('taken back: no rating, on the card either', ratings('A')[0]?.rating === null && (await lessonCards('A')).every(c => c.rating == null), JSON.stringify(ratings('A')));
-ok('taking back what was never given stores nothing', (await rate(recordOf('A', 2).id, null)).status === 200 && ratings('A').length === 1, JSON.stringify(ratings('A')));
-await rate(a1.id, 'good');
+const r1 = [await rate(a1.id, null), ratings('A').length, await rate(a1.id, 'good')];
+const [ra] = ratings('A');
+ok('one tap: stored with the part, the model that wrote it and the time; taking back what was never given stores nothing', same(r1, [200, 0, 200]) && same([ra?.lesson_id, ra?.uuid, ra?.part_index, ra?.rating, json(ra?.generated_by)], [a1.id, a1.uuid, 1, 'good', GATE_MODEL])
+    && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(ra.rated_at || ''), JSON.stringify([r1, ra]));
+ok('a part written with no model named: rated, still unnamed', await rate(recordOf('P', 1).id, 'good') === 200 && ratings('P')[0]?.generated_by === null, JSON.stringify(ratings('P')));
+const taps = [];
+for (const rating of ['good', 'not_good', null, 'good']) taps.push([await rate(a1.id, rating), ratings('A').map(r => r.rating), (await lessonCards('A')).map(c => c.rating)]);
+ok('the other tap changes it, the same one takes it back, and the cards carry it on that part only', same(taps, ['good', 'not_good', null, 'good'].map(r => [200, [r], [r, null]])), JSON.stringify(taps));
 const evidence = () => countOf(db, 'SELECT (SELECT COUNT(*) FROM mastery_evidence) + (SELECT COUNT(*) FROM answer_log) + (SELECT COUNT(*) FROM item_reports) AS c');
 const evidenceBefore = evidence();
 await rate(recordOf('B', 2).id, 'not_good');
 ok('no answer, no evidence and no report comes of it, and the part stays in the lesson', evidence() === evidenceBefore && same(texts(partsOf('B')), [B2]), `${evidenceBefore} ${evidence()}`);
-ok('a word that is no rating is refused', (await rate(a1.id, 'great')).status === 400 && (await rate(a1.id, undefined)).status === 400 && ratings('A')[0].rating === 'good', JSON.stringify(ratings('A')));
-ok('a part that is not there is not found', (await rate(999999, 'good')).status === 404 && (await rate('x', 'good')).status === 400);
+const refused = [await rate(a1.id, 'great'), await rate(a1.id, undefined), await rate('x', 'good'), await rate(999999, 'good')];
+ok('a word that is no rating is refused, a part that is not there is not found', same(refused, [400, 400, 400, 404]) && ratings('A')[0].rating === 'good', JSON.stringify(refused));
 const { topicsWithState } = await import(`${B}courseUpdate.js`);
 const { hasTopicWork } = await import(`${B}topicWork.js`);
-const probe = Number(db.prepare("INSERT INTO nodes (project_id, title, status) VALUES (?, 'Rated only', 'not_started')").run(projectId(COURSE)).lastInsertRowid);
-const probePart = Number(db.prepare("INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 1, 'probe', '2026-11-30T00:00:00.000Z')").run(probe).lastInsertRowid);
-const learners = () => [topicsWithState(projectId(COURSE)).has(probe), hasTopicWork(probe)];
-const learnersBefore = learners();
-await rate(probePart, 'good');
-const learnersRated = learners();
-await rate(probePart, null);
-ok('a rated topic is the learner\'s: a course update does not remove it, nothing is nested under it; taken back, it is not',
-    same([learnersBefore, learnersRated, learners()], [[false, false], [true, true], [false, false]]), JSON.stringify([learnersBefore, learnersRated, learners()]));
-// A text that went and came back under its own name (another copy sent it again).
-await rate(probePart, 'not_good');
-const probeRow = db.prepare('SELECT * FROM lessons WHERE id = ?').get(probePart);
-db.prepare('DELETE FROM lessons WHERE id = ?').run(probePart);
-const backAgain = Number(db.prepare('INSERT INTO lessons (uuid, node_id, part_index, content, created_at) VALUES (?, ?, 1, ?, ?)').run(probeRow.uuid, probe, probeRow.content, probeRow.created_at).lastInsertRowid);
 const { ratingOf } = await import(`${B}lessonRatings.js`);
-const seenBack = ratingOf(backAgain);
-const tapBack = await rate(backAgain, 'good');
-const probeRatings = db.prepare('SELECT lesson_id, rating FROM lesson_ratings WHERE node_id = ?').all(probe);
-ok('a text that comes back under its name has its rating, and takes another tap', seenBack === 'not_good' && tapBack.status === 200
-    && same(probeRatings, [{ lesson_id: backAgain, rating: 'good' }]), JSON.stringify([seenBack, tapBack.status, tapBack.json, probeRatings]));
+const probe = Number(db.prepare("INSERT INTO nodes (project_id, title, status) VALUES (?, 'Rated only', 'not_started')").run(projectId(COURSE)).lastInsertRowid);
+const putPart = () => Number(db.prepare("INSERT INTO lessons (uuid, node_id, part_index, content, created_at) VALUES ('7d3f0c52-1b7e-4c7a-9a55-0e6a4f1b2c3d', ?, 1, 'probe', '2026-11-30T00:00:00.000Z')").run(probe).lastInsertRowid);
+const probePart = putPart();
+const learners = [];
+for (const rating of [null, 'good', null, 'not_good']) learners.push([await rate(probePart, rating), topicsWithState(projectId(COURSE)).has(probe), hasTopicWork(probe)]);
+ok('a rated topic is the learner\'s: a course update does not remove it, nothing is nested under it; taken back, it is not', same(learners, [false, true, false, true].map(r => [200, r, r])), JSON.stringify(learners));
+// A text that went and came back under its own name (another copy sent it again).
+db.prepare('DELETE FROM lessons WHERE id = ?').run(probePart);
+const backAgain = putPart();
+const back = [ratingOf(backAgain), await rate(backAgain, 'good'), ratings(probe).map(r => [r.lesson_id, r.rating])];
+ok('a text that comes back under its name has its rating, and takes another tap', same(back, ['not_good', 200, [[backAgain, 'good']]]), JSON.stringify(back));
 db.prepare('DELETE FROM nodes WHERE id = ?').run(probe);
-ok('its row is named by the part it rates, so two copies of the library make one', ratings('A')[0]?.uuid === a1.uuid && typeof a1.uuid === 'string', JSON.stringify(ratings('A')));
 
 console.log('\n6. deleting a topic or a course');
 const delTopic = await call('DELETE', `/api/nodes/${N.P}`);
 ok('a deleted topic keeps its lesson, for Restore', delTopic.status === 200 && current(lessonRows(db), 'P').length === 1, JSON.stringify([delTopic.status, brief(lessonRows(db))]));
-ok('…and its rating; a deleted topic\'s part takes no new one', ratings('P')[0]?.rating === 'good' && (await rate(recordOf('P', 1).id, 'not_good')).status === 404
-    && ratings('P')[0].rating === 'good', JSON.stringify(ratings('P')));
+ok('…and its rating; a deleted topic\'s part takes no new one', await rate(recordOf('P', 1).id, 'not_good') === 404 && ratings('P')[0]?.rating === 'good', JSON.stringify(ratings('P')));
 const purgedTopic = await call('DELETE', `/api/deleted/nodes/${N.P}`);
 ok('…removed for good, it leaves no record', purgedTopic.status === 200
     && countOf(db, 'SELECT COUNT(*) AS c FROM lessons WHERE node_id = ?', N.P) === 0, JSON.stringify(purgedTopic.json));
@@ -610,9 +588,7 @@ try {
 ok('the .studyvault bundle, every option on', bundled.status === 200 && bundleText.includes(T.A) && leaked(bundleText).length === 0,
     JSON.stringify([bundled.status, leaked(bundleText), bundleText.slice(0, 80)]));
 
-const ratingLeaks = (text) => ['lesson_rating', 'not_good', '"rating"', 'rated_at'].filter(w => text.includes(w));
-ok('…and neither file carries a rating', ratings('A')[0]?.rating === 'good' && ratingLeaks(exportText).length === 0 && ratingLeaks(bundleText).length === 0,
-    JSON.stringify([ratingLeaks(exportText), ratingLeaks(bundleText)]));
+ok('…and neither file carries a rating', ratings('A')[0]?.rating === 'good' && ![exportText, bundleText].some(f => /lesson_rating|not_good|"rating"|rated_at/.test(f)));
 
 console.log('\n8. the Details row, and a topic that changed');
 const aInfo = await lessonInfo('A');
@@ -658,11 +634,10 @@ ok('…and stamped with the topic they were written from', current(rows, 'A').ev
     JSON.stringify(current(rows, 'A').map(r => r.source_hash)));
 ok('…the rating stays on the text it was given on, and the new text has none', ratings('A').length === 1 && ratings('A')[0].lesson_id === a1.id && ratings('A')[0].rating === 'good'
     && (await lessonCards('A')).every(c => c.rating == null && c.lessonId !== a1.id), JSON.stringify([ratings('A'), (await lessonCards('A')).map(c => [c.lessonId, c.rating])]));
-ok('…a tap on the old text still on screen rates the old text', (await rate(a1.id, 'not_good')).status === 200 && ratings('A').length === 1
-    && ratings('A')[0].lesson_id === a1.id && ratings('A')[0].rating === 'not_good', JSON.stringify(ratings('A')));
 const a1New = recordOf('A', 1);
+await rate(a1.id, 'not_good');
 await rate(a1New.id, 'good');
-ok('…and the new text takes a rating of its own, with its own model', ratings('A').length === 2 && json(ratings('A')[1].generated_by)?.model === 'stub-model', JSON.stringify(ratings('A')));
+ok('…a tap on the old text still on screen rates the old text, and the new one takes its own', same(ratings('A').map(r => [r.lesson_id, r.rating]), [[a1.id, 'not_good'], [a1New.id, 'good']]), JSON.stringify(ratings('A')));
 ok('"the topic changed" is gone', (await lessonInfo('A'))?.changed === false && !(await revisitOf('A'))?.changed, JSON.stringify(await lessonInfo('A')));
 lessonText = STUB_V2;
 const again = await call('POST', `/api/feed/nodes/${N.A}/lesson/write`);

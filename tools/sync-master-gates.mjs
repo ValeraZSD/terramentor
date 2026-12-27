@@ -275,61 +275,35 @@ console.log('--- two copies change the same thing ---');
     w.close();
 }
 {
-    // A lesson part rated on two copies, and its text let go of on one while the
-    // other changes the rating (`lesson_ratings`: named by the text it rates).
+    // Ratings of a lesson part: each is named by the text it rates, and stays when that text goes.
     const w = world();
     const [d1, d2] = w.ds;
+    const site = w.master;
     const { X } = course(d1);
-    d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 1, ?, ?)', idOf(d1, 'nodes', X), 'The text', d1.iso()));
-    await w.settle();
-    const part = uuidOf(d1, 'lessons', 'part_index = 1');
-    const lesson = (c) => idOf(c, 'lessons', part);
-    const rateOn = (c, rating) => c.stamp(() => (c.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', part)
-        ? c.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, c.iso(), part)
-        : c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, 1, ?, ?)', lesson(c), idOf(c, 'nodes', X), rating, c.iso())));
-    const rows = (c) => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings').map(r => [r.named, r.rating]);
-    const everywhere = () => [w.master, d1, d2].map(rows);
-    w.later(); rateOn(d1, 'good');
-    w.later(); rateOn(d2, 'not_good');
-    await w.settle();
-    check('a lesson part rated on two copies apart: one rating, the later one', everywhere(), Array(3).fill([[1, 'not_good']]));
-    check('...and the word that gave way is no version to offer back', [w.master, d1, d2].map(c => kept(c).filter(k => k.tbl === 'lesson_ratings').length), [0, 0, 0]);
-    // The text goes on the master after the tap, before the copy that tapped has sent it.
-    w.later(); rateOn(d2, 'good');
-    w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', part));
-    await w.settle();
-    check('a rating changed before its text went elsewhere, sent after: it stands, naming no text', everywhere(), Array(3).fill([[0, 'good']]));
-    // Rated on one copy and sent; the other copy's own first tap is later, on a text the master lets go of.
-    for (const [n, order] of [[2, 'after the text went'], [3, 'before the text went']]) {
-        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), n, `Text ${n}`, d1.iso()));
+    let n = 0;
+    const tap = (c, text, rating) => (c.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', text)
+        ? c.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, c.iso(), text)
+        : c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(c, 'lessons', text), idOf(c, 'nodes', X), n, rating, c.iso()));
+    for (const [what, steps, named, rating] of [
+        ['rated on two copies apart: one rating, the later one', [[d1, 'good'], [d2, 'not_good']], 1, 'not_good'],
+        ['changed before its text went elsewhere, sent after: it stands, naming no text', [[d1, 'not_good'], [d1, 'sent'], [d2, 'sent'], [d2, 'good'], [site, 'gone']], 0, 'good'],
+        ['a later first tap, made after the text went and sent after: it stands', [[d1, 'good'], [d1, 'sent'], [site, 'gone'], [d2, 'not_good']], 0, 'not_good'],
+        ['a later first tap, made before the text went and sent after: it stands', [[d1, 'good'], [d1, 'sent'], [d2, 'not_good'], [site, 'gone']], 0, 'not_good'],
+        ['changed on a desktop before it was sent, after another copy\'s tap: the change stands', [[d1, 'not_good'], [d2, 'not_good'], [d1, 'good'], [d2, 'sent']], 1, 'good'],
+        ['changed on the site before it was sent, after another copy\'s tap: the change stands', [[site, 'not_good'], [d2, 'not_good'], [site, 'good'], [d2, 'sent']], 1, 'good'],
+    ]) {
+        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), ++n, `Text ${n}`, d1.iso()));
         await w.settle();
         const text = uuidOf(d1, 'lessons', 'part_index = ?', n);
-        const firstTap = (c, rating) => c.stamp(() => c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(c, 'lessons', text), idOf(c, 'nodes', X), n, rating, c.iso()));
-        const letGo = () => w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', text));
-        w.later(); firstTap(d1, 'good');
-        await w.sync(d1);
-        w.later(); if (n === 2) letGo(); else firstTap(d2, 'not_good');
-        w.later(); if (n === 2) firstTap(d2, 'not_good'); else letGo();
+        for (const [c, step] of steps) {
+            if (step === 'sent') { await w.sync(c); continue; }
+            w.later();
+            c.stamp(() => (step === 'gone' ? c.run('DELETE FROM lessons WHERE uuid = ?', text) : tap(c, text, step)));
+        }
         await w.settle();
-        check(`a later first tap, made ${order} and sent after: it stands`,
-            [w.master, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', text).map(r => [r.named, r.rating])), Array(3).fill([[0, 'not_good']]));
+        check(`a lesson part ${what}`, [site, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', text)), Array(3).fill([{ named, rating }]));
     }
-    // A mind changed before the first tap is sent, with the other copy's tap in between: on a desktop, on the site.
-    for (const [n, c, where] of [[4, d1, 'a desktop'], [5, w.master, 'the site']]) {
-        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), n, `Text ${n}`, d1.iso()));
-        await w.settle();
-        const text = uuidOf(d1, 'lessons', 'part_index = ?', n);
-        const tap = (on, rating) => on.stamp(() => (on.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', text)
-            ? on.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, on.iso(), text)
-            : on.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(on, 'lessons', text), idOf(on, 'nodes', X), n, rating, on.iso())));
-        w.later(); tap(c, 'not_good');
-        w.later(); tap(d2, 'not_good');
-        w.later(); tap(c, 'good');
-        await w.sync(d2);
-        await w.settle();
-        check(`a rating changed on ${where} before it was sent, after another copy's tap: the change stands`,
-            [w.master, d1, d2].map(x => x.all('SELECT rating FROM lesson_ratings WHERE uuid = ?', text).map(r => r.rating)), Array(3).fill(['good']));
-    }
+    check('...and the word that gave way is no version to offer back', [site, d1, d2].map(c => kept(c).filter(k => k.tbl === 'lesson_ratings').length), [0, 0, 0]);
     w.close();
 }
 
