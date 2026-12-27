@@ -1,7 +1,7 @@
 /**
- * Where a name stands that belongs to no country of its own: beside or over the places it is the
- * name of, in the picture as it is now. The heart of them is the one the others are nearest to; the
- * best place is close to that, covers the fewest circles, lies on the least `strange` ground (0 to 1)
+ * Where a name of a stage stands: beside or over the places it is the
+ * name of, in the picture as it is now. The heart of them is the one with the most of them round it and
+ * the fewest of others; the best place is close to that, covers the fewest circles, lies on the least `strange` ground (0 to 1)
  * and is `free`.
  */
 import type { NameLayout } from './topicNames';
@@ -13,12 +13,20 @@ const BESIDE = 9;
 /** So many pixels from the heart weigh as much as one circle covered. */
 const ASTRAY_PX = 36;
 const LINES_COST = [0, 0.3, 0.9];
+/** Another's place counts so much against a heart, and one this far off, px, a third of one next to it. */
+const OTHERS = 0.6;
+const ROUND_PX = 60;
 /** A name wholly on ground that is not its own costs as much as so many circles. */
-const STRANGE = 5;
+const STRANGE = 10;
 
-export function spareSpot(own: readonly Point[], circles: readonly Point[], layouts: readonly NameLayout[], free: (layout: NameLayout, x: number, y: number) => boolean, strange: (layout: NameLayout, x: number, y: number) => number): { layout: NameLayout; x: number; y: number } | null {
-    const from = (p: Point) => own.reduce((sum, q) => sum + Math.hypot(p.x - q.x, p.y - q.y), 0);
-    const heart = own.length ? own.reduce((a, b) => from(b) < from(a) ? b : a) : null;
+export function stageSpot(own: readonly Point[], circles: readonly Point[], layouts: readonly NameLayout[], free: (layout: NameLayout, x: number, y: number) => boolean, strange: (layout: NameLayout, x: number, y: number) => number): { layout: NameLayout; x: number; y: number } | null {
+    const round = (p: Point, of: readonly Point[]) => of.reduce((sum, q) => sum + Math.exp(-((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / ROUND_PX ** 2), 0);
+    let heart: Point | null = null, most = -Infinity;
+    for (const p of own) {
+        // The circles are its own and the others': its own count for it.
+        const worth = round(p, own) * (1 + OTHERS) - round(p, circles) * OTHERS;
+        if (worth > most) { most = worth; heart = p; }
+    }
     if (!heart) return null;
     const tried: { layout: NameLayout; x: number; y: number; cost: number }[] = [];
     for (const layout of layouts) for (const p of own) for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) {

@@ -36,7 +36,7 @@ import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
 import { nameSpot, type NameSpot } from './countryNames';
-import { spareSpot } from './spareNames';
+import { stageSpot } from './stageNames';
 import type { NameLayout } from './topicNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
@@ -148,6 +148,9 @@ export interface GlobeView {
     spot: (u: Vec3, lift?: number) => { x: number; y: number; front: number };
 }
 
+/** A name over the places it is the name of: it keeps to the land of its course. A `quiet` one is there to tell the others from. */
+export interface StagePart { name: string; at: Vec3[]; course: number | null; quiet?: boolean }
+
 /** The planet as the picture behind a page's own words: it can be turned and zoomed, and
  *  nothing on it is pressed, named by a card or controlled by a button. */
 export interface GlobeStage {
@@ -155,12 +158,10 @@ export interface GlobeStage {
     inset: number;
     /** Turn slowly for as long as this holds. */
     drift: boolean;
-    /** What the page calls a country; one it has no name for is left without. */
-    nameOf: (region: AtlasRegion) => string | null;
-    /** Names that have to be on the planet once it stands still, whether a country is called by them or not, and the places they are the names of. */
-    parts: () => { name: string; at: Vec3[] }[];
-    /** Whether a country is the one the page is about: those names keep to such land. */
-    own: (region: AtlasRegion) => boolean;
+    /** The names on the planet, first the ones that matter most: the countries have none of their own here. */
+    parts: () => StagePart[];
+    /** Nothing more is coming: each name may still take a better place, once. */
+    settled: () => boolean;
     /** What of the page stands over the planet, its buttons and its words: no name is written there. In CSS pixels. */
     covered: () => Box[];
     /** The countries' names go on a canvas of the page's, over whatever it lays on the land. */
@@ -304,12 +305,17 @@ const DRIFT_MS = 4800;
 const DRIFT_EASE_MS = 1600;
 /** …and how long a stage's own turn takes to begin or to come to rest, in seconds. */
 const STAGE_EASE_S = 1.2;
-/** On a stage the circles are the page's lights: a name goes further out of their way than of the map's own. */
-const LIGHT_COST = 2;
-/** …and two names, white on many colours there, stay further apart, px. */
+/** Two names on a stage, white on many colours there, stay this far apart, px. */
 const STAGE_AIR = 5;
-/** A name that no country has stands no further than this from the nearest of its places, px. */
-const SPARE_REACH = 60;
+/** …and no further than this from the nearest of their places, px. */
+const STAGE_REACH = 60;
+/** A stage's names find their places once the planet has less than this left to turn, px. */
+const STAGE_CALM_PX = 24;
+/** Their size: this much of the planet's radius, never more than so many px. */
+const STAGE_NAME = 0.06;
+const STAGE_NAME_PX = 15;
+/** How much of itself a quiet name keeps. */
+const STAGE_QUIET = 0.72;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -583,8 +589,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Each country's name: its one place (`countryNames.ts`), what that was
      *  worked out from, how far it has faded in and since when it has had room.
      *  `next` is a better place found since, taken once nobody is looking. */
-    /** The page's own names that no country has. */
-    const spareNamesRef = useRef(new Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean }>());
+    /** A stage's names: each stays where it was put for as long as it can. */
+    const stageNamesRef = useRef(new Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean; last: boolean; leaves?: boolean }>());
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The map is close enough for its cities' names, so no country's is on it. */
@@ -2390,8 +2396,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the one place the reader pointed at.
         const countryNames = countryNamesRef.current;
         const holding = !cityMap && !capture && citiesRef.current.pending && !countryNames.size && now - (namesHeldRef.current || now) < NAMES_HOLD * 1000;
-        const veiled = !!stageRef.current?.veiled();
-        const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed && !veiled;
+        const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed;
         if (holding) { namesHeldRef.current ||= now; nameSoon = true; }
         const comingIn: Box[] = [], stackGap = labelPx(LABEL_GAP_Y);
         // What was searched for, and where the picked course went: a country's name
@@ -2428,16 +2433,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             return false;
         });
         const namingFrom = performance.now(), frame = nameFrame.current;
-        const onDisc = (rows: readonly Box[]) => rows.every(r => Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97);
-        for (const { p, v } of holding ? [] : named) {
+        for (const { p, v } of holding || stageRef.current ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
             if (!showNames && !isSelected) continue;
-            const label = stageRef.current ? stageRef.current.nameOf(p.region) : p.region.label;
-            if (!label) continue;
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
             const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
-            const of = [label, p.topics, scale, terrain];
+            const of = [p.region.label, p.topics, scale, terrain];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
             if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
@@ -2445,9 +2447,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const close = CIRCLES_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
                 const spot = nameSpot({
                     id, u: p.u, cap: p.cap, circles: p.topics.map(t => t.u), circle: circleRadius(CIRCLES_AT_CITY_PX) / close, close, scale: NAMED_AT_PX,
-                    layouts: labeller.layouts(label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
+                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * NAMED_AT_PX), weight: 700 })
                         .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
-                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN, covered: stageRef.current ? LIGHT_COST : undefined,
+                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / NAMED_AT_PX), ocean: OCEAN,
                 });
                 const ours = (s: NameSpot) => terrain.ownerNear(s.u, NAME_GROUND_PX / NAMED_AT_PX) === id;
                 const lost = !name?.spot || !spot || (!ours(name.spot) && ours(spot));
@@ -2473,13 +2475,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
             const box = labeller.nameBox(name.spot.layout, x, y, size);
             const rows = labeller.nameRows(name.spot.layout, x, y, size);
-            const more = (name.on ? 0 : NAME_ROOM_IN), air = more + (stageRef.current ? STAGE_AIR : 0);
+            const more = name.on ? 0 : NAME_ROOM_IN;
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
             const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
-                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - air, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + air }, NAME_CORNER))
-                // A stage's planet has nothing round it: a name that ran over its rim would hang in the air.
-                && (!stageRef.current || onDisc(rows))
+                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
                 && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
                 // A faded country's name stays off the land of the course that faded it. One that comes
@@ -2487,7 +2487,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // frame's finds, and the name would come and go for ever.
                 && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
             name.room = fits ? name.room || now : 0;
-            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && !veiled && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
+            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
             if (name.at !== +name.on) nameFading = true;
             if (fits && !name.on) nameSoon = true;
@@ -2506,40 +2506,50 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
             if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
         }
-        // ---- the page's names that no country has: over their own places, once the planet stands.
-        const parts = stageRef.current?.parts() ?? [], spares = spareNamesRef.current;
-        if (parts.length || spares.size) {
-            const had = new Set([...countryNames.values()].filter(n => n.on && n.frame === frame).map(n => n.of[0]));
+        // ---- a stage's names: over their own places, once the planet stands.
+        const parts = stageRef.current?.parts() ?? [], pinned = stageNamesRef.current;
+        if (parts.length || pinned.size) {
             const seen = (at: Vec3[]) => at.map(turn).filter(v => v[2] > NAME_LIMB[1]).map(v => project(v, cx, cy, R));
-            const circles = seen(parts.flatMap(p => p.at)), size = MIN_LABEL_PX * labelScale();
-            const clear = (layout: NameLayout, x: number, y: number) => {
-                const rows = labeller.nameRows(layout, x, y, size);
-                return onDisc(rows) && rows.every(r => r.x0 >= 0 && r.x1 <= w && r.y0 >= 0 && r.y1 <= h && labeller.free({ ...r, y0: r.y0 - STAGE_AIR, y1: r.y1 + STAGE_AIR }));
-            };
-            const ownLand = new Set(placed.filter(p => stageRef.current?.own(p.region)).map(p => p.region.id));
-            const strange = (layout: NameLayout, x: number, y: number) => {
-                const spots = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
-                return spots.reduce((sum, at) => { const owner = at ? terrain.ownerNear(at, NAME_GROUND_PX / R) : OCEAN; return sum + (ownLand.has(owner) ? 0 : owner === OCEAN ? 0.4 : 1); }, 0) / spots.length;
-            };
-            const calm = !holding && !veiled && !nameSoon && !nameFading && atRest(1);
-            for (const name of new Set([...parts.map(p => p.name), ...spares.keys()])) {
-                const own = seen(parts.find(p => p.name === name)?.at ?? []);
-                let spare = spares.get(name);
-                if (spare && !spare.on && !spare.at) { spares.delete(name); spare = undefined; }
-                if (!spare) {
-                    if (had.has(name) || !own.length) continue;
-                    if (!calm) { nameSoon = true; continue; }
-                    const spot = spareSpot(own, circles, labeller.layouts(name, { size, weight: 700 }), clear, strange), u = spot && worldAt(spot.x, spot.y);
-                    if (!spot || !u) continue;
-                    spares.set(name, spare = { u, layout: spot.layout, at: 0, on: false });
+            const circles = seen(parts.flatMap(p => p.quiet ? [] : p.at)), settled = !!stageRef.current?.settled();
+            // The planet has nothing round it: a name that ran over its rim would hang in the air.
+            const clear = (size: number, layout: NameLayout, x: number, y: number) => labeller.nameRows(layout, x, y, size).every(r =>
+                Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97
+                && r.x0 >= 0 && r.x1 <= w && r.y0 >= 0 && r.y1 <= h && labeller.free({ ...r, y0: r.y0 - STAGE_AIR, y1: r.y1 + STAGE_AIR }));
+            const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
+            for (const name of new Set([...parts.map(p => p.name), ...pinned.keys()])) {
+                const part = parts.find(p => p.name === name), own = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
+                const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
+                const near = (layout: NameLayout, x: number, y: number) => own.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
+                let it = pinned.get(name), at = it && turn(it.u), spot = at && project(at, cx, cy, R);
+                let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && clear(size, it.layout, spot.x, spot.y);
+                const search = () => {
+                    const strange = (layout: NameLayout, x: number, y: number) => {
+                        const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
+                        return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : +(courseOf.get(owner) !== part?.course)); }, 0) / under.length;
+                    };
+                    return stageSpot(own, circles, labeller.layouts(name, { size, weight }), (l, x, y) => clear(size, l, x, y), strange);
+                };
+                if (it && spot && it.on && fits && settled && calm && !it.last) {
+                    const best = search();
+                    it.last = true;
+                    it.leaves = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH;
                 }
-                const v = turn(spare.u), { x, y } = project(v, cx, cy, R);
-                const fits = !had.has(name) && v[2] > NAME_LIMB[0] && clear(spare.layout, x, y) && own.some(p => Math.hypot(p.x - x, p.y - y) < SPARE_REACH + spare.layout.w / 2);
-                Object.assign(spare, arrive(spare.at, spare.on, fits ? 1 : 0, step));
-                if (spare.at !== +spare.on) nameFading = true;
-                if (!spare.on) nameSoon = true;
-                labeller.placeName(spare.layout, x, y, { size, weight: 700, alpha: spare.at }, spare.on);
-                if (spare.at > VISIBLE_ALPHA) landNames.push({ rows: labeller.nameRows(spare.layout, x, y, size), a: spare.at });
+                fits &&= !it?.leaves;
+                // It comes back where it was, and looks for another place only when that one is taken or gone.
+                if (!fits && !it?.on && !it?.at) {
+                    if (!own.length) continue;
+                    if (!calm) { nameSoon = true; continue; }
+                    const found = search(), u = found && worldAt(found.x, found.y);
+                    if (!found || !u) continue;
+                    pinned.set(name, it = { u, layout: found.layout, at: 0, on: false, last: settled });
+                    at = turn(u); spot = project(at, cx, cy, R); fits = true;
+                }
+                if (!it || !spot) continue;
+                Object.assign(it, arrive(it.at, it.on, fits && (it.on || calm) ? 1 : 0, step));
+                if (it.at !== +it.on) nameFading = true;
+                if (fits && !it.on) nameSoon = true;
+                labeller.placeName(it.layout, spot.x, spot.y, { size, weight, alpha: it.at * (part?.quiet ? STAGE_QUIET : 1) }, it.on);
+                if (it.at > VISIBLE_ALPHA) landNames.push({ rows: labeller.nameRows(it.layout, spot.x, spot.y, size), a: it.at });
             }
         }
         // ---- the circles, one in every city of an open country. The ground is

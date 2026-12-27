@@ -2510,19 +2510,17 @@ console.log('\n--- the planet behind a page ---');
 {
     const el7 = window.document.body.appendChild(window.document.createElement('div'));
     let taken = 0;
-    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => [], settled: () => false, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
     const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
     const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
     globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
     flush(4);
-    let frames = 0;
-    const behind = map.view().spot(u).front < 0;
+    let frames = 0; const behind = map.view().spot(u).front < 0;
     globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
     while ((!map.atRest(1) || !frames) && frames < 3000) { flush(1); frames++; }
     check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
     const at = (type, x) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId: 1 })));
-    at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453);
-    const pressed = taken;
+    at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453); const pressed = taken;
     at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);
     check('a press does not take it in hand, a drag does, and the keyboard does not stop at it', pressed === 0 && taken === 1 && !land.hasAttribute('tabindex'), `${pressed} ${taken}`);
     globalThis.__act(() => { g.root.unmount(); el7.remove(); });

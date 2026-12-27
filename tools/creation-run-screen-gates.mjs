@@ -627,23 +627,19 @@ if (!HEAD) {
     const globeSays = (told) => act(async () => { globalThis.__globe.onFrame({ landed: 2, said: false, begun: true, covers: true }); if (told) globalThis.__globe.onDrawn(); });
     await show({});
     await choose('Globe');
-    scene.landed = 1;
-    await elapse(40);
+    scene.landed = 1; await elapse(40);
     await globeSays(false);
     check('Globe brings this course on it, and the choice is kept', globalThis.__globe?.projectId === 7 && globalThis.__picked.join() === 'globe');
     check('the islands stand, and are counted, until the globe is drawn', !!sea() && !sea().closest('.opacity-0') && has('Topics: 1 of about 6'), dialog().textContent);
-    await globeSays(true);
-    await elapse(400);
+    await globeSays(true); await elapse(400);
     check('...and then it stands alone, with its own count', !sea() && has('Topics: 2 of about 6'), dialog().textContent);
     await choose('Islands');
     check('Islands brings them back, and nothing that was counted is taken back', !!sea() && word('Islands').getAttribute('aria-checked') === 'true' && has('Topics: 2 of about 6'), dialog().textContent);
-    await choose('Globe');
-    word('Globe').focus();
+    await choose('Globe'); word('Globe').focus();
     await act(async () => globalThis.__globe.onNone(true));
     await elapse(400);
     check('a globe that is lost leaves the islands, a word about it, and the keyboard on the screen', !!sea() && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.' && doc.activeElement === dialog());
-    Object.assign(globalThis, { __maps: false });
-    store.creationView = 'islands';
+    globalThis.__maps = false; store.creationView = 'islands';
 
     section('the page counts what the islands show');
     await show({ tree: course(3) }, { landed: 1 });

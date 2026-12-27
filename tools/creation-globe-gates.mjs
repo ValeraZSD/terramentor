@@ -1,24 +1,20 @@
 // tools/creation-globe-gates.mjs — a course being written, on the learner's globe: which topics are lit and
 // where the planet looks (src/components/creation/globe), and the land traced beside the page (atlas/landBuild.ts).
 import { createRequire } from 'node:module';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); } else { fail++; console.log(`  FAIL  ${label} — ${extra}`); }
 };
-mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
-const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
-await createRequire(import.meta.url)('esbuild').build({
-    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/spareNames'].map(f => `export * from './src/components/${f}';`).join('\n')
+const built = await createRequire(import.meta.url)('esbuild').build({
+    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames'].map(f => `export * from './src/components/${f}';`).join('\n')
         + "export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
-    bundle: true, format: 'esm', outfile: join(dir, 'globe.mjs'), logLevel: 'silent',
+    bundle: true, format: 'esm', write: false, define: { 'import.meta.url': '"file:///land/"' }, logLevel: 'silent',
 });
-const G = await import(pathToFileURL(join(dir, 'globe.mjs')).href);
-rmSync(dir, { recursive: true, force: true });
+const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
 {
     const place = (at) => ({ u: [0, 0, 1], from: [0, 0, 1], movedAt: -1, at }), lit = G.litFrom({ doneAt: 10 }, place(20));
     check('a topic is lit when it is written and has a place, whichever comes last', G.litFrom({ doneAt: null }, place(2)) === Infinity && G.litFrom({ doneAt: 10 }, place(2)) === 10 && lit > 20 && lit < 21, lit);
@@ -42,15 +38,13 @@ rmSync(dir, { recursive: true, force: true });
     check('a growing course stays in view while it fits, the topic in work always, without a turn at every topic', lost === 0 && moves > 2 && moves < 30, `${lost} lost, ${moves} turns`);
     const four = G.lookFor({ key: '', places: [on(2, 0), on(6, 3), on(9, -2), on(95, 0)], main: on(2, 0) }, room, null);
     check('the first topics are what is looked at, without the one far from them', four.k > 1.5 && four.middle[1] > 0.98, `${four.k} ${four.middle}`);
-    const tree = ['A', 'B'].map(title => ({ title, sections: [0, 1].map(i => ({ title: title + i })) })), nodes = ['p0s0t0', 'p0s0t1', 'p0s1t0', 'p0s1t1', 'p0s1t2', 'p1s0t0', 'p1s0t1'].map((path, id) => ({ id, path }));
-    const of = (signature, ids, project = 7) => ({ signature, label: 'x', projects: [{ id: project }], topics: ids.map(id => ({ id })) });
-    const names = G.nameLands([of('a', [2, 3, 4]), of('b', [0, 1, 5, 6]), of('c', [5], 8)], 7, nodes, tree, new Map()), later = G.nameLands([of('b', [0, 1, 2, 3]), of('d', [5])], 7, nodes, tree, names), early = G.nameLands([of('a', [0, 1])], 7, nodes, [{ title: 'A', sections: [0, 1, 2] }], new Map());
-    check('a land is called by a phase, each phase once, no other course\'s, and it keeps its name; a phase that has just begun names none', early.size === 0 && JSON.stringify([[...names], [...later]]) === '[[["a","A"],["b","B"]],[["b","B"]]]', JSON.stringify([[...names], [...later]]));
-    const topics = (...ids) => [{ topics: ids.map(id => ({ id })) }], placed = new Map(['a', 'b', 'c'].map((id, i) => [id, place(i)]));
-    const parts = G.partsOf([{ title: 'A', sections: topics('a', 'b') }, { title: 'B', sections: topics('c', 'x') }, { title: 'C', sections: topics('y') }, { title: '', plain: true, sections: topics('a') }], placed).map(p => [p.name, p.at.length]);
-    const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.spareSpot(spots, spots, layouts, free, strange);
+    const topics = (...ids) => [{ topics: ids.map(id => ({ id })) }], placed = new Map(['a', 'b', 'c'].map((id, i) => [id, place(i)])), held = (id, name, ...ids) => ({ projects: [{ id, name }], topics: ids.map(id => ({ id })) });
+    const parts = G.namesOf([{ title: 'A', sections: topics('a', 'b') }, { title: 'B', sections: topics('c', 'x') }, { title: 'C', sections: topics('y') }], placed, 7,
+        [held(7, 'Mine', 1), held(8, 'Small', 2), held(9, 'Large', 3, 4), held(9, 'Large', 5), held(5, 'A', 6)], id => id === 4 ? null : on(id, 0)).map(p => [p.name, p.at.length, p.course, !!p.quiet]);
+    const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.stageSpot(spots, spots, layouts, free, strange);
     const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
-    check('a phase without a land of its own is named beside its own topics, on no light, only on free ground and rather on its own', JSON.stringify(parts) === '[["A",2]]' && spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
+    check('the planet names the phases that are on it, then the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["A",2,7,false],["Large",2,9,true],["Small",1,8,true]]', JSON.stringify(parts));
+    check('a name stands beside its own topics, on no light, only on free ground and rather on its own', spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;
     globalThis.Worker = class {

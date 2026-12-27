@@ -17,11 +17,11 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { DEFAULT_THEME_TINT, useStore } from '../../store';
-import { nameLands, partsOf } from './globe/globeNames';
+import { namesOf } from './globe/globeNames';
 import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
-import GlobeMap, { type GlobeMapHandle } from '../atlas/GlobeMap';
+import GlobeMap, { type GlobeMapHandle, type StagePart } from '../atlas/GlobeMap';
 import { prepareLand } from '../atlas/landBuild';
 import type { SceneFrame } from './CreationScene';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
@@ -89,8 +89,6 @@ export interface GlobeLook {
 }
 
 const NONE: AtlasRegion[] = [];
-/** What the lands of each course were called: the same when the picture is changed or the screen opened again. */
-const CALLED = new Map<number, Map<string, string>>();
 
 export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
@@ -128,15 +126,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const nodes = useRef<{ id: number; path: string }[]>([]);
     const [regions, setRegions] = useState<AtlasRegion[] | null>(null);
     const [drift, setDrift] = useState(true);
-    /** What its lands are called, by the land's own key. */
-    const called = useRef((projectId !== null && CALLED.get(projectId)) || new Map<string, string>());
-    const callLands = (land: AtlasRegion[], of: AtlasArrivals['nodes']) => {
-        const was = (projectId !== null && CALLED.get(projectId)) || called.current;
-        called.current = nameLands(land, projectId, of, memory.current?.tree ?? [], was);
-        if (projectId !== null) CALLED.set(projectId, called.current);
-    };
-    const callNow = useRef(callLands);
-    callNow.current = callLands;
     /** Something of the course is on the planet: from here on it is faced, not turned past. */
     const [aimed, setAimed] = useState(false);
     /** The still of the old land is up: a planet that moved under it would be seen twice. */
@@ -237,7 +226,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             veiled.current = !!veil;
             nodes.current = next.nodes;
-            callNow.current(land, next.nodes);
             setRegions(land);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
             // nothing under it is still coming. The names lie over both, each in the place it had.
@@ -274,7 +262,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     await traced(first.atlas.regions ?? NONE);
                     if (gone) return;
                     nodes.current = first.nodes;
-                    callNow.current(first.atlas.regions ?? NONE, first.nodes);
                     setRegions(regionsRef.current = first.atlas.regions ?? NONE);
                 }
             }
@@ -480,18 +467,22 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             .concat(inset ? [{ x0: 0, x1: box.width, y0: env.h - inset - FADE_PX / 2, y1: env.h }] : []);
         // `box` and `inset` follow from `env`.
     }, [env]); // eslint-disable-line react-hooks/exhaustive-deps
+    const parts = useRef({ key: '', of: NONE as AtlasRegion[] | null, list: [] as StagePart[] });
     const stage = useMemo(() => ({
         inset, drift: drift && !aimed && !leaving,
         covered: () => covered,
-        nameOf: (r: AtlasRegion) => called.current.get(r.signature) ?? null,
-        // At the end every phase is named, also one that shares its land with a larger one.
-        parts: () => memory.current?.end ? partsOf(memory.current.tree, places.current) : [],
-        own: (r: AtlasRegion) => r.projects[0]?.id === projectId,
+        parts: () => {
+            // The land that is seen has other places than the one that comes: its names wait for them.
+            const key = `${readings.current}|${memory.current?.tree.length}|${projectId}`;
+            if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(memory.current?.tree ?? [], places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
+            return parts.current.list;
+        },
+        settled: () => !!memory.current?.end,
         names: () => names.current,
         veiled: () => veiled.current,
         onPaint: (now: Named[]) => { written.current = now; turn.current.painted = turn.current.frame; painter.current(); },
         onTake: () => { taken.current = true; setDrift(false); },
-    }), [inset, drift, aimed, leaving, covered, memory, projectId]);
+    }), [inset, drift, aimed, leaving, covered, memory, projectId, regions]);
     const nothing = useCallback(() => {}, []);
 
     if (!env || !box || regions === null) return null;
