@@ -66,8 +66,8 @@ const OWN_SLACK = 0.12;
 const APART = 8;
 /** Two regions lie side by side when their middles are at most this many times as far apart as they would be touching. */
 const BESIDE = 1.5;
-/** Closer than that, with no sea to see between them: two lands of a course are one place. */
-const NEXT_TO = 1.2;
+/** Two lands of a course are one place when the sea between them is at most this wide, in radians. */
+const NEXT_TO = 0.1;
 /** How often a whole layout is asked for lands that lie away from their course. */
 const GATHER_ROUNDS = 3;
 /** The share of the library that may still wait for a vector when a whole layout is stored. */
@@ -433,14 +433,14 @@ async function separateRegions(regions) {
 }
 
 /** The largest place among a course's `lands`: those that lie next to each other. */
-function homeOf(lands) {
+function largestPlace(lands) {
     const left = new Set(lands);
     let home = [], most = 0;
     for (const first of lands) {
         if (!left.delete(first)) continue;
         const place = [first];
         for (const r of place) for (const o of left) {
-            if (angleBetween(r.u, o.u) <= (r.cap + o.cap) * NEXT_TO) { left.delete(o); place.push(o); }
+            if (angleBetween(r.u, o.u) - r.cap - o.cap <= NEXT_TO) { left.delete(o); place.push(o); }
         }
         const topics = place.reduce((n, r) => n + r.members.length, 0);
         if (topics > most) { most = topics; home = place; }
@@ -459,7 +459,7 @@ async function bringHome(regions, owners) {
     let away = [];
     const homes = new Map();
     for (const [course, own] of lands) {
-        const home = homeOf(own);
+        const home = largestPlace(own);
         homes.set(course, home);
         away.push(...own.filter(r => !home.has(r)));
     }
@@ -470,13 +470,13 @@ async function bringHome(regions, owners) {
         before = away.length;
         const still = [];
         for (const r of away) {
+            await breathe();
             const others = regions.filter(o => o !== r), home = homes.get(owners.get(r));
             const own = ownLands(new Map(others.map(o => [o, owners.get(o)])), owners.get(r), r.centroid).filter(o => home.has(o));
             if (!own.length) { still.push(r); continue; }
             r.u = findSpot(others, r, own);
             home.add(r);
             any = true;
-            await nextTick();
         }
         away = still;
     }

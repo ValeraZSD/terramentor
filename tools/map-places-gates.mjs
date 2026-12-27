@@ -744,8 +744,9 @@ check('a map drawn again seats the archived courses too', dusty.ids.every(placed
 db.prepare('DELETE FROM nodes WHERE project_id = ?').run(dusty.p);
 const withoutIt = await buildAtlas({ redraw: true });
 // Topics it shares make a region larger, and its neighbours, rim to rim with it, give way a little.
+const gaveWay = Math.max(...withIt.regions.map((r, i) => angleBetween(r.u, withoutIt.regions[i]?.u ?? r.u) * DEG));
 check('...without their having a say in it', lively.ids.every(id => sameSeat(withIt, withoutIt, id)) && withIt.regions.length === withoutIt.regions.length
-    && withIt.regions.every((r, i) => angleBetween(r.u, withoutIt.regions[i].u) * DEG < 5));
+    && gaveWay < 4, `${gaveWay.toFixed(2)}°`);
 
 console.log('\n--- a join, stored ---');
 {
@@ -877,7 +878,7 @@ console.log('\n--- a course keeps together on a map drawn again ---');
     const spread = courses.map(p => placesOfCourse(lands.filter(r => r !== loneLand), p));
     check('a map drawn again has each course in one place', spread.every(n => n === 1) && lands.length > 15, `${spread.join()} places, ${lands.length} lands`);
     const toOwn = Math.min(...ofCourse(lands, courses[0]).filter(r => r !== loneLand).map(r => gap(r, loneLand)));
-    check('...a part about another subject nearer that subject than its course', gap(loneLand, subjectOf) < toOwn, `${gap(loneLand, subjectOf).toFixed(1)}° and ${toOwn.toFixed(1)}°`);
+    check('...a part about another subject nearer that subject than its course', loneLand !== subjectOf && gap(loneLand, subjectOf) < toOwn, `${gap(loneLand, subjectOf).toFixed(1)}° and ${toOwn.toFixed(1)}°`);
     check('...a land two courses share still shared', shares.every(id => homeIn(lands, id) === homeIn(lands, shares[0])));
     check('...no two lands on one another, none on a pole', noOverlap(again) && again.regions.every(r => shortOfPole(Math.asin(r.u[2]), r.cap) <= 0));
     check('...and the same map every time', print(await buildAtlas({ redraw: true })) === print(again));
