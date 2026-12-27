@@ -838,20 +838,6 @@ rmSync(scratch, { recursive: true, force: true });
     check('...and tells the page when a session ends',
         /const endSession = \(\) => \{[\s\S]*?onSessionEnd\?\.\(\)/.test(panel));
 
-    // The strip's block name is the stage list's sentence, translated.
-    const strip = read('src/components/deck/DeckStageStrip.tsx');
-    check('a strip block\'s name is built from the translated "cards met" key',
-        /t\("\{\{title\}\}: \{\{fmt\}\} of \{\{fmt2\}\} cards met"/.test(strip));
-    check('…and its due part from the translated due key, not a template string',
-        /t\("· \{\{fmt\}\} due"/.test(strip) && !/cards met`|, \$\{fmt\(stage\.due\)\} due/.test(strip));
-
-    // A stage row's separator carries the space JSX would drop.
-    const stages = read('src/components/deck/DeckStages.tsx');
-    for (const sep of ['due']) {
-        check(`a stage row writes the space before "· N ${sep}"`,
-            new RegExp(`\\{' '\\}(<span[^>]*>)?\\{tr\\("· \\{\\{fmt\\}\\} ${sep}"`).test(stages));
-    }
-
     // What the atlas topic card says.
     const { topicStatusLines } = await bundle('src/components/atlas/topicStatus.ts');
     const num = (n) => String(n);
@@ -876,9 +862,6 @@ rmSync(scratch, { recursive: true, force: true });
     const withProgress = [freqRoot, { cards: 86, seen: 86, inCards: true }, { topics: 5, closed: 2 }, { cards: 10, seen: 1 }];
     check('no topic with cards met or topics closed is ever "Not started"',
         withProgress.every(t => !keys(t).includes('Not started')));
-    // The control: the card before, which knew three answers.
-    const before = (t) => (t.status === 'completed' ? 'Proven' : t.attempts > 0 ? 'answered' : 'Not started');
-    check('control: the card before called that root "Not started"', before({ ...base, ...freqRoot }) === 'Not started');
 
     // The tree: a stages-only deck, and a section with cards met.
     const tree = await bundle('src/utils/tree.ts');

@@ -37,7 +37,7 @@ import { readFileSync, globSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-/** The lucide names a file imports by name (`X as Y` → X). no-sparkle-gates.mjs
+/** The lucide names a file imports by name (`X as Y` → X). style-lint.mjs
  *  follows every other way of reaching an icon and fails closed on them. */
 function lucideImports(source) {
     const names = [];

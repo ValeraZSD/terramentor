@@ -570,6 +570,8 @@ const enPlurals: Record<string, string> = {
     "topics skipped_other": "topics skipped",
     "Up to {{count}} files, {{size}} MB each: photos, PDF, Word, Excel, PowerPoint, text._one": "Up to {{count}} file, {{size}} MB each: photos, PDF, Word, Excel, PowerPoint, text.",
     "Up to {{count}} files, {{size}} MB each: photos, PDF, Word, Excel, PowerPoint, text._other": "Up to {{count}} files, {{size}} MB each: photos, PDF, Word, Excel, PowerPoint, text.",
+    "Up to {{count}} words_one": "Up to {{count}} word",
+    "Up to {{count}} words_other": "Up to {{count}} words",
     "Up to {{n}} topics, to fit by {{date}}._one": "Up to {{n}} topic, to fit by {{date}}.",
     "Up to {{n}} topics, to fit by {{date}}._other": "Up to {{n}} topics, to fit by {{date}}.",
     "Uploading {{count}} files… Send waits until they are done._one": "Uploading {{count}} file… Send waits until it is done.",

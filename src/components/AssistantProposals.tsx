@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type R
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
-    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
+    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
@@ -1879,8 +1879,8 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                 {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
             </div>
             <ActionFoot state={state}>
-                {!deck && !declined && !ended && <Button size="sm" variant="quiet" disabled={busy} onClick={decline}>{t("Not now")}</Button>}
-                {failed && deck && <Button size="sm" variant="quiet" onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
+                {!deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
+                {failed && deck && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
                 {/* One button that becomes Open or Try again, so the focus stays on
                     it; the second press of a double-click never opens the deck. */}
                 <Button

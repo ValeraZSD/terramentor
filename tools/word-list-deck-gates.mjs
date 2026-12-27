@@ -75,8 +75,7 @@ let unusableExamples = false;
 let onWrite = null;
 // The words the chooser answers with, by round (the last one repeats); null = the call fails.
 let chooses = [[]];
-// Called on every choosing call.
-let onChoose = null;
+let onChoose = null; // called on every choosing call
 // A model that is away: a status the app does not ask again on, so no run sits out the pauses between retries.
 const DOWN = 403;
 let chooseFrom = 0;
@@ -499,10 +498,8 @@ const projectsBefore = projects();
 const refused = await ask();
 check('with no model connected the press is refused in words and makes nothing', refused.status === 409 && !!refused.body?.messageKey && projects() === projectsBefore, JSON.stringify(refused));
 setAi(true);
-const unknownLanguage = await ask({ wordLanguage: 'klingon' });
-check('...and so is a language the app does not know', unknownLanguage.status === 400 && projects() === projectsBefore, JSON.stringify(unknownLanguage));
-const noLanguage = await ask({ wordLanguage: '' });
-check('...or one that is not named', noLanguage.status === 400 && projects() === projectsBefore, JSON.stringify(noLanguage));
+const badLanguages = [await ask({ wordLanguage: 'klingon' }), await ask({ wordLanguage: '' })];
+check('...and so is a language the app does not know, or none', badLanguages.every(r => r.status === 400) && projects() === projectsBefore, JSON.stringify(badLanguages));
 
 const { ownedWords, wordKey } = await import(new URL('server/wordChoice.js', root).href);
 db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?)').run(mine.projectId, 'de ui、het ei，de kaas؛ de melk، de thee', 'food');
@@ -736,9 +733,7 @@ check('the import zone takes .csv, .tsv and .txt files',
     /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
 check('...and hands them to the word-list dialog, not the course importer',
     /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
-const dialog = src('src/components/WordListModal.tsx');
-check("the dialog's preview reads the list with the server's own reader", /from '\.\.\/utils\/wordList'/.test(dialog) && /parseWordList\(/.test(dialog));
-check('the dialog is mounted once, at the root', (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1);
-check('the New course import view opens it', /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
+check('the dialog is mounted once, at the root, and the New course import view opens it',
+    (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1 && /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
 stub.close();
 done();

@@ -22,9 +22,7 @@
  *   7. a word list says what will be made, makes nothing on "Not now", sends
  *      one request on "Make the deck", and shows its deck as the server says
  *      it stands: being made, made, failed (with Try again), or gone;
- *   8. that deck's page says what it waits for before its cards, counts the
- *      cards as they come, leaves a number being typed alone and drops an
- *      answer for a deck it left;
+ *   8. that deck's page says what it waits for and counts its cards as they come;
  *   9. the page of a project that is gone closes, one not listed yet does not.
  */
 import { createRequire } from 'node:module';
@@ -517,10 +515,8 @@ console.log('--- 9. a project that is gone ---');
     const Page = ({ id, listed }) => { useLeaveGoneProject(id, listed, close); return null; };
     const root = createRoot(document.createElement('div'));
     const at = (id, listed) => act(() => root.render(h(Page, { id, listed })));
-    at(1, false); at(1, true);
-    check('a project not in the list yet stays open', closed === 0);
-    at(2, false); at(2, true); at(1, true);
-    check('...and so does the one switched to', closed === 0);
+    at(1, false); at(1, true); at(2, false); at(2, true); at(1, true);
+    check('a project not in the list yet stays open, and so does the one switched to', closed === 0);
     at(1, false);
     check('one that leaves the list closes its page, once', closed === 1);
     act(() => root.unmount());
