@@ -298,6 +298,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 if (end !== ended) { ended = end; atEnd = 0; }
                 // Continued, what was given up at the end is asked for again, also with nothing new in it.
                 if (gaveUp && !end) { gaveUp = false; asked = NOT_ASKED; }
+                // With a place for each the names need not wait for the last answer.
+                if (end && m && !missing.length) complete.current = m.endedAt;
                 if (askDue(wanted, has, end, asked)) {
                     // It comes to rest while the answer is on its way.
                     if (!places.current.size) setDrift(false);
@@ -330,7 +332,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 }
                 complete.current = end && m ? m.endedAt : null;
                 // Never over: a run that ended can be continued on this same screen.
-                await pause(missing.length ? AGAIN_MS : 400);
+                // The end is not slept through.
+                if (missing.length) await until(() => memory.current?.end !== m?.end, AGAIN_MS);
+                else await pause(400);
             }
         };
         void run();
