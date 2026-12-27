@@ -325,11 +325,12 @@ setInterval(sweepStagedQuietly, 60 * 60 * 1000).unref();
 // Draw the atlas before anyone asks: a cold build takes seconds on a large
 // library, so otherwise whoever opens the map first after a restart waits. The
 // map itself comes from vectors already on disk; regions that have no name yet
-// are then named in the background by the chosen model (regionNaming.js). A
-// library with no embeddings resolves with `available:false`. Behind the
-// embedding sweep, which may change the answer.
+// are then named in the background by the chosen model (regionNaming.js); after
+// a quiet start they wait until someone opens the map. A library with no
+// embeddings resolves with `available:false`. Behind the embedding sweep, which
+// may change the answer.
 setTimeout(() => {
-    buildAtlas().catch(() => { /* nothing has asked yet: a failure is not news */ });
+    buildAtlas({ names: startsModelWork }).catch(() => { /* nothing has asked yet: a failure is not news */ });
 }, 25000);
 
 // Search words for every course that has none yet (server/searchWords.js):
