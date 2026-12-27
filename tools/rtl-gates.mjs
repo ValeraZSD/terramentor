@@ -37,8 +37,8 @@ import { readFileSync, globSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-/** The lucide names a file imports by name (`X as Y` → X). style-lint.mjs
- *  follows every other way of reaching an icon and fails closed on them. */
+/** The lucide names a file imports by name (`X as Y` → X). Any other
+ *  way of reaching an icon is refused below, so no arrow gets past rule 7. */
 function lucideImports(source) {
     const names = [];
     for (const m of source.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]lucide-react['"]/g)) {
@@ -230,6 +230,7 @@ for (const f of SOURCES) {
         ok(`${r}: no position read from offsetLeft`, !/\.offsetLeft\b/.test(text.replace(/\bvv\?\.offsetLeft\b/g, '')), 'reads .offsetLeft');
     }
     ok(`${r}: a sideways drag goes through inlineDelta()`, rawDeltaX(text) === 0, 'reads .delta.x raw');
+    ok(`${r}: icons come from lucide by a named import only`, (raw.match(/['"`]lucide-react[^'"`]*['"`]/g) || []).length === (raw.match(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"]lucide-react['"]/g) || []).length, 'rule 7 cannot read which icon it draws');
     for (const name of lucideImports(raw)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
 }
 

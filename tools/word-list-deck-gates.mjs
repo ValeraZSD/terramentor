@@ -23,10 +23,8 @@
 //      words kept, until the deck page's Continue;
 //   5. the route: POST /api/decks/word-list;
 //   6. a list asked for in a chat (POST /api/assistant/word-lists): the words
-//      are chosen by a model, at most WORD_ASK_MAX, without the ones the
-//      learner has; a second press finds the first deck; a cancel or a list
-//      with nothing new in it leaves no deck; an outage or a restart leaves
-//      one that goes on;
+//      are chosen by a model, without the ones the learner has; one press
+//      makes one deck; what a cancel, an outage or a restart leaves;
 //   7. the ```words block the assistant writes, read by the page and the server.
 
 import { mkdtempSync, readFileSync } from 'node:fs';
