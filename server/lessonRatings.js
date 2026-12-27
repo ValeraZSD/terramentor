@@ -28,6 +28,7 @@ export function rateLesson(lessonId, rating) {
     `).get(lessonId);
     if (!lesson) return null;
     const at = new Date().toISOString();
+    relinkRatings(lesson.node_id);
     if (rating === null) {
         stmt('UPDATE lesson_ratings SET rating = NULL, rated_at = ? WHERE lesson_id = ? AND rating IS NOT NULL').run(at, lesson.id);
     } else {
@@ -41,7 +42,14 @@ export function rateLesson(lessonId, rating) {
 }
 
 /** The rating a lesson text has now, or null. */
-export const ratingOf = (lessonId) => stmt('SELECT rating FROM lesson_ratings WHERE lesson_id = ?').get(lessonId)?.rating ?? null;
+export const ratingOf = (lessonId) => stmt('SELECT r.rating FROM lesson_ratings r JOIN lessons l ON l.uuid = r.uuid WHERE l.id = ?').get(lessonId)?.rating ?? null;
+
+/**
+ * A text that went and is back under its own uuid (another copy sent it again,
+ * an undo) takes its rating again: the rating let go of the row, not the name.
+ */
+export const relinkRatings = (nodeId) => stmt(`UPDATE lesson_ratings SET lesson_id = (SELECT l.id FROM lessons l WHERE l.uuid = lesson_ratings.uuid)
+    WHERE node_id = ? AND lesson_id IS NULL AND uuid IN (SELECT uuid FROM lessons WHERE node_id = ?)`).run(nodeId, nodeId);
 
 /**
  * What a card needs to show and send a part's rating: the text it shows, by

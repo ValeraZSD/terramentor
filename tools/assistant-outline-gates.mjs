@@ -276,6 +276,11 @@ ok('Undo puts every row back in its place', JSON.stringify(shape()) === JSON.str
 
 // ---- 4. describe ---------------------------------------------------------------------------
 section('4. DESCRIBE: a new scope, its unread lessons cleared');
+// A waiting part the learner rated: its rating is named by the part's record.
+const partOne = () => db.prepare('SELECT id, uuid FROM lessons WHERE node_id = ? AND part_index = 1 AND superseded_at IS NULL').get(greet);
+const cardsOf = async (nid) => ((await call('GET', `/api/feed?nodeId=${nid}&limit=30`)).json?.items || []).filter(c => c.kind === 'lesson');
+const ratedPart = partOne();
+await call('PUT', `/api/feed/lessons/${ratedPart?.id}/rating`, { rating: 'good' });
 const descOps = [{ op: 'describe', node: greet, description: 'Greetings, introductions and small talk.' }];
 const p4 = await preview(descOps);
 ok('the preview shows the old and new scope and how many waiting lessons go', p4.json?.steps?.[0]?.was === 'Saying hello.' && p4.json.steps[0].description === 'Greetings, introductions and small talk.'
@@ -290,6 +295,11 @@ db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES 
 await undo(a4.json.id);
 ok('Undo brings back the scope and the very lesson items it cleared, by id', live(greet)?.description === 'Saying hello.'
     && JSON.stringify(feedRows(greet)) === JSON.stringify(feedBefore), JSON.stringify(feedRows(greet)));
+const ratingRows = db.prepare('SELECT lesson_id, uuid, rating FROM lesson_ratings WHERE node_id = ?').all(greet);
+ok('...and the rating the learner gave one of them, on the same text', ratingRows.length === 1 && ratingRows[0].rating === 'good' && partOne()?.uuid === ratedPart?.uuid
+    && ratingRows[0].lesson_id === partOne()?.id && (await cardsOf(greet)).find(c => c.lessonId === partOne()?.id)?.rating === 'good', JSON.stringify([ratingRows, ratedPart, partOne()]));
+// Taken back: a rated topic is one the learner has started, and the steps below nest under this one.
+await call('PUT', `/api/feed/lessons/${partOne()?.id}/rating`, { rating: null });
 // A section's description changes no lesson: the preview says it clears none, and Apply keeps its items.
 const sectionItem = feed(travel, 1, null);
 const travelDesc = [{ op: 'describe', node: travel, description: 'Getting around by train and bus.' }];

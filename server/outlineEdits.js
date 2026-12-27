@@ -30,6 +30,7 @@ import { logActivity } from './activityLog.js';
 import { k } from './clientError.js';
 import { EditError } from './assistantEdits.js';
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
+import { relinkRatings } from './lessonRatings.js';
 import { statementCache } from './statements.js';
 
 /** The most steps one block may hold, and new topics among them. */
@@ -402,7 +403,9 @@ export function applyOutline({ projectId, ops, stamp, source = null }) {
                 const row = prep('SELECT uuid, description, generated_by FROM live_nodes nodes WHERE id = ?').get(s.node);
                 // null: Apply left the lesson items alone, and Undo leaves them too.
                 const feed = sim.feedKept.has(s.node) ? null : prep(`SELECT * FROM feed_items WHERE node_id = ? AND ${WRITTEN_FROM_OLD_TEXT} ORDER BY id`).all(s.node);
-                before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed };
+                // The names of the parts that go with them, for a rating given on one.
+                const parts = s.clears ? prep('SELECT part_index, uuid, content FROM lessons WHERE node_id = ? AND superseded_at IS NULL AND read_at IS NULL').all(s.node) : [];
+                before.described[s.node] = { description: row.description ?? '', generated_by: row.generated_by ?? null, feed, parts };
                 prep(`UPDATE nodes SET description = ?, generated_by = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(s.description, provenance ?? row.generated_by ?? null, s.node);
                 // A topic's lessons written from the old scope are stale: written again from the
                 // new one. A section's are not (the preview counted none): they stay. Nor
@@ -520,6 +523,12 @@ export function undoOutline(rec) {
                 const cols = Object.keys(f);
                 prep(`INSERT OR IGNORE INTO feed_items (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map(c => f[c]));
             }
+            // The same text is the same part: its record takes its name back, and its rating with it.
+            for (const p of was.parts ?? []) {
+                prep(`UPDATE lessons SET uuid = ? WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL AND content = ?
+                    AND NOT EXISTS (SELECT 1 FROM lessons WHERE uuid = ?)`).run(p.uuid, id, p.part_index, p.content, p.uuid);
+            }
+            relinkRatings(id);
             restored++;
         }
         // Places: a row still where Apply put it goes back where it was, when

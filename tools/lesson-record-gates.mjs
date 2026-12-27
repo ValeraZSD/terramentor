@@ -549,6 +549,17 @@ const learnersRated = learners();
 await rate(probePart, null);
 ok('a rated topic is the learner\'s: a course update does not remove it, nothing is nested under it; taken back, it is not',
     same([learnersBefore, learnersRated, learners()], [[false, false], [true, true], [false, false]]), JSON.stringify([learnersBefore, learnersRated, learners()]));
+// A text that went and came back under its own name (another copy sent it again).
+await rate(probePart, 'not_good');
+const probeRow = db.prepare('SELECT * FROM lessons WHERE id = ?').get(probePart);
+db.prepare('DELETE FROM lessons WHERE id = ?').run(probePart);
+const backAgain = Number(db.prepare('INSERT INTO lessons (uuid, node_id, part_index, content, created_at) VALUES (?, ?, 1, ?, ?)').run(probeRow.uuid, probe, probeRow.content, probeRow.created_at).lastInsertRowid);
+const { ratingOf } = await import(`${B}lessonRatings.js`);
+const seenBack = ratingOf(backAgain);
+const tapBack = await rate(backAgain, 'good');
+const probeRatings = db.prepare('SELECT lesson_id, rating FROM lesson_ratings WHERE node_id = ?').all(probe);
+ok('a text that comes back under its name has its rating, and takes another tap', seenBack === 'not_good' && tapBack.status === 200
+    && same(probeRatings, [{ lesson_id: backAgain, rating: 'good' }]), JSON.stringify([seenBack, tapBack.status, tapBack.json, probeRatings]));
 db.prepare('DELETE FROM nodes WHERE id = ?').run(probe);
 ok('its row is named by the part it rates, so two copies of the library make one', ratings('A')[0]?.uuid === a1.uuid && typeof a1.uuid === 'string', JSON.stringify(ratings('A')));
 

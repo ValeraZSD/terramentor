@@ -274,6 +274,33 @@ console.log('--- two copies change the same thing ---');
     check('...no copy holds a loop, every copy the same', [S.whole(d1), S.whole(d2), S.whole(w.master), await w.settle(), w.same()], [[], [], [], true, [0, 0]]);
     w.close();
 }
+{
+    // A lesson part rated on two copies, and its text let go of on one while the
+    // other changes the rating (`lesson_ratings`: named by the text it rates).
+    const w = world();
+    const [d1, d2] = w.ds;
+    const { X } = course(d1);
+    d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, 1, ?, ?)', idOf(d1, 'nodes', X), 'The text', d1.iso()));
+    await w.settle();
+    const part = uuidOf(d1, 'lessons', 'part_index = 1');
+    const lesson = (c) => idOf(c, 'lessons', part);
+    const rateOn = (c, rating) => c.stamp(() => (c.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', part)
+        ? c.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, c.iso(), part)
+        : c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, 1, ?, ?)', lesson(c), idOf(c, 'nodes', X), rating, c.iso())));
+    const rows = (c) => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings').map(r => [r.named, r.rating]);
+    const everywhere = () => [w.master, d1, d2].map(rows);
+    w.later(); rateOn(d1, 'good');
+    w.later(); rateOn(d2, 'not_good');
+    await w.settle();
+    check('a lesson part rated on two copies apart: one rating, the later one', everywhere(), Array(3).fill([[1, 'not_good']]));
+    check('...and the word that gave way is no version to offer back', [w.master, d1, d2].map(c => kept(c).filter(k => k.tbl === 'lesson_ratings').length), [0, 0, 0]);
+    // The text goes on the master after the tap, before the copy that tapped has sent it.
+    w.later(); rateOn(d2, 'good');
+    w.later(); w.master.stamp(() => w.master.run('DELETE FROM lessons WHERE uuid = ?', part));
+    await w.settle();
+    check('a rating changed before its text went elsewhere, sent after: it stands, naming no text', everywhere(), Array(3).fill([[0, 'good']]));
+    w.close();
+}
 
 // ============================================================================
 console.log('--- deletes ---');

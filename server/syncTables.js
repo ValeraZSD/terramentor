@@ -237,6 +237,9 @@ export const CHANGE_GROUPS = Object.freeze({
         transfer: ['transferred_prior', 'transfer_sources', 'transfer_at'],
         placement: ['placement_prior', 'placement_sources', 'placement_at'],
     },
+    // The text a rating names is let go of when that text goes (ON DELETE SET
+    // NULL): in the rating's own group, that would undo a tap made before it.
+    lesson_ratings: { place: ['lesson_id'] },
     chat_conversations: { edited: ['updated_at'] },
 });
 
