@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type R
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
-    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
+    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
@@ -1774,6 +1774,7 @@ const pressIds = new Map<string, string>();
  * the task that chooses the words and checks each card. What became of it is
  * asked of the server by the message it came from, again whenever such a task
  * moves, so a reload, a second press or a deleted deck shows as it stands.
+ * Where choosing the words failed, the button asks for them again from here.
  */
 function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     proposal: WordListProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
@@ -1823,26 +1824,44 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
             addToast('error', t("Could not make the deck"), e instanceof Error ? e.message : String(e));
         } finally { setBusy(false); }
     };
+    const retry = async (projectId: number) => {
+        setBusy(true);
+        try {
+            const { taskId } = await api.continueWordList(projectId);
+            if (!taskId) addToast('error', t("Could not start"));
+            await refresh(place);
+        } catch (e) {
+            addToast('error', t("Could not start"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
     const main = useRef<HTMLButtonElement>(null);
     const decline = () => { wordListsDeclined.add(cardKey); setDeclined(true); main.current?.focus(); };
-    const Mark = busy ? Loader2 : deck ? ArrowUpRight : ListPlus;
-
     const list = deck?.list;
+    const failed = !!list && ready && list.choosing && !list.running && !list.held;
     // The app took the empty deck away again: said until the next press.
     const ended = busy ? undefined : made?.list.ended;
+    const again = failed || ended === 'owned' || ended === 'none';
+    const Mark = busy ? Loader2 : again ? RotateCw : deck ? ArrowUpRight : ListPlus;
+    // What became of the press can be longer than the offer was: the button
+    // just pressed stays in view, clear of the arrow over the end of the chat.
+    const said = list ? `${list.running}:${list.choosing}:${list.words}` : ended;
+    useEffect(() => {
+        if (said && main.current === document.activeElement) main.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [said]);
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
+            : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
             : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
                 : <>
                     {(list.cards > 0 || list.words === 0) && <ActionState tone="done">{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
-                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words from your list wait for a meaning.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
             : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
                 : ended === 'owned' ? <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
                     : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
-        <ActionBlock icon={ListPlus} heading={t("A word list")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
+        <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
             <div className="px-3 py-2 space-y-2">
                 <div className="flex items-center gap-2.5">
                     <CourseTile icon="book" color={deck ? projects.find(p => p.id === deck.projectId)?.color : freeColour(projects)} />
@@ -1854,19 +1873,20 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                     </div>
                 </div>
                 {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
-                {!deck && <p className="text-help text-muted">{t("Makes a new deck, without the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
+                {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
             </div>
             <ActionFoot state={state}>
                 {!deck && !declined && !ended && <Button size="sm" variant="quiet" disabled={busy} onClick={decline}>{t("Not now")}</Button>}
-                {/* One button that becomes Open, so the focus stays on it; the
-                    second press of a double-click never opens the deck. */}
+                {failed && deck && <Button size="sm" variant="quiet" onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
+                {/* One button that becomes Open or Try again, so the focus stays on
+                    it; the second press of a double-click never opens the deck. */}
                 <Button
-                    ref={main} size="sm" variant="neutral"
+                    ref={main} size="sm" variant="neutral" className="scroll-mb-20"
                     icon={<Mark className={cx('w-3.5 h-3.5', busy && 'animate-spin')} aria-hidden="true" />}
                     disabled={!deck && !busy && (!ready || deck === undefined)} aria-busy={busy || undefined} aria-disabled={busy || undefined}
-                    onClick={e => { if (!busy && e.detail < 2) { if (deck) onOpen(deck.projectId); else void make(); } }}
+                    onClick={e => { if (!busy && e.detail < 2) { if (failed && deck) void retry(deck.projectId); else if (deck) onOpen(deck.projectId); else void make(); } }}
                 >
-                    {deck ? t("Open") : t("Make the deck")}
+                    {again ? t("Try again") : deck ? t("Open") : t("Make the deck")}
                 </Button>
             </ActionFoot>
         </ActionBlock>

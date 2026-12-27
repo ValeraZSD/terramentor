@@ -688,6 +688,10 @@ section('the page stays usable when the library changes under it');
     // CSS in the second count's start padding, clipped when that count starts
     // a line, so a wrap never leaves "·" hanging at a line's end (Dutch at
     // laptop width did).
+    const empty = await page('/projects', [P(32, 'In the kitchen', { topic_count: 1, completed_topic_count: 0, phase_count: 0, card_count: 0, list_waiting: 1, teaches: false })]);
+    const waits = empty.card('In the kitchen');
+    check('a deck whose words are not there yet says "No cards yet" and offers no Study', /No cards yet/.test(waits?.textContent ?? '') && !waits.querySelector('button[title^="Study"]'), waits?.textContent ?? 'no card');
+    empty.close();
     const both = [...LIB, P(31, 'Dutch verbs', { topic_count: 41, completed_topic_count: 6, card_count: 297, seen_card_count: 63, teaches: true })];
     const pg = await page('/projects', both);
     const row = pg.card('Dutch verbs')?.querySelector('[data-row="counts"]');

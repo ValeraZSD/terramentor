@@ -345,7 +345,7 @@ function wordListNow(projectId) {
     const left = wordListStatus(projectId);
     return {
         live: !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId),
-        cards, words: left?.words ?? 0, running: !!left?.running, choosing: !!left?.choosing,
+        cards, words: left?.words ?? 0, running: !!left?.running, held: !!left?.held, choosing: !!left?.choosing,
     };
 }
 

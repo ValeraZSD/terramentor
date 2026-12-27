@@ -598,7 +598,9 @@ export interface AssistantWordListState {
     /** Words with no card yet; while `choosing`, how many were asked for. */
     words: number;
     running: boolean;
-    /** Its words are not chosen yet. */
+    /** It waits for the learner: stopped by them, or asked for too often. */
+    held: boolean;
+    /** Its words are not chosen yet; neither running nor held, choosing them failed. */
     choosing: boolean;
     /** Why the app took the empty deck away again: the learner has every word,
      *  no word could be used, or they stopped it. */

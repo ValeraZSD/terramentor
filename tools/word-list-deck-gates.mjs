@@ -87,7 +87,7 @@ const stub = createServer((req, res) => {
         const system = msgs.find(m => m.role === 'system')?.content || '';
         const user = msgs.find(m => m.role === 'user')?.content || '';
         let content;
-        if (/choose the words/.test(system)) {
+        if (/choose the words of a vocabulary list/.test(system)) {
             const words = chooses[Math.min(prompts.choose.length - chooseFrom, chooses.length - 1)];
             prompts.choose.push({ system, user });
             if (onChoose?.(res) === 'held') return;
@@ -500,6 +500,9 @@ setAi(true);
 const unknownLanguage = await ask({ wordLanguage: 'klingon' });
 check('...and so is a language the app does not know', unknownLanguage.status === 400 && projects() === projectsBefore, JSON.stringify(unknownLanguage));
 
+const { ownedWords } = await import(new URL('server/wordChoice.js', root).href);
+db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?)').run(mine.projectId, 'de ui、het ei，de kaas؛ de melk، de thee', 'food');
+check('a card that lists its words with the commas of another script holds each of them', ['ui', 'ei', 'kaas', 'melk', 'thee'].every(w => ownedWords('nl').has(w)), [...ownedWords('nl')].join('|'));
 setWords(['het mes', 'Lepel', 'de vork', 'de pan', 'de pan', 'pan', '**het bord**', 'het glas (glazen)', '', 7, 'de kom', 'zout', 'peper', 'olie']);
 const src1 = '9500:words:0';
 const [first, again] = await Promise.all([ask({ source: src1 }), ask({ source: src1 })]);
@@ -515,10 +518,11 @@ check('...as a deck in the language of its words, with nothing left to do',
     same(db.prepare('SELECT kind, learning_language FROM projects WHERE id = ?').get(kitchen), { kind: 'deck', learning_language: 'nl' }) && deck.wordListStatus(kitchen) === null);
 check('...and every card names the model that wrote it', db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.generated_by IS NULL').pluck().get(kitchen) === 0);
 check('what the list is for reaches the model that chooses and the one that gives the meanings',
-    /cooking at home/.test(prompts.choose.at(-1).user) && /cooking at home/.test(prompts.write.at(-1).user) && /cooking at home/.test(prompts.check.at(-1).user + prompts.check.at(-1).system));
+    /cooking at home/.test(prompts.choose.at(-1).user) && /cooking at home/.test(prompts.write.at(-1).user) && /cooking at home/.test(prompts.check.at(-1).user + prompts.check.at(-1).system),
+    JSON.stringify([prompts.choose.at(-1).user, prompts.write.at(-1).user, prompts.check.at(-1).user]));
 const seenAgain = await listOf(src1);
 check('a conversation read again finds the deck and its cards', seenAgain?.kind === 'word_list' && seenAgain.targetId === kitchen
-    && same(seenAgain.list, { live: true, cards: 5, words: 0, running: false, choosing: false }), JSON.stringify(seenAgain));
+    && same(seenAgain.list, { live: true, cards: 5, words: 0, running: false, held: false, choosing: false }), JSON.stringify(seenAgain));
 
 softDelete('projects', kitchen);
 check('...and that it was deleted since', (await listOf(src1))?.list?.live === false);
@@ -580,10 +584,17 @@ const puts = {
 };
 for (const [what, put] of Object.entries(puts)) {
     const id = await touchWhileChoosing(['qqq'], put);
-    check(`a deck that holds ${what} stays, though no word got a meaning`, isLive(id) && deck.wordListStatus(id) === null);
+    const left = deck.wordListStatus(id);
+    check(`a deck that holds ${what} stays, though no word got a meaning: held, and its task says why`, isLive(id) && left?.choosing === true && left.held === true
+        && listTasks().find(t => t.projectId === id)?.errorKey === 'No words came back that could be used. The deck stays, because you put something in it.', JSON.stringify(left));
 }
+const secondTry = await touchWhileChoosing(['qqq'], puts['a link']);
+setWords(['de soeplepel']);
+await call('POST', `/api/projects/${secondTry}/deck/word-list/continue`);
+await waitIdle();
+check('...and Continue asks for its words again', same(frontsOf(secondTry), ['de soeplepel']) && deck.wordListStatus(secondTry) === null, JSON.stringify(frontsOf(secondTry)));
 const keptOwned = await touchWhileChoosing(['de lepel'], puts['a link']);
-check('...and though the learner has every word: held, its words not chosen', isLive(keptOwned) && deck.wordListStatus(keptOwned)?.choosing === true && deck.wordListStatus(keptOwned).held === true);
+check('...and though the learner has every word: held, its words not chosen', listTasks().find(t => t.projectId === keptOwned)?.errorKey?.startsWith('You already have every word') && isLive(keptOwned) && deck.wordListStatus(keptOwned)?.choosing === true && deck.wordListStatus(keptOwned).held === true);
 const untouched = await touchWhileChoosing(['qqq'], () => { });
 check('...and one with nothing of theirs in it goes', !isLive(untouched));
 const chooseBefore = prompts.choose.length;
@@ -617,10 +628,11 @@ await waitIdle();
 setWords(['de vergiet']);
 const goOn = await call('POST', `/api/projects/${away2.body.projectId}/deck/word-list/continue`);
 await waitIdle();
+check('...and the failed run is no longer listed as failed', !listTasks().some(t => t.projectId === away2.body.projectId && t.status === 'error'));
 check('Continue on the deck page does the same', goOn.status === 200 && !!goOn.body.taskId && same(frontsOf(away2.body.projectId), ['de vergiet']), JSON.stringify(goOn));
 
 // A cancel while the words are being chosen: there is nothing to keep.
-const cancelWhileChoosing = async (touch) => {
+const cancelWhileChoosing = async (touch) => { // `touch` runs just before the cancel
     let held;
     onChoose = (res) => { held = res; return 'held'; };
     const asked = await ask({ count: 1 });
@@ -638,6 +650,9 @@ check('a cancel while the words are chosen leaves no deck', !isLive(dropped) && 
     && JSON.parse(db.prepare("SELECT after FROM assistant_edits WHERE kind = 'word_list' AND target_id = ?").pluck().get(dropped)).ended === 'stopped');
 const touched = await cancelWhileChoosing((id) => db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ?), ?, ?)').run(id, 'eigen', 'own'));
 check('...unless the learner put something in it: then it stays, held', isLive(touched) && same(frontsOf(touched), ['eigen']) && deck.wordListStatus(touched)?.held === true, JSON.stringify(deck.wordListStatus(touched)));
+const deletedFirst = await cancelWhileChoosing((id) => softDelete('projects', id));
+db.prepare('UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(deletedFirst);
+check('...and one deleted before the cancel still knows its wish when it is restored', deck.wordListStatus(deletedFirst)?.choosing === true && deck.wordListStatus(deletedFirst).held === true, JSON.stringify(deck.wordListStatus(deletedFirst)));
 
 let releaseAsk;
 createTask({ kind: 'flashcards', label: 'blocker', origin: { surface: 'app' }, run: () => new Promise(r => { releaseAsk = r; }) });

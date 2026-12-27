@@ -39,7 +39,7 @@ import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { getLanguage } from './language.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
-import { KeyedError } from './clientError.js';
+import { k, KeyedError } from './clientError.js';
 import * as tasks from './tasks.js';
 import { chooseWords, ownedWords } from './wordChoice.js';
 import { BY_APP, softDelete } from './softDelete.js';
@@ -148,10 +148,22 @@ function dropEmptyDeck(projectId, parts, why) {
     return true;
 }
 
-/** A cancel: a deck still waiting for its first word is taken away, any other is paused. */
+/**
+ * A deck no word came for that stays, since the learner put something in it:
+ * back to its wish, held, so its page still says what it waits for and only
+ * their Continue asks again.
+ */
+function holdWish(projectId, { items: _items, wish, ...pending }) {
+    writePending(projectId, { ...pending, ask: pending.ask ?? wish, items: [], paused: true });
+}
+
+/**
+ * A cancel: a deck still waiting for its first word is taken away, any other is
+ * paused. So is one deleted meanwhile: restored, it still knows its wish.
+ */
 function stopWordList(projectId) {
     const p = readPending(projectId);
-    if (p?.ask && dropEmptyDeck(projectId, p.parts, 'stopped')) return;
+    if (p?.ask && liveProject().get(projectId) && dropEmptyDeck(projectId, p.parts, 'stopped')) return;
     pauseWordList(projectId);
 }
 
@@ -258,6 +270,7 @@ export function startWordListWork(projectId, { origin = { surface: 'projects' } 
     if (!pending || pending.paused || !(pending.ask || pending.items.some(it => !it.parked)) || !aiConfigured()) return null;
     const project = projectRow().get(projectId);
     if (!project) return null;
+    tasks.forgetFailed(`word-list:${projectId}`);
     const { task } = tasks.createTask({
         kind: 'flashcards',
         label: project.name,
@@ -546,13 +559,14 @@ function keepForNextRun(it) {
 
 /** A run that ends with nothing made, in words the task shows. */
 const nothingMade = (key, params) => Object.assign(new WordListError(422, key, params), { final: true });
+const NONE_KEPT = k('No words came back that could be used. The deck stays, because you put something in it.');
 
 /**
  * The first step of an asked-for list: a model chooses the words, and they
  * replace the wish in the row in one write with the deck's stages. Returns the
  * row to go on with, or null when the deck is gone. With no word to put in it
- * the deck goes away too and the run says why; one the learner put something in
- * stays, held, with its words not chosen.
+ * the deck goes away too; one the learner put something in stays, held, with its
+ * words not chosen. Either way the run says why.
  */
 async function chooseListWords(projectId, pending, name, { emit, signal }) {
     emit({ percent: 2, phase: 'words', message: 'Choosing the words…', messageKey: 'Choosing the words…' });
@@ -562,12 +576,17 @@ async function chooseListWords(projectId, pending, name, { emit, signal }) {
     if (!liveProject().get(projectId)) return null;
     if (!words.length) {
         const owned = known > 0 && replies > 0;
-        if (!dropEmptyDeck(projectId, pending.parts, owned ? 'owned' : 'none')) { pauseWordList(projectId); return null; }
+        if (!dropEmptyDeck(projectId, pending.parts, owned ? 'owned' : 'none')) {
+            holdWish(projectId, pending);
+            throw owned
+                ? nothingMade('You already have every word it came up with. The deck stays, because you put something in it.')
+                : nothingMade(NONE_KEPT);
+        }
         throw owned
             ? nothingMade('You already have every word it came up with, so no deck was made.')
             : nothingMade('No words came back that could be used, so no deck was made.');
     }
-    const { ask: _ask, ...rest } = pending;
+    const { ask: wish, ...rest } = pending;
     const next = db.transaction(() => {
         const root = stmt('firstNode', 'SELECT id FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL ORDER BY position, id LIMIT 1').pluck().get(projectId)
             ?? Number(stmt('insertNode', 'INSERT INTO nodes (project_id, parent_id, title, description, position, role) VALUES (?, ?, ?, ?, ?, ?)')
@@ -581,7 +600,7 @@ async function chooseListWords(projectId, pending, name, { emit, signal }) {
             parts.push(id);
             for (const c of stage.cards) nodeOf.set(c, id);
         }
-        const chosen = { ...rest, parts, items: cards.map(c => ({ cardId: null, nodeId: nodeOf.get(c), word: c.word, translation: null, example: null })) };
+        const chosen = { ...rest, wish, parts, items: cards.map(c => ({ cardId: null, nodeId: nodeOf.get(c), word: c.word, translation: null, example: null })) };
         writePending(projectId, chosen);
         return chosen;
     })();
@@ -676,9 +695,14 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
         throw err;
     }
     // Not one chosen word passed: an empty deck is nothing to keep.
-    if (pending.chosen && !hasWork(readPending(projectId)) && liveProject().get(projectId)
-        && dropEmptyDeck(projectId, pending.parts, 'none')) {
-        throw nothingMade('No words came back that could be used, so no deck was made.');
+    if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {
+        if (dropEmptyDeck(projectId, pending.parts, 'none')) throw nothingMade('No words came back that could be used, so no deck was made.');
+        const wrote = stmt('wrote', `SELECT EXISTS (SELECT 1 FROM flashcards f JOIN nodes n ON n.id = f.node_id /* with deleted */
+            WHERE n.project_id = ? AND f.generated_by IS NOT NULL)`).pluck().get(projectId);
+        if (!wrote && pending.wish) {
+            holdWish(projectId, pending);
+            throw nothingMade(NONE_KEPT);
+        }
     }
     emit({ percent: 100 });
     return result;

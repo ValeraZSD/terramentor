@@ -533,10 +533,6 @@
   "raw": 17,
   "dark": 8
  },
- "src/components/deck/WordListWaiting.tsx": {
-  "raw": 4,
-  "dark": 2
- },
  "src/components/deck/deckPalette.ts": {
   "dark": 12
  },

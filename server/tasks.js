@@ -862,6 +862,13 @@ function resultUnusable(id) {
     return { ok: true };
 }
 
+/** Take the failed tasks of this key off the list: the work was asked for again, and its new task says how it went. */
+function forgetFailed(dedupeKey) {
+    for (const t of [...tasksById.values()]) {
+        if (dedupeKey && t.dedupeKey === dedupeKey && t.status === 'error') dismissTask(t.id);
+    }
+}
+
 function dismissTask(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
@@ -896,5 +903,6 @@ export {
     onListChange,
     cancelTask,
     dismissTask,
+    forgetFailed,
     resultUnusable,
 };

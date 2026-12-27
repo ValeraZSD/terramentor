@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { cardsOrWaiting, countsInCards, treeIsOneRow } from '../utils/projectShape';
 import { outlineShape } from '../utils/outlineShape';
 import { taskStateKey } from '../utils/taskList';
+import { useLeaveGoneProject } from '../hooks/useLeaveGoneProject';
 import { isRtl, scrolledFromStart } from '../utils/direction';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -101,23 +102,13 @@ export default function Workspace() {
     useDialogFocus(isMobile && !studyView && navDrawerOpen, drawerRef, { onEscape: () => setNavDrawerOpen(false) });
 
     const project = projects.find(p => p.id === currentProjectId);
-    // A deck being written is read again as its task moves. The app takes one
-    // away that no word reached, and another device can delete any course: a
-    // page that was open on it leaves for the list, rather than offering to
-    // study what is not there. Only one seen here: a course just made may open
-    // before the list holds it.
+    // A deck being written is read again as its task moves; one that is gone by
+    // then leaves for the list, rather than offering to study what is not there.
     const loadProjects = useStore(s => s.loadProjects);
     const closeProject = useStore(s => s.closeProject);
     const deckTasks = useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards'));
     useEffect(() => { if (deckTasks) void loadProjects({ silent: true }); }, [deckTasks, loadProjects]);
-    const seenProject = useRef<number | null>(null);
-    useEffect(() => {
-        if (project) seenProject.current = project.id;
-        else if (currentProjectId != null && seenProject.current === currentProjectId) {
-            seenProject.current = null;
-            closeProject();
-        }
-    }, [project, currentProjectId, closeProject]);
+    useLeaveGoneProject(currentProjectId, !!project, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);
     // What this project HAS decides what it is shown — never where it came from.
