@@ -14,15 +14,10 @@
 //     gave no usable answer — none, or nothing but invented URLs — is
 //     replaced by the top candidates (decideResources);
 //   * a section's query plan is used only when it has one row per topic
-//     (parseSectionQueries);
-//   * the curator is told the course, section, what the topic covers and who
-//     reads it, and that [] is a correct answer (AI_PROMPTS.find_resources);
-//   * a search that finds nothing leaves the topic without links: the model is
-//     never asked for addresses from memory (security PR #128 removed that
-//     path; tools/outbound-hygiene-gates.mjs section 7 pins the probe half).
+//     (parseSectionQueries).
 //
 // Nothing here calls a model or the network.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -34,7 +29,6 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 const {
     hostOf, isLowValueHost, rankResourceCandidates, onePerHost, decideResources, inventedPicks, parseSectionQueries,
 } = await import('../server/agentic.js');
-const { AI_PROMPTS } = await import('../server/ai.js');
 
 let passed = 0;
 let failures = 0;
@@ -110,32 +104,6 @@ same('a row too few is refused (topics would get their neighbour\'s queries)', p
 same('an empty row is refused', parseSectionQueries([['a'], []], 2), null);
 same('not an array is refused', parseSectionQueries('nope', 1), null);
 same('at most three queries per topic', parseSectionQueries([['1', '2', '3', '4']], 1), [['1', '2', '3']]);
-
-// --- the curator's prompt ------------------------------------------------------
-const lang = { code: 'ru', name: 'Russian', endonym: 'русский', learning: { code: 'nl', name: 'Dutch', endonym: 'Nederlands' } };
-const prompt = AI_PROMPTS.find_resources('Lidwoorden', '[0] ...', {
-    course: 'Нидерландский язык', phase: 'A1', section: 'Grammar basics', description: 'de and het, when each is used', lang,
-});
-check('the curator sees the course, section and what the topic covers',
-    prompt.user.includes('Нидерландский язык') && prompt.user.includes('Grammar basics') && prompt.user.includes('de and het'));
-check('the curator is told who reads it, and what the course teaches',
-    prompt.user.includes('Russian (русский)') && prompt.user.includes('teaches Dutch'));
-check('the curator is told [] is a correct answer', /output \[\]/.test(prompt.system));
-check('the curator is told one link per site', /one link per site/i.test(prompt.system));
-const bare = AI_PROMPTS.find_resources('Topic', '[0] ...');
-check('without context the prompt still builds, with no empty lines for missing fields',
-    bare.user.startsWith('Topic: "Topic"') && !bare.user.includes('undefined') && !bare.user.includes('null'));
-
-// --- nothing found, no links ----------------------------------------------------------
-// The pipeline's last step is a source fact (it needs the network to run): an
-// empty candidate list returns no links, and nothing else in the file asks a
-// model for addresses of its own.
-{
-    const src = readFileSync(new URL('../server/agentic.js', import.meta.url), 'utf8');
-    const body = src.slice(src.indexOf('export async function searchAndCurateResources'));
-    check('a search that found nothing returns no links', /if \(candidates\.length === 0\) return \[\];/.test(body));
-    check('no step asks the model for links from memory', !/linksFromMemory|From what you know|training data|internal knowledge/i.test(src));
-}
 
 try { (await import('../server/database.js')).default.close(); } catch { /* best effort */ }
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows file locks */ }

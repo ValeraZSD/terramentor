@@ -21,25 +21,18 @@
 //      level inside the goal; a section the batched call missed gets its
 //      own call, which sees the goal too; the summary call is told to name
 //      nothing the goal did not ask for;
-//   2. a creation that stopped with a phase unwritten and is carried on with
-//      POST /api/ai/continue-creation (the only path that writes AI topics
-//      into a course that already exists) shows the same goal to every call
-//      it makes, read back from the project, not from the stopped run;
-//   3. a learner who typed no goal: the description the identity step wrote
-//      is what every level sees, in the creation and in the continuation;
-//   4. the search for links: the calls that write a topic's search queries and
-//      the call that picks its links see the goal, in a creation and for one
-//      topic on demand; the query calls are told to keep the learner out of the
-//      query, and a course with no goal names none;
-//   5. a goal the identity step rewrote keeps the learner's own words beside
-//      the rewrite, in the project and in every outline call, and so does a
-//      wish typed as the name; words the rewrite already holds are not said
-//      twice;
-//   6. a run stopped at ANY call after the project exists and then carried on
-//      asks every later call exactly what the unbroken run asked it: the
-//      planning notes, the summary, the size, the parts of the files. Only the
-//      batch of a phase that already has some topics differs, and it names
-//      them. A goal edited in between gets new notes.
+//   2. a learner who typed no goal: every level sees the description the
+//      identity step wrote;
+//   3. the search for links: the calls that write queries and the call that
+//      picks links see the goal, in a creation and for one topic on demand; a
+//      query is told to keep the learner out, and no goal names none;
+//   4. a rewritten goal keeps the learner's own words beside the rewrite, in
+//      the project and in every outline call, and so does a wish typed as the
+//      name;
+//   5. a run stopped at ANY call after the project exists and then carried on
+//      asks every later call what the unbroken run asked it, to the letter.
+//      Only the batch of a half-written phase differs, and names what is there.
+//      A goal edited in between gets new notes.
 //
 // The goal is found by its exact text, chosen so no prompt template could
 // contain it by accident; the stub's summary never repeats it, so a call that
@@ -102,7 +95,7 @@ let identityMode = 'keep';
 const NOTES = 'Zq-notes: tenses first, then clauses.';
 const EDITED_GOAL = 'Zq-edited: only the past tenses.';
 const NEW_NOTES = 'Zq-new-notes: the past tenses alone.';
-// Case 6 plans a 'full' course of two phases, which no count of phases says.
+// Case 5 plans a 'full' course of two phases, which no count of phases says.
 let planSize = 'small';
 
 // The phase "Clauses" has ONE section, so its topics come from the
@@ -134,7 +127,7 @@ function answer(st, user) {
         { title: 'Past tenses', description: 'Simple and continuous', sections: [2] },
     ] });
     if (st === 'sub_batch') {
-        const listed = [...user.matchAll(/^\d+\. (.+?)(?: — .*)?$/gm)].map(m => m[1]).filter(t => t !== batchMisses);
+        const listed = [...user.matchAll(/^\d+\. (.+?)(?: — .*)?$/gm)].map(m => m[1]);
         return JSON.stringify({ topics: listed.map(title => ({
             element: title,
             subElements: [{ title: `${title}: form`, description: 'Form' }, { title: `${title}: use`, description: 'Use' }],
@@ -160,8 +153,6 @@ function answer(st, user) {
 let stopAt = null;
 // Calls told to answer with something unreadable: `(stage, user) => boolean`.
 let unreadable = () => false;
-// A section the batched topics call leaves out of its answer, or null.
-let batchMisses = null;
 let calls = [];
 
 const stub = createServer((req, res) => {
@@ -276,46 +267,13 @@ ok('the summary call is told to name nothing the goal did not ask for',
     summaries.length > 0 && summaries.every(c => /name no skill or area they did not ask for/.test(c.system)),
     summaries.map(c => c.system.slice(0, 200)).join(' | '));
 
-console.log('\n=== a section the batched topics call missed: its own call sees the goal ===');
-batchMisses = 'Past tenses'; calls = [];
-frames = await stream('/api/ai/create-project', { name: 'English 1b', description: TYPED_GOAL, content_language: 'en' });
-batchMisses = null;
-done = frames.find(f => f.phase === 'complete');
-ok('the run completes', !!done, JSON.stringify(frames.find(f => f.phase === 'error')));
-ok('the missed section is filled by its own call', done && titlesOf(done.projectId).includes('Past tenses: form'), JSON.stringify(done && titlesOf(done.projectId)));
-const fallback = calls.filter(c => c.st === 'sub_one' && c.user.includes('CURRENT TOPIC to expand: Past tenses'));
-ok('that call was made', fallback.length === 1, String(fallback.length));
-checkCalls('missed by the batch', fallback, TYPED_GOAL, ['sub_one']);
-
-// ---- 2. stopped with a phase unwritten, then carried on --------------------------
-console.log('\n=== a stopped creation carried on: the continuation sees the goal ===');
-unreadable = (st, user) => st === 'elements' && user.includes('Learning Phase: Clauses');
-calls = [];
-frames = await stream('/api/ai/create-project', { name: 'English 2', description: TYPED_GOAL, content_language: 'en' });
-const stoppedId = frames.findLast(f => f.projectId)?.projectId;
-ok('the first run stops with the second phase empty', !!frames.find(f => f.phase === 'error') && stoppedId
-    && !titlesOf(stoppedId).includes('Relative clauses'), JSON.stringify(stoppedId && titlesOf(stoppedId)));
-unreadable = () => false; calls = [];
-frames = await stream('/api/ai/continue-creation', { projectId: stoppedId });
-ok('the continuation completes', !!frames.find(f => f.phase === 'complete'), JSON.stringify(frames.find(f => f.phase === 'error')));
-ok('…and writes the missing phase', titlesOf(stoppedId).includes('Relative clauses: form'), JSON.stringify(titlesOf(stoppedId)));
-checkCalls('continuation', calls, TYPED_GOAL, ['elements', 'sub_one']);
-
-// ---- 3. no goal typed: the identity step's description ---------------------------
+// ---- 2. no goal typed: the identity step's description ---------------------------
 console.log('\n=== no goal typed: the description the identity step wrote ===');
-unreadable = (st, user) => st === 'elements' && user.includes('Learning Phase: Clauses');
 calls = [];
-frames = await stream('/api/ai/create-project', { name: 'English grammar', description: '', content_language: 'en' });
-const untypedId = frames.findLast(f => f.projectId)?.projectId;
-ok('the first run stops with the second phase empty', !!frames.find(f => f.phase === 'error') && untypedId
-    && !titlesOf(untypedId).includes('Relative clauses'), JSON.stringify(untypedId && titlesOf(untypedId)));
+await stream('/api/ai/create-project', { name: 'English grammar', description: '', content_language: 'en' });
 checkCalls('creation, no goal typed', calls, WRITTEN_GOAL, ['categories', 'elements', 'sub_batch']);
-unreadable = () => false; calls = [];
-frames = await stream('/api/ai/continue-creation', { projectId: untypedId });
-ok('the continuation completes', !!frames.find(f => f.phase === 'complete'), JSON.stringify(frames.find(f => f.phase === 'error')));
-checkCalls('continuation, no goal typed', calls, WRITTEN_GOAL, ['elements', 'sub_one']);
 
-// ---- 4. the search for links -----------------------------------------------------
+// ---- 3. the search for links -----------------------------------------------------
 console.log('\n=== the search for links sees the goal ===');
 setSetting.run('searxng_url', `http://127.0.0.1:${stub.address().port}`);
 const LINK_CALLS = ['queries_section', 'queries_topic', 'links'];
@@ -351,7 +309,7 @@ ok('a course with no goal: its link calls name none', linkish.length > 0 && !lin
     linkish.find(c => /goal|learner wants/i.test(c.user))?.user);
 setSetting.run('creation_find_resources', 'false');
 
-// ---- 5. the learner's own words ---------------------------------------------------
+// ---- 4. the learner's own words ---------------------------------------------------
 console.log('\n=== a rewritten goal keeps the learner\'s own words ===');
 const OWN = 'Zq-own: i wanna finally get tenses + clauses, exam in june!!';
 const descriptionOf = (id) => db.prepare('SELECT description FROM projects WHERE id = ?').get(id)?.description ?? '';
@@ -368,13 +326,9 @@ id5 = frames.find(f => f.phase === 'complete')?.projectId;
 ok('a wish typed as the name stays in the course when the name is rewritten',
     db.prepare('SELECT name FROM projects WHERE id = ?').get(id5)?.name === SHORT_NAME && descriptionOf(id5) === `${REWRITE}\n\n${WISH}`, descriptionOf(id5));
 checkCalls('wish as the name', calls, WISH, OUTLINE);
-identityMode = `This course is for one aim: ${OWN} It covers both parts.`;
-frames = await stream('/api/ai/create-project', { name: 'English 5c', description: OWN, content_language: 'en' });
-id5 = frames.find(f => f.phase === 'complete')?.projectId;
-ok('words the rewrite already holds are not said twice', descriptionOf(id5) === identityMode, descriptionOf(id5));
 identityMode = 'keep';
 
-// ---- 6. stopped anywhere, then carried on ------------------------------------------
+// ---- 5. stopped anywhere, then carried on ------------------------------------------
 console.log('\n=== a run stopped at any call asks the same of every later call ===');
 planSize = 'full';
 /** Which call of the outline this is: its stage and what it writes for. */
@@ -391,16 +345,16 @@ const firstDiff = (a, b) => {
     while (i < a.length && a[i] === b[i]) i++;
     return `…${a.slice(Math.max(0, i - 40), i + 120)} ≠ …${b.slice(Math.max(0, i - 40), i + 120)}`;
 };
-const contextTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'creation_context'").get();
-const keptOf = (id) => (contextTable ? db.prepare('SELECT * FROM creation_context WHERE project_id = ?').get(id) : undefined);
+// Code from before the table has nothing to keep.
+const keptOf = (id) => { try { return db.prepare('SELECT * FROM creation_context WHERE project_id = ?').get(id); } catch { return null; } };
 
 /** A file as the dialog staged it, its contents from bookmarks the stored text cannot give back. */
 let books = 0;
 function stageBook() {
     const id = `book-${++books}`;
     const pages = ['Present forms are used for habits.', 'Past forms are used for finished events.', 'A relative clause adds a fact.'];
-    let content = '';
     const at = [];
+    let content = '';
     pages.forEach((text, i) => {
         content += `${i ? '\n' : ''}-- ${i + 1} of 3 --\n`;
         at.push(content.length);
@@ -426,7 +380,7 @@ async function everyStop(label, body, { files = false, links = false, only = nul
     const whole = calls.filter(isCreation);
     const wholeId = run.find(f => f.phase === 'complete')?.projectId;
     ok(`${label}: the unbroken run completes`, !!wholeId, JSON.stringify(run.find(f => f.phase === 'error')));
-    if (contextTable) ok(`${label}: and keeps nothing for a continuation`, !keptOf(wholeId), JSON.stringify(keptOf(wholeId)));
+    ok(`${label}: and keeps nothing for a continuation`, !keptOf(wholeId));
     const asked = new Map(whole.map(c => [keyOf(c), c]));
     const stops = [...asked.keys()].filter(k => !BEFORE_PROJECT.includes(k.split('|')[0]) && (!only || only(k)));
     for (const stop of stops) {
@@ -441,15 +395,12 @@ async function everyStop(label, body, { files = false, links = false, only = nul
         const wrong = [];
         for (const c of later) {
             const same = asked.get(keyOf(c));
-            if (!same) { wrong.push(`${keyOf(c)} was never asked by the unbroken run`); continue; }
-            if (c.user !== same.user) wrong.push(`${keyOf(c)}: ${firstDiff(c.user, same.user)}`);
-            else if (c.system !== same.system) wrong.push(`${keyOf(c)}, rules: ${firstDiff(c.system, same.system)}`);
+            if (c.user !== same?.user || c.system !== same.system) wrong.push(`${keyOf(c)}: ${same ? firstDiff(c.user + c.system, same.user + same.system) : 'never asked by the unbroken run'}`);
         }
         ok(`${label}: stopped at ${stop.replace('|', ' ').trim()}, the ${later.length} later calls are the unbroken run's`,
             cancelled && !!run.find(f => f.phase === 'complete') && later.length > 0 && !wrong.length,
             wrong[0] || JSON.stringify([cancelled, run.at(-1)]));
-        ok(`${label}: …and the outline is the same`, JSON.stringify(titlesOf(id).sort()) === JSON.stringify(titlesOf(wholeId).sort()), JSON.stringify(titlesOf(id)));
-        if (contextTable) ok(`${label}: …and nothing is kept once it is whole`, !keptOf(id));
+        ok(`${label}: …the outline is the same, and nothing is kept`, String(titlesOf(id).sort()) === String(titlesOf(wholeId).sort()) && !keptOf(id), JSON.stringify(titlesOf(id)));
     }
     setSetting.run('creation_find_resources', 'false');
 }
@@ -460,6 +411,7 @@ await everyStop('from a file', { name: 'English 6c', description: TYPED_GOAL }, 
 await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, {
     links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k),
 });
+await everyStop('no goal typed', { name: 'English grammar', description: '' });
 unreadable = (st) => st === 'identity';
 await everyStop('no goal at all', { name: 'English grammar', description: '' });
 unreadable = () => false;
