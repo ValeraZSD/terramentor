@@ -85,7 +85,7 @@ const out = join(scratch, 'bundle.cjs');
 
 const stubs = {
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } }); export const initReactI18next = { type: '3rdParty', init() { } };`,
-    'store': `export const useStore = (sel) => sel({ examFocus: false, setExamFocus() { }, addToast() { }, showConfirm: async () => true }); useStore.getState = () => ({}); useStore.setState = () => { };`,
+    'store': `const state = { examFocus: false, setExamFocus() { }, addToast() { }, showConfirm: async () => true }; export const useStore = (sel) => sel(state); useStore.getState = () => ({}); useStore.setState = () => { };`,
     // The on-screen course mock beside the clock: every question card and chart library.
     'CourseMock': `export const CourseMockScreen = () => null, CourseResultScreen = () => null;`,
     'api': `export const api = { getMock: async () => globalThis.clockMock, mockClock: async (_, action) => (globalThis.clockSent.push(action), globalThis.clockMock) };`,
