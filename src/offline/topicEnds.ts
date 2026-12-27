@@ -33,8 +33,8 @@ const topicOf = (path: string, body: unknown): number =>
 
 if (typeof window !== 'undefined') window.addEventListener(EVIDENCE_CHANGED, (e) => {
     const { path = '', body } = (e as CustomEvent<EvidenceWrite | null>).detail ?? {};
-    // A rating proves nothing, and takes no proof away.
-    if (path.startsWith('/ai/flashcards/')) return;
+    // A rating proves nothing, and takes no proof away. Nor does a change of a picture's cards.
+    if (/^\/(ai\/flashcards|covered-pictures)\//.test(path)) return;
     taken.set(topicOf(path, typeof body === 'string' ? JSON.parse(body) : body), Date.now());
 });
 

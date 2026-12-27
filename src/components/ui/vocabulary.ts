@@ -116,6 +116,19 @@ export const CONTROL_SIZE: Record<ControlSize, string> = {
     lg: 'h-11 px-4 text-sm',
 };
 
+/**
+ * How far a `quiet` control that starts a row is pulled out, so that what is
+ * seen of it (its icon's stroke, or its first letter) stands on the column's
+ * edge. Its padding shows only under the pointer: without this, Back sat a
+ * finger's width right of the text above it. The icon's own 24px box is
+ * empty at the sides, hence the 2px more.
+ */
+export const EDGE_START: Record<ControlSize, { words: string; icon: string }> = {
+    sm: { words: '-ms-2.5', icon: '-ms-3' },
+    md: { words: '-ms-3.5', icon: '-ms-4' },
+    lg: { words: '-ms-4', icon: '-ms-[1.125rem]' },
+};
+
 /** Square variant of the same scale, for a control that is only an icon. */
 export const CONTROL_SIZE_ICON: Record<ControlSize, string> = {
     sm: 'h-8 w-8 touch:min-h-11 touch:min-w-11',
