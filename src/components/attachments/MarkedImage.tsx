@@ -1,4 +1,4 @@
-import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
+import { CSSProperties, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { LABEL_PX, boundsOf, detailOf, guessedWidth, joinMarks, labelSpots, markLine, outlinePath, sizeOf, type Detail, type ImageMark, type LabelSpot, type Outline } from '../../utils/markLayout';
 import type { PhotoMark } from '../../utils/photoMarks';
 import PhotoMarks from '../PhotoMarks';
@@ -106,13 +106,16 @@ function Name({ label, outline, spot, line }: { label: string; outline: Outline;
  * width and height until the file has loaded, then from the file.
  *
  * `photoMarks`: a lesson photo's own marks (`PhotoMarks`), drawn over it in the same frame.
+ * `covers`: a card's covered parts, on the side it shows: the drawn `CoverLayer` itself, which the
+ * card has already, so the first load does not carry its code.
  */
-export default function MarkedImage({ src, width, height, marks, photoMarks, maxWidth = '100%', maxHeight, alt = '', className = '', atOnce = false }: {
+export default function MarkedImage({ src, width, height, marks, photoMarks, covers, maxWidth = '100%', maxHeight, alt = '', className = '', atOnce = false }: {
     src: string;
     width?: number | null;
     height?: number | null;
     marks?: ImageMark[] | null;
     photoMarks?: PhotoMark[] | null;
+    covers?: ReactNode;
     maxWidth?: string;
     maxHeight: string;
     alt?: string;
@@ -173,10 +176,12 @@ export default function MarkedImage({ src, width, height, marks, photoMarks, max
                     setLoaded({ src, w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
                 }}
                 onError={() => setFailed(src)}
-                className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
+                // A diagram with a clear background is drawn for a white page; on the viewer's black its labels are gone.
+                className={`${covers ? 'bg-[rgb(var(--picture-page))] ' : ''}${w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}`}
                 style={w && h ? undefined : { maxHeight }}
             />
             {photoMarks && photoMarks.length > 0 && <PhotoMarks marks={photoMarks} />}
+            {covers}
             {outlines.length > 0 && <Lines outlines={outlines} size={size} line={line} />}
             {marks?.map((m, i) => m.label && <Name key={i} label={m.label} outline={outlines[i]} spot={spots[i]} line={line} />)}
         </span>

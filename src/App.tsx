@@ -12,7 +12,7 @@ import PasswordAgainDialog from './components/PasswordAgainDialog';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import { preloadScheduleModal } from './components/ScheduleModalHost';
-import { preloadOverlays } from './components/overlays';
+import { preloadCourseOverlays, preloadOverlays } from './components/overlays';
 import FeedScreen from './components/feed/FeedScreen';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
@@ -138,7 +138,7 @@ export default function App() {
             void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
             if (!inApp) return;
             // Markdown, KaTeX and the cards: a first lesson finds them here.
-            void preloadOverlays();
+            void preloadOverlays().then(preloadCourseOverlays);
             void preloadRouteChunk(k("Workspace"), importWorkspace);
             void preloadRouteChunk(k("Settings"), importSettings);
             void preloadRouteChunk(k("Atlas"), importAtlas);

@@ -8,7 +8,8 @@ import { api } from '../api';
 import { storedInfo as keptInfo, forgetStoredInfo } from '../utils/mediaDescriptions';
 import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
-import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
+import type { PhotoCreditFields } from '../types';
+import { PhotoOpener, creditedPicture } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
 import { fitPictureHeight } from '../utils/fitPicture';
 
