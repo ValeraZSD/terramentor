@@ -810,7 +810,7 @@ const REASONS = {
     'components/StudyTools.tsx': [4, 'to go through'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
-    'store.ts': [16, 'to go through; a deletion with Undo is among them and stays'],
+    'store.ts': [17, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed'],
 };
 const found = {};
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);
