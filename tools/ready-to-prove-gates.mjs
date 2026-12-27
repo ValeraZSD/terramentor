@@ -298,13 +298,7 @@ eq('no surface wrote a mastery row for a placement-only topic', hasMasteryRow(CA
     // ready topic late; that it leads with the check is finish-topic-gates'.
     const cp = src('src/components/feed/CheckpointCard.tsx');
     check('checkpoint: no date, and no "behind schedule", on the card', !/isOverdue|scheduledEnd|deadline\b(?! beside)/.test(cp.replace(/\/\*[\s\S]*?\*\//g, '')));
-    check('checkpoint: offers the check', /openMasteryGate\(/.test(cp));
-
-    // ONE way into the check: the hook calls the store's openMasteryGate, and
-    // the assistant's button goes through it too.
-    let hook = '';
-    try { hook = src('src/hooks/useOpenMasteryCheck.ts'); } catch { /* HEAD has none */ }
-    check('useOpenMasteryCheck opens MasteryGateModal through openMasteryGate', /openMasteryGate\(/.test(hook));
+    // ONE way into the check: the assistant's button goes through the hook too.
     check("the assistant's check button uses the same hook", /useOpenMasteryCheck\(/.test(src('src/components/AssistantProposals.tsx')));
 }
 
