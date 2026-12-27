@@ -30,7 +30,11 @@ import ContinueCreationCard from './creation/ContinueCreationOffer';
 import { LoadFailedPage, useReloadWithAnswers } from './LoadFailed';
 import { fromDevice } from '../offline/fromDevice';
 
-const isMissing = (error: unknown) => (error as { status?: number } | undefined)?.status === 404;
+/** The server's own word that there is no such course; a gateway's 404 has no key. */
+const isMissing = (error: unknown) => {
+    const e = error as { status?: number; data?: { messageKey?: string } } | null;
+    return e?.status === 404 && e.data?.messageKey === 'Course not found';
+};
 
 /**
  * A course's page: the one thing to do next, how it is going under it, then
@@ -73,6 +77,7 @@ export default function StudyDashboard() {
     const [loadError, setLoadError] = useState<unknown>(null);
     const [attempt, setAttempt] = useState(0);
     const [asking, setAsking] = useState(false);
+    const settled = useRef<(() => void) | null>(null);
     useEffect(() => {
         if (currentProjectId == null) return;
         let live = true;
@@ -101,6 +106,7 @@ export default function StudyDashboard() {
             setAsking(false);
             setAnsweredFor(currentProjectId);
             setLoadError(failed);
+            settled.current?.();
         });
         return () => { live = false; };
     }, [currentProjectId, attempt]);
@@ -115,8 +121,11 @@ export default function StudyDashboard() {
     const loadAgain = () => {
         setAttempt(n => n + 1);
         // A list that is here is read again by the load itself, if it has to be.
-        // Handed back, so Try again shows it is trying.
-        if (!projectsLoaded) return useStore.getState().loadProjects({ silent: true });
+        // Handed back, so Try again shows it is trying until both have answered.
+        return Promise.all([
+            new Promise<void>(done => { settled.current = done; }),
+            projectsLoaded ? null : useStore.getState().loadProjects({ silent: true }),
+        ]);
     };
     // The list came to disagree with the last answer: the course was deleted under
     // its open page, or brought back while the page said it was gone. Ask again.
