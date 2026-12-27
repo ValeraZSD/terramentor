@@ -203,6 +203,9 @@ console.log('--- changed on another device at the same time ---');
     keepVersion(c.db, { table: 'flashcards', key: card, group: 'schedule', reason: 'conflict', at: iso(), data: { review_count: 9, stability: 99 } });
     check('a kept schedule is not restored, and Restore is not offered', [c.list()[0].restore, c.list()[0].title, c.press(c.list()[0]).ok, val(c.db, 'SELECT review_count FROM flashcards')],
         ['no_text', 'What makes ATP?', false, 0]);
+    keepVersion(c.db, { table: 'flashcards', key: card, group: 'drawing', reason: 'conflict', at: iso(), data: { media: null, covers: JSON.stringify({ ask: 1, hide: 'all', w: 8, h: 6, shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.2, 0.2], name: 'Aorta' }] }), cover_set: '0d9f3a34-2f43-4d1c-8f0e-6a3f6b7a1c22' } });
+    const drawn = c.list().find(k => k.group === 'drawing');
+    check('…nor is a kept drawing of a covered picture, which goes by the card it was on', [drawn?.restore, drawn?.title, c.press(drawn).ok], ['no_text', 'What makes ATP?', false]);
 }
 
 {

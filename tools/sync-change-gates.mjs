@@ -342,7 +342,7 @@ console.log('--- base and time ---');
     db.prepare('UPDATE flashcards SET front = ? WHERE id = ?').run('first edit', id);
     const first = db.prepare("SELECT base, changed_at FROM sync_changes WHERE tbl = 'flashcards' AND row_key = ?").get(uuid);
     db.prepare("UPDATE sync_rows SET rev = 9 WHERE tbl = 'flashcards' AND row_key = ?").run(uuid);
-    const t0 = Date.now(); while (Date.now() - t0 < 5) { /* the next millisecond */ }
+    const t0 = Date.now(); while (Date.now() - t0 < 40) { /* a later tick: the clock steps up to 17 ms on Windows */ }
     db.prepare('UPDATE flashcards SET back = ? WHERE id = ?').run('second edit', id);
     const after = db.prepare("SELECT base, changed_at FROM sync_changes WHERE tbl = 'flashcards' AND row_key = ?").all(uuid);
     check('a line carries the master number the row had when the edit began', first.base, 7);
