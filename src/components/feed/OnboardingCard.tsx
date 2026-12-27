@@ -321,7 +321,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 has the same padding, so one of two lines keeps
                                 clear of it. */}
                             {note && (
-                                <span className="col-[2/-1] -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
+                                <span className="col-start-2 col-end-[-1] -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
                                     {note}
                                 </span>
                             )}

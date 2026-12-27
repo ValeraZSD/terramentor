@@ -77,9 +77,9 @@ export default function StepBar({ children }: { children: ReactNode }) {
                         aria-hidden="true"
                         onMouseDown={e => e.preventDefault()}
                         onClick={() => window.scrollBy({ top: window.innerHeight / 2, behavior: motionReduced() ? 'auto' : 'smooth' })}
-                        className="absolute inset-x-0 bottom-full flex h-5 items-center justify-center border-t border-control bg-surface text-secondary [@media(max-height:30rem)]:hidden"
+                        className="absolute inset-x-0 bottom-full flex items-center justify-center border-t border-control bg-surface text-secondary [@media(max-height:30rem)]:hidden"
                     >
-                        <ChevronDown className="h-4 w-4" />
+                        <ChevronDown className="h-5 w-5" />
                     </button>
                 )}
                 {children}
