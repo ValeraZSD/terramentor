@@ -350,6 +350,17 @@ console.log('--- an item is told the truth about what it waits for ---');
         [202, [['Big topic', 'topic_first'], ['Section', 'ready']]]);
 }
 {
+    // A picture for the question and a sound for the answer: no word on the card, and still a card.
+    const { c } = await pair();
+    ensureKept(c.db);
+    const topic = val(c.db, 'SELECT uuid FROM nodes'), key = '44444444-4444-4444-8444-444444444444';
+    const file = (kind, name) => [{ kind, name }], media = (sides) => JSON.stringify(sides);
+    keepVersion(c.db, { table: 'flashcards', key, group: 'row', reason: 'gone', at: iso(), data: { node_id: topic, front: '', back: '', media: media({ front: file('image', 'a.png'), back: file('audio', 'b.mp3') }) } });
+    keepVersion(c.db, { table: 'flashcards', key: key.replace(/4$/, '5'), group: 'row', reason: 'gone', at: iso(), data: { node_id: topic, front: '', back: '', media: media({ front: file('image', 'a.png') }) } });
+    const [half, whole] = [...c.list()].sort((x, y) => (x.restore === 'ready') - (y.restore === 'ready'));
+    check('a removed card of a picture and a sound comes back, one with an empty side does not', [whole.restore, half.restore, c.press(whole).ok, val(c.db, 'SELECT COUNT(*) FROM flashcards WHERE uuid = ?', key)], ['ready', 'no_text', true, 1]);
+}
+{
     // This computer keeps an older text of a card made again elsewhere, edited here, and removed once more.
     const { m, c } = await pair();
     const card = get(c.db, 'SELECT uuid FROM flashcards').uuid, topic = val(c.db, 'SELECT uuid FROM nodes');
