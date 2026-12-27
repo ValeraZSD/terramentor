@@ -44,6 +44,7 @@
 
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { interfaceCodeOf } from './interfaceCode.js';
 import { signsStay } from './signs.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 
@@ -74,7 +75,8 @@ export function fillKey(key, params) {
 
 /**
  * The language code a page the server writes itself is in: the app's
- * `ui_language` setting, or the computer's locale for "auto"; its base only.
+ * `ui_language` setting, or the computer's locale for "auto"; its base only,
+ * except Chinese, whose script picks the file (`interfaceCode.js`).
  * @param {string | null | undefined} lang
  */
 export function baseLanguage(lang) {
@@ -82,8 +84,8 @@ export function baseLanguage(lang) {
     if (!code || code === 'auto') {
         try { code = Intl.DateTimeFormat().resolvedOptions().locale; } catch { code = 'en'; }
     }
-    const base = code.split(/[-_]/)[0].toLowerCase();
-    return /^[a-z]{2,3}$/.test(base) ? base : 'en';
+    const base = interfaceCodeOf(code);
+    return /^(?:[a-z]{2,3}|zh-Hant)$/.test(base) ? base : 'en';
 }
 
 /**

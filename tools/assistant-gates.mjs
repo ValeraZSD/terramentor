@@ -207,7 +207,7 @@ check('a language named in its own script is accepted',
 check('auto is a real value, not a missing one',
     validateSettingChange('ui_language', 'auto')?.value === 'auto');
 check('a language the app does not have is refused',
-    validateSettingChange('ui_language', 'sv') === null);
+    validateSettingChange('ui_language', 'eu') === null);
 check('a number style is accepted by its own example',
     validateSettingChange('number_format', '1.234,5')?.value === '1.234,5');
 check('a style whose space arrived as an ordinary one still matches',

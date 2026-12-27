@@ -65,10 +65,11 @@ const TINT_WORDS = ['warm', 'cream', 'sepia', 'black', 'oled', 'ink', 'none', 'p
     'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose',
     'red', 'orange', 'amber', 'green', 'emerald', 'teal'];
 /** The interface languages (src/i18n/index.ts LANGUAGES), code and own name. */
-const UI_LANGUAGES = [['en', 'English'], ['ar', 'العربية'], ['de', 'Deutsch'], ['es', 'Español'], ['fa', 'فارسی'],
-    ['fr', 'Français'], ['hi', 'हिन्दी'], ['id', 'Bahasa Indonesia'], ['it', 'Italiano'], ['ja', '日本語'],
-    ['ko', '한국어'], ['nl', 'Nederlands'], ['pl', 'Polski'], ['pt', 'Português'], ['ru', 'Русский'],
-    ['th', 'ไทย'], ['tr', 'Türkçe'], ['uk', 'Українська'], ['vi', 'Tiếng Việt'], ['zh', '中文']];
+const UI_LANGUAGES = [['en', 'English'], ['ar', 'العربية'], ['cs', 'Čeština'], ['de', 'Deutsch'], ['es', 'Español'],
+    ['fa', 'فارسی'], ['fr', 'Français'], ['he', 'עברית'], ['hi', 'हिन्दी'], ['id', 'Bahasa Indonesia'],
+    ['it', 'Italiano'], ['ja', '日本語'], ['ko', '한국어'], ['nl', 'Nederlands'], ['pl', 'Polski'],
+    ['pt', 'Português'], ['ro', 'Română'], ['ru', 'Русский'], ['sv', 'Svenska'], ['th', 'ไทย'],
+    ['tr', 'Türkçe'], ['uk', 'Українська'], ['vi', 'Tiếng Việt'], ['zh', '简体中文'], ['zh-Hant', '繁體中文']];
 const DOT_ABOVE = String.fromCharCode(0x307);
 /** Folded as the client's `foldName` (src/i18n/index.ts): "İngilizce" and "ingilizce" match. */
 const foldName = s => s.trim().normalize('NFD').toLowerCase().split(DOT_ABOVE).join('').replace(/ı/g, 'i');

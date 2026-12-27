@@ -261,8 +261,8 @@ check('every interface language is also a content language',
     uiCodes.filter(c => !getLanguage(c)).join(','), '');
 check('the content catalogue is the wider of the two, as designed',
     LANGUAGES.length >= uiCodes.length, true);
-check('a content language the interface does not ship is still selectable (cs)',
-    !!getLanguage('cs') && !uiCodes.includes('cs'), true);
+check('a content language the interface does not ship is still selectable (fi)',
+    !!getLanguage('fi') && !uiCodes.includes('fi'), true);
 
 // ---------------------------------------------------------------------------
 // A foreign word carries its meaning; a card says what to do

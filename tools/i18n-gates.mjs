@@ -81,7 +81,7 @@ ok('no key still carries a raw HTML entity', Object.keys(en).every((k) => !/&[a-
 
 // The locale list the app offers must match the files that exist.
 const i18nSrc = readFileSync(join(srcDir, 'i18n', 'index.ts'), 'utf8');
-const offered = [...i18nSrc.matchAll(/\{ code: '([a-z]{2,3})', name: '/g)].map((m) => m[1]);
+const offered = [...i18nSrc.matchAll(/\{ code: '([a-z]{2,3}(?:-[A-Z][a-z]{3})?)', name: '/g)].map((m) => m[1]);
 const files = readdirSync(localesDir).filter((f) => f.endsWith('.json')).map((f) => basename(f, '.json'));
 check('every offered language has a locale file', offered.filter((c) => c !== 'en' && !files.includes(c)), []);
 check('every locale file is offered', files.filter((c) => !offered.includes(c)), []);
@@ -152,7 +152,7 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
     const head = html.slice(0, html.indexOf('</head>'));
     ok('index.html loads the language boot as a classic script in <head>', /<script src="\/lang-boot\.js"><\/script>/.test(head));
     const bootCodes = JSON.parse((boot.match(/var SUPPORTED = (\[[^\]]*\])/) || [, 'null'])[1].replace(/'/g, '"'));
-    const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-z]+)', name:/g)].map((m) => m[1]);
+    const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-zA-Z-]+)', name:/g)].map((m) => m[1]);
     check('the language boot knows the same languages as LANGUAGES', bootCodes, appCodes);
     ok('the language boot reads the cache the app writes', boot.includes(`'${(i18nSrc.match(/LANGUAGE_STORAGE_KEY = '([^']+)'/) || [])[1]}'`));
     // Run it the way a browser does, against a fake page, for the cases that
@@ -178,6 +178,23 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
     check('a Persian browser states fa, right to left', runDir({ languages: ['fa-IR'] }), 'fa rtl');
     check('...an Arabic one ar, right to left', runDir({ languages: ['ar-EG'] }), 'ar rtl');
     check('...a Thai one th, left to right', runDir({ languages: ['th-TH'] }), 'th ltr');
+    check('...a Hebrew one he, right to left', runDir({ languages: ['he-IL'] }), 'he rtl');
+    check('...and the old Hebrew code iw reads he', runDir({ languages: ['iw'] }), 'he rtl');
+    // Chinese has a file per script: the script in a tag decides, else the
+    // region (Taiwan, Hong Kong and Macau write Traditional characters).
+    check('Taiwan reads Traditional Chinese', run({ languages: ['zh-TW', 'en'] }), 'zh-Hant');
+    check('...and Hong Kong', run({ languages: ['zh-HK'] }), 'zh-Hant');
+    check('...and a tag naming the script, whatever the region', run({ languages: ['zh-Hant-CN'] }), 'zh-Hant');
+    check('a Simplified script tag in Taiwan reads Simplified', run({ languages: ['zh-Hans-TW'] }), 'zh');
+    check('mainland and plain Chinese read Simplified', [run({ languages: ['zh-CN'] }), run({ languages: ['zh'] })].join(','), 'zh,zh');
+    check('a cached zh-Hant is kept', run({ languages: ['en'] }, 'zh-Hant'), 'zh-Hant');
+    {
+        // The boot repeats server/interfaceCode.js (it runs before any module): the same file for every tag.
+        const { interfaceCodeOf } = await import('../server/interfaceCode.js');
+        const tags = ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-CN', 'zh-Hans-TW', 'zh-CN', 'zh-SG', 'zh', 'iw-IL', 'he', 'pt_BR', 'DE-AT'];
+        const differ = tags.filter((t) => { const want = interfaceCodeOf(t); return run({ languages: [t] }) !== (bootCodes.includes(want) ? want : 'en'); });
+        check('the boot maps a browser tag to a file as server/interfaceCode.js does', differ.join(', '), '');
+    }
     const RTL_SET = (i18nSrc.match(/const RTL = new Set\((\[[^\]]*\])\)/) || [, '[]'])[1];
     const bootRtl = (boot.match(/var RTL = (\[[^\]]*\])/) || [, '[]'])[1];
     const shippedRtl = (list) => JSON.parse(list.replace(/'/g, '"')).filter((c) => appCodes.includes(c)).sort().join(',');
@@ -259,7 +276,7 @@ function readdirAll(dir, out = []) {
     const { transformSync } = await import('esbuild');
     const tagSrc = transformSync(readFileSync(join(repoRoot, 'src', 'i18n', 'intlTag.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code;
     const { intlTag } = await import('data:text/javascript,' + encodeURIComponent(tagSrc));
-    const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-z]+)', name:/g)].map((m) => m[1]);
+    const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-zA-Z-]+)', name:/g)].map((m) => m[1]);
     const off = appCodes.filter((c) => {
         const d = new Intl.DateTimeFormat(intlTag(c)).resolvedOptions();
         const n = new Intl.NumberFormat(intlTag(c)).resolvedOptions();

@@ -90,15 +90,18 @@ const ENGLISH_ONLY = new Set(('the with this that there their which while behind
 const SCRIPT_OF = {
     ru: /[Ѐ-ӿ]/gu, uk: /[Ѐ-ӿ]/gu, bg: /[Ѐ-ӿ]/gu,
     el: /[Ͱ-Ͽ]/gu,
-    ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
+    ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, 'zh-Hant': /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
     ar: /[؀-ۿ]/gu, fa: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
     th: /[฀-๿]/gu,
 };
 const LATIN = /[A-Za-zÀ-ɏ]/gu;
 const count = (s, re) => (s.match(re) || []).length;
 
-/** The language asked for as a catalog code, or '' (pt-BR -> pt; unknown -> ''). */
+/** The language asked for as a catalog code, or '' (pt-BR -> pt; zh-Hant stays
+ *  zh-Hant, a catalog language of its own; unknown -> ''). */
 export function descriptionLanguage(code) {
+    const whole = catalogLanguage(String(code ?? '').trim());
+    if (whole) return whole.code;
     const base = String(code ?? '').trim().toLowerCase().split(/[-_]/)[0];
     return catalogLanguage(base) ? base : '';
 }

@@ -29,7 +29,11 @@ export const LANGUAGES = [
     { code: 'bg', name: 'Bulgarian', endonym: 'Български', scripts: ['Cyrillic'] },
     { code: 'sr', name: 'Serbian', endonym: 'Српски', scripts: ['Cyrillic'] },
     { code: 'ja', name: 'Japanese', endonym: '日本語', scripts: ['Kana', 'Han'] },
-    { code: 'zh', name: 'Chinese', endonym: '中文', scripts: ['Han'] },
+    // Chinese has two written forms, each its own course language: a prompt
+    // names the script ("Chinese (简体中文)"), or a Taiwanese learner's lessons
+    // come back in Simplified characters.
+    { code: 'zh', name: 'Chinese', endonym: '简体中文', scripts: ['Han'] },
+    { code: 'zh-Hant', name: 'Traditional Chinese', endonym: '繁體中文', scripts: ['Han'] },
     { code: 'ko', name: 'Korean', endonym: '한국어', scripts: ['Hangul'] },
     { code: 'ar', name: 'Arabic', endonym: 'العربية', scripts: ['Arabic'] },
     { code: 'he', name: 'Hebrew', endonym: 'עברית', scripts: ['Hebrew'] },
