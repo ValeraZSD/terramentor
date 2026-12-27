@@ -9,6 +9,8 @@ export type DeckCardState = 'new' | 'learning' | 'young' | 'mature';
 export interface DeckStage {
     nodeId: number;
     title: string;
+    /** False for a deck with decks under it: no new card goes there. */
+    leaf: boolean;
     description: string;
     parentTitle: string | null;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';

@@ -407,7 +407,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         const writeBase = (kind, uuid, fields) => {
             for (const [f, v] of Object.entries(fields)) put.run(projectId, kind, uuid, f, v.hash, v.edited ? 1 : 0);
         };
-        const resolveMedia = (media) => {
+        const resolveMedia = (media, front) => {
             if (!media) return null;
             const out = {};
             for (const side of ['front', 'back']) {
@@ -419,7 +419,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     // does not load and the media sweep deletes the bytes.
                     prep(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
                         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`).run(projectId, found.hash, found.filename ?? m.name, found.mime, found.kind, found.size);
-                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
                 }
                 if (kept.length) out[side] = kept;
             }
@@ -536,7 +536,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                 if (f === 'media') {
                     // Names the file's bytes did not bring cannot be stored; the card keeps what it has.
                     if (!mediaByName) continue;
-                    const stored = resolveMedia(v);
+                    const stored = resolveMedia(v, o.source?.front);
                     if (stored == null && namesMedia(v)) continue;
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
@@ -563,7 +563,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const c = o.source || {};
             const id = prep(`INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, c.front, c.back, c.extra ?? null, c.extra_front ?? null,
-                resolveMedia(c.media), declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say)).lastInsertRowid;
+                resolveMedia(c.media, c.front), declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say)).lastInsertRowid;
             const uuid = prep('SELECT uuid FROM live_flashcards flashcards WHERE id = ?').get(id).uuid;
             writeBase('card', uuid, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
