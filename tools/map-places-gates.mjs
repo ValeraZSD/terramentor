@@ -886,10 +886,14 @@ console.log('\n--- a course keeps together on a map drawn again ---');
 
     // Two parts more like each other than like the rest of their course, each on a side of its own.
     const twin = subject(), part = () => mix([S[0], 1], [twin, 1.2], [subject(), 0.6]);
-    const made = [[S[0], 12, 1, [1, 0, 0]], [part(), 4, 1, [-0.5, 0.87, 0]], [part(), 4, 1, [-0.5, -0.87, 0]], [S[1], 12, 2, [-1, 0, 0]]]
-        .map(([s, n, course, u], i) => ({ centroid: s, u: unit(u), members: Array.from({ length: n }, (_, k) => ({ id: i * 100 + k, project_id: course, vec: s })) }));
+    const made = [[S[0], 12, 1, [1, 0, 0]], [part(), 4, 1, [-0.5, 0.87, 0]], [part(), 4, 1, [-0.5, -0.87, 0]], [S[1], 12, 2, [-1, 0, 0]],
+        [twin, 6, null, [0.3, 0.5, 0.8]], [twin, 6, null, [0.3, -0.5, -0.8]]]
+        .map(([s, n, course, u], i) => ({ centroid: s, u: unit(u), members: Array.from({ length: n }, (_, k) => ({ id: i * 100 + k, project_id: course ?? 1 + k % 2, vec: s })) }));
+    const between = () => [[3, 4], [3, 5], [4, 5]].map(([a, b]) => angleBetween(made[a].u, made[b].u) * DEG);
+    const before = between();
     await gatherCourses(made);
     check('...two parts more like each other than their course with it too', placesOfCourse(made, 1) === 1, `${placesOfCourse(made, 1)} places`);
+    check('...and lands no course has the most of stay', between().every((a, i) => Math.abs(a - before[i]) < 0.01), `${before.map(a => a.toFixed(1))} and ${between().map(a => a.toFixed(1))}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
