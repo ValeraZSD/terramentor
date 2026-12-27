@@ -40,6 +40,7 @@ import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { isolate } from '../utils/direction';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import type { TFunction } from 'i18next';
 import type { AssistantCheck, AssistantEditKind, AssistantWordListState, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
@@ -1867,7 +1868,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     // just pressed stays in view, clear of the arrow over the end of the chat.
     const said = list ? `${list.running}:${list.choosing}:${list.words}` : ended;
     useEffect(() => {
-        if (said && main.current === document.activeElement) main.current?.scrollIntoView?.({ block: 'nearest' });
+        if (said && main.current === document.activeElement) scrollIntoViewWithin(main.current, { boundary: document.body });
     }, [said]);
     const state = list
         ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
