@@ -162,7 +162,7 @@ const menuRow = (doc, label) => $$(doc, '[role="menuitem"]').find(b => (b.textCo
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
 /** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
-const saysKept = (root) => /Ratings kept on this device\. You can close this page\. They're sent once your computer (is on|can save them) and this page is open\./.test(text(root));
+const saysKept = (root) => /Ratings saved on this device\. They're sent when the app is open and your computer (is on|can save them)\./.test(text(root));
 
 const mkCards = () => [1, 2, 3].map(id => ({
     id, node_id: 1, front: `Question ${id}`, back: `Answer ${id}`, difficulty: 0,
@@ -427,7 +427,7 @@ for (const kind of ['view', 'global']) {
         check(`${kind}, a rating ${when}: only its undo waits, on the card it was for`,
             text(doc.body).includes('Question 1') && globalThis.__kept().map(a => a.kind).join() === 'undo', globalThis.__kept().map(a => a.kind).join());
         check('…which is asked again, with no word on what is saved',
-            text(doc.body).includes('How well did you know this?') && !/kept on this device|saved yet/i.test(text(doc.body)), text(doc.body).slice(-300));
+            text(doc.body).includes('How well did you know this?') && !/saved on this device|saved yet/i.test(text(doc.body)), text(doc.body).slice(-300));
         m.unmount();
     }
     // No storage takes it: closing the page would bring the rating back.
