@@ -144,9 +144,10 @@ function letGo(id: string, text: string): void {
     if (performance.now() - clearedAt > CLEARING_MS) unspill(id, text);
 }
 
-export function hasFirstCopy(id: string): boolean {
-    try { return window.localStorage.getItem(PREFIX + id) !== null; } catch { return false; }
+function firstCopy(id: string): string | null {
+    try { return window.localStorage.getItem(PREFIX + id); } catch { return null; }
 }
+export const hasFirstCopy = (id: string): boolean => firstCopy(id) !== null;
 
 function spilled(): WaitingAnswer[] {
     const found: WaitingAnswer[] = [];
@@ -226,12 +227,34 @@ function drop(id: string): void {
     if (held.delete(id)) publish();
 }
 
-/** The server has it, or it is not wanted any more. */
-export async function forgetAnswer(id: string): Promise<void> {
+/** What is behind a forgotten answer on the disk waits for its `after`, and not longer than this. */
+const AFTER_MS = 1_000;
+/**
+ * The server has it, or it is not wanted any more. This page knows it no longer
+ * from now on. The storages let go of it once `after` is done, and not at all
+ * when that fails: the next page then sends it again, which the server counts once.
+ */
+export async function forgetAnswer(id: string, after: Promise<unknown> | null = null): Promise<void> {
     drop(id);
-    unspill(id);
-    leaveOldList(id);
-    await onDisk(() => browserDisk!.remove(id));
+    if (!after) {
+        // At once, so that `diskDone` waits for it.
+        unspill(id);
+        leaveOldList(id);
+        await onDisk(() => browserDisk!.remove(id));
+        return ping();
+    }
+    const text = firstCopy(id);
+    const done = after.then(() => {
+        if (text !== null) unspill(id, text);
+        leaveOldList(id);
+        return true;
+    }, () => false);
+    const went = await onDisk(async () => {
+        const may = await Promise.race([done, new Promise<null>(ok => setTimeout(() => ok(null), AFTER_MS))]);
+        if (may) await browserDisk!.remove(id);
+        return may;
+    });
+    if (went?.value === null && await done) await onDisk(() => browserDisk!.remove(id));
     ping();
 }
 
@@ -275,6 +298,13 @@ export function onFoundMore(fn: () => void): () => void {
     return () => { readers.delete(fn); };
 }
 
+const newcomers = new Set<() => void>();
+/** Told when this page has read an answer it did not hold: another tab was given it. */
+export function onGivenElsewhere(fn: () => void): () => void {
+    newcomers.add(fn);
+    return () => { newcomers.delete(fn); };
+}
+
 /** Read what every tab has written. Answers held by a disk that would not be read now stay as they were. */
 export async function readAnswers(): Promise<void> {
     mendCleared();
@@ -293,9 +323,11 @@ export async function readAnswers(): Promise<void> {
     for (const id of [...loose, ...inOldList]) { const a = held.get(id); if (a) found.set(id, a); }
     for (const id of forgotten) found.delete(id);
     const refused = [...found.values()].filter(a => a.refused !== undefined && held.has(a.id) && held.get(a.id)!.refused === undefined);
+    const news = [...found.values()].some(a => a.refused === undefined && !held.has(a.id));
     held.clear();
     for (const [id, a] of found) held.set(id, a);
     publish();
+    if (news) for (const l of newcomers) l();
     for (const a of refused) for (const l of refusals) l(a);
     // Left in localStorage by a page that was closed, or by a disk that failed,
     // which may not have had the room there either.

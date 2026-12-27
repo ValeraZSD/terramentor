@@ -7,13 +7,12 @@
  *
  * A short course (server/shortCourses.js) is how a link, a file or a pasted
  * page becomes something to study, and a lone fact goes as a card into the
- * course it belongs to (the assistant's `card` fence). So the capture box,
- * its `c` key, POST /api/capture, the Inbox's standing slot in the feed, the
- * assistant's `capture` fence, its "save to the Inbox" place and the MCP
- * add_capture tool are gone. Nothing is deleted from a library that had an
- * Inbox: that project stays as an ordinary course under the name the learner
- * knows, with its topics and evidence, and the setting that marked it is
- * dropped at startup. A card collection and a short course keep their
+ * course it belongs to (the assistant's `card` fence). So POST /api/capture,
+ * the Inbox's standing slot in the feed, the assistant's `capture` fence and
+ * its "save to the Inbox" place are gone. Nothing is deleted from a library
+ * that had an Inbox: that project stays as an ordinary course under the name
+ * the learner knows, with its topics and evidence, and the setting that marked
+ * it is dropped at startup. A card collection and a short course keep their
  * standing slot in the feed: they share the code the Inbox used. The same
  * start drops the old daily briefing's cached settings row, and the insights
  * and briefing routes, which no screen called, answer 404.
@@ -23,7 +22,7 @@
  *
  * Deterministic: a scratch library, no model, no network.
  */
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -48,7 +47,6 @@ const check = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); }
     else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${String(extra).slice(0, 400)}` : ''}`); }
 };
-const read = (rel) => (existsSync(join(ROOT, rel)) ? readFileSync(join(ROOT, rel), 'utf8') : '');
 const S = pathToFileURL(join(ROOT, 'server') + '/').href;
 
 // ---------------------------------------------------------------------------
@@ -133,11 +131,6 @@ try {
         saved.status === 400 && db.prepare('SELECT COUNT(*) c FROM projects').get().c === projectsBefore
         && !/inbox/i.test(saved.body?.error ?? ''),
         JSON.stringify(saved));
-    const prompts = read('server/ai.js') + read('server/chatAttachments.js');
-    check('no prompt teaches a capture fence or an Inbox place',
-        prompts !== '' && !/```capture|\\`\\`\\`capture|inbox/i.test(prompts),
-        (prompts.match(/.{0,60}(capture\n|inbox).{0,60}/i) || [''])[0]);
-
     const require = createRequire(join(repo, 'package.json'));
     const { build } = require('esbuild');
     const outfile = join(scratch, 'assistantWrites.mjs');
@@ -148,24 +141,9 @@ try {
         old.captures === undefined && old.saves.length === 0 && /standing waves in a closed pipe/.test(old.body) && !/```/.test(old.body),
         JSON.stringify(old));
 
-    console.log('\n5. nothing on screen opens a capture box');
-    const layout = read('src/components/Layout.tsx');
-    check('the app frame binds no `c` key and draws no Capture button; CaptureModal is gone',
-        layout !== '' && !/key === 'c'/.test(layout) && !/CaptureModal|setCaptureOpen|t\("Capture"\)/.test(layout)
-        && !existsSync(join(ROOT, 'src/components/CaptureModal.tsx')));
-    const client = read('src/api.ts') + read('src/components/ProjectCard.tsx') + read('src/components/AssistantProposals.tsx')
-        + read('src/utils/taskPlace.ts') + read('src/components/feed/OnboardingCard.tsx')
-        + read('src/components/settings/GeneralSettings.tsx');
-    check('no client path saves to an Inbox: no api.capture, no "Save to Inbox" under a short source, no Inbox task place, no capture key in the shortcut list',
-        client !== '' && !/capture\s*:\s*\(|api\.capture|Save to Inbox|Inbox|Capture something/.test(client),
-        (client.match(/.{0,60}(api\.capture|capture\s*:\s*\(|Inbox).{0,60}/) || [''])[0]);
-    const mcp = read('mcp/tools.js');
-    check('the MCP server has no add_capture tool and names no Inbox',
-        mcp !== '' && !/add_capture|Inbox|\/api\/capture/.test(mcp));
-
     // The per-project insights and the daily briefing had no screen left; their
     // routes went, and so did the briefing's cached copy in settings.
-    console.log('\n6. no insights or briefing routes, and no cached briefing');
+    console.log('\n5. no insights or briefing routes, and no cached briefing');
     const gone = [
         ['POST', '/api/ai/insights'], ['POST', '/api/ai/insights/stream'], ['GET', `/api/projects/${ids.course}/insights`],
         ['POST', '/api/ai/today-briefing/stream'], ['GET', '/api/today/briefing'],

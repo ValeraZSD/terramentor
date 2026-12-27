@@ -1224,13 +1224,30 @@ async function drawApart(topics, threshold) {
  * @param {boolean} [opts.includeArchived]
  * @param {boolean} [opts.refresh] rebuild even if the cache is warm
  * @param {boolean} [opts.redraw] lay the whole map out again: every place moves
+ * @param {boolean} [opts.names] false: ask no model for region names now. The next
+ *   build asked for without it does, also one answered from the cache.
  */
 const inflight = new Map();
 const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
 /** The presses the map was drawn again for since the server started. */
 const pressesDone = new Set();
 
+/** The naming a build with `names: false` left for the next one, or null. @type {(() => void) | null} */
+let namesOwed = null;
+
 export function buildAtlas(opts = {}) {
+    const built = joinBuild(opts);
+    // On the side: whoever joins a running build gets that same promise back.
+    if (opts.names !== false) built.then((map) => {
+        if (!map.available) return; // its topics may be gone; the next map drawn replaces them
+        const name = namesOwed;
+        namesOwed = null;
+        name?.();
+    }, () => { /* the caller hears of a failed build */ });
+    return built;
+}
+
+function joinBuild(opts) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
@@ -1248,6 +1265,7 @@ async function buildAtlasNow({
     includeArchived = false,
     refresh = false,
     redraw = false,
+    names: nameNow = true,
 } = {}, sig) {
     // A library with no topics has nothing to map, whatever the model; that
     // is the reason to give, not the embedding model.
@@ -1390,7 +1408,9 @@ async function buildAtlasNow({
     // `onNamed` drops the atlas cache, because the cache key does not read region
     // names. It is a callback, not an import: regionNaming.js importing this
     // module back would be a cycle that `node --check` cannot see.
-    scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() });
+    const name = () => { scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() }); };
+    namesOwed = nameNow ? null : name;
+    if (nameNow) name();
 
     return value;
 }
