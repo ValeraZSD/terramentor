@@ -59,7 +59,10 @@ const app = routeTable('createProject');
 function screenFailure(record, error, said) {
     if (!record) return null;
     const fromModel = error?.httpStatus != null || error?.emptyReply === true || error?.looped === true;
-    const { error: text, messageKey, params } = fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
+    // Nothing answered, or the answer was no JSON: `said` is then only a reference
+    // number, while the task bar names the cause. A fixed text it is read from.
+    const cause = error?.message === 'fetch failed' ? 'fetch failed' : error instanceof SyntaxError ? 'The answer was not JSON' : null;
+    const { error: text, messageKey, params } = cause && !fromModel ? { error: cause } : fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
     return {
         message: fromModel ? withAccountMark(text, record.responseBody) : text,
         ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
@@ -435,6 +438,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             if (finalData) mirrorTask.finish();
             else if (userCancelled) mirrorTask.cancelled();
             else mirrorTask.fail(keyed("Your course wasn't created"));
+            // Deleted while it was being written: no failure to come back to.
+            if (projectId && !projectExistsStmt.get(projectId)) tasks.forgetFailedCreation(projectId);
         } catch (err) {
             console.error('[create] settling the creation task failed:', err?.message);
         }

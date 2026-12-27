@@ -93,6 +93,8 @@ let stallPlan = {};
 let calls = {};
 let stalled = {};
 let onStall = () => { };
+// Stages whose connection breaks, or that answer with a web page.
+let broken = null, webPage = null;
 
 const stub = createServer((req, res) => {
     let raw = '';
@@ -113,6 +115,11 @@ const stub = createServer((req, res) => {
             stalled[st] = (stalled[st] || 0) + 1;
             onStall(st);
             return;
+        }
+        if (st === broken) return req.socket.destroy();
+        if (st === webPage) {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end('<html>/srv/proxy/login</html>');
         }
         const content = answer(st, user);
         if (content == null) {
@@ -226,6 +233,46 @@ const timeouts = aiTimeoutsSince(before);
 ok(`the activity log holds one timeout per attempt (${timeouts.length})`, timeouts.length === 3);
 ok('the project is marked unfinished',
     !!r.id && !!db.prepare("SELECT 1 FROM nodes WHERE project_id = ? AND is_note = 1 AND title = 'This course isn''t finished yet'").get(r.id));
+
+// ---- 3b. the run screen names the cause the task bar names ------------------------
+console.log('\n=== no answer, and an answer that is no JSON ===');
+const { plainCause } = await (async () => {
+    const { build } = await import('esbuild');
+    const { outputFiles } = await build({
+        entryPoints: [new URL('../src/utils/failureCause.ts', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
+        bundle: true, format: 'esm', write: false, logLevel: 'silent',
+        plugins: [{ name: 'i18n', setup(b) {
+            b.onResolve({ filter: /i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const k = (s) => s; export default { t: (s) => s, language: "en" };' }));
+        } }],
+    });
+    return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
+})();
+const causeOf = (record) => (record ? plainCause(record)?.messageKey : undefined);
+// Room for the retries of a broken connection, which wait between attempts.
+if (allowances) allowances.splice(0, allowances.length, 30_000, 30_000, 30_000);
+broken = 'categories';
+r = await create('Waves and Light 3b', {});
+broken = null;
+ok('a model that does not answer: the screen says what the task bar says', causeOf(r.error?.failure) === "The AI model app on this computer isn't running. Open it, then try again."
+    && causeOf(r.task?.failure) === causeOf(r.error?.failure), JSON.stringify([r.error?.failure, r.task?.failure?.message]));
+webPage = 'categories';
+r = await create('Waves and Light 3c', {});
+webPage = null;
+ok('an answer that is a web page: so it does there', /^The AI's answer could not be used/.test(causeOf(r.error?.failure) ?? '')
+    && causeOf(r.task?.failure) === causeOf(r.error?.failure), JSON.stringify([r.error?.failure, r.task?.failure?.message]));
+ok('...and the frame quotes nothing of the page', !!r.error && !/html|srv/.test(JSON.stringify(r.error)), JSON.stringify(r.error));
+
+// ---- 3d. the course is deleted while it is written -------------------------------
+if (allowances) allowances.splice(0, allowances.length, ...SHORT);
+let deleted = null;
+r = await create('Waves and Light 3d', { elements: Infinity }, {
+    whileStalled: () => {
+        deleted = db.prepare("SELECT id FROM projects WHERE name = 'Waves and Light 3d'").get()?.id;
+        void fetch(`${base}/api/projects/${deleted}`, { method: 'DELETE' });
+    },
+});
+ok('a course deleted while it was written leaves no failed row', !!deleted && !!r.error && !tasks.listTasks().some(t => t.projectId === deleted), JSON.stringify([deleted, r.error?.error, r.done]));
 
 // ---- 4. a cancel during a stall ---------------------------------------------------
 console.log('\n=== a cancel while a call is stalled ===');

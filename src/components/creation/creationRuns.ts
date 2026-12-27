@@ -416,7 +416,7 @@ async function consume(key: string, open: Stream) {
 /** `open`, clearing the dock chip of the attempt it replaces once the server
  *  has answered with a frame of its own: an attempt that never started (the
  *  server refused it, the network was down) leaves the old chip where it was.
- *  Best effort: a chip left behind still expires a few minutes later. */
+ *  Best effort: a chip left behind has its own dismiss. */
 const replacing = (taskId: string | null, open: Stream): Stream => async function* (signal) {
     let dropped = !taskId;
     for await (const frame of open(signal)) {
@@ -553,10 +553,13 @@ export async function cancelCreationRun(key: string) {
     settle(key, 'cancelled');
 }
 
-/** Forget a SETTLED run (its screen was closed, or its project opened). */
+/** Forget a SETTLED run (its screen was closed, its project opened, or the New
+ *  course form took its text). A failure was read by then, so its row leaves
+ *  the task bar too: nothing else would take it off. */
 export function dismissCreationRun(key: string) {
     const run = useCreationRuns.getState().runs[key];
     if (!run || isRunLive(run)) return;
+    if (run.status === 'error' && run.taskId) api.dismissTask(run.taskId).catch(() => { /* its own X is still there */ });
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);

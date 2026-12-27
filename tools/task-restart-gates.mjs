@@ -297,11 +297,20 @@ ok('…and leads back to that course', course?.failure?.origin?.surface === 'pro
 ok('the assistant turn keeps its conversation and question (the panel\'s Try again reads them)',
     Number.isInteger(turn?.meta?.conversationId) && turn?.meta?.message === QUESTION, JSON.stringify(turn?.meta));
 
+// Neither dismissed nor continued: another restart keeps both.
+await srv.kill();
+srv = await startServer();
+list = await srv.get('/api/tasks');
+ok('after another restart both are still there, still stopped',
+    [course, turn].every(x => list.some(t => t.id === x?.id && t.status === 'error' && t.failure?.interrupted === true)), JSON.stringify(list.map(t => [t.kind, t.status])));
+
 // Continue creating: the safe retry of a course.
 const offer = courseId ? await srv.get(`/api/ai/continue-creation/${courseId}`) : null;
 ok('the course offers Continue creating', offer?.canContinue === true, JSON.stringify(offer));
 const cont = courseId ? await frames(await srv.post('/api/ai/continue-creation', { projectId: courseId })) : [];
 ok('continuing it completes', cont.some(f => f.phase === 'complete'), JSON.stringify(cont.find(f => f.phase === 'error')));
+list = await srv.get('/api/tasks');
+ok('its stopped record leaves the list: the new run took over', !list.some(t => t.id === course?.id), JSON.stringify(list.map(t => [t.kind, t.status])));
 const courseTitles = courseId ? await titlesOf(srv, courseId) : [];
 ok(`the continued course has the control's tree, nothing written twice (${courseTitles.length} nodes)`,
     JSON.stringify(courseTitles) === JSON.stringify(controlTitles), JSON.stringify(courseTitles));
@@ -332,7 +341,7 @@ ok(`the question is in the conversation once, not twice (${asked})`, asked === 1
 ok('…followed by its one answer', rows.length === 2 && rows[1]?.role === 'assistant', JSON.stringify(rows.map(m => m.role)));
 
 // ---- dismissed stays dismissed ------------------------------------------------
-console.log('\n=== a dismissed record and a kept one, across another restart ===');
+console.log('\n=== a dismissed record and a continued one, across another restart ===');
 if (turn) await srv.del(`/api/tasks/${turn.id}`);
 list = await srv.get('/api/tasks');
 ok('the dismissed record leaves the list', !list.some(t => t.id === turn?.id));
@@ -340,7 +349,7 @@ await srv.kill();
 srv = await startServer();
 list = await srv.get('/api/tasks');
 ok('after another restart it is still gone', !list.some(t => t.id === turn?.id), JSON.stringify(list.map(t => [t.kind, t.status])));
-ok('the record not dismissed is still there, still stopped', list.some(t => t.id === course?.id && t.status === 'error' && t.failure?.interrupted === true),
+ok('and so is the one of the course that was continued', !list.some(t => t.id === course?.id),
     JSON.stringify(list.map(t => [t.kind, t.status])));
 ok('and nothing that finished is listed as stopped', !list.some(t => t.failure?.interrupted && t.id !== course?.id), JSON.stringify(list.map(t => [t.kind, t.id])));
 await srv.kill();
@@ -426,6 +435,29 @@ console.log('\n=== a record the store could not delete ===');
     const second = run('Second');
     await settled(second);
     ok('the next write to the store deletes it: it never comes back as stopped', !rows.has(first.id) && !rows.has(second.id), JSON.stringify([...rows.keys()]));
+
+    // A failed course is announced by its row alone, so no clock takes it.
+    console.log('\n=== a course that failed stays listed ===');
+    const clock = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...rest) => clock(fn, ms >= 60_000 ? 1 : ms, ...rest);
+    const creation = (projectId) => {
+        const handle = tasks.registerExternal({ kind: 'create_project', label: 'Volcanoes', origin: { surface: 'projects' }, cancel: () => { } });
+        if (projectId != null) handle.setProject(projectId, 'Volcanoes');
+        return handle;
+    };
+    const has = (handle) => tasks.listTasks().some(t => t.id === handle.id);
+    const [unmade, half, other, finished] = [creation(null), creation(71), creation(72), creation(73)];
+    for (const handle of [unmade, half, other]) handle.fail('fetch failed');
+    finished.finish();
+    await new Promise(r => clock(r, 60));
+    globalThis.setTimeout = clock;
+    ok('past the time a finished one is cleared, the failed ones are still there', !has(finished) && has(unmade) && has(half) && has(other), JSON.stringify([finished, unmade, half, other].map(has)));
+    const again = creation(71);
+    ok('continuing that course drops its failed row and no other', !has(half) && has(again) && has(other) && has(unmade));
+    again.finish();
+    tasks.forgetFailedCreation(72);
+    ok('...and so does deleting the course', !has(other) && has(unmade));
+    ok('one with no course goes when it is dismissed', tasks.dismissTask(unmade.id)?.ok === true && !has(unmade));
 }
 
 await new Promise(r => stub.close(r));

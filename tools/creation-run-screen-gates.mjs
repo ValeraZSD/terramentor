@@ -525,7 +525,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast() {} };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); } }; export const newAttemptId = () => "a";',
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
@@ -623,9 +623,10 @@ if (!HEAD) {
     await click(button('Open AI settings'));
     await elapse(400);
     const heldTask = { id: 't9', kind: 'create_project', label: 'Volcanoes', projectId: null };
-    check('nothing made: the screen closes, and Try again in the task bar still has the course', !dialog() && typeof screen.retryForTask(heldTask) === 'function');
+    check('nothing made: the screen closes, and Try again in the task bar still has the course', !dialog() && typeof screen.retryForTask(heldTask) === 'function' && !globalThis.__dismissed?.includes('t9'));
     check('...and the New course form gets the text and the files, once', JSON.stringify(screen.takeDraft()) === JSON.stringify(typed) && screen.takeDraft() === null);
     check('...and from then on the form alone: a second course from the task bar is not on offer', screen.retryForTask(heldTask) === undefined);
+    check('...and its failed row leaves the task bar', globalThis.__dismissed?.includes('t9'));
     await show({ ...refused, projectId: 1, tree: course(2, 'cancelled') });
     await click(button('Open AI settings'));
     await elapse(400);
