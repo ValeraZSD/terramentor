@@ -455,7 +455,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             else if (!whole.current && !holding.current && (complete.current === m.endedAt || moment.now - Math.max(0, m.endedAt) > UNANSWERED_S)) { readPlaces(true); whole.current = true; NAMED.set(memory, m.endedAt); g.redraw(); }
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
-            if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
+            if (m !== shown) { if (m.end !== shown?.end || m.front !== shown.front) g.redraw(); shown = m; shownAt = t; }
             const quiet = m.end !== null && t - Math.max(shownAt, changedAt.current) > QUIET_MS;
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
