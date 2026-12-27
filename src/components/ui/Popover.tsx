@@ -314,7 +314,7 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, on
     surfaceRef: RefObject<HTMLElement | null>;
     align: 'start' | 'end';
     gap?: number;
-    /** Opens on the side where it covers less, and stays on it. */
+    /** Opens above where that covers less than half as much, and stays on its side. */
     clear?: boolean;
     onClose: () => void;
 }): Placement | null {
@@ -358,7 +358,7 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, on
                 const p = at(side), w = p.width ?? Math.min(width, p.maxWidth ?? width);
                 return covers({ left: p.left, top: p.top, right: p.left + w, bottom: p.top + (p.maxHeight ?? height) }, [el, btn]);
             });
-            first.current = above < below ? 'above' : 'below';
+            first.current = above < below / 2 ? 'above' : 'below';
         }
         setPlace(at(first.current));
     }, [anchorRef, surfaceRef, align, gap, clear]);
@@ -556,7 +556,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
      *  name as focus enters, so a panel of plain text is heard, not silent. */
     describedBy?: string;
     align?: 'start' | 'end';
-    /** Opens above its button where that covers less of the page: for a button that floats over it. */
+    /** Opens above its button where that covers less than half as much of the page: for a button that floats over it. */
     clear?: boolean;
     /** The panel's width class (`w-72`); capped to the screen when narrower. */
     width: string;
