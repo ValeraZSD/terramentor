@@ -53,8 +53,9 @@ const BRACKETS = /\s*[([（【][^)\]）】]*[)\]）】]/g;
 export function wordKey(text, language) {
     let s = String(text ?? '').normalize('NFC').toLowerCase().replace(BRACKETS, ' ').replace(VOWEL_MARKS, '')
         .replace(/\s+/g, ' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
-    const bare = s.replace(ELIDED[language] ?? /^$/, '')
-        .replace(ARTICLES[language] ? new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'u') : /^$/, '');
+    let bare = s;
+    if (ELIDED[language]) bare = bare.replace(ELIDED[language], '');
+    if (ARTICLES[language]) bare = bare.replace(new RegExp(`^(?:${ARTICLES[language]}) (?=\\S)`, 'u'), '');
     if (bare) s = bare;
     return s;
 }
