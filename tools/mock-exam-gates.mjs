@@ -697,6 +697,12 @@ try {
             if (mock.gradeFor({ ...scale, total: 79, nTerm }, e) !== mock.gradeFor({ ...scale, total: 79 }, e)) off.push(e);
         }
         check('no N-term: the grade is the straight line, as before', off.length === 0);
+        const { NO_N_TERM } = await import(`data:text/javascript,${encodeURIComponent((await (await import('esbuild')).transform(readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'nTermText.ts'), 'utf8'), { loader: 'ts', format: 'esm' })).code)}`);
+        const apart = [];
+        for (const total of [40, 76, 79]) for (let e = 0; e <= total; e += 0.5) {
+            if (mock.gradeFor({ ...scale, total }, e) !== mock.gradeFor({ ...scale, total, nTerm: NO_N_TERM }, e)) apart.push(`${e}/${total}`);
+        }
+        check('no N-term counts as the 1.0 the screens say, at every score', apart.length === 0, apart.slice(0, 4).join(', '));
 
         const paperOf = (extra) => ({ title: 'Central exam', minutes: 180, ...scale, parts: [{ question: '1', part: '', points: 76 }], ...extra });
         const add = (extra) => call('POST', papersPath, paperOf(extra));
@@ -770,7 +776,7 @@ try {
         const dialog = readFileSync(join(dir, 'AddPaperDialog.tsx'), 'utf8');
         check('neither result adds a line about topics showing it as practice',
             !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
-        check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points',
+        check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points, then the N-term',
             /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: nTerm === undefined \? t\([^\n]*\n\s*: nTerm != null && \(gradeMin !== 1 \|\| gradeMax !== 10\) \? t\([^\n]*\n\s*: null;/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));

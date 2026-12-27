@@ -1,6 +1,9 @@
 /** The highest N-term taken, as on the server (server/mockExams.js readNTerm). */
 export const MAX_N_TERM = 4;
 
+/** What no N-term amounts to on a 1 to 10 scale: points / total x 9 + 1 is the rule with N = 1. */
+export const NO_N_TERM = 1;
+
 /**
  * A typed N-term: null when empty, undefined when it is not one. Read as it is
  * published, "1,2", or with a point; "1," on the way to 1,2 is still a number.

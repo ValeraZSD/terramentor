@@ -7,7 +7,7 @@ import { api } from '../../api';
 import { useStore } from '../../store';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { failureText } from '../../utils/failureText';
-import { MAX_N_TERM, readNTerm } from './nTermText';
+import { MAX_N_TERM, NO_N_TERM, readNTerm, wholeNTerm } from './nTermText';
 import type { ExamPaper } from './mockExamTypes';
 
 /**
@@ -29,17 +29,18 @@ export function NTermField({ id, value, onChange, alone = false }: {
     alone?: boolean;
 }) {
     const { t } = useTranslation();
+    const fmt = useNumberFormat();
     const bad = readNTerm(value) === undefined;
     // The site's name stands in every language's sentence: that word is the link.
-    const [before, after] = t("The official correction of a Dutch central exam (vmbo, havo, vwo); it shifts the grade. Find it on examenblad.nl, and leave this empty until it is published.").split('examenblad.nl');
+    const [before, after] = wholeNTerm(t("A number set after a Dutch central exam (vmbo, havo, vwo) and added to the grade: a higher N-term gives a higher grade. Find it on examenblad.nl. Until it is published, leave this empty; it then counts as {{one}}.", { one: fmt(NO_N_TERM, { decimals: 1 }) })).split('examenblad.nl');
     return (
         <div>
             <label htmlFor={id} className={alone ? 'sr-only' : 'mb-1 block text-help font-medium text-strong'}>{t("N-term")}</label>
-            {/* The slip is said beside the field, so nothing below it moves. */}
-            <div className="flex items-center gap-3">
+            {/* The slip is said beside the field, so nothing below it moves; at large text it goes under it. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <TextInput id={id} inputMode="decimal" autoComplete="off" value={value} onChange={e => onChange(e.target.value)}
                     className={`!w-20 shrink-0 text-center tabular-nums ${bad ? '!border-warning' : ''}`} aria-describedby={`${id}-slip ${id}-help`} aria-invalid={bad || undefined} />
-                <p id={`${id}-slip`} aria-live="polite" className="min-w-0 text-sm text-warning">
+                <p id={`${id}-slip`} aria-live="polite" className={`text-sm text-warning ${bad ? 'min-w-[min(100%,10rem)] flex-1' : ''}`}>
                     {bad && t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM })}
                 </p>
             </div>
