@@ -99,9 +99,7 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     check('Undo takes the card back into the form', field(0).value === 'two' && field(1).value === 'twee' && !/twee/.test(c.host.textContent));
     p.typeInto(field(1), ''); p.typeInto(field(0), 'Canberra was founded in 1913.');
     field(0).setSelectionRange(24, 28); await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
-    p.typeInto(field(0), field(0).value);
-    field(0).setSelectionRange(2, 2);
-    await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
+    field(0).setSelectionRange(2, 2); await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
     check('hidden words go to the answer in the order of the sentence', field(0).value === '[...] was founded in [...].' && field(1).value === 'Canberra, 1913', `${field(0).value} / ${field(1).value}`);
     await p.click(dialog().querySelector('button'));
     check('closing it has the course count its cards again', p.sent('/api/projects/1/study-dashboard', 'GET').length > 0);
