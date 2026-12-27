@@ -581,7 +581,7 @@ section('a job started from Settings is watched there, so no notice says it star
         const start = files();
         await flush(2100);
         const middle = files();
-        const connected = /connected/.test(el.textContent);
+        const connected = /Connected/.test(el.textContent);
         await flush(2100);
         check('the count starts over with the press and moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
         check('the model stays "connected" while the count is read', connected);

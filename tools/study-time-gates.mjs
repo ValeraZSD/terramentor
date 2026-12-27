@@ -60,7 +60,7 @@ const eq = (label, got, want) => check(label, Object.is(got, want) || JSON.strin
 const section = (s) => console.log(`\n--- ${s} ---`);
 
 const stub = join(scratch, 'stub.js');
-writeFileSync(stub, "export const uiLocale = () => 'en-US';\nexport const k = (s) => s;\nexport default {};\n");
+writeFileSync(stub, "export const uiLocale = () => 'en-US';\nexport const k = (s) => s;\nexport default { t: (key, vars) => String(key).replace(/{{(\\w+)}}/g, (_, name) => String(vars?.[name])) };\n");
 async function bundleClient(entry) {
     const outfile = join(scratch, entry.replace(/[\\/]/g, '_').replace(/\.tsx?$/, '.mjs'));
     await esbuild.build({

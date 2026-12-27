@@ -5,7 +5,7 @@
 //
 // Why this exists: a ```animation brief with no cached drawing threw a plain
 // Error out of resolveVisualSpec, and VisualBlock drew it as the amber
-// "Couldn't render this animation: … Use Fix with AI" card — over the NORMAL
+// "Couldn't draw this: … Use Fix with AI" card — over the NORMAL
 // state of every brief while its reply is still streaming, and of every brief
 // re-read from history. The learner read it as a failure, because it was
 // styled as one. The state is `undrawn` now, with its own calm card, and this
@@ -208,7 +208,7 @@ console.log('\n--- a brief while the reply is still streaming ---');
     await settle(600);
     check('says the scene is described and drawn once the reply finishes', /drawn once the reply finishes/.test(text()), text());
     check('shows what the picture will be about', /how a query vector scores every key/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/Couldn't draw this|Fix with AI/.test(text()), text());
     check('looks nothing up while the words are still changing', globalThis.__author.calls.length === 0, `${globalThis.__author.calls.length} calls`);
     check('offers no Draw button yet', !button(/Draw it/));
 
@@ -230,7 +230,7 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     await settle(600);
     check('exactly one cache lookup, nothing built', globalThis.__author.calls.length === 1 && globalThis.__author.calls[0].opts.cacheOnly === true, JSON.stringify(globalThis.__author.calls.map(c => c.opts)));
     check('offers to draw it from its description', /Ready to draw from this description/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/Couldn't draw this|Fix with AI/.test(text()), text());
     const draw = button(/Draw it/);
     check('offers Draw it', !!draw);
     // "Code", not "Source": the answer's own Sources line sits under the block.
@@ -416,7 +416,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
 // ---- "Fix this": a rebuild from the learner's note ------------------------------
 //
 // A rebuild that is cancelled, or brings back the same drawing, leaves the block
-// as it was: a good drawing stays on screen, not behind "Couldn't render:
+// as it was: a good drawing stays on screen, not behind "Couldn't draw this:
 // render failed", and a block that never drew keeps its error card and its Fix
 // with AI instead of being marked drawn with nothing drawn. The footer
 // names the job running NOW, and the panel hands focus back to its button.

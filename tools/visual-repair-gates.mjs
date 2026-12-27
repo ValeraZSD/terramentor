@@ -176,7 +176,7 @@ console.log('\n--- the renderer itself is broken (every spec throws) ---');
     await settle();
     check('no model repair is started for it', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
     check('the known-good spec was tried before deciding', globalThis.__plot.seen.length >= 2 && globalThis.__plot.seen.some(s => s !== BAD), JSON.stringify(globalThis.__plot.seen));
-    check('the card says the fault is the app\'s, not the graph\'s', /fault in the app/i.test(text()), text());
+    check('the card says the fault is the app\'s, not the graph\'s', /a fault of its own/i.test(text()), text());
     check('…with the renderer\'s own words kept for a bug report', /u is not a function/.test(text()), text());
     check('Fix with AI is not offered (a model cannot fix our code)', !button(/Fix with AI/), text());
     check('nothing was written back', written.length === 0);
@@ -189,7 +189,7 @@ console.log('\n--- the renderer\'s module never loaded ---');
     const m = globalThis.__mount(host, { kind: 'smiles', language: 'smiles', code: 'CCO', live: false, autoRepair: true, surface: 'lesson' });
     await settle();
     check('no model repair is started for a chunk that did not arrive', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
-    check('the card says the fault is the app\'s', /fault in the app/i.test(text()), text());
+    check('the card says the fault is the app\'s', /a fault of its own/i.test(text()), text());
     check('Fix with AI is not offered', !button(/Fix with AI/), text());
     m.unmount();
 }
@@ -238,7 +238,7 @@ console.log('\n--- a fault in the spec, and a repair that draws ---');
     check('the spec fault is sent for repair, once', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
     check('the fix is written back against the original', written.length === 1 && written[0][0] === BAD && written[0][1] === FIXED, JSON.stringify(written));
     check('the fix is what is drawn', drawn() === FIXED, String(drawn()));
-    check('no error card', !/Couldn't render/.test(text()), text());
+    check('no error card', !/Couldn't draw this/.test(text()), text());
     check('the server is told nothing (the task really is done)', globalThis.__repair.unusable.length === 0, JSON.stringify(globalThis.__repair.unusable));
     m.unmount();
 }
@@ -257,7 +257,7 @@ console.log('\n--- a broken verdict is not kept: the renderer recovers, a spec f
     const m = globalThis.__mount(host, { ...lesson, code: BAD });
     await settle(900);
     check('the spec fault is repaired (one broken verdict did not switch repair off)', globalThis.__repair.calls.length === 1, JSON.stringify(globalThis.__repair.calls));
-    check('…and the card no longer blames the app', !/fault in the app/i.test(text()), text());
+    check('…and the card no longer blames the app', !/a fault of its own/i.test(text()), text());
     m.unmount();
 }
 
@@ -279,7 +279,7 @@ console.log('\n--- the source changes while a repair of the old one is running -
     await settle(500);
     await settle(1200);
     check('the new source is what is drawn', drawn() === NEW_GOOD, String(drawn()));
-    check('the old repair\'s failure does not land on it (no error card)', !/Couldn't render|fix did not draw/i.test(text()), text());
+    check('the old repair\'s failure does not land on it (no error card)', !/Couldn't draw this|fix did not draw/i.test(text()), text());
     check('…and the server is not told about a repair nobody is looking at', globalThis.__repair.unusable.length === 0, JSON.stringify(globalThis.__repair.unusable));
     check('nothing was written back', written.length === 0, JSON.stringify(written));
     m.unmount();

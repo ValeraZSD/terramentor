@@ -352,7 +352,7 @@ console.log('\n--- the PC looked too early: the phone\'s build starts, then fini
 
     await act(async () => { globalThis.__author.finishJoin({ spec: svg, cached: false }); });
     await settle();
-    check('the finished drawing is shown, with no reload', drawn() && !/Ready to draw/.test(text()) && !button(/Draw it/) && !/Couldn't render/.test(text()), text());
+    check('the finished drawing is shown, with no reload', drawn() && !/Ready to draw/.test(text()) && !button(/Draw it/) && !/Couldn't draw this/.test(text()), text());
     m.unmount();
 }
 
@@ -497,11 +497,11 @@ console.log('\n--- the PC joined the build and saw it fail; the phone tries agai
     await settle();
     await act(async () => { globalThis.__author.failJoin(new Error('the model returned no drawing')); });
     await settle();
-    check('the joined failure shows as the error card', /Couldn't render/.test(text()), text());
+    check('the joined failure shows as the error card', /Couldn't draw this/.test(text()), text());
     globalThis.__author.lookup = { spec: svg, cached: true };
     await tasksNow([task('t5', 'visual:k5', 'error'), task('t6', 'visual:k5', 'done')]);
     await settle();
-    check('the build that succeeded elsewhere replaces the error card', drawn() && !/Couldn't render/.test(text()), text());
+    check('the build that succeeded elsewhere replaces the error card', drawn() && !/Couldn't draw this/.test(text()), text());
     check('…with lookups only', built(globalThis.__author.calls).length === 0, opts(globalThis.__author.calls));
     m.unmount();
 }

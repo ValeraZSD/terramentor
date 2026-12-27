@@ -631,7 +631,7 @@ ok('a course that does not exist is a 404', (await preview([{ op: 'remove', node
 const many = Array.from({ length: 13 }, (_, i) => ({ op: 'add', parent: travel, title: `Phrase set ${i + 1}` }));
 const pm = (await preview(many)).json?.steps ?? [];
 ok('a thirteenth new topic is refused, the first twelve are not', pm.length === 13 && pm.slice(0, 12).every(s => s.ok)
-    && !pm[12].ok && /At most \{\{max\}\} new topics/.test(pm[12].reason ?? '') && pm[12].params?.max === 12, JSON.stringify(pm[12]));
+    && !pm[12].ok && /At most \{\{count\}\} new topics/.test(pm[12].reason ?? '') && pm[12].params?.count === 12, JSON.stringify(pm[12]));
 
 // ---- 9. what the assistant is told ---------------------------------------------------------
 section('9. the assistant is told the block only when its turn can read an outline');
