@@ -6,7 +6,7 @@ import type { Flashcard } from '../../types';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { failureText } from '../../utils/failureText';
 import {
-    CARD_FILE_MB, EMPTY_DRAFT, draftIsEmpty, draftMedia, keepDraft, makeGap, readCardFile, readDraft, sideIsEmpty,
+    CARD_FILE_MB, EMPTY_DRAFT, draftIsEmpty, draftMedia, hasFilesToRead, keepDraft, makeGap, readCardFile, readDraft, readDraftFiles, sideIsEmpty,
     type CardDraft, type CardFile, type CardFileKind, type CardSide, type FileRefusal,
 } from '../../utils/newCard';
 import { usePhysicalKeyboard } from '../../utils/platform';
@@ -65,7 +65,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<Notice | null>(null);
     /** The card just added and what it was written from, for Undo. */
-    const [last, setLast] = useState<{ card: Flashcard; draft: CardDraft } | null>(null);
+    const [last, setLast] = useState<{ card: Flashcard; draft: CardDraft; placeId: number; undo: boolean } | null>(null);
     const sending = useRef(false);
     /** The request under way, for a second Close on a server that does not answer. */
     const request = useRef<AbortController | null>(null);
@@ -86,7 +86,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         keepDraft(draftKey, next);
         setNotice(null);
     };
-    const setWords = (side: CardSide, words: string) => { write({ ...latest.current, [side]: words }); setShown(side); };
+    const setWords = (side: CardSide, words: string) => { write({ ...latest.current, [side]: words, unsure: false }); setShown(side); };
 
     // The files of a card that was added are needed until its Undo is gone.
     const lastFiles = useRef<CardFile[]>([]);
@@ -95,7 +95,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     useEffect(() => { gone.current = false; return () => { gone.current = true; letGo(); }; }, []);
 
     const close = () => {
-        if (!sending.current || closing.current) { request.current?.abort(); onClose(); } else closing.current = true;
+        if (closing.current || !(sending.current || reading.current)) { request.current?.abort(); onClose(); } else closing.current = true;
     };
     const settle = (ok: boolean) => {
         sending.current = false;
@@ -108,28 +108,60 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
     const refusal = (why: FileRefusal) => (why === 'too_large' ? t("This file is larger than {{mb}} MB.", { mb: CARD_FILE_MB })
         : why === 'not_picture' ? t("That file is not a picture the app can show.")
             : t("That file is not a sound the app can play."));
-    const readFiles = async (side: CardSide, chosen: File[], kind: CardFileKind | undefined, before: Promise<boolean> | null) => {
-        let ok = await (before ?? true);
+    /** The work on this card's files, one after another. False when one of them did not get in. */
+    const read = (work: () => Promise<boolean>) => {
+        const before = reading.current;
+        const run = (async () => { const ok = await (before ?? true); return await work() && ok; })().finally(() => {
+            if (reading.current !== run) return;
+            reading.current = null;
+            if (!closing.current || sending.current || gone.current) return;
+            closing.current = false;
+            void run.then(ok => { if (ok) onClose(); });
+        });
+        reading.current = run;
+    };
+    // An earlier page kept files with this card's words.
+    useEffect(() => {
+        if (!hasFilesToRead(draftKey)) return;
+        read(async () => {
+            const { files, whole } = await readDraftFiles(draftKey);
+            if (whole && !files.front.length && !files.back.length) return true;
+            const now = latest.current;
+            const add = (side: CardSide) => [...now.files[side], ...files[side].filter(f => !now.files[side].some(n => n.kind === f.kind))];
+            write({ ...now, files: { front: add('front'), back: add('back') } });
+            if (!whole) setNotice({ text: t("The picture or sound of this card could not be kept. Choose it again.") });
+            return whole;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const readFiles = async (side: CardSide, chosen: File[], kind: CardFileKind | undefined) => {
+        let ok = true;
         for (const file of chosen) {
             const ready = await readCardFile(file, kind).catch((): FileRefusal => (kind === 'audio' ? 'not_sound' : 'not_picture'));
             if (typeof ready === 'string') { setNotice({ text: refusal(ready) }); ok = false; continue; }
+            // Closed by a second press: the form of this card is not there any more.
+            if (gone.current) { releaseFile(ready.id); return false; }
             const now = latest.current;
             now.files[side].filter(f => f.kind === ready.kind).forEach(f => releaseFile(f.id));
-            write({ ...now, files: { ...now.files, [side]: [...now.files[side].filter(f => f.kind !== ready.kind), ready] } });
+            write({ ...now, files: { ...now.files, [side]: [...now.files[side].filter(f => f.kind !== ready.kind), ready] }, unsure: false });
             setShown(side);
         }
         return ok;
     };
     const attach = (side: CardSide, chosen: File[], kind?: CardFileKind) => {
         if (sending.current || !chosen.length) return;
-        const run = readFiles(side, chosen, kind, reading.current).finally(() => { if (reading.current === run) reading.current = null; });
-        reading.current = run;
+        read(async () => {
+            const ok = await readFiles(side, chosen, kind);
+            // The button that was pressed is gone with the file chosen, and the keyboard's place with it.
+            requestAnimationFrame(() => { if (keyboard && document.activeElement === document.body) focus(side); });
+            return ok;
+        });
     };
     const detach = (side: CardSide, file: CardFile) => {
         if (sending.current) return;
         releaseFile(file.id);
         const now = latest.current;
-        write({ ...now, files: { ...now.files, [side]: now.files[side].filter(f => f !== file) } });
+        write({ ...now, files: { ...now.files, [side]: now.files[side].filter(f => f !== file) }, unsure: false });
         focus(side);
     };
 
@@ -138,7 +170,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         if (!field) return;
         const made = makeGap(draft, field.selectionStart, field.selectionEnd);
         if (!made) { setNotice({ text: t("Select the word to hide first.") }); field.focus(); return; }
-        write({ ...latest.current, front: made.front, back: made.back });
+        write({ ...latest.current, front: made.front, back: made.back, unsure: false });
         requestAnimationFrame(() => { field.focus(); field.setSelectionRange(made.caret, made.caret); });
     };
 
@@ -148,7 +180,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
         setBusy(true);
         setNotice(null);
         // A photo still being made ready belongs to this card, not to the next.
-        if (reading.current && !await reading.current) { settle(false); return; }
+        if ((reading.current && !await reading.current) || gone.current) { settle(false); return; }
         const sent = latest.current;
         const missing: CardSide | null = sideIsEmpty(sent, 'front') ? 'front' : sideIsEmpty(sent, 'back') ? 'back' : null;
         if (missing) {
@@ -170,7 +202,8 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             letGo();
             lastFiles.current = [...sent.files.front, ...sent.files.back];
             write(EMPTY_DRAFT);
-            setLast({ card, draft: { ...sent, unsure: false } });
+            // One that was there already may not be this form's: it gets no Undo.
+            setLast({ card, draft: { ...sent, unsure: false }, placeId, undo: !existed });
             setShown('front');
             focus('front');
             onAdded(card);
@@ -179,7 +212,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             // No answer: the card may be there, so the next press must not call it a double.
             if (status === undefined) write({ ...sent, unsure: true });
             const unreached = isUnreached(e) || serverDown();
-            setNotice({ text: unreached ? t("Couldn't reach your computer, so this wasn't sent.") : failureText(e, t("The card could not be added.")), same });
+            setNotice({ text: unreached ? t("Couldn't reach your computer, so this card wasn't added. It is still here: try again.") : failureText(e, t("The card could not be added.")), same });
         } finally {
             settle(ok);
         }
@@ -200,6 +233,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             ok = true;
             lastFiles.current = [];
             write(last.draft);
+            setPlaceId(last.placeId);
             onRemoved(last.card.id);
             focus('front');
         } catch (e) {
@@ -226,7 +260,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
             label={label}
             files={draft.files[name]}
             aside={aside}
-            hint={hint && <p id={hintId} className="text-help text-muted">{hint}</p>}
+            hint={hint && <p id={`${hintId}-${name}`} className="text-help text-muted">{hint}</p>}
             disabled={busy}
             onFiles={(chosen, kind) => attach(name, chosen, kind)}
             onRemove={file => detach(name, file)}
@@ -238,8 +272,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
                     rows={2}
                     dir="auto"
                     maxLength={SIDE_MAX}
-                    aria-describedby={hint ? hintId : undefined}
-                    placeholder={name === 'front' && draft.files.front.some(f => f.kind === 'image') ? t("Which one is this?") : undefined}
+                    aria-describedby={hint ? `${hintId}-${name}` : undefined}
                     value={draft[name]}
                     readOnly={busy}
                     onChange={e => setWords(name, e.target.value)}
@@ -253,11 +286,12 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
 
     const done = last && t("Added: {{n}}", { n: sideInWords(last.card, 'front') });
     // Undo puts the last card back in the form, so it is offered only while the form is free.
-    const undoable = last && draftIsEmpty(draft);
+    const justAdded = last && draftIsEmpty(draft);
     return (
         <Modal
             isOpen
             onClose={close}
+            initialFocus={keyboard ? front : undefined}
             title={t("New card")}
             note={note}
             footer={<>
@@ -273,10 +307,10 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
                     </div>
                 )}
                 {/* A row of its own on a phone, so a second tap on Add card never lands on Undo. */}
-                {undoable && (
+                {justAdded && (
                     <div className="flex min-w-0 grow basis-60 items-center gap-3">
                         <p aria-hidden="true" className="min-w-0 truncate text-help text-muted">{done}</p>
-                        <Button onClick={() => void undo()} disabled={busy} icon={<Undo2 className="h-4 w-4" aria-hidden="true" />}>{t("Undo")}</Button>
+                        {last.undo && <Button onClick={() => void undo()} disabled={busy} icon={<Undo2 className="h-4 w-4" aria-hidden="true" />}>{t("Undo")}</Button>}
                     </div>
                 )}
                 <Button variant="primary" className="max-sm:grow" onClick={() => void add(!!notice?.same)} busy={busy} disabled={draftIsEmpty(draft)}>{notice?.same ? t("Add anyway") : t("Add card")}</Button>
@@ -289,7 +323,7 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
                     {places.length > 1 && (
                         <Field label={t("Section")}>
                             {id => (
-                                <Select id={id} disabled={busy} value={String(placeId)} onChange={v => { setPlaceId(Number(v)); setNotice(null); }}>
+                                <Select id={id} disabled={busy} value={String(placeId)} onChange={v => { setPlaceId(Number(v)); write({ ...latest.current, unsure: false }); }}>
                                     {places.map(p => <option key={p.id} value={String(p.id)}>{p.title}</option>)}
                                 </Select>
                             )}
@@ -307,8 +341,8 @@ export default function NewCard({ places, startAt, draftKey, note, onAdded, onRe
                         >
                             {t("Hide a word")}
                         </Button>
-                    ))}
-                    {side('back', t("Answer"), back, undefined, keyboard && t("Enter adds the card, Shift+Enter starts a new line."))}
+                    ), !draft.front.trim() && draft.files.front.some(f => f.kind === 'image') && t("Left empty, the card asks \"Which one is this?\" over the photo."))}
+                    {side('back', t("Answer"), back, undefined, keyboard && t("Enter goes to the answer, then adds the card. Shift+Enter starts a new line."))}
                 </div>
                 <section aria-label={t("Preview")} className="min-w-0 flex-[2_1_15rem] space-y-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">

@@ -103,7 +103,7 @@ app.post('/api/import', (req, res) => {
         const warnings = [...header.warnings, ...tree.warnings];
         normalized = {
             project: header.project, nodes: tree.nodes, questionCount: tree.questionCount,
-            cardCount: tree.cardCount - dropBlankCards(tree.nodes, null, warnings), warnings,
+            cardCount: tree.cardCount - dropBlankCards(tree.nodes, null, warnings).length, warnings,
         };
     } catch (err) {
         if (err instanceof ImportError) return res.status(400).json(errorBody(err, 400));

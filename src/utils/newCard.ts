@@ -1,6 +1,7 @@
 import { sniffMediaType } from '../../server/fileKinds.js';
 import type { CardMediaRef, CardMediaSides } from '../components/CardMedia';
 import { prepareImage } from './attachImage';
+import { keepFiles, keptFilesOf } from './draftFiles';
 import { holdFile, releaseFile } from './unsavedFiles';
 
 /** The most one picture or sound of a card may take (`CARD_FILE_BYTES`, server/newCard.js). */
@@ -51,15 +52,33 @@ export function draftMedia(d: CardDraft): CardMediaSides {
 }
 
 // ---- kept until it is added --------------------------------------------------
-// The words in the browser's own storage, so a reload keeps them too; the files
-// while the page is open.
+// The words in the browser's own storage and the files in its database, so a
+// reload keeps both; the words can be read at once, the files a moment later.
 
 const storageKey = (place: string) => `terramentor.newCard.${place}`;
 const keptFiles = new Map<string, CardDraft['files']>();
 
+interface Stored { front?: unknown; back?: unknown; unsure?: unknown; files?: unknown }
+const stored = (place: string): Stored => {
+    try { return JSON.parse(localStorage.getItem(storageKey(place)) ?? '{}') ?? {}; } catch { return {}; /* no storage, or not ours */ }
+};
+const listed = (files: CardDraft['files']) => (['front', 'back'] as const).flatMap(side => files[side].map(f => ({ side, kind: f.kind, name: f.name, file: f.file })));
+
+/** Has this draft files that an earlier page kept? */
+export const hasFilesToRead = (place: string) => !keptFiles.has(place) && Number(stored(place).files) > 0;
+
+/** The files an earlier page kept for this draft. `whole` false when one is missing. */
+export async function readDraftFiles(place: string): Promise<{ files: CardDraft['files']; whole: boolean }> {
+    const files: CardDraft['files'] = { front: [], back: [] };
+    // Read first: a word typed meanwhile writes this again.
+    const named = Number(stored(place).files);
+    const kept = await keptFilesOf(place);
+    for (const f of kept) files[f.side].push({ id: holdFile(f.file), kind: f.kind, name: f.name, file: f.file });
+    return { files, whole: kept.length >= named };
+}
+
 export function readDraft(place: string): CardDraft {
-    let words: Partial<CardDraft> = {};
-    try { words = JSON.parse(localStorage.getItem(storageKey(place)) ?? '{}') ?? {}; } catch { /* no storage, or not ours */ }
+    const words = stored(place);
     return {
         front: typeof words.front === 'string' ? words.front : '',
         back: typeof words.back === 'string' ? words.back : '',
@@ -69,10 +88,11 @@ export function readDraft(place: string): CardDraft {
 }
 
 export function keepDraft(place: string, d: CardDraft) {
+    if (keptFiles.get(place) !== d.files) void keepFiles(place, listed(d.files));
     keptFiles.set(place, d.files);
     try {
         if (isUntouched(d)) localStorage.removeItem(storageKey(place));
-        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back, unsure: d.unsure }));
+        else localStorage.setItem(storageKey(place), JSON.stringify({ front: d.front, back: d.back, unsure: d.unsure, files: listed(d.files).length }));
     } catch { /* storage full or refused: the words stay in the form */ }
 }
 

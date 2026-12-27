@@ -562,7 +562,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                             />
                         </span>
                         <MenuPopover open={cardMenu} onClose={() => setCardMenu(false)} anchorRef={cardMenuRef} label={t("More cards")} align="end">
-                            <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); void handleGenerateFlashcards(); }}>{t("Write cards about this topic")}</MenuItem>
+                            <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); void handleGenerateFlashcards(); }}>{t("Generate cards about this topic")}</MenuItem>
                         </MenuPopover>
                     </>
                 ), runnable.length > 0

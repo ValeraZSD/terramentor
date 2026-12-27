@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 /**
  * tools/new-card-gates.mjs: a card the learner writes is kept, once, with its files.
- *
- *   node tools/new-card-gates.mjs
- * The server's half over HTTP, then the dialog in the real app page: what was
- * typed leaves the form only for a saved card.
+ * The server's half over HTTP, then the dialog in the real app page.
  */
 import { mkdtempSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,9 +12,7 @@ import { check, finish, json, page } from './lib/answerPage.mjs';
 export const SOURCES = ['server/newCard.js', 'src/utils/newCard.ts', 'src/utils/unsavedFiles.ts', 'src/components/flashcards/NewCard.tsx'];
 
 const scratch = mkdtempSync(join(tmpdir(), 'new-card-gates-'));
-process.env.DB_PATH = join(scratch, 'test.db');
-process.env.VAULT_ROOT = join(scratch, 'vault');
-process.env.DATA_DIR = scratch;
+Object.assign(process.env, { DB_PATH: join(scratch, 'test.db'), VAULT_ROOT: join(scratch, 'vault'), DATA_DIR: scratch });
 
 console.log('--- the server ---');
 {
@@ -41,7 +36,6 @@ console.log('--- the server ---');
     };
     const cards = () => db.prepare('SELECT * FROM live_flashcards ORDER BY id').all();
     const stored = () => readdirSync(scratch, { recursive: true }).filter(f => /[a-f0-9]{64}/.test(f)).length;
-
     const words = await send({ front: ' Where? ', back: 'There' });
     check('a card of words is saved as the learner\'s own and new', words.card?.front === 'Where?' && words.card.generated_by == null && words.card.next_review == null, JSON.stringify(words));
     const again = await send({ front: 'Where?', back: 'There' });
@@ -49,7 +43,6 @@ console.log('--- the server ---');
     const other = await send({ front: 'where? ', back: 'Here' });
     check('...the same question with another answer is asked about first', other.status === 409 && other.same?.id === words.card.id && cards().length === 1, JSON.stringify(other));
     check('...and added when the learner says so', (await send({ front: 'where?', back: 'Here', again: true })).card?.back === 'Here' && cards().length === 2);
-
     const sendFull = () => send({ front: '', back: 'Fiets' }, { front_image: [PNG, 'fiets.png'], back_audio: [MP3, 'fiets.mp3'] });
     const full = await sendFull();
     const media = JSON.parse(full.card?.media ?? '{}');
@@ -57,7 +50,6 @@ console.log('--- the server ---');
     check('...it stays beside the answer, and the card sent twice is still one', media.back?.some(m => m.hash === media.front[0].hash && !m.prompt) && (await sendFull()).existed === true, full.card?.media);
     const served = await Promise.all([media.front[0].hash, media.back[0].hash].map(h => fetch(`${base}/media/${h}`)));
     check('...both files are served', served.map(r => r.headers.get('content-type')).join() === 'image/png,audio/mpeg', served.map(r => r.status).join());
-
     const before = [cards().length, stored()].join();
     const refused = [
         await send({ front: 'Only a question', back: ' ' }), await send({ front: 'x', back: 'y' }, {}, section), await send({ front: 'x', back: 'y' }, {}, 999),
@@ -66,9 +58,11 @@ console.log('--- the server ---');
     ];
     check('an empty side, a section, no topic and a file that is not what it says are refused, and leave nothing behind',
         refused.every(r => r.status === 400 && r.error) && [cards().length, stored()].join() === before, JSON.stringify(refused.map(r => [r.status, r.error])));
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON flashcards BEGIN SELECT RAISE(ABORT, 'full'); END");
+    const failed = await send({ front: 'x', back: 'y' }, { back_audio: [Buffer.concat([MP3, PNG]), 'x.mp3'] });
+    check('a card that cannot be written leaves no file behind', failed.status === 500 && [cards().length, stored()].join() === before, failed.status);
     app.close();
 }
-
 console.log('--- the dialog ---');
 const ROUTE = '/api/nodes/5/flashcards';
 const open = async (options = {}) => {
@@ -88,7 +82,7 @@ const open = async (options = {}) => {
 const LISTS = { '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/5': () => json([]) };
 const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({ card: { ...JSON.parse(init.body.get('data')), id: ++id, node_id: 5, media: null }, existed: false }) }; };
 {
-    const { p, c, field, press, sent } = await open({ routes: saves() });
+    const { p, c, field, press, sent } = await open({ routes: { ...saves(), '/api/assistant/cards/102': () => json({ removed: true }) } });
     for (const [q, a] of [['one', 'een'], ['two', 'twee']]) {
         p.typeInto(field(0), q);
         await press(field(0));
@@ -101,7 +95,9 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     check('Enter in the answer adds the card and the form is ready for the next, by keyboard alone',
         sent().map(s => `${s.front}=${s.back}`).join() === 'one=een,two=twee' && !field(0).value && !field(1).value && p.w.document.activeElement === field(0), JSON.stringify(sent()));
     check('...and the topic lists both', /one/.test(c.host.textContent) && /twee/.test(c.host.textContent));
-    p.typeInto(field(0), 'Canberra was founded in 1913.');
+    await p.click(p.buttons(p.w.document, 'Undo')[0]);
+    check('Undo takes the card back into the form', field(0).value === 'two' && field(1).value === 'twee' && !/twee/.test(c.host.textContent));
+    p.typeInto(field(1), ''); p.typeInto(field(0), 'Canberra was founded in 1913.');
     field(0).setSelectionRange(24, 28); await p.click(p.buttons(p.w.document, 'Hide a word')[0]);
     p.typeInto(field(0), field(0).value);
     field(0).setSelectionRange(2, 2);
@@ -124,12 +120,11 @@ const saves = () => { let id = 100; return { ...LISTS, [ROUTE]: (init) => json({
     p.close();
     // The send that got no answer had arrived: the server says the card is there.
     const card = { id: 7, node_id: 5, front: 'half', back: 'written', media: null };
-    const later = await open({ routes: { ...LISTS, [ROUTE]: () => json({ card, existed: true }), '/api/assistant/cards/7': () => json({ removed: true }) }, storage });
+    const later = await open({ routes: { ...LISTS, [ROUTE]: () => json({ card, existed: true }) }, storage });
     check('...and a reload later it is there again', later.field(0).value === 'half' && later.field(1).value === 'written');
     await later.press(later.field(1));
     check('...until it is added, also when the lost send had arrived', later.sent().length === 1 && !later.field(0).value && !Object.keys(later.p.storageCopy()).some(k => k.includes('newCard')));
-    await later.p.click(later.p.buttons(later.p.w.document, 'Undo')[0]);
-    check('Undo takes the card back into the form', later.field(0).value === 'half' && !/half/.test(later.c.host.textContent));
+    check('...and gets no Undo, which could delete a card this form did not make', !later.p.buttons(later.p.w.document, 'Undo').length);
     later.p.close();
 }
 {
