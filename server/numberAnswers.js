@@ -375,19 +375,20 @@ const COUNTS = [
 const COUNT = String.raw`(\d|${COUNTS.map(([, names]) => names).join('|')})`;
 /** The question holds a number to work with, in digits or in words. */
 const COUNTED = new RegExp(String.raw`\p{Nd}|(?<!\p{L})(?:${COUNTS.slice(2).map(([, names]) => names).join('|')}|five|six|seven|eight|nine|ten|half|thirds?|quarters?)(?!\p{L})`, 'iu');
-const DECIMALS = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:decimals?(?:\s+places?)?|d\.?\s?p\b|places?\s+after|decimalen|cijfers?\s+achter|nachkommastellen?|stellen?\s+nach|décimales?|chiffres?\s+après|decimales|cifras\s+decimales|десятичн|десятков|знак\S*\s+(?:после|після)|цифр\S*\s+(?:после|після))`, 'iu');
-const FIGURES = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:significant|s\.?\s?f\b|significante|signifikante|chiffres?\s+significatifs?|cifras\s+significativas|значащ|значущ)`, 'iu');
+const DECIMALS = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:decimals?(?:\s+places?)?|d\.?\s?p\b|places?\s+after|decimalen|cijfers?\s+achter|dezimal(?:stellen?|en)|nachkommastellen?|stellen?\s+nach|décimales?|chiffres?\s+après|decimales|cifras\s+decimales|десятичн|десятков|знак\S*\s+(?:после|після)|цифр\S*\s+(?:после|після))`, 'iu');
+const FIGURES = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:signifi[ck]ant(?:en?)?[\s-]+(?:figures?|digits?|cijfers?|stellen?|ziffern?)|s\.?\s?f\b|chiffres?\s+significatifs?|cifras\s+significativas|значащ|значущ)`, 'iu');
 /** @type {[RegExp, number][]} */
 const PLACES = [
     [/nearest\s+(?:whole|integer|unit)|whole\s+number|heel\s+getal|gehelen|ganze\s+zahl|(?:à l'|au\s+nombre\s+)entier|número\s+entero|до\s+цел|до\s+ціл/iu, 0],
     [/nearest\s+tenth|tienden/iu, 1], [/nearest\s+(?:hundredth|cent)\b|honderdsten/iu, 2], [/nearest\s+thousandth|duizendsten/iu, 3],
-    [/nearest\s+ten\b|tientallen/iu, -1], [/nearest\s+hundred\b|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
+    [/nearest\s+ten[\s-]+thousand\b/iu, -4], [/nearest\s+hundred[\s-]+thousand\b/iu, -5], [/nearest\s+million\b/iu, -6],
+    [/nearest\s+ten\b(?![\s-]+(?:thousand|million))|tientallen/iu, -1], [/nearest\s+hundred\b(?![\s-]+(?:thousand|million))|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
 ];
 const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|≈/iu;
 const MOST = 'smallest|largest|least|greatest|lowest|highest|shortest|longest|minimum|maximum|kleinste?|grootste|laagste|hoogste|minimale?|maximale?|größte?|niedrigste|höchste|petite?|grande?|наименьш\\p{L}*|наибольш\\p{L}*|минимальн\\p{L}*|максимальн\\p{L}*|найменш\\p{L}*|найбільш\\p{L}*';
 const POSSIBLE = 'possible|could|can|might|mogelijke?|kan|kon|möglich\\p{L}*|kann|könnte|возможн\\p{L}*|может|можлив\\p{L}*|може';
 /** It asks how far a rounded number may be off: 8.5 is the upper bound of 8, not a way to write it. */
-const BOUNDS = new RegExp(String.raw`(?<!\p{L})(?:(?:upper|lower)\s+(?:bound|limit)s?|bounds|(?:boven|onder)grens|(?:obere|untere)\s+(?:grenze|schranke)|(?:верхн|нижн)\p{L}*\s+(?:границ|меж)\p{L}*|(?:${MOST})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${POSSIBLE})|(?:${POSSIBLE})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${MOST}))(?!\p{L})`, 'iu');
+const BOUNDS = new RegExp(String.raw`(?<!\p{L})(?:(?:upper|lower)\s+(?:bound|limit)s?|bounds|(?:boven|onder)grens|(?:obere|untere)\s+(?:grenze|schranke)|(?:верхн|нижн)\p{L}*\s+(?:границ|меж)\p{L}*|(?:${MOST})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${POSSIBLE})|(?:${POSSIBLE})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${MOST})|(?:${MOST})(?!\p{L})[^.?!]{0,60}\s(?:(?:that|which)\s+rounds?|d(?:at|ie)\s+afgerond|d(?:ie|as|er)\s+gerundet))(?!\p{L})`, 'iu');
 const EXACT = /\bexact|\bprecies|\bgenau|\bточн/iu;
 
 /** @param {string} word */
@@ -481,7 +482,8 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
     if (near(v.value, key)) return true;
     if (BOUNDS.test(question.question ?? '')) return false;
     if (asked && !asked.some) {
-        const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.abs(key) || 1));
+        // Figures count from the smaller of the two: 99.6 rounds to 100 in two, 96 does not.
+        const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.min(Math.abs(key), Math.abs(v.value)) || 1));
         const unit = 10 ** -places;
         if (Math.abs(Math.round(key / unit) * unit - key) > 1e-12 * Math.abs(key)) return false;
         // Half-way goes up: 13.5 is 14 as a whole number, not 13.
