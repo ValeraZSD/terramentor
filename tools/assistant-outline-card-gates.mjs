@@ -82,8 +82,8 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
-        // The review session the deck's page opens is not part of this.
-        b.onResolve({ filter: /\/GlobalFlashcardReview$/ }, () => ({ path: 'review', namespace: 'stub' }));
+        // The review session and the card form the deck's page opens are not part of this.
+        b.onResolve({ filter: /\/(GlobalFlashcardReview|NewCard)$/ }, () => ({ path: 'review', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
     },
 };
