@@ -809,6 +809,7 @@ const REASONS = {
     'components/ScheduleModal.tsx': [1, 'to go through, with the same notice in store.ts'],
     'components/StudyTools.tsx': [4, 'to go through'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
+    'components/projects/download.tsx': [2, 'a download that took minutes has ended, with what it lacks; one was removed from a menu that has closed'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
     'store.ts': [18, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed, and the answers that had waited for the computer, sent wherever the learner is'],
 };
