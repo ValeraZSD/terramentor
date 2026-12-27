@@ -1676,6 +1676,24 @@ section('reading is bounded per TURN, not only per call');
     const { findTopic, findDocument } = await import('../server/libraryReads.js');
     check('"%" and "_" name no topic and no document',
         ['%', '_', '%%'].every(tt => findTopic({ title: tt }) === null && findDocument({ title: tt }) === null));
+    // Titles in every script, and two topics with one name: told, never guessed.
+    const { readTopic } = await import('../server/libraryReads.js');
+    const { noTopicText, topicFor } = await import('../server/agentReads.js');
+    const course = (name) => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+    const topicIn = (p, title, note = 0) => Number(db.prepare('INSERT INTO nodes (project_id, title, is_note) VALUES (?, ?, ?)').run(p, title, note).lastInsertRowid);
+    const [oneP, twoP] = [course('Tie course one'), course('Tie course two')];
+    const scripts = [['Глагольный вид', 'ГЛАГОЛЬНЫЙ ВИД'], ['İstanbul ışığı', 'istanbul IŞIĞI'], ['Élan vital', 'ÉLAN VITAL'], ['Résumé café', 'résumé café'.normalize('NFD').toUpperCase()], ['Οδός Ερμού', 'ΟΔΟΣ'], ['Große Straße', 'GROSSE STRASSE'], ['Учёт времени', 'учет времени']]
+        .map(([title, asked]) => [topicIn(oneP, title), asked]);
+    const missed = scripts.filter(([id, asked]) => findTopic({ title: asked })?.id !== id).map(([, asked]) => asked);
+    check('a topic is found by its title in any case and script, with or without its accents', missed.length === 0, missed.join(', '));
+    const [tieA, tieB] = [topicIn(oneP, 'Twin topic'), topicIn(twoP, 'twin Topic')];
+    const tie = readTopic('TWIN TOPIC');
+    check('two topics with one title: neither is read, both are named with their id and course',
+        tie.count === 0 && findTopic({ title: 'TWIN TOPIC' }) === null && [tieA, tieB].every(id => tie.context.includes(`nodeId ${id}`)) && /Tie course one/.test(tie.context) && /Tie course two/.test(tie.context), JSON.stringify(tie));
+    check('...an outside agent is told the same', topicFor('twin topic') === null && [tieA, tieB].every(id => noTopicText('twin topic').includes(`nodeId ${id}`)), noTopicText('twin topic'));
+    topicIn(twoP, 'Twin topic', 1);
+    check('...the exact spelling settles it, and Material never competes with a topic',
+        findTopic({ title: 'Twin topic' })?.id === tieA && findTopic({ title: 'twin Topic' })?.id === tieB, JSON.stringify(findTopic({ title: 'Twin topic' })));
     check('the next turn starts with a fresh allowance', !!(await chatTools({ library: true }).find(t => t.name === 'read_document').run(String(notesId))).items);
 }
 

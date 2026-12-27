@@ -396,19 +396,87 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
 }
 
 /**
+ * A title as compared: case folded in every script (SQLite's `lower` knows only
+ * ASCII). Up, then down, so ß meets SS; Turkish İ, I, ı and i are one letter,
+ * and so are the two small sigmas.
+ */
+const titleKey = (s) => String(s ?? '').normalize('NFKC').toUpperCase().toLowerCase()
+    .replace(/i\u0307/g, 'i').replace(/ς/g, 'σ').normalize('NFC').replace(/\s+/g, ' ').trim();
+
+/** The same without accents: "Учет" for "Учёт", and Greek capitals, which carry none. */
+const bareKey = (s) => titleKey(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+
+/**
+ * Every topic a title names equally well: the same title, else the shortest
+ * ones containing it, each with its accents before without them. A topic goes
+ * before a piece of Material, and the exact spelling before another case of
+ * it. More than one is a tie.
+ */
+function topicsTitled(title) {
+    if (!titleKey(title)) return [];
+    const nodes = db.prepare('SELECT n.id, n.title, n.is_note FROM live_nodes n JOIN live_projects p ON p.id = n.project_id ORDER BY n.id').all();
+    const best = (list) => {
+        const topics = list.filter(n => !n.is_note);
+        return topics.length ? topics : list;
+    };
+    // The second form is made only when the first finds nothing.
+    const made = new Map();
+    const keyed = (keyOf) => {
+        if (!made.has(keyOf)) made.set(keyOf, { asked: keyOf(title), list: nodes.map(n => ({ ...n, key: keyOf(n.title) })) });
+        return made.get(keyOf);
+    };
+    for (const keyOf of [titleKey, bareKey]) {
+        const { asked, list } = keyed(keyOf);
+        const same = best(list.filter(n => n.key === asked));
+        if (!same.length) continue;
+        const spelling = String(title).normalize('NFC').trim();
+        const exact = same.filter(n => String(n.title).normalize('NFC').trim() === spelling);
+        return exact.length ? exact : same;
+    }
+    for (const keyOf of [titleKey, bareKey]) {
+        const { asked, list } = keyed(keyOf);
+        // A title of nothing but accents has no bare form, which every title holds.
+        const holding = asked ? best(list.filter(n => n.key.includes(asked))) : [];
+        if (!holding.length) continue;
+        const shortest = Math.min(...holding.map(n => n.key.length));
+        return holding.filter(n => n.key.length === shortest);
+    }
+    return [];
+}
+
+/**
  * The topic a reference names: a nodeId, `projectId:nodeId` (the markers'
- * spelling), or a title (exact, then the shortest containing it).
+ * spelling), or a title (`topicsTitled`). Null for none, and for a title that
+ * names several: `topicTieText` says which.
  */
 export function findTopic(ref) {
-    const cols = `SELECT n.id, n.title, ${LEAF_STATUS} AS status, n.description, n.notes, n.is_note, n.project_id, n.parent_id,
-                         p.name AS project_name
-                  FROM live_nodes n JOIN live_projects p ON p.id = n.project_id`;
-    if (ref?.id != null) return db.prepare(`${cols} WHERE n.id = ?`).get(ref.id) || null;
-    const title = String(ref?.title || '').trim();
-    if (!title) return null;
-    return db.prepare(`${cols} WHERE lower(n.title) = lower(?) ORDER BY n.is_note, n.id LIMIT 1`).get(title)
-        || db.prepare(`${cols} WHERE instr(lower(n.title), lower(?)) > 0 ORDER BY n.is_note, length(n.title), n.id LIMIT 1`).get(title)
-        || null;
+    let id = ref?.id;
+    if (id == null) {
+        const named = topicsTitled(ref?.title);
+        if (named.length !== 1) return null;
+        id = named[0].id;
+    }
+    return db.prepare(`SELECT n.id, n.title, ${LEAF_STATUS} AS status, n.description, n.notes, n.is_note, n.project_id, n.parent_id,
+                              p.name AS project_name
+                       FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?`).get(id) || null;
+}
+
+/** The most topics a tie names; the rest are counted. */
+const TIE_MAX = 10;
+
+/** What a title that names several topics is answered with, or null when it does not. */
+export function topicTieText(ref) {
+    if (ref?.id != null) return null;
+    const named = topicsTitled(ref?.title);
+    if (named.length < 2) return null;
+    const where = db.prepare(`SELECT n.title, p.name AS project, u.title AS section FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
+                              LEFT JOIN live_nodes u ON u.id = n.parent_id WHERE n.id = ?`);
+    const lines = named.slice(0, TIE_MAX).map(({ id }) => {
+        const n = where.get(id);
+        return `- nodeId ${id} · ${n.title} · project "${n.project}"${n.section ? `, under "${n.section}"` : ''}`;
+    });
+    if (named.length > TIE_MAX) lines.push(`- and ${named.length - TIE_MAX} more`);
+    return `${named.length} topics match "${String(ref.title).trim()}" equally well, so none was picked:\n${lines.join('\n')}\nUse the nodeId of the one that is meant; if nothing says which, ask the learner.`;
 }
 
 /**
@@ -437,6 +505,8 @@ export function readTopic(arg, { budget = readBudget(), notes = true, lessons = 
         return { context: `"${arg}" does not name a topic. Call read_topic with a nodeId from project_state or find_in_library.`, count: 0, summary: 'nothing' };
     }
     const node = findTopic(ref);
+    const tie = node ? null : topicTieText(ref);
+    if (tie) return { context: tie, count: 0, label: ref.title, summary: 'several topics match' };
     if (!node) {
         return { context: `No topic ${ref.id != null ? `with nodeId ${ref.id}` : `titled "${ref.title}"`}. Use project_state or find_in_library for the real ids — never guess one.`, count: 0, label: ref.title || undefined, summary: 'no such topic' };
     }
