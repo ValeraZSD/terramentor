@@ -386,6 +386,7 @@ const NOT_DRIVEN = {
     'create.search_words': 'course creation',
     'short.write_now': 'course creation',
     'short.build': 'course creation',
+    'wordlist.choose': 'a word-list deck: no topic context',
     'wordlist.batch': 'a word-list deck: no topic context',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
     'feed.photo_parts': 'runs only when a topic learned by sight has photos and a lesson of several parts: part titles and photo names, covered by tools/topic-photos-gates.mjs',

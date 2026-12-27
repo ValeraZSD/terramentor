@@ -297,6 +297,8 @@ export function parseObjectOrNull(resp, key, how = {}) {
  * Extract the JSON object from model output, LaTeX-safely (`readReplyObject`
  * picks it out of any working before it). `key`, when given, is a field the
  * object must have, so an echoed example of another shape is skipped.
+ * @param {unknown} resp
+ * @param {{ lineBreaks?: boolean, key?: string | null }} [how]
  */
 export function parseObjectResponse(resp, { lineBreaks = false, key = null } = {}) {
     return readReplyObject(resp, (s) => escapeLatexBackslashes(s, { lineBreaks }),
