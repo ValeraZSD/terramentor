@@ -123,7 +123,7 @@ await require('esbuild').build({
                 // fields import them, and a stub missing a named export fails the build.
                 contents: `export const useStore = Object.assign((sel) => sel(globalThis.__store), { getState: () => globalThis.__store, setState: () => {}, subscribe: () => () => {} });
 export const themeKeyOf = (theme, tint) => theme + ':' + tint;
-export const isDarkTheme = (t) => t === 'dark';`,
+export const isDarkTheme = (t) => t === 'dark';export const refreshCourse = async () => {};`,
                 loader: 'js',
             }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
@@ -572,8 +572,8 @@ console.log('--- two sets that read the same ---');
 
     console.log('--- one writer at a time ---');
     await click(button(m.el, 'More questions'));
-    await click(button(m.el, 'More cards'));
-    await click([...dom.window.document.querySelectorAll('[role=menuitem]')].find(b => b.textContent.trim() === 'Write cards about this topic'));
+    await click(buttons(m.el).find(b => b.getAttribute('aria-label') === 'More cards'));
+    await click([...document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.trim() === 'Generate cards about this topic'));
     const go2 = button(m.el, 'Generate 5 questions');
     // Pressing it would detach the card stream: this tab would lose its progress and refresh.
     check('while cards are being written, Generate questions cannot be pressed', !!finishCards && !!go2 && go2.disabled,

@@ -21,6 +21,7 @@ import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
     insertImportedTree, newPerDaySetting, projectMediaNames, provenanceModel,
 } from '../courseFiles.js';
+import { dropBlankCards } from '../curriculumSchema.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
 import { wrap } from './request.js';
 import { nextProjectPosition } from './projectRows.js';
@@ -259,9 +260,7 @@ async function importBundleZip(zip, budget) {
 }
 
 async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_ZIP_LIMITS.maxTotalBytes } = {}) {
-    const course = await readBundleCourse(zip);
-    let { cardCount } = course;
-    const { manifest, project, nodes, warnings, questionCount } = course;
+    const { manifest, project, nodes, warnings, cardCount: cardsNamed, questionCount } = await readBundleCourse(zip);
     const { documents } = manifest;
 
     const twin = project.uuid ? db.prepare('SELECT id, name, version FROM live_projects projects WHERE uuid = ?').get(project.uuid) : null;
@@ -317,6 +316,7 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
 
     // The cards' media: blobs go to disk before the transaction (bundleCourse.js).
     const mediaByName = await restoreCardMedia(zip, nodes, charge, warnings);
+    let cardCount = cardsNamed - dropBlankCards(nodes, mediaByName, warnings).length;
     for (const m of mediaByName.values()) if (m.fresh) written.media.push(m.hash);
 
     try {
