@@ -309,7 +309,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 )}
                             </span>
                             {button && (
-                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2 touch:[@container_(max-width:20rem)]:mb-0 larger-ui:[@container_(max-width:20rem)]:mb-0">
+                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2 touch:[@container_(max-width:20rem)]:mb-0">
                                     {button.text}
                                 </Button>
                             )}

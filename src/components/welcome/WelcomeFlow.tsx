@@ -18,7 +18,7 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
-import StepBar from './StepBar';
+import StepBar, { useSaidInView } from './StepBar';
 import SignInStep from './SignInStep';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
@@ -148,6 +148,7 @@ export default function WelcomeFlow() {
     const aboutId = useId();
     const [about, setAbout] = useState('');
     const [aboutError, setAboutError] = useState('');
+    const aboutSaid = useSaidInView<HTMLParagraphElement>(aboutError);
     const savedAbout = useRef('');
     const typed = useRef(false);     // a read slower than the typing must not claim these words replaced it
     useEffect(() => {
@@ -232,6 +233,7 @@ export default function WelcomeFlow() {
 
     const login = useStartAtLogin();
     const [loginError, setLoginError] = useState(false);
+    const loginSaid = useSaidInView<HTMLParagraphElement>(loginError);
     const setStartAtLogin = async (next: boolean) => {
         setLoginError(false);
         if (!await login.set(next)) setLoginError(true);
@@ -306,7 +308,7 @@ export default function WelcomeFlow() {
                                             </span>
                                         </span>
                                     </label>
-                                    {loginError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
+                                    {loginError && <p ref={loginSaid} role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
                                 </div>
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
@@ -344,8 +346,8 @@ export default function WelcomeFlow() {
                             <p id={`${aboutId}-note`} className="text-sm text-muted">
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
-                            {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting} problem={aboutError}>
+                            {aboutError && <p ref={aboutSaid} role="alert" className="text-sm text-danger">{aboutError}</p>}
+                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
@@ -388,10 +390,10 @@ export default function WelcomeFlow() {
 /** Back on the left, the step's own buttons on the right. Every button keeps
  *  its own width at every size — on a narrow screen the group WRAPS, still
  *  right-aligned, rather than stretching into full-width bars. */
-function StepActions({ onBack, waiting = false, problem, children }: { onBack?: () => void; waiting?: boolean; problem?: string; children: React.ReactNode }) {
+function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
-        <StepBar problem={problem}>
+        <StepBar>
             {onBack
                 ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
