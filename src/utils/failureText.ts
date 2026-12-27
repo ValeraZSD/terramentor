@@ -3,7 +3,7 @@ import { serverText } from './serverText';
 
 /** The line server/ai.js writes when a model's endpoint refused: the request,
  *  its address, the status, then the reply. */
-const MODEL_REFUSAL = /^(?:Chat|Vision) request to (\S+) failed \((\d{3})\)/;
+const MODEL_REFUSAL = /^(?:(?:Chat|Vision) request to|GET) (\S+) failed \((\d{3})\)/;
 
 /**
  * Why a model's endpoint refused, in the interface language, from the line the
@@ -26,7 +26,10 @@ function modelRefusal(text: string): string | null {
  */
 export function aiFailure(text: string): string | null {
     const refusal = modelRefusal(text.trim());
-    if (refusal || !/^no model selected/i.test(text.trim())) return refusal;
+    if (refusal) return refusal;
+    // Nothing connected: the app's own sentence, kept as it is.
+    if (/^no AI model is connected/i.test(text.trim())) return serverText({ error: text.trim(), messageKey: text.trim() }) ?? null;
+    if (!/^(no model selected|fetch failed)/i.test(text.trim())) return null;
     const cause = plainCause({ message: text });
     return cause && (serverText({ error: cause.messageKey, ...cause }) ?? null);
 }

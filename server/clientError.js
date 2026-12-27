@@ -253,6 +253,7 @@ const AI_ANSWERED = {
     402: k("Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site."),
     403: k("The AI provider didn't accept your key. Check it in Settings → AI & Models."),
     404: k("The AI model wasn't found. Pick another one in Settings → AI & Models."),
+    408: k("The AI model took too long to answer. Try again."),
     429: k("The provider is limiting requests right now. Wait a moment and try again."),
 };
 // Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
@@ -266,6 +267,9 @@ const CHATGPT_SAID = [
     [/subscription_sharing_usage_limit_exceeded|ChatGPT plan's limit for this app is used up/i, k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.")],
     [/ChatGPT account or workspace cannot use its plan/i, k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.")],
 ];
+const REFUSED_HERE = k("{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.");
+/** @param {unknown} endpoint */
+const atOpenRouter = (endpoint) => /^https?:\/\/([\w-]+\.)*openrouter\.ai([:/]|$)/i.test(String(endpoint ?? ''));
 const AI_FAILED = k("The AI model had a problem on its side. Try again in a moment.");
 const AI_OTHER = k("The AI model didn't answer. Try again, or pick another one in Settings → AI & Models.");
 
@@ -283,7 +287,11 @@ export function aiSentence(err) {
     if (SPEND_LIMIT_RE.test(body)) return keyed(AI_LIMIT);
     const plan = CHATGPT_SAID.find(([said]) => said.test(body));
     if (plan) return keyed(plan[1]);
-    return keyed(NO_BALANCE_RE.test(body) ? AI_NO_CREDIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
+    if (NO_BALANCE_RE.test(body)) return keyed(AI_NO_CREDIT);
+    // OpenRouter says 401 for a key it does not know. Its 403 is about the
+    // request or the model: a moderated text, a provider's terms.
+    if (status === 403 && atOpenRouter(err.endpoint)) return keyed(REFUSED_HERE, { who: 'OpenRouter' });
+    return keyed(AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
 }
 
 /**

@@ -36,9 +36,10 @@ const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message ||
 
 /** What a ChatGPT plan refuses with: it has no key and no credit to speak of.
  *  Mirrors CHATGPT_SAID in server/clientError.js. */
+const PLAN_USED_UP = /subscription_sharing_usage_limit_exceeded|ChatGPT plan's limit for this app is used up/i;
 const CHATGPT_SAID: [RegExp, string][] = [
     [/sign-in has ended|not signed in to ChatGPT|ChatGPT no longer accepts this sign-in/i, k("The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.")],
-    [/subscription_sharing_usage_limit_exceeded|ChatGPT plan's limit for this app is used up/i, k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.")],
+    [PLAN_USED_UP, k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.")],
     [/ChatGPT account or workspace cannot use its plan/i, k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.")],
 ];
 
@@ -139,6 +140,9 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
+        // Its 403 is not about the key (a wrong one is a 401) but about the
+        // request or the model: a moderated text, a provider's terms.
+        if (f.httpStatus === 403 && atOpenRouter(f.endpoint)) return { messageKey: k("{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models."), params: { who: 'OpenRouter' } };
         if (atOpenRouter(f.endpoint)) return { messageKey: k("{{who}} didn't accept the key. Paste it again."), params: { who: 'OpenRouter' } };
         return { messageKey: k("The AI provider didn't accept your key. Check it in Settings → AI & Models.") };
     }
@@ -166,6 +170,7 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
         return unreachable(f.endpoint);
     }
+    if (f.httpStatus === 408) return { messageKey: k("The AI model took too long to answer. Try again.") };
     // Only where no status came back: a refusal that has one said why itself.
     if (f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(msg)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
@@ -252,6 +257,9 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
+    // A plan's limit lifts with time, whatever status it came with; so does a busy or broken server.
+    if (PLAN_USED_UP.test(`${f.message || ''} ${f.responseBody || ''}`)) return 'again';
+    if (!outOfCredit(f) && !spentLimit(f) && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
     return 'again';

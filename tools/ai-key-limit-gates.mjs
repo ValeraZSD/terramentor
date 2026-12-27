@@ -188,7 +188,7 @@ try {
             const note = jobs.getFallbackNotes().small;
             check(`${name}: the fallback note says the limit`, note?.kind === 'limit' && jobModels.fallbackCause?.(note) === 'limit', JSON.stringify(note));
             const said = clientError.errorBody(refusal(status, body), 500);
-            check(`${name}: the server's sentence names the limit, not the key or a wait`, /spending limit/.test(said?.messageKey ?? '') && !/API key|in a moment/.test(said?.messageKey ?? ''), JSON.stringify(said));
+            check(`${name}: the server's sentence names the limit, not the key or a wait`, /spending limit/.test(said?.messageKey ?? '') && !/your key|in a moment/.test(said?.messageKey ?? ''), JSON.stringify(said));
         }
         jobs.noteFallback('small', 0, refusal(429, '{"error":{"message":"slow down"}}'), 'model-a');
         check('a plain 429 fallback is still busy', jobModels.fallbackCause?.(jobs.getFallbackNotes().small) === 'busy', JSON.stringify(jobs.getFallbackNotes().small));
@@ -245,6 +245,17 @@ try {
         const PACE = { ...inUse(429, '{"error":{"message":"Too many tokens per minute"}}') };
         check('a pace of tokens a minute is a wait, not a request too long', /limiting requests/.test(plainCause(PACE)?.messageKey ?? '') && failureFix(PACE) === 'again', plainCause(PACE)?.messageKey);
         check('a spent limit is still a limit, not no credit', /spending limit/.test(plainCause(inUse(403, OR_KEY_LIMIT))?.messageKey ?? ''));
+        // OpenRouter's 403 is about the request or the model; its 401 is the key.
+        const MODERATED = '{"error":{"message":"Input was flagged","code":403}}';
+        check('OpenRouter refusing a request is not blamed on the key', /didn't let this AI model answer/.test(plainCause(atOR(403, MODERATED))?.messageKey ?? '')
+            && /didn't let this AI model answer/.test(clientError.aiSentence({ httpStatus: 403, responseBody: MODERATED, endpoint: 'https://openrouter.ai/api/v1' })?.messageKey ?? ''));
+        check('…while its 401 is', /didn't accept the key/.test(plainCause(atOR(401, '{}'))?.messageKey ?? ''));
+        check('a 408 is a model that took too long', /took too long/.test(plainCause(inUse(408, '{}'))?.messageKey ?? '') && /took too long/.test(clientError.aiSentence({ httpStatus: 408 })?.messageKey ?? ''));
+        check('a server that is loading offers Try again, whatever its sentence names', failureFix({ message: 'The provider answered with an error. Check the address and the key, or try again in a minute.', httpStatus: 503 }) === 'again');
+        // The course screen gets the message without the body.
+        const { withAccountMark } = await import('../server/spendLimit.js');
+        const cut = inUse(403, OR_LONG);
+        check('a limit named past the message\'s cut still reaches a screen without the body', /spending limit/i.test(plainCause({ message: withAccountMark(cut.message, cut.responseBody), httpStatus: 403 })?.messageKey ?? ''));
         // A refusal the app has no words for keeps what the provider said,
         // without the request line and the JSON around it.
         const odd = inUse(418, '{"error":{"message":"The teapot is busy brewing."}}');

@@ -833,6 +833,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: для моделі {{model}} закінчилися кошти, тому спробовано наступну.",
   "{{who}} answered with an error. Try again later.": "{{who}}: у відповідь прийшла помилка. Спробуйте пізніше.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}}: ключ не прийнято. Вставте його ще раз.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} не дозволив цій моделі ШІ відповісти. Спробуйте ще раз або виберіть іншу в Налаштуваннях → ШІ та моделі.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}}: кількість запитів зараз обмежено. Спробуйте знову трохи згодом.",
   "{{who}} took too long to answer. Try again.": "{{who}}: відповідь тривала надто довго. Спробуйте ще раз.",
   "{{width}} × {{height}} pixels_few": "{{width}} × {{height}} пікселі",

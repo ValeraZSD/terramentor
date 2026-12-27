@@ -368,6 +368,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} đã hết số dư, nên đã thử mô hình tiếp theo.",
   "{{who}} answered with an error. Try again later.": "{{who}} trả về lỗi. Hãy thử lại sau.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} không chấp nhận khóa. Hãy dán lại.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} không cho mô hình AI này trả lời. Hãy thử lại, hoặc chọn mô hình khác trong Cài đặt → AI & Mô hình.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} đang giới hạn lượt gọi. Hãy thử lại sau giây lát.",
   "{{who}} took too long to answer. Try again.": "{{who}} phản hồi quá lâu. Hãy thử lại.",
   "{{width}} × {{height}} pixels_other": "{{width}} × {{height}} pixel",

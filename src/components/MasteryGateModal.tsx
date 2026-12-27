@@ -12,7 +12,7 @@ import { gradeAnswer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
 import { aiRuntime, timeoutHint } from '../utils/aiHints';
 import { Explain } from './ui/Disclosure';
-import { failureText, plainReason } from '../utils/failureText';
+import { aiFailure, failureText, plainReason } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -399,7 +399,10 @@ export default function MasteryGateModal({
                             // never the sentence.
                             const reason = genErr?.message || '';
                             setErrorDetail(reason || null);
-                            if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
+                            const refused = aiFailure(reason);
+                            if (refused) {
+                                setError(refused);
+                            } else if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
                                 setError(t("The questions came back unreadable. Try again."));
                             } else if (reason.includes('Failed to generate')) {
                                 setError(t("The questions could not be written. Check in Settings → AI & Models that the model is connected."));

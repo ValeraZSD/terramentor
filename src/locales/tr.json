@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} için kredi bitmişti, bu yüzden sonraki model denendi.",
   "{{who}} answered with an error. Try again later.": "{{who}} bir hatayla cevap verdi. Daha sonra yeniden deneyin.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} anahtarı kabul etmedi. Yeniden yapıştırın.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} bu yapay zekâ modelinin cevap vermesine izin vermedi. Yeniden deneyin ya da Ayarlar → Yapay zekâ ve modeller bölümünden başka birini seçin.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} istekleri sınırlıyor. Birazdan yeniden deneyin.",
   "{{who}} took too long to answer. Try again.": "{{who}} çok geç cevap verdi. Yeniden deneyin.",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} piksel",

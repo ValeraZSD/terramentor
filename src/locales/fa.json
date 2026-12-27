@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: اعتبار {{model}} تمام شده بود، بنابراین مدل بعدی امتحان شد.",
   "{{who}} answered with an error. Try again later.": "{{who}} با یک خطا پاسخ داد. بعداً دوباره امتحان کنید.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} کلید را نپذیرفت. آن را دوباره بچسبانید.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} اجازه نداد این مدل هوش مصنوعی پاسخ دهد. دوباره امتحان کنید، یا مدل دیگری را در تنظیمات ← هوش مصنوعی و مدل‌ها انتخاب کنید.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} درخواست‌ها را محدود می‌کند. کمی بعد دوباره امتحان کنید.",
   "{{who}} took too long to answer. Try again.": "پاسخ {{who}} بیش از حد طول کشید. دوباره امتحان کنید.",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} پیکسل",

@@ -1143,6 +1143,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: نفد رصيد {{model}}، فتمت تجربة النموذج التالي.",
   "{{who}} answered with an error. Try again later.": "أجاب {{who}} بخطأ. حاول لاحقا.",
   "{{who}} didn't accept the key. Paste it again.": "لم يقبل {{who}} المفتاح. الصقه مرة أخرى.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "لم يسمح {{who}} لنموذج الذكاء الاصطناعي هذا بالإجابة. حاول مرة أخرى، أو اختر نموذجا آخر في الإعدادات ← الذكاء الاصطناعي والنماذج.",
   "{{who}} is limiting requests. Try again in a moment.": "يحد {{who}} من الطلبات حاليا. حاول مرة أخرى بعد قليل.",
   "{{who}} took too long to answer. Try again.": "استغرق {{who}} وقتا طويلا في الرد. حاول مرة أخرى.",
   "{{width}} × {{height}} pixels_few": "{{width}} × {{height}} بكسل",

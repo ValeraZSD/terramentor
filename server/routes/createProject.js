@@ -47,6 +47,7 @@ import { studyToday } from '../studyDay.js';
 import { nextProjectPosition, projectFieldError } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, keyed, KeyedError, publicBody } from '../clientError.js';
+import { withAccountMark } from '../spendLimit.js';
 
 const app = routeTable('createProject');
 
@@ -60,14 +61,15 @@ function screenFailure(record, error, said) {
     const fromModel = error?.httpStatus != null || error?.emptyReply === true || error?.looped === true;
     const { error: text, messageKey, params } = fromModel ? { error: record.message, messageKey: record.messageKey, params: record.params } : said;
     return {
-        message: text,
+        message: fromModel ? withAccountMark(text, record.responseBody) : text,
         ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
         looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
         final: record.final, noModel: record.noModel,
-        // Whose account is empty, so the screen can link its credits page.
-        ...(record.httpStatus === 402 ? { endpoint: record.endpoint } : {}),
+        // Who refused or did not answer, so the screen names the provider and
+        // links its credits page. The learner's own setting; no key is in it.
+        endpoint: record.endpoint,
     };
 }
 
@@ -572,7 +574,12 @@ async function checkModel(send) {
         const cause = healthCheck.messageKey
             ? new KeyedError(healthCheck.messageKey, healthCheck.params)
             : new KeyedError('AI provider is not available: {{reason}}', { reason: healthCheck.error });
-        throw Object.assign(cause, healthCheck.httpStatus && healthCheck.httpStatus !== 404 ? { httpStatus: healthCheck.httpStatus } : {});
+        // Paused, or nothing connected: said by the check, and the record's
+        // word for which button the screen offers.
+        throw Object.assign(cause,
+            healthCheck.httpStatus && healthCheck.httpStatus !== 404 ? { httpStatus: healthCheck.httpStatus } : {},
+            healthCheck.paused || healthCheck.noModel ? { final: true } : {},
+            healthCheck.noModel ? { noModel: true } : {});
     }
 
     const availableModels = healthCheck.models.map(m => m.name);

@@ -368,6 +368,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}：{{model}} 额度已用完，已改用下一个模型。",
   "{{who}} answered with an error. Try again later.": "{{who}} 返回了错误。请稍后重试。",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} 不接受这个密钥。请重新粘贴。",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} 不允许这个 AI 模型回答。请重试，或在“设置 → AI 与模型”中选择其他模型。",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} 正在限制请求。请稍后重试。",
   "{{who}} took too long to answer. Try again.": "{{who}} 回应时间过长。请重试。",
   "{{width}} × {{height}} pixels_other": "{{width}} × {{height}} 像素",

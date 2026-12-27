@@ -368,6 +368,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} kehabisan kredit, sehingga model berikutnya dicoba.",
   "{{who}} answered with an error. Try again later.": "{{who}} menjawab dengan galat. Coba lagi nanti.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} tidak menerima kuncinya. Tempel lagi.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} tidak mengizinkan model AI ini menjawab. Coba lagi, atau pilih yang lain di Pengaturan → AI & Model.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} sedang membatasi permintaan. Coba lagi sebentar lagi.",
   "{{who}} took too long to answer. Try again.": "{{who}} terlalu lama menjawab. Coba lagi.",
   "{{width}} × {{height}} pixels_other": "{{width}} × {{height}} piksel",

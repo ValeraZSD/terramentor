@@ -1619,7 +1619,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
  *  not (aiConnections.js tests a saved one through this). Throws on failure. */
 export async function listModelsFor(settings) {
     if (settings.provider === 'openai') return openAIListModels(settings, { timeoutMs: 10000 });
-    const ollama = new Ollama({ host: settings.ollamaUrl });
+    const ollama = createOllamaClient(settings);
     let timer;
     try {
         const listed = await Promise.race([
@@ -1638,7 +1638,7 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     if (settings.provider === 'openai') {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
-    const res = await new Ollama({ host: settings.ollamaUrl }).chat({
+    const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
         options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
@@ -1722,6 +1722,8 @@ export async function checkOllamaHealth(settings = getAISettings()) {
         // what a person can act on.
         const body = error.name === 'AbortError'
             ? keyed('The AI model took too long to answer. Try again.')
+            // Busy, or still loading a model, is its own trouble; any other status is the address.
+            : error.status_code === 429 || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
             : error.status_code ? keyed(ANSWERED_WRONG)
             : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
                 ? keyed("Ollama isn't running. Open it, then try again.")
@@ -2021,9 +2023,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         } else {
             // A fresh client per call, so `abort()` — which cancels every
             // in-flight request of the instance — can only ever hit this one.
-            const ollama = new Ollama({
-                host: settings.ollamaUrl,
-            });
+            const ollama = createOllamaClient(settings);
 
             const chatOptions = {
                 model: settings.model,

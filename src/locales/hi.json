@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} का क्रेडिट समाप्त हो गया था, इसलिए अगले मॉडल को आज़माया गया।",
   "{{who}} answered with an error. Try again later.": "{{who}} ने त्रुटि के साथ जवाब दिया। बाद में फिर कोशिश करें।",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} ने कुंजी स्वीकार नहीं की। उसे फिर से पेस्ट करें।",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} ने इस AI मॉडल को जवाब नहीं देने दिया। फिर कोशिश करें, या सेटिंग्स → AI और मॉडल में कोई दूसरा चुनें।",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} अनुरोधों को सीमित कर रहा है। थोड़ी देर में फिर कोशिश करें।",
   "{{who}} took too long to answer. Try again.": "{{who}} ने जवाब देने में बहुत देर लगाई। फिर कोशिश करें।",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} पिक्सेल",

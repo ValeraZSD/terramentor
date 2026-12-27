@@ -32,7 +32,7 @@ import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
 import { keyOf } from './clientError.js';
-import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
+import { withAccountMark } from './spendLimit.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
 import { parseJsonText } from './jsonRepair.js';
 
@@ -295,13 +295,8 @@ let backoffUntil = 0;
 // Why the last burst stopped and on which topic, for the page waiting on a
 // lesson it was writing: the facts `plainCause` reads on the client.
 let lastFailure = null;
-// The message as the page reads it: its start, and the provider's mark of a
-// spent limit or an empty account when that stands further down its reply.
-const failureLine = (err) => {
-    const line = String(err?.message || err).slice(0, 200);
-    const mark = [SPEND_LIMIT_RE, NO_BALANCE_RE].map(re => re.exec(String(err?.responseBody ?? ''))?.[0]).find(Boolean);
-    return mark && !line.includes(mark) ? `${line} … ${mark}` : line;
-};
+// The message as the page reads it.
+const failureLine = (err) => withAccountMark(err?.message || err, err?.responseBody, 200);
 // One pending kick for when the backoff ends, while a topic page waits on its
 // lesson. Armed from every burst that finds the backoff running, not only the
 // failing one: otherwise a topic opened inside the backoff waits with no writer
@@ -2420,9 +2415,9 @@ async function runBurst() {
             // The Ollama client says it as `status_code` (as server/ai.js reads it).
             httpStatus: err?.httpStatus ?? err?.status_code ?? null,
             model: err?.model ?? null,
-            // Whose account is empty, so the page can link its credits page.
-            // Or which address did not answer at all.
-            ...(err?.httpStatus === 402 || err?.message === 'fetch failed' ? { endpoint: err?.endpoint ?? null } : {}),
+            // Who refused, or which address did not answer at all: the page
+            // names the provider and links its credits page.
+            endpoint: err?.endpoint ?? null,
             // The rest of what `plainCause` and `failureFix` read, as a
             // task's failure record carries it (server/tasks.js).
             attempts: err?.attempts ?? null,

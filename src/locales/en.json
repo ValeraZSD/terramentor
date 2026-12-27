@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} was out of credit, so the next model was tried.",
   "{{who}} answered with an error. Try again later.": "{{who}} answered with an error. Try again later.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} didn't accept the key. Paste it again.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} is limiting requests. Try again in a moment.",
   "{{who}} took too long to answer. Try again.": "{{who}} took too long to answer. Try again.",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} pixel",

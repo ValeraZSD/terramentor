@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} had geen tegoed meer, dus is het volgende model geprobeerd.",
   "{{who}} answered with an error. Try again later.": "{{who}} antwoordde met een fout. Probeer het later opnieuw.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} heeft de sleutel niet geaccepteerd. Plak hem opnieuw.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} liet dit AI-model niet antwoorden. Probeer het opnieuw, of kies een ander in Instellingen → AI & Modellen.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} beperkt nu het aantal verzoeken. Probeer het zo opnieuw.",
   "{{who}} took too long to answer. Try again.": "{{who}} deed te lang over het antwoord. Probeer het opnieuw.",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} pixel",

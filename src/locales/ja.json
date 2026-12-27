@@ -368,6 +368,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}：{{model}}のクレジットが不足していたため、次のモデルを試しました。",
   "{{who}} answered with an error. Try again later.": "{{who}}がエラーを返しました。後でもう一度お試しください。",
   "{{who}} didn't accept the key. Paste it again.": "{{who}}がキーを受け付けませんでした。もう一度貼り付けてください。",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}}がこのAIモデルの応答を許可しませんでした。もう一度試すか、設定 → AIとモデル で別のモデルを選んでください。",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}}がリクエストを制限しています。少ししてからもう一度お試しください。",
   "{{who}} took too long to answer. Try again.": "{{who}}の応答に時間がかかりすぎました。もう一度お試しください。",
   "{{width}} × {{height}} pixels_other": "{{width}} × {{height}} ピクセル",

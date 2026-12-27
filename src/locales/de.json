@@ -523,6 +523,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: {{model}} hatte kein Guthaben mehr, daher wurde das nächste Modell versucht.",
   "{{who}} answered with an error. Try again later.": "{{who}} hat mit einem Fehler geantwortet. Versuch es später noch einmal.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}} hat den Schlüssel nicht akzeptiert. Füge ihn noch einmal ein.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} hat dieses KI-Modell nicht antworten lassen. Versuch es noch einmal, oder wähle ein anderes in Einstellungen → KI & Modelle.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}} begrenzt gerade die Anfragen. Versuch es gleich noch einmal.",
   "{{who}} took too long to answer. Try again.": "{{who}} hat zu lange für die Antwort gebraucht. Versuch es noch einmal.",
   "{{width}} × {{height}} pixels_one": "{{width}} × {{height}} Pixel",

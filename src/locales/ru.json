@@ -833,6 +833,7 @@
   "{{when}}: {{model}} was out of credit, so the next model was tried.": "{{when}}: у модели {{model}} закончились средства, поэтому перешли к следующей модели.",
   "{{who}} answered with an error. Try again later.": "{{who}}: в ответ пришла ошибка. Попробуйте позже.",
   "{{who}} didn't accept the key. Paste it again.": "{{who}}: ключ не принят. Вставьте его ещё раз.",
+  "{{who}} didn't let this AI model answer. Try again, or pick another one in Settings → AI & Models.": "{{who}} не разрешил этой модели ИИ ответить. Попробуйте ещё раз или выберите другую в Настройки → ИИ и модели.",
   "{{who}} is limiting requests. Try again in a moment.": "{{who}}: число запросов сейчас ограничено. Попробуйте снова чуть позже.",
   "{{who}} took too long to answer. Try again.": "{{who}}: ответ занял слишком много времени. Попробуйте ещё раз.",
   "{{width}} × {{height}} pixels_few": "{{width}} × {{height}} пикселя",
