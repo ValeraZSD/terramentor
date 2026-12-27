@@ -19,6 +19,7 @@ import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
+import { announce } from '../../utils/a11y';
 import { cardChange, COVER_NAME_MAX, MAX_COVERS, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nameThere, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { shortcutLetter } from '../../utils/escapeKey';
 import { hasPhysicalKeyboard } from '../../utils/platform';
@@ -376,7 +377,9 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             const gone = set ? [...new Set([...set.cards.map(c => c.id), ...(now.removedIds ?? [])])].filter(id => !ids.has(id)) : [];
             onSaved(now.rows);
             if (gone.length) onDeleted?.(gone);
-            addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
+            const told = set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length });
+            // The page behind shows them once this closes. With a next picture to cover it is out of sight.
+            if (more) addToast('success', told); else announce(told);
             if (found) setSearch(was => ({ ...was, pictures: was.pictures.map(p => (p.id === found.id ? { ...p, used: true } : p)) }));
             goOn();
         } catch (e: any) {
