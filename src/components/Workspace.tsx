@@ -4,8 +4,6 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
 import DetailPanel from './DetailPanel';
-import { TalkLineOverPage } from './talk/TalkLine';
-import { TalkEdgeOverPage } from './talk/TalkWay';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
@@ -564,9 +562,7 @@ export default function Workspace() {
                             className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
                             style={{ bottom: 'calc(var(--phone-nav-h, 0px) + var(--phone-task-h, 0px))', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-nav-h, 0px) - var(--phone-task-h, 0px))' }}
                         >
-                            <TalkLineOverPage />
                             <div className="min-h-0 flex-1"><DetailPanel /></div>
-                            <TalkEdgeOverPage />
                         </div>
                     ) : (
                         <aside

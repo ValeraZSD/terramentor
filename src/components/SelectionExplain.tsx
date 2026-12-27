@@ -269,6 +269,8 @@ export default function SelectionExplain() {
         // click would otherwise turn the card or open the notes' editor.
         const onDown = (e: PointerEvent) => {
             if (phase === 'offer' || boxRef.current?.contains(e.target as Node)) return;
+            // The running talk's control floats over this too: pausing the talk leaves it open.
+            if ((e.target as Element | null)?.closest?.('[data-over-dialogs], [data-panel-popover]')) return;
             close();
             endOutsidePress(e);
         };

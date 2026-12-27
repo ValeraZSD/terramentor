@@ -87,7 +87,8 @@ export function placePopover(
     const roomY = Math.max(0, maxY - minY);
 
     const width = Math.min(size.width, roomX);
-    const fitsX = (l: number) => l >= minX && l + width <= maxX;
+    // A button at the very edge stands a part of a pixel past the margin.
+    const fitsX = (l: number) => l > minX - 1 && l + width < maxX + 1;
     // In right to left the button's start edge is its right one.
     const start = rtl ? anchor.right - width : anchor.left;
     const end = rtl ? anchor.left : anchor.right - width;
@@ -651,9 +652,10 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
 /** The stacking layer of everything that floats from a button: `MenuPopover`,
  *  `PanelPopover`, `Select`'s list, the model picker. Above every dialog and
  *  sheet that can hold one of them (the mastery check `z-[55]`, the `z-[60]`
- *  dialogs, `ConfirmDialog` `z-[100]`): one opened inside them would otherwise
- *  open underneath, out of reach. Only the desktop quit screen sits higher,
- *  as the last thing the page shows. */
+ *  dialogs, `ConfirmDialog` `z-[100]`, the search `z-[106]`): one opened
+ *  inside them would otherwise open underneath, out of reach. Higher sit only
+ *  the running talk's control (`TalkFloat`, `z-[115]`) and the desktop quit
+ *  screen, as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
 
 /**

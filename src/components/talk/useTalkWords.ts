@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { useStore } from '../../store';
 import { useUsd } from '../live/PastSessions';
-import { talkMode, useTalk, type TalkMode } from './talk';
+import { preparedCount, talkMode, useTalk, type TalkMode } from './talk';
 
 /** The settings the tutor changes only by preparing it (server/settingActions.js). */
 const PREPARES = new Set(['change_setting', 'add_search_link', 'switch_search_link', 'remove_search_link']);
@@ -24,9 +25,25 @@ export function useLookingWords(): { head: string; query: string } {
     return { head: PREPARES.has(tool) ? t("Preparing a change…") : t("Looking it up…"), query: '' };
 }
 
+/** The topic the talk began on, and nothing while the learner is on another one or on another card of the feed: the tutor goes along with them. */
+export function useTalkTopic(): string {
+    const at = useStore(s => s.selectedNodeId);
+    const card = useStore(s => s.feedFocusItemId);
+    return useTalk(s => (at === s.nodeId || (at === null && (card === null || card === s.feedItemId)) ? s.title : ''));
+}
+
+/** How many changes it prepared; the assistant shows what each is. */
+export function usePreparedWords(): string {
+    const { t } = useTranslation();
+    const fmt = useNumberFormat();
+    const waiting = useTalk(preparedCount);
+    return waiting > 1 ? t("Changes the tutor prepared for you: {{n}}. Nothing changes until you confirm them in the assistant.", { n: fmt(waiting) })
+        : t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
+}
+
 /**
- * The talk's state in words, for the bar in the assistant and the assistant's
- * button on every other screen: one place, so the two never say different things.
+ * The talk's state in words, for the bar in the assistant and the control that
+ * floats over every other screen: one place, so the two never say different things.
  * `line` says what the learner can do now, or what became of the microphone.
  */
 export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
@@ -63,17 +80,6 @@ export function useTalkLines(): string[] {
     const { t } = useTranslation();
     return [t("Talk over it to interrupt."), t("Your microphone is off."), t("Wait a moment before you speak."), t("Say more if you were not finished."),
         t("You can type. The talk still costs."), t("Take your time."), t("Answer out loud, or type.")];
-}
-
-/** One word for each state, for the place where the assistant's name stands: the one now, and all of them, to measure. */
-export function useTalkWord(): { word: string; all: string[] } {
-    const { t } = useTranslation();
-    const mode = useTalk(talkMode);
-    const words: Record<TalkMode, string> = {
-        starting: t("Connecting", { context: 'talk' }), reconnecting: t("Connecting", { context: 'talk' }), listening: t("Listening"), speaking: t("Answering"),
-        thinking: t("Thinking", { context: 'talk' }), looking: t("Searching"), 'mic-off': t("Mic off"), paused: t("Paused"),
-    };
-    return { word: words[mode], all: [...new Set(Object.values(words))] };
 }
 
 /** Why a talk ended that the learner did not end, or nothing. */

@@ -266,6 +266,11 @@ if (typeof place === 'function') {
 } else {
     check('placePopover is exported', false);
 }
+{
+    // A wide window at 160%: the button stands at the margin, a part of a pixel past it.
+    const at = place({ left: 1200.4, right: 1272.4, top: 300, bottom: 344 }, { width: 460, height: 190 }, { left: 0, top: 0, right: 1280, bottom: 800 }, { align: 'end', span: true });
+    check('a panel at a button on the very edge keeps its own width', at.width === undefined && at.left === 812, JSON.stringify(at));
+}
 
 section('…and the app gives it that room');
 {
@@ -567,7 +572,6 @@ section('4. what floats from a button stacks above every dialog that can hold it
         // Named here: what sits at or above it, and why.
         const ABOVE = new Map([
             ['src/components/DesktopQuitScreen.tsx', 'the last thing the page shows: above everything'],
-            ['src/components/SearchBar.tsx', 'the search palette holds no menu, list or picker'],
         ]);
         const SAME = new Set(['src/components/ui/Sheet.tsx']); // the bottom sheet, at the same layer
         const files = globSync('src/**/*.tsx', { cwd: ROOT }).map(f => f.replace(/\\/g, '/'));
@@ -586,9 +590,6 @@ section('4. what floats from a button stacks above every dialog that can hold it
         }
         check(`every dialog, sheet and viewer layer is under the floating layer (z ${FLOAT})`, over.length === 0, over.join(', '));
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
-        const search = read('src/components/SearchBar.tsx');
-        check('…the search palette still holds no menu, list or picker',
-            !/<(MenuPopover|PanelPopover|Select|DropdownMenu|ModelPicker)\b/.test(search));
     }
 }
 

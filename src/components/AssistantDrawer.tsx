@@ -81,8 +81,8 @@ import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
 import { askInTalk, clearTalkNotice, forgetPreparedIn, preparedSeen, takeTalkDraft, useTalk } from './talk/talk';
-import { useAssistantCovered } from './talk/TalkLine';
-import { useTalkTopic } from './talk/TalkWay';
+import { useAssistantCovered } from './talk/useAssistantCovered';
+import { useTalkTopic } from './talk/useTalkWords';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -2366,7 +2366,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .finally(() => setLoadingHistory(false));
     };
 
-    // Changes the tutor prepared in a talk: the line under the header speaks of each until its answer is in view
+    // Changes the tutor prepared in a talk: the talk's floating control speaks of each until its answer is in view
     // here, and its press brings the conversation up.
     const prepared = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
@@ -2382,7 +2382,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
      *  check found), so the button at its foot stays until the reader touches the log. */
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
-    useEffect(() => {
+    // Before the next frame, which looks at what is in view: at the log's old place that may be the newest.
+    useLayoutEffect(() => {
         for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
         if (!open || covered || streaming || loadingHistory || !prepared.length) return;
         if (!preparedHere.length) {

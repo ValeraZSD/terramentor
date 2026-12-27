@@ -178,8 +178,6 @@ interface Props {
     /** The switch (top-right) and the player (bottom, centred). */
     children?: ReactNode;
     player?: ReactNode;
-    /** Stands over the map's controls (`MapOverlay`). */
-    above?: ReactNode;
     /**
      * The Map surface: the same planet unrolled onto a rectangular sheet (Braun stereographic,
      * `globeProjection.ts`) around the camera, so what the reader faces is
@@ -430,7 +428,7 @@ type Hit = HeldHit<AtlasRegion, AtlasTopic>;
 
 const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     regions, selectedId, onSelect, onOpenTopic, matches, dark, themeTint, accent,
-    colorMode, hues, trace, journeyStep, fullscreen, onToggleFullscreen, controls = true, clearDock = false, children, player, above,
+    colorMode, hues, trace, journeyStep, fullscreen, onToggleFullscreen, controls = true, clearDock = false, children, player,
     pace = DEFAULT_PACE, regionNames = true, capture = null, flat = false,
 }, ref) {
     const { t: tr } = useTranslation();
@@ -3379,7 +3377,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 style={{ cursor: 'grab' }}
             />
 
-            <MapOverlay top={children} player={player} above={above} onInset={onInset} onSwitch={onSwitch} clearDock={clearDock} controls={controls ? [
+            <MapOverlay top={children} player={player} onInset={onInset} onSwitch={onSwitch} clearDock={clearDock} controls={controls ? [
                 { icon: Plus, name: tr("Zoom in"), act: () => zoomBy(1.4) },
                 { icon: Minus, name: tr("Zoom out"), act: () => zoomBy(1 / 1.4) },
                 flat

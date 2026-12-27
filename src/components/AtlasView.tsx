@@ -36,8 +36,6 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
 import { failureText } from '../utils/failureText';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
-import { TalkLineOverPage } from './talk/TalkLine';
-import TalkWay from './talk/TalkWay';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -1205,8 +1203,6 @@ export default function AtlasView() {
             onWheelCapture={() => { taken.current++; }}
             onKeyDownCapture={() => { taken.current++; }}
         >
-            {/* Full screen covers the header and its line. */}
-            {fullscreen && <TalkLineOverPage />}
             <div className="relative min-h-0 flex-1">
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the
@@ -1234,8 +1230,6 @@ export default function AtlasView() {
                 clearDock={fullscreen || !narrow}
                 controls={!sheetCovers(narrow)}
                 player={player(narrow)}
-                // Full screen covers the assistant's button too: a talk going on is shown here.
-                above={fullscreen ? <TalkWay size="lg" className="pointer-events-auto !bg-popover border border-popover shadow-lg" /> : null}
             >
                 {surfaceSwitch}
             </GlobeMap>
