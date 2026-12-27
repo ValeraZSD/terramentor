@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Play, RotateCcw } from 'lucide-react';
 import { useStore, isDarkTheme } from '../../store';
 import { usePhysicalKeyboard } from '../../utils/platform';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { Button, IconButton } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import { codeTestsOf, runnableLanguage } from '../../runner/languages';
@@ -135,17 +136,20 @@ export default function CodeInput({ question, value, onChange, disabled, result,
                     </div>
                 )}
             </div>
-            <Suspense fallback={fallback}>
-                <CodeEditor
-                    value={shown}
-                    onChange={edit}
-                    language={language}
-                    readOnly={locked}
-                    dark={dark}
-                    placeholder={t("Write your solution here…")}
-                    autoFocus={autoFocus && !locked}
-                />
-            </Suspense>
+            {/* Without a connection the editor may not be on this device: the plain field stays. */}
+            <ErrorBoundary componentName="CodeEditor" fallback={() => fallback}>
+                <Suspense fallback={fallback}>
+                    <CodeEditor
+                        value={shown}
+                        onChange={edit}
+                        language={language}
+                        readOnly={locked}
+                        dark={dark}
+                        placeholder={t("Write your solution here…")}
+                        autoFocus={autoFocus && !locked}
+                    />
+                </Suspense>
+            </ErrorBoundary>
             {/* After Check, the tests; before it, the last Run. */}
             {result?.run && runnableLanguage(question.language) ? (
                 <TestRows run={result.run} language={runnableLanguage(question.language)!} />
