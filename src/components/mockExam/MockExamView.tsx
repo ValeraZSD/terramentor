@@ -268,7 +268,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
     const showConfirm = useStore(s => s.showConfirm);
     const dutch = useDutchExams(data.papers[0]?.projectId ?? 0);
     const rows = useMemo(() => [
-        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title, noNTerm: s.grade != null && usesNoNTerm(p, dutch) }))),
+        ...data.papers.flatMap(p => p.sittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: p.title, noNTerm: s.status === 'done' && s.grade != null && usesNoNTerm(p, dutch) }))),
         ...data.courseSittings.map(s => ({ s: s as MockListSitting | CourseListSitting, title: s.lookBack ? t("Look back") : t("From this course"), noNTerm: false })),
     ].sort((a, b) => b.s.startedAt.localeCompare(a.s.startedAt)), [data, t, dutch]);
     const dateFmt = useMemo(() => new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short' }), []);

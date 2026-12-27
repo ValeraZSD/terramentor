@@ -694,7 +694,7 @@ try {
         }
         const off = [];
         for (const nTerm of [null, undefined]) for (let e = 0; e <= 79; e += 0.5) {
-            if (mock.gradeFor({ ...scale, total: 79, nTerm }, e) !== mock.gradeFor({ ...scale, total: 79 }, e)) off.push(e);
+            if (mock.gradeFor({ ...scale, total: 79, nTerm }, e) !== Math.round((9 * e / 79 + 1) * 10 + 1e-9) / 10) off.push(e);
         }
         check('no N-term: the grade is the straight line, as before', off.length === 0);
         const { NO_N_TERM } = await import(`data:text/javascript,${encodeURIComponent((await (await import('esbuild')).transform(readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'nTermText.ts'), 'utf8'), { loader: 'ts', format: 'esm' })).code)}`);
