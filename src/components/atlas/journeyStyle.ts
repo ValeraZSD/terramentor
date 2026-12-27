@@ -134,6 +134,8 @@ export function paintHead(
 
 /** How far the rest of the library fades while one course is traced. */
 export const TRACE_REGION_DIM = 0.28;
+/** The name of a country the course only visits: read easily, and still behind the course's own. */
+export const TRACE_VISIT_NAME = 0.72;
 
 // ---- the camera's window on the journey -------------------------------------
 
