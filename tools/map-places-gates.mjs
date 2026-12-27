@@ -838,11 +838,9 @@ console.log('\n--- a library of one course, and one that is being written ---');
     wipe();
     const only = addCourse('Only', S.slice(0, 6), 4), alone = await buildAtlas();
     // From the first region over its neighbours: all of them, when they are one stretch of land.
-    const land = new Set(alone.regions.slice(0, 1));
-    for (const a of land) for (const b of alone.regions) if ((angleBetween(a.u, b.u) - a.cap - b.cap) * DEG < 8) land.add(b);
+    const land = new Set(alone.regions.slice(0, 1)); for (const a of land) for (const b of alone.regions) if ((angleBetween(a.u, b.u) - a.cap - b.cap) * DEG < 8) land.add(b);
     check('the lands of a first course lie side by side', alone.regions.length === 6 && land.size === 6 && noOverlap(alone), land.size);
-    naming(true);
-    const course = addProject('Being written'), texts = [], before = asked;
+    naming(true); const course = addProject('Being written'), texts = [], before = asked;
     vectorsFor = (input) => { texts.push(...input); return input.map((_, index) => ({ index, embedding: topicOf(S[9]) })); };
     const add = (parent, title, position) => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(course, parent, title, position).lastInsertRowid);
     const section = add(add(null, 'Phase', 0), 'Section', 0);
@@ -852,7 +850,9 @@ console.log('\n--- a library of one course, and one that is being written ---');
     check('its topics have a place while it is written, under the names the screen has for them',
         came.ready && movesOf(alone, came.atlas).at(-1) < 8 && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
     check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
-    naming(false);
+    vectorsFor = (input) => input.map((_, index) => ({ index, embedding: topicOf(S[10]) }));
+    const guests = addProject('Guests'), waits = async (...more) => { for (const t of more) db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(guests, t, 0); return (await mapArrivals(guests)).nodes.map(n => !!n.waits).join(); }, two = await waits('A', 'B'), three = await waits('C');
+    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false', `${two} | ${three}`); naming(false);
 }
 
 console.log('\n--- one at a time ---');

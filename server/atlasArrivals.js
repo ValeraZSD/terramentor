@@ -48,7 +48,8 @@ export function creationPaths(projectId) {
     return paths;
 }
 
-/** @typedef {{ atlas: Awaited<ReturnType<typeof buildAtlas>>, nodes: { id: number, path: string }[], ready: boolean }} Arrivals */
+/** `waits`: a guest on land that is not its course's, until enough topics like it have come to be a land of their own.
+ * @typedef {{ atlas: Awaited<ReturnType<typeof buildAtlas>>, nodes: { id: number, path: string, waits?: boolean }[], ready: boolean }} Arrivals */
 
 /** @type {Map<number, { now: Promise<Arrivals>, next: Promise<Arrivals> | null }>} */
 const asks = new Map();
@@ -89,5 +90,12 @@ async function arrivalsNow(projectId) {
     const map = await buildAtlas({ names: false });
     // What is on the map stays there, but nothing new gets a place: a picture of the run cannot be made of it.
     const atlas = embeddingRefused() ? { ...map, off: true } : map;
-    return { atlas, nodes: creationPaths(projectId), ready: !!sweep && !sweep.status && !sweep.skipped };
+    const guests = new Set(/** @type {{ id: number }[]} */ (db.prepare(
+        // Whose land it is the guests have no say in, as in `ownersOf` (`mapPlaces.js`).
+        `SELECT p.node_id id FROM map_places p JOIN live_nodes n ON n.id = p.node_id
+         WHERE n.project_id = ? AND p.loose = 1 AND (SELECT COALESCE(SUM(m.project_id = n.project_id), 0) * 2 <= COUNT(*)
+             FROM map_places o JOIN live_nodes m ON m.id = o.node_id WHERE o.region_id = p.region_id AND o.loose = 0)`
+    ).all(projectId)).map(g => g.id));
+    const nodes = creationPaths(projectId).map(n => (guests.has(n.id) ? { ...n, waits: true } : n));
+    return { atlas, nodes, ready: !!sweep && !sweep.status && !sweep.skipped };
 }

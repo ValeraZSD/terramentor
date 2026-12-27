@@ -2018,7 +2018,7 @@ export interface AtlasBridge {
 export interface AtlasArrivals {
     atlas: AtlasData;
     /** The course's nodes by the creation screen's own names (`p0s1t2`). */
-    nodes: { id: number; path: string }[];
+    nodes: { id: number; path: string; waits?: boolean }[];
     /** Every one of them has its vector; false when no embedding model answered. */
     ready: boolean;
 }

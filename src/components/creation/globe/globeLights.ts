@@ -36,7 +36,7 @@ const LIMB = 0.34;
 /** A light under a name loses this much of itself, from this many pixels beside it on. */
 const UNDER = 0.6;
 const UNDER_PX = 10;
-/** The glow of a phase that is written falls to this once the next one lights up, in so many seconds: what glows is the phase that is named. */
+/** The glow of a phase falls to this once another one lights up, in so many seconds: what glows is the phase that is named. */
 const PAST = 0.4;
 const PAST_S = 1.6;
 
@@ -79,6 +79,22 @@ export function litFrom(topic: SceneTopic, place: Place): number {
     const doneAt = topic.doneAt ?? Infinity;
     // Known since the picture began: what was written before that is lit already, without a flight.
     return place.at > 0 ? Math.max(doneAt, place.at + 0.35) : doneAt;
+}
+
+/** How much each phase glows, 0 to 1, from its lights in the order they `land`: the phase of the last one comes up, the others go down. */
+export function glowOf(landed: { phase: number; land: number }[], now: number, takes: number): Map<number, number> {
+    const levels = new Map<number, number>();
+    let lead = -1, since = 0;
+    const until = (at: number) => { for (const [p, l] of levels) levels.set(p, clamp(l + (p === lead ? 1 : -1) * (at - since) / takes, 0, 1)); since = at; };
+    for (const { phase, land } of landed) {
+        if (land > now) break;
+        if (phase === lead) continue;
+        until(land);
+        lead = phase;
+        if (!levels.has(lead)) levels.set(lead, 1);
+    }
+    until(now);
+    return levels;
 }
 
 /** How many topics the picture shows as written. One without a place counts too: the page's number is the run's. */
@@ -201,22 +217,19 @@ export function createLights(look: LightsLook): Lights {
 
         // ---- rings and lights, the ones already lit first
         g.globalCompositeOperation = 'source-over';
-        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number; phase: number; glow: number }[] = [];
+        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number; phase: number; land: number; glow: number }[] = [];
         let k = 0;
         for (const p of m.tree) for (const s of p.sections) for (const t of s.topics) {
             const q = at(t.id);
-            if (q) topics.push({ t, q, lit: litFrom(t, q.p) + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0)), phase: p.i, glow: 1 });
-        }
-        let next = Infinity;
-        for (let i = topics.length - 1, first = Infinity; i >= 0; i--) {
-            const x = topics[i];
-            if (topics[i + 1] && topics[i + 1].phase !== x.phase) next = first;
-            first = Math.min(first, x.lit + FLIGHT_S);
-            // The whole course glows again when it is done.
-            const past = ease(clamp((now - next) / PAST_S, 0, 1)) * (m.end === null ? 1 : 1 - ease(clamp((now - m.endedAt) / PAST_S, 0, 1)));
-            x.glow = 1 - (1 - PAST) * past;
+            if (!q) continue;
+            const lit = litFrom(t, q.p) + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0));
+            topics.push({ t, q, lit, phase: p.i, land: lit + (still ? 0 : FLIGHT_S), glow: 1 });
         }
         const order = topics.filter(x => Number.isFinite(x.lit)).sort((a, b) => a.lit - b.lit || a.t.n - b.t.n);
+        const takes = still ? 0.4 : PAST_S, levels = glowOf(order, now, takes);
+        // The whole course glows when it is done, until it goes on.
+        const whole = m.end === null ? 1 - clamp((now - m.resumedAt) / takes, 0, 1) : clamp((now - m.endedAt) / takes, 0, 1);
+        for (const x of topics) x.glow = PAST + (1 - PAST) * ease(Math.max(whole, levels.get(x.phase) ?? 0));
         const before = new Map(order.map((x, i) => [x.t.id, i ? order[i - 1] : null]));
         const start = m.tree.length ? at(m.tree[0].id) : null;
 
@@ -254,7 +267,7 @@ export function createLights(look: LightsLook): Lights {
                 const wave = over >= 0 && !still ? Math.exp(-(((over - 0.15 - (t.n / Math.max(1, m.done)) * 1.1) / 0.16) ** 2)) : 0;
                 const a = q.on * glowed;
                 g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * Math.max(glow, bloom) * (0.78 + 0.22 * Math.max(bloom, wave)));
+                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * Math.max(glow, bloom, wave) * (0.78 + 0.22 * Math.max(bloom, wave)));
                 g.globalCompositeOperation = 'source-over';
                 g.globalAlpha = a;
                 g.beginPath();

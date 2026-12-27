@@ -59,6 +59,8 @@ const TRIES = 1;
 const BARE_TRIES = 2;
 /** After the run is over a model that does not answer is asked this many times: nothing new is being written. */
 const END_TRIES = 3;
+/** An answer under way when the run ends is waited for this long before the phases are named without it, in seconds. */
+const UNANSWERED_S = 12;
 /** A course that is on the map already is waited for this long before the planet comes in without it. */
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
@@ -129,7 +131,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const names = useRef<HTMLCanvasElement>(null);
     const places = useRef(new Map<string, Place>());
     /** The course's nodes by the scene's names, as the newest map has them. */
-    const nodes = useRef<{ id: number; path: string }[]>([]);
+    const nodes = useRef<AtlasArrivals['nodes']>([]);
+    /** Those of them that are on the picture. */
+    const shown = useRef(new Set<number>());
     const [regions, setRegions] = useState<AtlasRegion[] | null>(null);
     const [drift, setDrift] = useState(true);
     /** Something of the course is on the planet: from here on it is faced, not turned past. */
@@ -178,18 +182,21 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         const g = globe.current;
         if (!g) return;
         let news = false;
-        const t = now();
-        for (const { id, path } of nodes.current) {
+        const t = now(), running = memory.current?.end === null;
+        for (const { id, path, waits } of nodes.current) {
             const u = g.placeOf(id);
             if (!u) continue;
             const key = named(path), was = places.current.get(key);
+            // A guest on another course's land may get its own yet: it is shown there only when the run is over.
+            if (!was && waits && running) continue;
+            shown.current.add(id);
             if (!was) places.current.set(key, { u, from: u, movedAt: -1, at: fresh ? t : 0 });
             else if (was.u[0] === u[0] && was.u[1] === u[1] && was.u[2] === u[2]) continue;
             else places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
             news = true;
         }
         if (news) { readings.current++; g.redraw(); }
-    }, [named, now]);
+    }, [named, now, memory]);
 
     useEffect(() => {
         let gone = false;
@@ -257,7 +264,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         let failed = 0;
         // An end is not slept through.
         const unlessEnded = (ms: number, was = memory.current?.end) => until(() => memory.current?.end !== was, ms);
-        const later = () => unlessEnded(FAILED_MS[Math.min(failed, FAILED_MS.length) - 1]);
+        const later = (was?: SceneMemory['end']) => unlessEnded(FAILED_MS[Math.min(failed, FAILED_MS.length) - 1], was);
 
         const run = async () => {
             const course = projectId;
@@ -321,16 +328,17 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     if (!got?.ready) {
                         // What has its place already is lit meanwhile.
                         const placed = new Set(got?.atlas.regions?.flatMap(r => r.topics.map(t => t.id)));
-                        if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)))) await show(got);
+                        if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)) && (end || !n.waits))) await show(got);
                         if (gone) return;
+                        if (end) readPlaces(true);
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
-                        if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
+                        if (++failed > BARE_TRIES && !places.current.size && !nodes.current.some(n => n.waits)) { live.current.onNone(false); return; }
                         // Named with the places there are: the others may be long in coming.
                         if (end && m) complete.current = m.endedAt;
                         atEnd = end ? atEnd + 1 : 0;
                         if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; gaveUp = true; }
-                        await later();
+                        await later(m?.end);
                         continue;
                     }
                     failed = atEnd = 0;
@@ -442,7 +450,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
             if (m.end === null) whole.current = false;
-            else if (!whole.current && !holding.current && complete.current === m.endedAt) { whole.current = true; NAMED.set(memory, m.endedAt); g.redraw(); }
+            else if (!whole.current && !holding.current && (complete.current === m.endedAt || moment.now - Math.max(0, m.endedAt) > UNANSWERED_S)) { readPlaces(true); whole.current = true; NAMED.set(memory, m.endedAt); g.redraw(); }
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
             if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
@@ -490,7 +498,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     }, [env]); // eslint-disable-line react-hooks/exhaustive-deps
     const parts = useRef({ key: '', of: NONE as AtlasRegion[] | null, list: [] as StagePart[] });
     const stage = useMemo(() => ({
-        inset, drift: drift && !aimed && !leaving,
+        inset, drift: drift && !aimed && !leaving, course: projectId, shown: (id: number) => shown.current.has(id),
         covered: () => covered,
         parts: () => {
             // The land that is seen has other places than the one that comes: its names wait for them.

@@ -164,6 +164,10 @@ export interface GlobeStage {
     /** The names on the planet, first the ones that matter most: the countries have none of their own here. */
     parts: () => StagePart[];
     pins: StagePins;
+    /** The course the page is about: a topic of it in a country of another's stands there in its own colour. */
+    course: number | null;
+    /** Its topics the page shows by now. */
+    shown: (topic: number) => boolean;
     /** What the page draws on the ground: a name keeps off it, and a quiet one gives way to it. */
     marks: () => Vec3[];
     /** Nothing more is coming: each name may still take a better place, once. */
@@ -326,6 +330,8 @@ const STAGE_QUIET = 0.88;
 const STAGE_ABROAD = 0.39;
 /** At the end, and after a drag, it is left out sooner than written mostly on another course's land. */
 const STAGE_ASTRAY = 0.5;
+/** Ground of its own course, but of another land than the most of its places are on, counts this much of a stranger's. */
+const STAGE_NEXT = 0.5;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -605,7 +611,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; others: NameSpot[]; hung: boolean; nextHung: boolean; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The stage's names there was no room for, each with what was on the picture then. */
-    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>() });
+    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>(), homes: new Map<string, number>() });
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
     /**
@@ -827,19 +833,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         for (const p of tracePlaces.values()) ids.add(p.regionId);
         return ids;
     }, [tracePlaces]);
+    const onStage = stage?.course ?? null;
     /** Those of them that are mostly another course's: faded with the rest, but for the course's own
      *  cities. None where most of the course stands in such countries: then they are where it is. */
     const visited = useMemo(() => {
         const ids = new Set<number>();
-        if (!tracePlaces) return ids;
+        if (!tracePlaces && onStage == null) return ids;
         let away = 0;
         for (const p of placed) {
-            const its = p.topics.filter(t => tracePlaces.has(t.topic.id)).length;
+            const its = p.topics.filter(t => tracePlaces ? tracePlaces.has(t.topic.id) : t.topic.projectId === onStage).length;
             if (its && its * 2 < p.topics.length) { ids.add(p.region.id); away += its; }
         }
-        if (away * 2 > tracePlaces.size) ids.clear();
+        if (tracePlaces && away * 2 > tracePlaces.size) ids.clear();
         return ids;
-    }, [placed, tracePlaces]);
+    }, [placed, tracePlaces, onStage]);
 
     const live = useRef({
         placed, terrain, selectedId, matches, colorMode, hues, onSelect, onOpenTopic,
@@ -1873,7 +1880,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (names.at > NAME_GONE) citiesStillNamed = true;
             if (circles.at !== +circles.on || names.at !== +names.on) arriving = true;
             const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at, names: names.at };
-            if (open.borders <= 0.01 && open.circles <= 0.01) continue;
+            if (open.borders <= 0.01 && open.circles <= 0.01 && !(country && stageRef.current && visits.has(id))) continue;
             opened.set(id, open);
             cities.set(id, { px, open, lines: cityLines(open.borders, px) });
         }
@@ -1945,7 +1952,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const off = !!traceAt && !traceAt.has(c.id);
+                    const off = traceAt ? !traceAt.has(c.id) : visiting && !stageRef.current?.shown(c.id);
                     // A country it only visits is faded as a whole, and its own city stands on that in its own colour.
                     if (visiting && off) continue;
                     // Another course's city, in a country the picked one shares
@@ -2600,13 +2607,23 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // A name on its way out is gone before another phase's comes.
             const going = [...pinned].some(([name, it]) => it.at > 0 && !parts.some(p => p.name === name));
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
-            if (missedRef.current.of !== parts) missedRef.current = { of: parts, at: new Map() };
+            if (missedRef.current.of !== parts) {
+                // The land of a name is the one the most of its places are on, and no two have the same if it can be helped.
+                const homes = new Map<string, number>(), on = parts.filter(p => !p.quiet).flatMap(p => {
+                    const count = new Map<number, number>();
+                    for (const u of p.at) { const owner = terrain.ownerNear(u, NAME_GROUND_PX / R); if (courseOf.get(owner) === p.course) count.set(owner, (count.get(owner) ?? 0) + 1); }
+                    return [...count].map(([land, n]) => ({ name: p.name, land, n }));
+                }).sort((a, b) => b.n - a.n);
+                for (const alone of [true, false]) for (const { name, land } of on) if (!homes.has(name) && !(alone && [...homes.values()].includes(land))) homes.set(name, land);
+                missedRef.current = { of: parts, at: new Map(), homes };
+            }
             const cam = camRef.current, missed = missedRef.current.at;
             const scene = [parts.length, circles.length, settled, w, h, Math.round(cx), Math.round(cy), Math.round(R), ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
             for (const name of new Set([...parts.map(p => p.name), ...pinned.keys()])) {
-                const part = parts.find(p => p.name === name), own = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
+                const part = parts.find(p => p.name === name), home = missedRef.current.homes.get(name), there = home === undefined ? [] : seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === home));
+                const every = seen(part?.at ?? []), own = there.length ? there : every, weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
-                const near = (layout: NameLayout, x: number, y: number) => own.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
+                const near = (layout: NameLayout, x: number, y: number) => every.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
                 const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y)
                     && !(part?.quiet && circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2))
                     && Math.hypot(x - cx, y - cy) < R * Math.sqrt(1 - NAME_LIMB[0] ** 2);
@@ -2616,11 +2633,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 else if (it && !it.last && !it.on && !it.at) it = undefined;
                 let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
                 let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && fair(it.layout, spot.x, spot.y);
-                const strange = (layout: NameLayout, x: number, y: number) => {
+                /** `next`: what the ground of another land of the same course counts for. */
+                const strange = (layout: NameLayout, x: number, y: number, next = 0) => {
                     const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
-                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : +(courseOf.get(owner) !== part?.course)); }, 0) / under.length;
+                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : courseOf.get(owner) !== part?.course ? 1 : there.length && owner !== home ? next : 0); }, 0) / under.length;
                 };
-                const search = () => stageSpot(own, circles, labeller.layouts(name, { size, weight }), fair, strange);
+                const among = (of: typeof own) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), fair, (layout, x, y) => strange(layout, x, y, STAGE_NEXT));
+                // No room on that land: by any other of its places.
+                const search = () => among(own) ?? (own === every ? null : among(every));
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
                     const best = search();
                     it.last = true;

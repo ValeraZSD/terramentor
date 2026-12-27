@@ -20,6 +20,8 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     check('a topic is lit when it is written and has a place, whichever comes last', G.litFrom({ doneAt: null }, place(2)) === Infinity && G.litFrom({ doneAt: 10 }, place(2)) === 10 && lit > 20 && lit < 21, lit);
     const wanted = ['p0', 'p0s0t0'], has = (id) => id === 'p0', none = G.answered(wanted, has, 'done|9', 1);
     check('a part that never gets a place is not asked about for ever, a new one is', G.askDue(wanted, has, '', G.NOT_ASKED) && !G.askDue(wanted, has, 'done|9', none) && G.askDue([...wanted, 'p1'], has, '', none));
+    const glows = (now, ...landed) => [0, 1, 2].map(p => G.glowOf(landed.map(([phase, land]) => ({ phase, land })), now, 2).get(p) ?? '').join(), back = [[0, 1], [1, 5], [0, 20], [2, 99]];
+    check('the phase whose lights land glows, one gone back to comes up again, and none in one step', glows(4, ...back) === '1,,' && glows(6, ...back) === '0.5,1,' && glows(9, ...back) === '0,1,' && glows(21, ...back) === '0.5,0.5,' && glows(30, ...back) === '1,0,', glows(21, ...back));
     // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.
     const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
     const on = (lon, lat) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
@@ -44,7 +46,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const parts = named(null), during = [0, 1, 2].map(i => named(i).flatMap(p => p[3] ? [] : p[0]).join());
     const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.stageSpot(spots, spots, layouts, free, strange);
     const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
-    check('the planet names the phase in work, at the end all that are on it, then the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["1\u00a0A",2,7,false],["2\u00a0B",2,7,false],["Large",2,9,true],["Small",1,8,true]]' && during.join('|') === '1\u00a0A|2\u00a0B|2\u00a0B', JSON.stringify([parts, during]));
+    check('the planet names the phase in work, at the end all that are on it, then the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["1\u00a0A",2,7,false],["2\u00a0B",2,7,false],["3\u00a0C",1,7,false],["Large",2,9,true],["Small",1,8,true]]' && during.join('|') === '1\u00a0A|2\u00a0B|2\u00a0B', JSON.stringify([parts, during]));
     check('a name stands beside its own topics, on no light, only on free ground and rather on its own', spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;
@@ -58,8 +60,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     await G.prepareLand(land);
     check('a land worker that fails is ended, and the map traces its land itself', G.tracedLand(seeds) === undefined && left === 0, left);
     broken = false; await G.prepareLand(land);
-    const own = G.buildTerrain(seeds), given = G.buildTerrain(seeds, undefined, G.tracedLand(seeds));
-    const lines = ({ territories, borders, coasts, waterlines }) => JSON.stringify([territories, borders, coasts, waterlines]);
+    const own = G.buildTerrain(seeds), given = G.buildTerrain(seeds, undefined, G.tracedLand(seeds)), lines = ({ territories, borders, coasts, waterlines }) => JSON.stringify([territories, borders, coasts, waterlines]);
     const asks = Array.from({ length: 300 }, (_, i) => G.unit3([Math.sin(i), Math.cos(i * 1.7), Math.sin(i * 0.3 + 1)]));
     check('land traced beside the page is the land the map would trace', !!G.tracedLand(seeds) && lines(given) === lines(own) && asks.every(u => given.ownerAt(u) === own.ownerAt(u)) && left === 0);
 }

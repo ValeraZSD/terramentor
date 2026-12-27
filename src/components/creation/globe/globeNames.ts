@@ -9,7 +9,7 @@ import type { Vec3 } from '../../atlas/globeProjection';
 import type { ScenePhase } from '../sceneState';
 import type { Place } from './globeLights';
 
-/** So many topics of a phase on the map tell where it is, or all it has. */
+/** While more may come, so many topics of a phase on the map tell where it is, or all it has. */
 const ENOUGH = 2;
 /** A course is looked for by at most so many of its places. */
 const MOST = 40;
@@ -20,7 +20,7 @@ type Land = { projects: { id: number; name: string }[]; topics: Pick<AtlasRegion
 export function namesOf(tree: ScenePhase[], front: number | null, places: Map<string, Place>, course: number | null, lands: Land[], placeOf: (id: number) => Vec3 | null): StagePart[] {
     const there = tree.flatMap(p => {
         const topics = p.sections.flatMap(s => s.topics), at = topics.map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u);
-        return at.length && at.length >= Math.min(ENOUGH, topics.length) ? [{ i: p.i, name: p.plain ? p.title : `${p.i + 1}\u00a0${p.title}`, at, course }] : [];
+        return at.length && at.length >= (front === null ? 1 : Math.min(ENOUGH, topics.length)) ? [{ i: p.i, name: p.plain ? p.title : `${p.i + 1}\u00a0${p.title}`, at, course }] : [];
     });
     // The one before it is named until the next has its places.
     const phases = (front === null ? there : there.filter(p => p.i <= front).slice(-1)).map(({ i: _, ...part }) => part);
