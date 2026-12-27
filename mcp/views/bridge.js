@@ -27,9 +27,11 @@ const TM = (() => {
     let appLanguage = null;
 
     function setLanguage(code) {
-        const c = String(code || '').replace('_', '-').trim();
+        const c = String(code || '').trim().replace(/_/g, '-');
         // A host says zh-TW or iw: the same rule as server/interfaceCode.js, which a view cannot import.
-        const base = /^zh-(?:hant|tw|hk|mo)\b/i.test(c) ? 'zh-Hant' : c.split('-')[0].toLowerCase().replace(/^iw$/, 'he');
+        const parts = c.toLowerCase().split('-');
+        const has = (...names) => names.some((n) => parts.includes(n));
+        const base = parts[0] === 'iw' ? 'he' : parts[0] !== 'zh' ? parts[0] : has('hant') || (!has('hans') && has('tw', 'hk', 'mo')) ? 'zh-Hant' : 'zh';
         const pick = words[c] ? c : (words[base] ? base : 'en');
         table = words[pick] || {};
         try { plural = new Intl.PluralRules(c || pick); } catch { plural = new Intl.PluralRules(pick); }

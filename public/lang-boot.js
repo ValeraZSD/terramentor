@@ -18,7 +18,7 @@
     var SUPPORTED = ['en', 'ar', 'cs', 'de', 'es', 'fa', 'fr', 'he', 'hi', 'id', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'vi', 'zh', 'zh-Hant'];
     var RTL = ['ar', 'fa', 'he'];
     function codeOf(tag) {
-        var parts = String(tag || '').toLowerCase().split(/[-_]/);
+        var parts = String(tag || '').trim().toLowerCase().split(/[-_]/);
         if (parts[0] === 'iw') return 'he';
         if (parts[0] !== 'zh') return parts[0];
         if (parts.indexOf('hant') >= 0) return 'zh-Hant';

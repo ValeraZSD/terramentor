@@ -330,8 +330,10 @@ function readField(text) {
     // A name marked as the medium ("日本語で", "한국어로", "用中文": in that
     // language) is the language a subject is studied IN, not the subject.
     const flat = String(text || '').toLowerCase().normalize('NFC');
+    let left = flat;   // a longer name found takes its characters: 繁體中文 is not also 中文
     for (const [name, code] of CJK_NAMES) {
-        if (!flat.includes(name)) continue;
+        if (!left.includes(name)) continue;
+        left = left.replaceAll(name, ' '.repeat(name.length));
         if (!named.includes(code)) named.push(code);
         const bare = flat.replace(/\s+/g, '').replace(new RegExp(CJK_LEVEL.source, 'g'), '');
         const asMedium = [...flat.matchAll(new RegExp(name, 'g'))].every(m =>

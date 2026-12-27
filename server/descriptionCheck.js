@@ -10,6 +10,7 @@
  */
 import { catalogLanguage } from './creationLanguage.js';
 import { k } from './clientError.js';
+import { interfaceCodeOf } from './interfaceCode.js';
 
 /**
  * Per language, the words that say what KIND of picture it is, or nothing at
@@ -102,7 +103,7 @@ const count = (s, re) => (s.match(re) || []).length;
 export function descriptionLanguage(code) {
     const whole = catalogLanguage(String(code ?? '').trim());
     if (whole) return whole.code;
-    const base = String(code ?? '').trim().toLowerCase().split(/[-_]/)[0];
+    const base = interfaceCodeOf(code);
     return catalogLanguage(base) ? base : '';
 }
 
