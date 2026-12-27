@@ -319,6 +319,8 @@ const STAGE_EASE_S = 1.2;
 const STAGE_AIR = 5;
 /** …and no further than this from the nearest of their places, px. */
 const STAGE_REACH = 60;
+/** A quiet name on the same line as another stays this far from it: closer, the two read as one. */
+const STAGE_ASIDE = 12;
 /** A stage's names find their places once the planet has less than this left to turn, px. */
 const STAGE_CALM_PX = 24;
 /** Their size: this much of the planet's radius, never more than so many px. */
@@ -2601,9 +2603,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const seen = (at: Vec3[]) => at.map(turn).filter(v => v[2] > NAME_LIMB[1]).map(v => project(v, cx, cy, R));
             const circles = seen(stageRef.current?.marks() ?? []), settled = !!stageRef.current?.settled();
             // The planet has nothing round it: a name that ran over its rim would hang in the air.
-            const clear = (size: number, layout: NameLayout, x: number, y: number) => labeller.nameRows(layout, x, y, size).every(r =>
+            const clear = (size: number, layout: NameLayout, x: number, y: number, aside = 0) => labeller.nameRows(layout, x, y, size).every(r =>
                 Math.hypot(Math.max(Math.abs(r.x0 - cx), Math.abs(r.x1 - cx)), Math.max(Math.abs(r.y0 - cy), Math.abs(r.y1 - cy))) < R * 0.97
-                && r.x0 >= 0 && r.x1 <= w && r.y0 >= 0 && r.y1 <= h && labeller.free({ ...r, y0: r.y0 - STAGE_AIR, y1: r.y1 + STAGE_AIR }));
+                && r.x0 >= 0 && r.x1 <= w && r.y0 >= 0 && r.y1 <= h && labeller.free({ x0: r.x0 - aside, x1: r.x1 + aside, y0: r.y0 - STAGE_AIR, y1: r.y1 + STAGE_AIR }));
             // A name on its way out is gone before another phase's comes.
             const going = [...pinned].some(([name, it]) => it.at > 0 && !parts.some(p => p.name === name));
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
@@ -2628,24 +2630,29 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const every = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
                 const near = (layout: NameLayout, x: number, y: number) => every.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
-                const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y)
-                    && !(part?.quiet && circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2))
-                    && Math.hypot(x - cx, y - cy) < R * Math.sqrt(1 - NAME_LIMB[0] ** 2);
-                let it = pinned.get(name);
-                if (it && !settled) it.last = it.leaves = false;
-                // What was put somewhere before the end, and is not seen now, is placed for good.
-                else if (it && !it.last && !it.on && !it.at) it = undefined;
-                let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
-                let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && fair(it.layout, spot.x, spot.y);
                 /** Whose land lies under it, at eight points. */
                 const under = (layout: NameLayout, x: number, y: number) => [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => {
                     const u = worldAt(x + i * layout.w, y + j * layout.h);
                     return u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN;
                 }));
                 const share = (of: number[], is: (owner: number) => boolean) => of.filter(is).length / of.length;
+                const foreign = (on: number[]) => share(on, o => o !== OCEAN && courseOf.get(o) !== part?.course);
+                // One that stands there goes a little later than one would come, or it would come and go.
+                const stands = !!pinned.get(name)?.on;
+                const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y, part?.quiet && !stands ? STAGE_ASIDE : 0)
+                    && Math.hypot(x - cx, y - cy) < R * Math.sqrt(1 - NAME_LIMB[0] ** 2)
+                    // Another course's name on the new land would make that land its own.
+                    && !(part?.quiet && (circles.some(c => Math.abs(c.x - x) < layout.w / 2 + 2 && Math.abs(c.y - y) < layout.h / 2 + 2)
+                        || foreign(under(layout, x, y)) > STAGE_OVER * (stands ? 2 : 1)));
+                let it = pinned.get(name);
+                if (it && !settled) it.last = it.leaves = false;
+                // What was put somewhere before the end, and is not seen now, is placed for good.
+                else if (it && !it.last && !it.on && !it.at) it = undefined;
+                let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
+                let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && fair(it.layout, spot.x, spot.y);
                 const strange = (layout: NameLayout, x: number, y: number) => {
                     const on = under(layout, x, y);
-                    return share(on, o => o === OCEAN) * 0.4 + share(on, o => o !== OCEAN && courseOf.get(o) !== part?.course);
+                    return share(on, o => o === OCEAN) * 0.4 + foreign(on);
                 };
                 const inside = (land: number, layout: NameLayout, x: number, y: number) => {
                     const on = under(layout, x, y);
