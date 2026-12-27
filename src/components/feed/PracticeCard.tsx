@@ -255,7 +255,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             }
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(isUnreached(err) ? t("Couldn't reach your computer, so this answer wasn't checked.") : err.message);
+            setProblem(isUnreached(err)
+                ? `${t("Couldn't reach your computer, so this answer wasn't checked.")} ${t("Your photo is still here. Check your connection, then send it again.")}`
+                : err.message);
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -530,7 +532,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 />
                             ))}
                         </div>
-                        <div className="mt-3 flex flex-wrap gap-2">
+                        {/* Clear of the lower corner handles, which hang below the photo. */}
+                        <div className="mt-6 flex flex-wrap gap-2">
                             {refused && retake}
                             <Button ref={submitRef} variant={sentAsIs ? undefined : 'primary'} onClick={submitScan} disabled={busy || sentAsIs}>
                                 {t("Scan & submit")}
