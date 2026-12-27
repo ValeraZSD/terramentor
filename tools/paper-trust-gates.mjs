@@ -460,8 +460,10 @@ check('a page of which nothing could be read keeps nothing, and a better photo i
 const skipped = await paperTopic('PF');
 const first = await send(skipped.row, { r2: 'left out' });
 check('a point the marker passed over is not a miss', ids(first) === 'r2' && proof(skipped.node) === 0, JSON.stringify(first));
-const again = await send(skipped.row, { r1: 'left out', r2: 'left out', r3: 'left out', r4: 'left out' });
-check('...nor when a closer photo gets no ruling at all', again.status !== 'graded' && attempts(skipped.node) === 0 && statusOf(skipped.row) === 'ready', JSON.stringify(again));
+const noHelp = await send(skipped.row, { r2: 'unreadable' }, 'no clearer');
+const askedOnce = markCalls;
+const again = await send(skipped.row, {}, 'no clearer');
+check('a second photo that shows no more is not asked about again either', ids(noHelp) === 'r2' && ids(again) === 'r2' && markCalls === askedOnce && attempts(skipped.node) === 0, JSON.stringify([noHelp, again]));
 
 const drawing = await paperTopic('PG');
 pageHidden = { unclear: 'the top of the page is blurred', hidden: ['r1', 'r3'] };

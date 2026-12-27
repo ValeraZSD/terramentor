@@ -75,6 +75,17 @@ export function mergeReading(exercise, held, look) {
 export const joinReadings = (held, transcription) => [held?.transcription, transcription].filter(Boolean).join('\n\n---\n\n');
 
 /**
+ * A look that settled nothing is still a look: the same photo is not asked about again.
+ * @param {number | null} feedItemId @param {{ hash: string, model: string }} photo
+ */
+export function noteLook(feedItemId, photo) {
+    const held = readingOf(feedItemId);
+    if (feedItemId == null || !held) return;
+    db.prepare("UPDATE feed_items SET meta = ? WHERE id = ? AND status = 'ready'")
+        .run(JSON.stringify({ ...(parseJsonOrNull(metaOf(feedItemId)) || {}), reading: { ...held, photos: [...held.photos, photo] } }), feedItemId);
+}
+
+/**
  * Keep a look that left points open, in the caller's transaction. Returns what
  * is held now, or null when the exercise is gone or marked. With no row there
  * is nowhere to keep it: the caller still learns what could not be read.

@@ -40,7 +40,7 @@ import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
 import vaultStorage from './vaultStorage.js';
 import { readSetting } from './statements.js';
-import { holdReading, isMet, isUnread, joinReadings, mergeReading, openPart, readingOf, totals, unreadOf } from './paperReading.js';
+import { holdReading, isMet, isUnread, joinReadings, mergeReading, noteLook, openPart, readingOf, totals, unreadOf } from './paperReading.js';
 
 // Mirrors pdf_recovery_vision (decideVision in pdfRecovery.js): 'auto' trusts
 // vision only where it can be VERIFIED.
@@ -512,16 +512,18 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // read the page leaves it out), blank or a refusal, and the marker's own
     // `readable` veto below speaks for the rest. A transcription the reader wrote
     // on the fallback path was length-checked above.
-    if (!transcription.trim() || isBlankOrRefusal(transcription.trim())) {
-        return nothing(transcription);
-    }
+    const blank = !transcription.trim() || isBlankOrRefusal(transcription.trim());
+    const settles = !blank && grade.readable && grade.total !== 0 && !grade.results.every(r => r.unread);
+    if (held && !settles) noteLook(feedItemId, { hash, model });
+    if (blank) return nothing(transcription);
     // The grader gets its own veto: it read the transcription and concluded there
     // was no attempt on the page. Trust it over the length heuristic above.
     if (!grade.readable || grade.total === 0) {
         // With points settled, its feedback may say how those were marked.
         return nothing(transcription, grade.feedback && !held ? { reason: grade.feedback } : undefined);
     }
-    if (grade.results.every(r => r.unread)) return nothing(transcription);
+    // A sharp photo of another part is not "nothing could be read".
+    if (!settles) return held ? partly(held) : nothing(transcription);
 
     // One grade per exercise: the caller's `claim` (consuming the feed card)
     // runs in the same transaction as the attempt and its evidence, so a

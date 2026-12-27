@@ -877,8 +877,8 @@ the gate.
   sends a clearer photo of it, and what was already read stands.
 - **The score is counted from rubric verdicts server-side**, never taken from the
   model.
-- An unreadable page returns `status:'unreadable'`, records nothing and does not
-  consume the card. A bad photo is not a wrong answer.
+- A page on which nothing can be read returns `status:'unreadable'` too, with
+  nothing marked or kept, and does not consume the card. A bad photo is not a wrong answer.
 - **An exercise whose reference solution no audit confirmed is practice, never
   proof.** It is still served, and a vision mark or a self-mark on it is kept in
   `paper_attempts`, but neither writes `paper` evidence (the response says
