@@ -131,9 +131,11 @@ interface RunsState {
     rising: boolean;
     /** A form to reopen with what a failed run was started from ("Back"). */
     draft: CreationInput | null;
+    /** The stopped run that still holds the draft too (`leaveToSetUp`). */
+    draftOf: string | null;
 }
 
-export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null }));
+export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null, draftOf: null }));
 
 const LIVE: ReadonlySet<CreationStatus> = new Set(['starting', 'live', 'reattached']);
 export const isRunLive = (run: Pick<CreationRun, 'status'> | undefined | null) => !!run && LIVE.has(run.status);
@@ -534,7 +536,7 @@ export function retryCreationRun(key: string) {
     thinkingVersion.delete(key);
     const { input, taskId } = run;
     // Sent again: the form does not offer the same course a second time.
-    useCreationRuns.setState({ draft: null });
+    useCreationRuns.setState({ draft: null, draftOf: null });
     patch(key, () => newRun(key, input));
     void consume(key, replacing(taskId, freshStream(input)));
 }
@@ -617,10 +619,12 @@ export function closeCreationView() {
 
 /** Leave a stopped run to put the AI right. With nothing made yet the run is
  *  the only holder of what was typed and of its files: it stays, for Try again
- *  in the task bar, and the New course form holds them too. */
+ *  in the task bar, and the New course form gets them too: whichever is used
+ *  first has them alone (`takeDraft`, `retryCreationRun`), so one course is
+ *  made and its files are not let go from under it. */
 export function leaveToSetUp(key: string) {
     const run = useCreationRuns.getState().runs[key];
-    if (canRetry(run)) useCreationRuns.setState({ draft: { ...run.input }, viewing: null });
+    if (canRetry(run)) useCreationRuns.setState({ draft: { ...run.input }, draftOf: key, viewing: null });
     else closeCreationView();
 }
 
@@ -629,12 +633,13 @@ export function reopenFormFrom(key: string) {
     const run = useCreationRuns.getState().runs[key];
     if (!run) return;
     // The files are still staged: the run never made a project to claim them.
-    useCreationRuns.setState({ draft: { ...run.input }, viewing: null });
+    useCreationRuns.setState({ draft: { ...run.input }, draftOf: null, viewing: null });
     dismissCreationRun(key);
 }
 export const takeDraft = (): CreationInput | null => {
-    const d = useCreationRuns.getState().draft;
-    if (d) useCreationRuns.setState({ draft: null });
+    const { draft: d, draftOf } = useCreationRuns.getState();
+    if (d) useCreationRuns.setState({ draft: null, draftOf: null });
+    if (d && draftOf) dismissCreationRun(draftOf);
     return d;
 };
 
