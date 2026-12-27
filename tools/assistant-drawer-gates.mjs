@@ -177,7 +177,7 @@ function page({ tasks = [] } = {}) {
             });
         },
         /** The panel closed or opened again, still mounted, as Layout does it. */
-        show: async (open) => { await act(async () => { r.render(w.__gate.drawer({ open, onClose: () => { }, docked: true, width: 420, onResize: () => { } })); await settle(); }); },
+        show: async (open, docked = true) => { await act(async () => { r.render(w.__gate.drawer({ open, onClose: () => { }, docked, width: 420, onResize: () => { } })); await settle(); }); },
         mountOverlay: (name, props) => mountOverlay(el, name, props),
         text: () => w.document.body.textContent,
         themeWrites: () => requests.filter(q => /\/settings\/theme$/.test(q.url) && q.method === 'PUT').length,
@@ -1933,6 +1933,13 @@ section('a change the tutor prepared, with the assistant closed');
         log.scrollTop = 900; await grow(2700);
         return kept && log.scrollTop === 900;
     })(), log.scrollTop);
+    // The window made narrower or wider rebuilds the log: a reader who left the box is not taken back to it.
+    await placed(1500, 200);
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('wheel', { bubbles: true })); log.scrollTop = 900; log.dispatchEvent(new p.w.Event('scroll', { bubbles: true })); await settle(); });
+    await p.show(true, false); findLog();
+    const undocked = log.scrollTop;
+    await p.show(true, true); findLog();
+    check('...nor is it held again when the panel is docked or let loose', undocked === 900 && log.scrollTop === 900, [undocked, log.scrollTop]);
     await placed(1500, 200);
     // Words run on under the box, so the button that goes on to them is there.
     const under = log.firstElementChild.lastElementChild;

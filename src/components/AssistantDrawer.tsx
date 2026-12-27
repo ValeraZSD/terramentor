@@ -2406,7 +2406,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!boxShown) return;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
-        return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`);
+        return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`, () => setBoxShown(null));
     }, [boxShown, open, streaming, showList, conversationId, docked, scroll]);
     // Closed again before it could go there: a later opening is for something else.
     const wasOpenRef = useRef(open);

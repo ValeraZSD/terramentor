@@ -186,9 +186,9 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
      * Go to the newest message and stay there while it grows, until the reader touches the log or presses "More below".
      * Returns the way to stop.
      * With `of`, the last row matching it stays whole in sight instead, however much is written under it; of one taller
-     * than the view, its foot.
+     * than the view, its foot. `onLetGo`: the reader stopped it.
      */
-    const holdBottom = useCallback((of?: string) => {
+    const holdBottom = useCallback((of?: string, onLetGo?: () => void) => {
         const go = () => {
             toBottom();
             const el = ref.current;
@@ -207,9 +207,10 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
         const watch = new ResizeObserver(go);
         watch.observe(content);
         const touches = ['pointerdown', 'wheel', 'keydown'] as const;
-        const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, stop); };
-        for (const name of touches) el.addEventListener(name, stop, { passive: true });
-        letGoRef.current = stop;
+        const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, letGo); };
+        const letGo = () => { stop(); onLetGo?.(); };
+        for (const name of touches) el.addEventListener(name, letGo, { passive: true });
+        letGoRef.current = letGo;
         return stop;
     }, [toBottom]);
 
