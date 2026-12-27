@@ -681,7 +681,6 @@ try {
     await block('9b. what the review round found', async () => {
         const src = (...p) => readFileSync(join(ROOT, ...p), 'utf8');
         const screen = src('src', 'components', 'mockExam', 'MockSittingScreen.tsx');
-        check('the running clock keeps Pause and Finish writing, in the footer', /footer=\{<ClockButtons\b/.test(screen));
         check('a score right on the pass line says so, not "0 points above"',
             /result\.earned === result\.passPoints\s*\?\s*t\("That is exactly the pass line\."\)/.test(screen));
         const dialog = src('src', 'components', 'mockExam', 'AddPaperDialog.tsx');

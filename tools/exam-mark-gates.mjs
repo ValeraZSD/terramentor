@@ -14,7 +14,10 @@
 //      state-dependent label;
 //   3. the question row moves only when the current cell is out of sight (or
 //      under a faded edge), never on a step to a cell already in view;
-//   4. a look back's last button and its finish question do not call it a mock.
+//   4. a look back's last button and its finish question do not call it a mock;
+//   5. the running clock of a past paper shows Pause and Finish writing, and
+//      each sends its own action (the real `MockSittingScreen.tsx`, with only
+//      the api, the store and the course mock stood in for).
 //
 //   node tools/exam-mark-gates.mjs [--root DIR]   # DIR: another checkout; the pre-fix tree fails
 
@@ -81,14 +84,19 @@ const scratch = mkdtempSync(join(cacheDir, 'exam-mark-gates-'));
 const out = join(scratch, 'bundle.cjs');
 
 const stubs = {
-    'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });`,
-    'store': `export const useStore = (sel) => sel({ examFocus: false, setExamFocus() { }, addToast() { } }); useStore.getState = () => ({}); useStore.setState = () => { };`,
+    'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } }); export const initReactI18next = { type: '3rdParty', init() { } };`,
+    'store': `export const useStore = (sel) => sel({ examFocus: false, setExamFocus() { }, addToast() { }, showConfirm: async () => true }); useStore.getState = () => ({}); useStore.setState = () => { };`,
+    // The on-screen course mock beside the clock: every question card and chart library.
+    'CourseMock': `export const CourseMockScreen = () => null, CourseResultScreen = () => null;`,
+    'api': `export const api = { getMock: async () => globalThis.clockMock, mockClock: async (_, action) => (globalThis.clockSent.push(action), globalThis.clockMock) };`,
 };
 const stubPlugin = {
     name: 'stubs',
     setup(b) {
         b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+        b.onResolve({ filter: /^\.\/CourseMock$/ }, () => ({ path: 'CourseMock', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
 };
@@ -96,7 +104,7 @@ const stubPlugin = {
 let mod = {};
 try {
     await esbuild.build({
-        stdin: { contents: `export * from './src/components/mockExam/ExamFrame';`, resolveDir: root, loader: 'tsx' },
+        stdin: { contents: `export * from './src/components/mockExam/ExamFrame'; export { default as MockSittingScreen } from './src/components/mockExam/MockSittingScreen';`, resolveDir: root, loader: 'tsx' },
         bundle: true, format: 'cjs', platform: 'node', outfile: out,
         jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
         nodePaths: [join(repo, 'node_modules')],
@@ -107,7 +115,7 @@ try {
     });
     mod = require(out);
 } catch (e) {
-    ok('ExamFrame.tsx bundles', false, e.message.split('\n')[0]);
+    ok('ExamFrame.tsx bundles', false, e.message);
 }
 
 const React = require('react');
@@ -185,6 +193,17 @@ try {
     ok('its finish question names the look back', /lookBack\s*\?\s*t\("Finish the look back\?"\)\s*:\s*t\("Finish the mock\?"\)/.test(screen));
     const en = JSON.parse(read('src/locales/en.json'));
     ok('"Finish the look back?" is in the English locale', typeof en['Finish the look back?'] === 'string');
+
+    section('5. the running clock of a past paper');
+    const sent = globalThis.clockSent = [];
+    globalThis.clockMock = { paper: { title: 'Paper', paperDocumentId: null }, sitting: { id: 7, status: 'writing', running: true, elapsed: 60, timeAllowed: 5400, question: null } };
+    await render(h(mod.MockSittingScreen, { sittingId: 7, onClose() { } }));
+    for (const [label, action] of [['Pause', 'pause'], ['Finish writing', 'stop']]) {
+        sent.length = 0;
+        const button = [...host.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+        await act(async () => { button?.click(); });
+        ok(`${label} is there while the clock runs, and a press sends ${action}`, !!button && sent.join() === action, button ? `sent: ${sent.join() || 'nothing'}` : 'no such button');
+    }
 } finally {
     await act(async () => { app.unmount(); });
     rmSync(scratch, { recursive: true, force: true });
