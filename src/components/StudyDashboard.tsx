@@ -27,7 +27,10 @@ import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
 import { headStartConsequence } from './feed/HeadStartBanner';
 import ContinueCreationCard from './creation/ContinueCreationOffer';
-import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
+import { LoadFailedPage, useReloadWithAnswers } from './LoadFailed';
+import { fromDevice } from '../offline/fromDevice';
+
+const isMissing = (error: unknown) => (error as { status?: number } | undefined)?.status === 404;
 
 /**
  * A course's page: the one thing to do next, how it is going under it, then
@@ -79,14 +82,14 @@ export default function StudyDashboard() {
         const { projects: courses, loadPaceData } = useStore.getState();
         if (courses.find(p => p.id === currentProjectId)?.deadline) void loadPaceData(currentProjectId);
         void useStore.getState().loadDashboard(currentProjectId).then(async result => {
-            // The list on screen can be older than the course: added or deleted on
-            // another device since. A course it does not have, whatever the hub
-            // answered, or one the server no longer has: the list is read again
-            // before the page says anything.
+            // The hub opened, or the course is gone, and the list on screen says
+            // otherwise: added or deleted on another device since. It is read
+            // again; an unlisted course waits for that before the page speaks.
             const { projects: listed, projectsLoaded: listHere, loadProjects } = useStore.getState();
-            const gone = (result.cause as { status?: number } | undefined)?.status === 404;
-            if (live && listHere && (gone || !listed.some(p => p.id === currentProjectId))) {
-                await loadProjects({ silent: true });
+            const inList = listed.some(p => p.id === currentProjectId);
+            if (live && listHere && (result.success ? !inList : inList && isMissing(result.cause))) {
+                const read = loadProjects({ silent: true });
+                if (result.success) await read;
             }
             if (!live) return;
             setAsking(false);
@@ -97,9 +100,16 @@ export default function StudyDashboard() {
     }, [currentProjectId, attempt]);
     // The page needs the hub and the course's own row. Opened by its address, the
     // hub can answer before the list of courses, or the list can fail alone.
+    const hubError = answeredFor === currentProjectId ? loadError : null;
     const listError = project ? null : projectsLoadError;
-    const failure = project ? (dashboard ? null : loadError) : listError;
-    const unloaded = failure != null;
+    // Only the computer's word: it refused this course, or it opened the hub and
+    // its list has since lost the course (deleted while the page was open). A hub
+    // that got no answer proves nothing: offline, the list has only the courses
+    // kept on this device.
+    const missing = answeredFor === currentProjectId
+        && (hubError == null ? !project && projectsLoaded && listError == null : isMissing(hubError));
+    const failure = dashboard && project ? null : hubError ?? listError;
+    const unloaded = failure != null && !missing;
     const loadAgain = () => {
         setAttempt(n => n + 1);
         // Handed back, so Try again shows it is trying.
@@ -107,7 +117,7 @@ export default function StudyDashboard() {
     };
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
-    useReloadOnReturn(unloaded, loadAgain, asking);
+    useReloadWithAnswers(unloaded, fromDevice(dashboard) && !missing, loadAgain, asking);
 
     const handleRefresh = async () => {
         if (!currentProjectId) return;
@@ -133,9 +143,8 @@ export default function StudyDashboard() {
     );
     if (!dashboard && (dashboardLoading || answeredFor !== currentProjectId)) return loading;
 
-    // An old link, or a course deleted on another device: the list is here and
-    // the course is not in it. Trying again would not bring it.
-    if (!project && projectsLoaded && listError == null && answeredFor === currentProjectId) {
+    // An old link, or a course deleted on another device. Trying again would not bring it.
+    if (missing) {
         return (
             <div className="flex-1 flex items-center justify-center page-canvas">
                 <div role="status" className="w-full max-w-sm mx-auto px-6 text-center">

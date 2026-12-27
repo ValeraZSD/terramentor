@@ -63,9 +63,11 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import StudyDashboard from './src/components/StudyDashboard';
+            import { noteSilence, serverDown } from './src/utils/serverReach';
+            import { setDeviceReplies } from './src/api';
             import { createElement, act, Profiler } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, onCommit) => { const root = createRoot(el); act(() => root.render(createElement(Profiler, { id: 'hub', onRender: onCommit }, createElement(StudyDashboard)))); return root; };
-            window.__gate = { useStore, mount, act };`,
+            window.__gate = { useStore, mount, act, noteSilence, serverDown, setDeviceReplies };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -107,9 +109,9 @@ function page() {
     // Every request waits until the gate answers it; the ones a case never answers
     // (pace, placement…) just stay pending.
     const pending = [];
-    w.fetch = (url) => new Promise((ok) => { pending.push({ url: String(url), ok }); });
+    w.fetch = (url) => new Promise((ok, no) => { pending.push({ url: String(url), ok, no }); });
     w.eval(bundle);
-    const { useStore, mount, act } = w.__gate;
+    const { useStore, mount, act, noteSilence, serverDown, setDeviceReplies } = w.__gate;
     const shown = [];
     const el = w.document.getElementById('root');
     const onCommit = () => {
@@ -133,6 +135,19 @@ function page() {
     let r = null;
     return {
         useStore, act, shown, answer, waiting,
+        // The computer is gone, and this device has only `kept` of its courses.
+        offline: (kept) => {
+            setDeviceReplies((url) => (serverDown() && LIST.test(url)
+                ? Promise.resolve(new Response(JSON.stringify(kept), { headers: { 'content-type': 'application/json', 'x-study-engine': '1' } })) : null));
+            noteSilence();
+        },
+        // Every request matching `pattern` gets no answer at all.
+        lose: async (pattern) => {
+            for (const p of pending.filter(q => pattern.test(q.url))) {
+                pending.splice(pending.indexOf(p), 1);
+                await act(async () => { p.no(new TypeError('Failed to fetch')); await settle(); });
+            }
+        },
         open: async (id) => { await act(async () => { useStore.getState().loadProjectData(id); if (!r) r = mount(el, onCommit); await settle(); }); },
         mount: async () => { await act(async () => { r = mount(el, onCommit); await settle(); }); },
         text: () => w.document.body.textContent,
@@ -140,6 +155,7 @@ function page() {
         close: () => { if (r) act(() => r.unmount()); w.close(); },
     };
 }
+const LIST = /\/api\/projects$/;
 const NODES = (id) => new RegExp(`/projects/${id}/nodes$`);
 const HUB = (id) => new RegExp(`/projects/${id}/study-dashboard$`);
 const answerAllHubs = async (s, id) => { while (await s.answer(HUB(id), hub(id))) { /* every copy asked for */ } };
@@ -265,7 +281,6 @@ section('a hub that cannot load says so');
     s.close();
 }
 
-const LIST = /\/api\/projects$/;
 // Every copy: the due count asks for the list too, when a course is not in it.
 const answerList = async (s, list) => { let n = 0; while (await s.answer(LIST, list)) n++; return n > 0; };
 const answerNoHub = (s, id) => quiet(async () => { while (await s.answer(HUB(id), { error: 'Course not found' }, { status: 404 })) { /* every copy asked for */ } });
@@ -308,9 +323,7 @@ section('a course that is not in the library says so, with the way to another on
     await s.open(9);
     await s.answer(NODES(9), []);
     await answerNoHub(s, 9);
-    check('a refusal that lands before the course list waits for it too', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
-    await s.act(async () => { s.useStore.setState({ projects, projectsLoaded: true }); });
-    check('…then the course is not found', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
+    check('a refusal is the answer, with or without the course list', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
     s.close();
 }
 {
@@ -320,7 +333,7 @@ section('a course that is not in the library says so, with the way to another on
     await s.open(1);
     await s.answer(NODES(1), []);
     await answerNoHub(s, 1);
-    check('a listed course the server no longer has: the list is read again', await answerList(s, [projects[1]]));
+    check('a listed course the server no longer has: the list is read again', await answerList(s, [projects[1]]) && s.useStore.getState().projects.length === 1);
     check('…and the course is not found', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
     s.close();
 }
@@ -335,19 +348,48 @@ section('a course that is not in the library says so, with the way to another on
     check('…and its hub opens, never "Course not found"', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
     s.close();
 }
-for (const [what, reread, shown] of [
-    ['and the list read again has it', s => answerList(s, projects), 'spinner → failed'],
-    ['and the list cannot be read either', async s => { while (await s.answer(LIST, { error: 'boom' }, { status: 500 })) { /* every copy fails */ } }, 'spinner → failed'],
-    ['and the list read again does not have it', s => answerList(s, [projects[1]]), 'spinner → gone'],
-]) {
-    // The hub fails for a course this list does not have: the hub's failure is no proof it is gone.
+{
+    // Deleted while its page is open: only the list is read again.
+    const s = page();
+    s.useStore.setState({ projectsLoaded: true });
+    await s.open(1);
+    await s.answer(NODES(1), outline(1));
+    await answerAllHubs(s, 1);
+    await s.act(async () => { s.useStore.setState({ projects: [projects[1]] }); });
+    check('a course deleted under its open page: hub, then not found', s.shown.join(' → ') === 'spinner → hub1 → gone', s.shown.join(' → '));
+    s.close();
+}
+{
+    // The hub fails for a course this list does not have: no proof it is gone.
     const s = page();
     s.useStore.setState({ projects: [projects[1]], projectsLoaded: true });
     await s.open(1);
     await s.answer(NODES(1), outline(1));
     await quiet(async () => { while (await s.answer(HUB(1), { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
-    await quiet(() => reread(s));
-    check(`a hub that fails for an unlisted course, ${what}: ${shown}`, s.shown.join(' → ') === shown, s.shown.join(' → '));
+    check('a hub that fails for an unlisted course could not load', s.shown.join(' → ') === 'spinner → failed', s.shown.join(' → '));
+    const again = s.button('Try again');
+    if (again) await s.act(async () => { again.click(); });
+    await answerAllHubs(s, 1);
+    await answerList(s, projects);
+    check('…and Try again opens it, never "Course not found"', s.shown.at(-1) === 'hub1' && !s.shown.includes('gone'), s.shown.join(' → '));
+    s.close();
+}
+{
+    // Opened without the computer: the list comes from this device and has only the
+    // courses kept on it. Course 1 is not one of them.
+    const s = page();
+    s.useStore.setState({ projects: [], projectsLoaded: false });
+    await s.act(async () => { s.offline([projects[1]]); });
+    await s.open(1);
+    await s.act(async () => { void s.useStore.getState().loadProjects({ silent: true }); await settle(); });
+    check("the list is this device's own", s.useStore.getState().projects.length === 1);
+    await quiet(() => s.lose(HUB(1)));
+    check('offline, a course that is not on this device is waited for, never "not found"', s.shown.join(' → ') === 'spinner → failed' && s.text().includes('Waiting for your study hub'), `${s.shown.join(' → ')} | ${s.text().slice(0, 120)}`);
+    // The computer is back: its first answer has the list and the hub read again.
+    await s.answer(NODES(1), outline(1));
+    await answerList(s, projects);
+    await answerAllHubs(s, 1);
+    check('…and its hub opens by itself once the computer is back', s.shown.at(-1) === 'hub1' && !s.shown.includes('gone'), s.shown.join(' → '));
     s.close();
 }
 {
