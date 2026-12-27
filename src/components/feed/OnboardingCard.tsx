@@ -289,13 +289,13 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                             >
                                 {done && <Check className="w-3 h-3" />}
                             </span>
-                            <span className="flex-1 min-w-0 flex items-center gap-1 [@container_(max-width:20rem)]:min-h-9 touch:[@container_(max-width:20rem)]:min-h-11 larger-ui:[@container_(max-width:20rem)]:min-h-11">
+                            <span className={`${button ? '' : 'col-[2/-1]'} flex-1 min-w-0 flex items-center gap-1 [@container_(max-width:20rem)]:min-h-9 touch:[@container_(max-width:20rem)]:min-h-11 larger-ui:[@container_(max-width:20rem)]:min-h-11`}>
                                 {/* The strike goes on the label, never on the row:
                                     text-decoration propagates to every child and is
                                     placed by the ancestor's font. */}
                                 <span
                                     id={labelId}
-                                    className={`text-sm font-medium ${done
+                                    className={`text-sm font-medium ${note ? 'py-1 touch:py-2.5' : ''} ${done
                                         ? 'text-slate-600 dark:text-slate-400 line-through'
                                         : 'text-slate-800 dark:text-slate-100'}`}
                                 >
@@ -317,9 +317,11 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 the step, in the label's column, so the circle
                                 stays level with the label. The (?) beside the
                                 label is taller than its text (a finger's
-                                target), hence the pull up. */}
+                                target), hence the pull up; a label with a note
+                                has the same padding, so one of two lines keeps
+                                clear of it. */}
                             {note && (
-                                <span className="col-start-2 -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
+                                <span className="col-[2/-1] -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
                                     {note}
                                 </span>
                             )}
