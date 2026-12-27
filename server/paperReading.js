@@ -13,13 +13,23 @@
 import db from './database.js';
 import { parseJsonOrNull } from './jsonRepair.js';
 
-/** The marker's word on one point (AI_PROMPTS.paper_grade_visual): true, false or "unreadable". */
+/**
+ * @typedef {{ id: string, point: string, weight: number }} RubricPoint
+ * @typedef {RubricPoint & { met: boolean, comment: string, unread?: boolean }} Ruling
+ * @typedef {{ id: string, comment: string }} Unread
+ * @typedef {{ met: boolean, comment: string }} Settled
+ * @typedef {{ photos: { hash: string, model: string }[], transcription: string, settled: Record<string, Settled>, open: Unread[] }} Reading
+ */
+
+/** The marker's word on one point (AI_PROMPTS.paper_grade_visual): true, false or "unreadable". @param {{ met?: unknown } | undefined} hit */
 export const isMet = (hit) => hit?.met === true;
+/** @param {{ met?: unknown } | undefined} hit */
 export const isUnread = (hit) => /^unreadable$/i.test(String(hit?.met ?? '').trim());
 
-/** The points a look could not rule on: where each is on the page, never what the others were marked. */
+/** The points a look could not rule on: where each is on the page, never what the others were marked. @param {{ results: Ruling[] }} grade @returns {Unread[]} */
 export const unreadOf = (grade) => grade.results.filter(r => r.unread).map(r => ({ id: r.id, comment: r.comment }));
 
+/** @param {Ruling[]} results */
 export const totals = (results) => ({
     score: results.reduce((sum, r) => sum + (r.met ? r.weight : 0), 0),
     total: results.reduce((sum, r) => sum + r.weight, 0),
@@ -29,35 +39,48 @@ export const totals = (results) => ({
  * What earlier photos settled, from an exercise's `meta` text, or null:
  * `photos` looked at (`hash`, `model`), their `transcription`, the `settled`
  * points by id (`met`, `comment`) and the `open` ones (`unreadOf`).
+ * @param {string | null} meta @returns {Reading | null}
  */
 export function heldReading(meta) {
     const reading = parseJsonOrNull(meta)?.reading;
     return reading?.settled && Array.isArray(reading.photos) && Array.isArray(reading.open) ? reading : null;
 }
 
-export const readingOf = (feedItemId) => (feedItemId == null ? null
-    : heldReading(db.prepare('SELECT meta FROM feed_items WHERE id = ?').get(feedItemId)?.meta ?? null));
+/** @param {number} feedItemId */
+const metaOf = (feedItemId) => /** @type {{ meta: string | null } | undefined} */ (
+    db.prepare("SELECT meta FROM feed_items WHERE id = ?").get(feedItemId))?.meta ?? null;
 
-/** The exercise with only the points still open. */
+/** @param {number | null} feedItemId */
+export const readingOf = (feedItemId) => (feedItemId == null ? null : heldReading(metaOf(feedItemId)));
+
+/** The exercise with only the points still open. @template {{ rubric: RubricPoint[] }} E @param {E} exercise @param {Reading | null} held @returns {E} */
 export const openPart = (exercise, held) => (!held ? exercise
     : { ...exercise, rubric: exercise.rubric.filter(p => !held.settled[p.id]) });
 
-/** A look laid over what is held, on the whole rubric: a settled point keeps its ruling. */
+/**
+ * A look laid over what is held, on the whole rubric: a settled point keeps its ruling.
+ * @template {{ results: Ruling[] }} G
+ * @param {{ rubric: RubricPoint[] }} exercise @param {Reading | null} held @param {G} look
+ */
 export function mergeReading(exercise, held, look) {
     const seen = new Map(look.results.map(r => [r.id, r]));
     const results = exercise.rubric.map(({ id, point, weight }) => {
         const kept = held?.settled[id];
-        return kept ? { id, point, weight, met: kept.met === true, comment: kept.comment } : seen.get(id) ?? { id, point, weight, met: false, comment: '' };
+        return kept ? { id, point, weight, met: kept.met === true, comment: kept.comment } : seen.get(id) ?? { id, point, weight, met: false, comment: '', unread: true };
     });
     return { ...look, results, ...totals(results) };
 }
 
+/** @param {Reading | null} held @param {string} transcription */
 export const joinReadings = (held, transcription) => [held?.transcription, transcription].filter(Boolean).join('\n\n---\n\n');
 
 /**
  * Keep a look that left points open, in the caller's transaction. Returns what
  * is held now, or null when the exercise is gone or marked. With no row there
  * is nowhere to keep it: the caller still learns what could not be read.
+ * @param {number | null} feedItemId @param {Reading | null} held
+ * @param {{ grade: { results: Ruling[] }, transcription: string, photo: string, model: string }} look
+ * @returns {Reading | null}
  */
 export function holdReading(feedItemId, held, { grade, transcription, photo, model }) {
     const reading = {
@@ -67,7 +90,8 @@ export function holdReading(feedItemId, held, { grade, transcription, photo, mod
         open: unreadOf(grade),
     };
     if (feedItemId == null) return reading;
-    const row = db.prepare("SELECT meta FROM feed_items WHERE id = ? AND status = 'ready'").get(feedItemId);
+    const row = /** @type {{ meta: string | null } | undefined} */ (
+        db.prepare("SELECT meta FROM feed_items WHERE id = ? AND status = 'ready'").get(feedItemId));
     if (!row) return null;
     db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?')
         .run(JSON.stringify({ ...(parseJsonOrNull(row.meta) || {}), reading }), feedItemId);

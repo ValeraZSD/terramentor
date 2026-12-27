@@ -64,8 +64,9 @@ let pageReadable = true;
 // What the stub's marker reports reading off the page; `undefined` leaves the
 // field out, as a small model's one-pass answer sometimes does.
 let pageTranscription = 'Line 1: 3x + 2 = 11. Line 2: 3x = 9. Line 3: x = 3. Check: 3 times 3 plus 2 is 11.';
-// Its ruling per rubric point: true, false or 'unreadable'; and what it was asked.
+// Its ruling per rubric point: true, false, 'unreadable' or 'left out'; and what it was asked.
 let pageMet = {};
+let pageHidden = {};
 let markCalls = 0;
 let lastMarkBody = '';
 const auditCalls = [];
@@ -81,8 +82,9 @@ const stub = createServer((req, res) => {
             if (duringGrade) { duringGrade(); duringGrade = null; }
             content = JSON.stringify({
                 transcription: pageTranscription,
+                ...pageHidden,
                 readable: pageReadable,
-                rubric_results: ['r1', 'r2', 'r3', 'r4'].map(id => ({ id, met: pageMet[id] ?? true, comment: `about ${id}` })),
+                rubric_results: ['r1', 'r2', 'r3', 'r4'].filter(id => pageMet[id] !== 'left out').map(id => ({ id, met: pageMet[id] ?? true, comment: `about ${id}` })),
                 feedback: 'Every step is shown.',
                 next_action: 'Try one with fractions.',
             });
@@ -454,6 +456,20 @@ const none = await paperTopic('PD');
 const dark = await send(none.row, { r1: 'unreadable', r2: 'unreadable', r3: 'unreadable', r4: 'unreadable' });
 const lit = await send(none.row, {});
 check('a page of which nothing could be read keeps nothing, and a better photo is marked', dark.status === 'unreadable' && !dark.unread && lit.grade?.score === 5, JSON.stringify([dark, lit.grade]));
+
+const skipped = await paperTopic('PF');
+const first = await send(skipped.row, { r2: 'left out' });
+check('a point the marker passed over is not a miss', ids(first) === 'r2' && proof(skipped.node) === 0, JSON.stringify(first));
+const again = await send(skipped.row, { r1: 'left out', r2: 'left out', r3: 'left out', r4: 'left out' });
+check('...nor when a closer photo gets no ruling at all', again.status !== 'graded' && attempts(skipped.node) === 0 && statusOf(skipped.row) === 'ready', JSON.stringify(again));
+
+const drawing = await paperTopic('PG');
+pageHidden = { unclear: 'the top of the page is blurred', hidden: ['r1', 'r3'] };
+const top = await send(drawing.row, { r1: false, r2: false });
+pageHidden = {};
+check('a miss the marker says could be under the blur is held, one it read is not', ids(top) === 'r1' && top.unread[0].comment === 'the top of the page is blurred', JSON.stringify(top));
+const sharp = await send(drawing.row, { r1: false });
+check('...and the sharp photo settles it as the miss it is', sharp.grade?.results.filter(r => !r.met).map(r => r.id).join() === 'r1,r2', JSON.stringify(sharp));
 
 const twice = await paperTopic('PE');
 const both = await Promise.all([send(twice.row, { r3: 'unreadable' }, 'sent twice'), send(twice.row, { r3: 'unreadable' }, 'sent twice')]);

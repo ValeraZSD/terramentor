@@ -316,19 +316,29 @@ function normalizeGrade(raw, exercise) {
             .filter(r => r && r.id != null)
             .map(r => [String(r.id), r])
     );
+    // Asked about one point, a marker may number its one ruling from r1 again.
+    if (rubric.length === 1 && byId.size === 1) byId.set(rubric[0].id, [...byId.values()][0]);
+    // Rulings that name none of the points are not a mark: ask again.
+    if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
 
     // Build results from the AUTHORED rubric, not the model's list: a model that
     // returns five results for a four-point rubric, or renames an id, must not be
-    // able to change what the learner is being marked on.
+    // able to change what the learner is being marked on. A point it passed over
+    // was not ruled on, which is not the same as missed.
+    // A small model names the blurred place and still says "nothing is drawn": a
+    // miss it also lists as `hidden` in such a place is a point it could not read.
+    const place = restoreProseNewlines(raw.unclear).trim();
+    const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
     const results = rubric.map(point => {
         const hit = byId.get(point.id);
+        const covered = hit && !isMet(hit) && hidden.has(point.id);
         return {
             id: point.id,
             point: point.point,
             weight: point.weight,
             met: isMet(hit),
-            comment: restoreProseNewlines(hit?.comment).trim().slice(0, 400),
-            ...(isUnread(hit) ? { unread: true } : {}),
+            comment: (covered ? place : restoreProseNewlines(hit?.comment).trim()).slice(0, 400),
+            ...(!hit || covered || isUnread(hit) ? { unread: true } : {}),
         };
     });
 
@@ -389,16 +399,6 @@ export async function gradeTranscription(exercise, transcription, { signal, lang
     return null;
 }
 
-/**
- * Full submit path: store the processed image, read it, mark it, record the
- * evidence. Returns { status, ... }:
- *   'graded'     a real grade; evidence written under evidence_type 'paper'
- *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
- *   wrong answer, and recording it would poison the mastery estimate. With
- *   `unread`, only those points could not be read: the rest is kept for the
- *   next photo (paperReading.js)
- *   'no_vision'  no trustworthy vision model; the card self-marks
- */
 /** Why a photo was not marked: `reason` in English, its key for the learner's language. */
 const unreadable = (key) => ({ reason: key, messageKey: key });
 
@@ -431,6 +431,16 @@ function rememberMark(attemptRowId, feedItemId) {
  */
 export const paperSubject = (feedItemId) => `practice|fi-${feedItemId}|`;
 
+/**
+ * Full submit path: store the processed image, read it, mark it, record the
+ * evidence. Returns { status, ... }:
+ *   'graded'     a real grade; evidence written under evidence_type 'paper'
+ *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
+ *   wrong answer, and recording it would poison the mastery estimate. With
+ *   `unread`, only those points could not be read: the rest is kept for the
+ *   next photo (paperReading.js)
+ *   'no_vision'  no trustworthy vision model; the card self-marks
+ */
 export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
     const mode = exercise.mode === 'photo' ? 'photo' : 'document';
 
@@ -487,7 +497,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
             if (err?.name === 'AbortError') throw err;
             return { status: 'error', imageHash: hash, ...keyed('Could not read the photo: {{why}}', { why: publicMessage(err) }) };
         }
-        if (isUnreadable(transcription)) {
+        // A close-up of one line can be a few characters: no length rule there.
+        if (held ? !transcription || isBlankOrRefusal(transcription) : isUnreadable(transcription)) {
             return nothing(transcription);
         }
         grade = await gradeTranscription(asked, transcription, { signal, lang, earlier: held });
@@ -507,7 +518,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // The grader gets its own veto: it read the transcription and concluded there
     // was no attempt on the page. Trust it over the length heuristic above.
     if (!grade.readable || grade.total === 0) {
-        return nothing(transcription, grade.feedback ? { reason: grade.feedback } : undefined);
+        // With points settled, its feedback may say how those were marked.
+        return nothing(transcription, grade.feedback && !held ? { reason: grade.feedback } : undefined);
     }
     if (grade.results.every(r => r.unread)) return nothing(transcription);
 
