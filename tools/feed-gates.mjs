@@ -702,6 +702,10 @@ console.log('\n--- the grader can say "unsure" ---');
     r = noticeOf(open);
     okc('open topics with nothing to serve and no model say to connect one',
         r.message === 'No AI model is connected. Connect one in Settings → AI & Models.', r.message);
+    setSetting('ai_provider', 'ollama');
+    r = noticeOf(open);
+    okc('…and with a connection that has no model, to choose one',
+        r.message === 'Choose a model in Settings → AI & Models.', r.message);
     setSetting('ai_enabled', 'false');
     r = noticeOf(open);
     okc('…and with AI off, that the feed is built from notes and reviews',

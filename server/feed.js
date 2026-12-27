@@ -19,7 +19,7 @@ import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, W
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
-import { getAISettings } from './ai.js';
+import { getAISettings, nothingConnected } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
 import { getNewPerDay, reviewDue } from './decks.js';
@@ -730,10 +730,12 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     let anyDegradedServed = false;
     let aiEnabled = false;
     let aiModelChosen = false;
+    let noModelNotice = 'No AI model is connected. Connect one in Settings → AI & Models.';
     try {
         const ai = getAISettings();
         aiEnabled = !!ai.enabled;
         aiModelChosen = !!ai.model;
+        if (!nothingConnected(ai)) noModelNotice = 'Choose a model in Settings → AI & Models.';
     } catch { aiEnabled = false; }
 
     const leavesBy = new Map();
@@ -1525,7 +1527,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     if (write || Object.keys(streamWrites).length) {
         // The page already says the lesson is being written, or why not.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
-        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'No AI model is connected. Connect one in Settings → AI & Models.' });
+        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: noModelNotice });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
         // On Today only at the top: a later page's head lands inside the
         // course block the reader is in and would cut it in two.
@@ -1570,7 +1572,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     message: 'AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.',
                 });
             } else if (!aiModelChosen) {
-                items.push({ key: 'notice-ai', kind: 'notice', message: 'No AI model is connected. Connect one in Settings → AI & Models.' });
+                items.push({ key: 'notice-ai', kind: 'notice', message: noModelNotice });
             } else if (firstPage && !building) {
                 // While a course is written, Today's 'Start here' card already
                 // says the first lesson is coming; this would say it twice.
