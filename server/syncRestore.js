@@ -68,6 +68,7 @@ const MADE_AGAIN = Object.freeze({
     resources: { keeps: ['node_id', 'title', 'url', 'type', 'generated_by'], needs: ['title'] },
 });
 
+const sideHasFile = (media, side) => { try { return JSON.parse(media)?.[side]?.length > 0; } catch { return false; } };
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
 /** The entry's own text, field by field; null for an address the link editor refuses. */
@@ -176,7 +177,8 @@ const asksWithPicture = (table, data) => table === 'flashcards' && !!parseCovers
 function madeAgain(db, table, key, data, ask) {
     const decl = MADE_AGAIN[table];
     if (!decl) return { state: 'no_place' };
-    if (!asksWithPicture(table, data) && decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
+    // A card's side may be a picture or a sound alone.
+    if (!asksWithPicture(table, data) && decl.needs.some(c => !isText(data[c]) && !(table === 'flashcards' && sideHasFile(data.media, c)))) return { state: 'by_hand' };
     // An entry of a few fields (what a Restore replaced) does not say where its row stood.
     const homeKey = table === 'nodes' ? data.project_id : data.node_id;
     if (homeKey == null) return { state: 'by_hand' };
