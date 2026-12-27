@@ -12,7 +12,7 @@ import { isRtl } from '../../utils/direction';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
 import { useUsd } from '../live/PastSessions';
 import { clearPrepared, clearTalkNotice, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
-import { placeAt, savedSpot, saveSpot, spotAt } from './floatPlace';
+import { placeAt, savedSpot, saveSpot, spotAt, UNDER_LISTS } from './floatPlace';
 import LostWords, { useLostWords } from './LostWords';
 import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
@@ -36,6 +36,8 @@ export default function TalkFloat({ accent }: { /** The colour of the course on 
     const covered = useAssistantCovered();
     const inSight = useStore(s => s.assistantOpen) && !covered;
     const over = useTalk(s => s.over);
+    /** "Show" was pressed, and the assistant is still busy with something else: until it can, what waits stays in sight. */
+    const coming = useTalk(s => s.showPrepared && preparedCount(s) > 0);
     /** How the talk ended was read in the assistant: the control has it no more. */
     const [read, setRead] = useState<typeof over>(null);
     useEffect(() => { if (inSight && over) setRead(over); }, [inSight, over]);
@@ -45,7 +47,7 @@ export default function TalkFloat({ accent }: { /** The colour of the course on 
     useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
     useEffect(() => { if (tested && phase === 'live') void pauseTalk(); }, [tested, phase]);
     useEffect(() => { tellTalkPage(learnerPage); return onLearnerMove(() => talkPageMoved()); }, []);
-    return <><Said />{says && !tested && !inSight && <Control accent={accent} canOpen={!covered} />}</>;
+    return <><Said />{says && !tested && (!inSight || coming) && <Control accent={accent} way={covered ? 'covered' : inSight ? 'open' : 'free'} />}</>;
 }
 
 /**
@@ -97,12 +99,13 @@ function room(): Box {
 /** How far a press may slip and still be one: a finger rolls. */
 const SLIP = { mouse: 4, touch: 10 };
 const STEP = 16, BIG_STEP = 64;
-const ID = 'talk-float';
-/** Under an open menu, list or panel, its own too (`FLOAT_LAYER`): it would lie on a row, and moving it away would close them. */
-const UNDER_LISTS = '[body:has([role=menu],[data-select-list],[data-panel-popover])_&]:z-[109]';
+const ID = 'talk-float', PANEL_ID = `${ID}-panel`;
+
+/** The assistant can be opened from here; it is open; or it would open under what covers the screen. */
+type Way = 'free' | 'open' | 'covered';
 
 /** The round button: dragged anywhere, by a finger, a mouse or the arrow keys; pressed, it opens what can be done. */
-function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean }) {
+function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
     const { t } = useTranslation();
     const { head } = useTalkWords();
     const runs = useTalk(s => s.phase !== 'idle');
@@ -118,7 +121,9 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     /** Where it was put last: a finger lifts before the screen has drawn its last move. */
     const put = useRef(spot);
     const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-    const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+    const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
+    /** The last press became a drag: the click a browser may still send for it, a moment after a finger lifts, opens nothing. */
+    const slid = useRef(false);
     const [dragged, setDragged] = useState(false);
 
     const measure = useCallback(() => {
@@ -137,14 +142,14 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
         return () => { window.removeEventListener('resize', measure); unfollow(); root.disconnect(); };
     }, [measure]);
 
-    // A dialog says of itself that nothing else is there to be read: it names this as its own.
+    // A dialog says of itself that nothing else is there to be read: it names this and its panel as its own.
     useEffect(() => {
         let owner: Element | undefined;
         const own = () => {
             const top = openDialogs().filter(d => d.matches('[aria-modal="true"]')).pop();
             if (top === owner) return;
             owner?.removeAttribute('aria-owns');
-            top?.setAttribute('aria-owns', ID);
+            top?.setAttribute('aria-owns', `${ID} ${PANEL_ID}`);
             owner = top;
         };
         own();
@@ -172,16 +177,17 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     };
     const onPointerDown = (e: PointerEvent<HTMLElement>) => {
         if (e.button !== 0 || !e.isPrimary || !at) return;
+        slid.current = false;
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer has nothing to capture */ }
-        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ...at, moved: false };
+        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ...at };
     };
     const onPointerMove = (e: PointerEvent) => {
         const d = drag.current;
         if (d?.id !== e.pointerId) return;
         const dx = e.clientX - d.x, dy = e.clientY - d.y;
-        if (!d.moved) {
+        if (!slid.current) {
             if (Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? SLIP.mouse : SLIP.touch)) return;
-            d.moved = true;
+            slid.current = true;
             setDragged(true);
             setOpen(false);
         }
@@ -189,10 +195,8 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     };
     const onPointerEnd = (e: PointerEvent) => {
         if (drag.current?.id !== e.pointerId) return;
-        const was = drag.current;
-        // The click a mouse sends after a drag comes in this same task, and is not a press.
-        setTimeout(() => { if (drag.current === was) drag.current = null; }, 0);
-        if (!was.moved) return;
+        drag.current = null;
+        if (!slid.current) return;
         setDragged(false);
         saveSpot(put.current);
     };
@@ -220,7 +224,8 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 aria-description={how}
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                onClick={() => { if (!drag.current?.moved) setOpen(o => !o); }}
+                // A key's click counts no presses.
+                onClick={e => { if (!e.detail || !slid.current) setOpen(o => !o); }}
                 onKeyDown={onKeyDown}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
@@ -233,7 +238,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${lost ? 'text-warning' : 'text-accent-fg'}`} />}
             />
             {(prepared || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${lost ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
-            <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} canOpen={canOpen} />
+            <Panel open={open} onClose={() => setOpen(false)} anchorRef={button} inside={panel} at={at} way={way} />
         </div>,
         document.body,
     );
@@ -254,7 +259,7 @@ function TalkTime() {
 }
 
 /** Opened: what the talk is doing, its time and cost, what waits for the learner, and the ways on. */
-function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; onClose: () => void; anchorRef: RefObject<HTMLButtonElement | null>; inside: RefObject<HTMLDivElement | null>; canOpen: boolean }) {
+function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; onClose: () => void; anchorRef: RefObject<HTMLButtonElement | null>; inside: RefObject<HTMLDivElement | null>; at: unknown; way: Way }) {
     const { t } = useTranslation();
     const usd = useUsd();
     const id = useId();
@@ -269,12 +274,12 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
     const lost = useTalk(s => s.lost.some(lostShown));
     const runs = phase !== 'idle';
     // A line put away takes its button with it: the keyboard stays in the panel.
-    useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, prepared, lost]);
+    useEffect(() => { if (open && document.activeElement === document.body) inside.current?.closest<HTMLElement>('[data-panel-popover]')?.focus({ preventScroll: true }); }, [open, inside, runs, prepared, lost]);
     const toTalk = () => { onClose(); openAssistant(); };
-    const way = canOpen && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
+    const toOpen = way === 'free' && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
     return (
-        <PanelPopover open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={id} align="end" clear width="w-72">
+        <PanelPopover id={PANEL_ID} open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={id} align="end" clear anchorAt={at} layer="z-[116]" width="w-72">
             <div ref={inside} className="space-y-3">
                 {runs && (
                     <div className="flex items-start gap-2">
@@ -285,13 +290,13 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
                                 {phase !== 'starting' && topic && ' · '}{topic && <bdi>{topic}</bdi>}
                             </p>
                         </div>
-                        {way}
+                        {toOpen}
                     </div>
                 )}
                 {!runs && (
                     <div className="flex items-start gap-2">
                         <p id={id} className="min-w-0 flex-1 break-words text-body font-semibold text-strong">{end || t("The talk has ended.")}</p>
-                        {!lost && !prepared && <>{way}<IconButton size="sm" variant="quiet" onClick={clearTalkNotice} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} /></>}
+                        {!lost && !prepared && <>{toOpen}<IconButton size="sm" variant="quiet" onClick={clearTalkNotice} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} /></>}
                     </div>
                 )}
                 {prepared && (
@@ -301,11 +306,11 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
                             <p className="min-w-0 flex-1 break-words py-1">{waits}</p>
                             <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
                         </div>
-                        {canOpen ? <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>
-                            : <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
+                        {way === 'free' ? <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>
+                            : way === 'covered' && <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
                     </div>
                 )}
-                {!runs && <LostWords className="rounded-lg px-3">{way}</LostWords>}
+                {!runs && <LostWords className="rounded-lg px-3">{toOpen}</LostWords>}
                 {runs && (
                     <div className="flex flex-wrap gap-2">
                         {phase !== 'starting' && <PauseButton {...ACTION} />}

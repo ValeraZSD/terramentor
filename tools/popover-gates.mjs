@@ -426,6 +426,24 @@ if (bundled) {
             delete trig.getBoundingClientRect;
         }
         await press(inside(kind, surface));
+        if (kind === 'panel') {
+            // Open over its button near the foot of the window, and what it holds grows.
+            await m.render(false); await settle();
+            const trig = document.getElementById('trigger'), foot = window.innerHeight - 60;
+            const P = window.HTMLElement.prototype, had = globalThis.ResizeObserver;
+            let tall = 100, grew = null;
+            globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { if (el.parentElement?.getAttribute('role') === 'dialog') grew = this.f; } disconnect() { } };
+            Object.defineProperty(P, 'scrollHeight', { configurable: true, get() { return tall; } });
+            trig.getBoundingClientRect = () => ({ top: foot, bottom: foot + 40, left: 40, right: 120, width: 80, height: 40, x: 40, y: foot });
+            await m.render(true); await settle();
+            const end = () => parseFloat(document.querySelector('[role="dialog"]').style.top) + tall;
+            const before = end();
+            tall = 300;
+            await globalThis.__act(() => { grew?.(); });
+            check('…one that grows while it is open still ends above its button', before <= foot && end() <= foot && end() > foot - 20, `${before}, then ${end()}, for a button at ${foot}`);
+            delete P.scrollHeight; delete trig.getBoundingClientRect; globalThis.ResizeObserver = had;
+            surface = document.querySelector('[role="dialog"]');
+        }
         check('…a press inside it is not a press on the card it opened from', m.log.card === 0, `${m.log.card} event(s) reached the card`);
         {
             const b = beside();
@@ -575,6 +593,7 @@ section('4. what floats from a button stacks above every dialog that can hold it
         const ABOVE = new Map([
             ['src/components/DesktopQuitScreen.tsx', 'the last thing the page shows: above everything'],
             ['src/components/SearchBar.tsx', 'the search palette holds no menu, list or picker'],
+            ['src/components/talk/TalkFloat.tsx', 'the running talk\'s panel, opened over the search too'],
         ]);
         const SAME = new Set(['src/components/ui/Sheet.tsx']); // the bottom sheet, at the same layer
         const files = globSync('src/**/*.tsx', { cwd: ROOT }).map(f => f.replace(/\\/g, '/'));
@@ -594,6 +613,9 @@ section('4. what floats from a button stacks above every dialog that can hold it
         check(`every dialog, sheet and viewer layer is under the floating layer (z ${FLOAT})`, over.length === 0, over.join(', '));
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
         const search = read('src/components/SearchBar.tsx');
+        const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
+        check('…the running talk\'s panel opens over the search, not behind it',
+            layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));
         check('…the search palette still holds no menu, list or picker',
             !/<(MenuPopover|PanelPopover|Select|DropdownMenu|ModelPicker)\b/.test(search));
     }

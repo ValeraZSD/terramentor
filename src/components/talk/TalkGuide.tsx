@@ -5,6 +5,7 @@ import { useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { popoverBounds } from '../ui/Popover';
 import { FOCUS_RING } from '../ui/vocabulary';
+import { UNDER_LISTS } from './floatPlace';
 import { lostShown, preparedCount, useTalk } from './talk';
 import { useLostWords } from './LostWords';
 import { useAssistantCovered } from './useAssistantCovered';
@@ -170,7 +171,7 @@ function Bubble({ text, accent, onShown, onDone }: { text: string; accent?: CSSP
     }, [text]);
     return createPortal(
         <div ref={ref} data-talk-hint="" data-over-dialogs=""
-            className={`fixed z-[114] w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-xl bg-accent px-3.5 py-2.5 text-start text-help font-medium text-on-accent shadow-lg animate-talk-hint`}
+            className={`fixed z-[114] ${UNDER_LISTS} w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-xl bg-accent px-3.5 py-2.5 text-start text-help font-medium text-on-accent shadow-lg animate-talk-hint`}
             style={{ ...accent, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden', transformOrigin: at ? `${at.tip}px ${at.under ? '0%' : '100%'}` : undefined }}>
             <button type="button" onClick={() => { const to = place(); onShown(); onDone(); to?.click(); }} className={`text-start after:absolute after:inset-0 ${FOCUS_RING}`}>{text}</button>
             {at && <span aria-hidden="true" className="absolute h-3 w-3 rotate-45 bg-accent" style={{ left: at.tip - 6, [at.under ? 'top' : 'bottom']: -5 }} />}

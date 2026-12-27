@@ -308,7 +308,7 @@ export function endOutsidePress(e: PointerEvent, back?: HTMLElement | null) {
  * outside both. The height is measured at its full content, not at the
  * `maxHeight` a cramped moment gave it, so it grows back when room returns.
  */
-function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, onClose }: {
+function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, anchorAt, onClose }: {
     active: boolean;
     anchorRef: RefObject<HTMLElement | null>;
     surfaceRef: RefObject<HTMLElement | null>;
@@ -316,6 +316,8 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, on
     gap?: number;
     /** Opens above where that covers less than half as much, and stays on its side. */
     clear?: boolean;
+    /** Where a button that moves by itself stands: placed anew when it changes. */
+    anchorAt?: unknown;
     onClose: () => void;
 }): Placement | null {
     const [place, setPlace] = useState<Placement | null>(null);
@@ -368,7 +370,7 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, on
     useLayoutEffect(() => {
         if (!active) { first.current = undefined; setPlace(null); return; }
         measure();
-    }, [active, measure]);
+    }, [active, measure, anchorAt]);
 
     useEffect(() => {
         if (!active) return;
@@ -388,7 +390,12 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, on
         window.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', measure);
         const unfollow = followVisualViewport(measure);
+        // What it holds, not itself: at its greatest height it grows no more.
+        const held = surfaceRef.current?.firstElementChild;
+        const grows = typeof ResizeObserver === 'undefined' || !held ? null : new ResizeObserver(measure);
+        if (held) grows?.observe(held);
         return () => {
+            grows?.disconnect();
             document.removeEventListener('pointerdown', onDown, true);
             window.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', measure);
@@ -546,7 +553,9 @@ export function MenuPopover({ open, onClose, anchorRef, label, align = 'start', 
  * Tab stays inside, Escape closes, focus goes back to the button — floating
  * beside the button, under a finger as with a mouse.
  */
-export function PanelPopover({ open, onClose, anchorRef, label, describedBy, align = 'start', clear, width, className, initialFocus, children }: {
+export function PanelPopover({ id, open, onClose, anchorRef, label, describedBy, align = 'start', clear, anchorAt, layer, width, className, initialFocus, children }: {
+    /** For what names the open panel from outside (`aria-owns`). */
+    id?: string;
     open: boolean;
     onClose: () => void;
     anchorRef: RefObject<HTMLElement | null>;
@@ -558,6 +567,10 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
     align?: 'start' | 'end';
     /** Opens above its button where that covers less than half as much of the page: for a button that floats over it. */
     clear?: boolean;
+    /** Where a button that moves by itself stands: the panel goes along. */
+    anchorAt?: unknown;
+    /** In place of `FLOAT_LAYER`, for the panel of a button that stands above it. */
+    layer?: string;
     /** The panel's width class (`w-72`); capped to the screen when narrower. */
     width: string;
     /** The content's own layout (`space-y-4`). */
@@ -568,7 +581,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
 }) {
     const panelRef = useRef<HTMLDivElement>(null);
     const startRef = useRef<HTMLElement | null>(null);
-    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, clear, onClose });
+    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, clear, anchorAt, onClose });
     const { anchor: accentAnchor, accent } = usePortalAccent(open);
     const closeRef = useRef(onClose);
     closeRef.current = onClose;
@@ -591,6 +604,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
             {open && createPortal(
                 <div
                     ref={panelRef}
+                    id={id}
                     role="dialog"
                     // The keys are the panel's while it is open (`useFlashcardKeys` stands down).
                     data-panel-popover=""
@@ -610,7 +624,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
                         // dialog takes it as it mounts, before it is placed.
                         opacity: place ? 1 : 0,
                     }}
-                    className={cx('fixed overflow-y-auto overscroll-contain p-3 outline-none', FLOAT_LAYER, width, MENU_SURFACE)}
+                    className={cx('fixed overflow-y-auto overscroll-contain p-3 outline-none', layer ?? FLOAT_LAYER, width, MENU_SURFACE)}
                 >
                     <div className={className}>{children}</div>
                 </div>,
@@ -678,7 +692,7 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
  *  sheet that can hold one of them (the mastery check `z-[55]`, the `z-[60]`
  *  dialogs, `ConfirmDialog` `z-[100]`): one opened inside them would otherwise open
  *  underneath, out of reach. Higher sit only the search (`z-[112]`), which
- *  holds none, the running talk's control (`TalkFloat`, `z-[115]`) and the
+ *  holds none, the running talk's control and its panel (`TalkFloat`), and the
  *  desktop quit screen, as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
 
