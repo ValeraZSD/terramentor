@@ -144,7 +144,8 @@ function splitCodeFences(content: string): string[] {
         }
         if (content.startsWith('```', i)) {
             const close = content.indexOf('```', i + 3);
-            if (close >= 0) { fence(i, close + 3); continue; }
+            // One that opens a line is a block's own fence, never the end of this run.
+            if (close >= 0 && !/\n[ \t]{0,3}$/.test(content.slice(Math.max(0, close - 4), close))) { fence(i, close + 3); continue; }
         }
         i += 1;
     }

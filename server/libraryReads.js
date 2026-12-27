@@ -403,14 +403,19 @@ export function readDocument(arg, { budget = readBudget() } = {}) {
 const titleKey = (s) => String(s ?? '').normalize('NFKC').toUpperCase().toLowerCase()
     .replace(/i\u0307/g, 'i').replace(/ς/g, 'σ').normalize('NFC').replace(/\s+/g, ' ').trim();
 
-/** The same without accents: "Учет" for "Учёт", and Greek capitals, which carry none. */
-const bareKey = (s) => titleKey(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+/**
+ * The same without accents: "Учет" for "Учёт", and Greek capitals, which carry
+ * none. A mark that makes another letter or sign stays: й, ў, ї, and the
+ * stroke of ≠ ("Мой" is not "Мои").
+ */
+const bareKey = (s) => titleKey(s).normalize('NFD')
+    .replace(/(?<![иу])\u0306|(?<!і)\u0308|[\u0300-\u0305\u0307\u0309-\u0337\u0339-\u036f]/g, '').normalize('NFC');
 
 /**
- * Every topic a title names equally well: the same title, else the shortest
- * ones containing it, each with its accents before without them. A topic goes
- * before a piece of Material, and the exact spelling before another case of
- * it. More than one is a tie.
+ * Every topic a title names equally well: the same title; else the same but
+ * for accents, and the shortest ones containing it; else the shortest ones
+ * containing it but for accents. A topic goes before a piece of Material, and
+ * the exact spelling before another case of it. More than one is a tie.
  */
 function topicsTitled(title) {
     if (!titleKey(title)) return [];
@@ -419,29 +424,28 @@ function topicsTitled(title) {
         const topics = list.filter(n => !n.is_note);
         return topics.length ? topics : list;
     };
-    // The second form is made only when the first finds nothing.
-    const made = new Map();
-    const keyed = (keyOf) => {
-        if (!made.has(keyOf)) made.set(keyOf, { asked: keyOf(title), list: nodes.map(n => ({ ...n, key: keyOf(n.title) })) });
-        return made.get(keyOf);
+    const holding = (list, asked) => {
+        // A title of nothing but accents has no bare form, which every title holds.
+        const found = asked ? best(list.filter(n => n.key.includes(asked))) : [];
+        const shortest = Math.min(...found.map(n => n.key.length));
+        return found.filter(n => n.key.length === shortest);
     };
-    for (const keyOf of [titleKey, bareKey]) {
-        const { asked, list } = keyed(keyOf);
-        const same = best(list.filter(n => n.key === asked));
-        if (!same.length) continue;
+    const asked = titleKey(title);
+    const list = nodes.map(n => ({ ...n, key: titleKey(n.title) }));
+    const same = best(list.filter(n => n.key === asked));
+    if (same.length) {
         const spelling = String(title).normalize('NFC').trim();
         const exact = same.filter(n => String(n.title).normalize('NFC').trim() === spelling);
         return exact.length ? exact : same;
     }
-    for (const keyOf of [titleKey, bareKey]) {
-        const { asked, list } = keyed(keyOf);
-        // A title of nothing but accents has no bare form, which every title holds.
-        const holding = asked ? best(list.filter(n => n.key.includes(asked))) : [];
-        if (!holding.length) continue;
-        const shortest = Math.min(...holding.map(n => n.key.length));
-        return holding.filter(n => n.key.length === shortest);
-    }
-    return [];
+    // Made only when no title is the one asked for.
+    const bareAsked = bareKey(title);
+    const bareList = nodes.map(n => ({ ...n, key: bareKey(n.title) }));
+    const alike = bareAsked ? best(bareList.filter(n => n.key === bareAsked)) : [];
+    const longer = holding(list, asked);
+    // "ano" is near "Año" and stands in "El ano escolar": neither is surer, so both are named.
+    if (alike.length || longer.length) return [...new Map([...alike, ...longer].map(n => [n.id, n])).values()];
+    return holding(bareList, bareAsked);
 }
 
 /**
@@ -449,13 +453,9 @@ function topicsTitled(title) {
  * spelling), or a title (`topicsTitled`). Null for none, and for a title that
  * names several: `topicTieText` says which.
  */
-export function findTopic(ref) {
-    let id = ref?.id;
-    if (id == null) {
-        const named = topicsTitled(ref?.title);
-        if (named.length !== 1) return null;
-        id = named[0].id;
-    }
+export function findTopic(ref, named = ref?.id == null ? topicsTitled(ref?.title) : []) {
+    const id = ref?.id ?? (named.length === 1 ? named[0].id : null);
+    if (id == null) return null;
     return db.prepare(`SELECT n.id, n.title, ${LEAF_STATUS} AS status, n.description, n.notes, n.is_note, n.project_id, n.parent_id,
                               p.name AS project_name
                        FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?`).get(id) || null;
@@ -465,9 +465,7 @@ export function findTopic(ref) {
 const TIE_MAX = 10;
 
 /** What a title that names several topics is answered with, or null when it does not. */
-export function topicTieText(ref) {
-    if (ref?.id != null) return null;
-    const named = topicsTitled(ref?.title);
+export function topicTieText(ref, named = ref?.id == null ? topicsTitled(ref?.title) : []) {
     if (named.length < 2) return null;
     const where = db.prepare(`SELECT n.title, p.name AS project, u.title AS section FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
                               LEFT JOIN live_nodes u ON u.id = n.parent_id WHERE n.id = ?`);
@@ -504,8 +502,9 @@ export function readTopic(arg, { budget = readBudget(), notes = true, lessons = 
     if (ref.id == null && !ref.title) {
         return { context: `"${arg}" does not name a topic. Call read_topic with a nodeId from project_state or find_in_library.`, count: 0, summary: 'nothing' };
     }
-    const node = findTopic(ref);
-    const tie = node ? null : topicTieText(ref);
+    const named = ref.id == null ? topicsTitled(ref.title) : [];
+    const node = findTopic(ref, named);
+    const tie = topicTieText(ref, named);
     if (tie) return { context: tie, count: 0, label: ref.title, summary: 'several topics match' };
     if (!node) {
         return { context: `No topic ${ref.id != null ? `with nodeId ${ref.id}` : `titled "${ref.title}"`}. Use project_state or find_in_library for the real ids — never guess one.`, count: 0, label: ref.title || undefined, summary: 'no such topic' };

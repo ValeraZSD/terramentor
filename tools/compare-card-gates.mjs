@@ -153,9 +153,9 @@ section('code in a side');
     const mixed = parseCompare(`side: Explained\nThis loop:\n${F}python\nfor x in y: pass\n${F}\nruns once per item.\nside: Dutch\nDeze lus…`);
     check('prose around a fence keeps the side markdown, its code block inside it', mixed && mixed.sides[0].kind === 'text' && mixed.sides[0].text.includes(`${F}python`), JSON.stringify(mixed));
     check('sideMarkdown gives a code side back its fence', sideMarkdown(b.sides[0]).startsWith(`${F}python\n`) && sideMarkdown(b.sides[0]).endsWith(`\n${F}`));
-    const longer = sideMarkdown({ label: '', role: null, kind: 'code', lang: 'md', text: `${F}js\nx\n${F}` });
+    const ticks = parseCompare(`side: Markdown source\n${F}${F}md\n${F}js\nx\n${F}\n${F}${F}\nside: B\nb`);
     check('…and a fence longer than any run inside it, so the inner one does not close it',
-        longer === `\`\`\`\`md\n${F}js\nx\n${F}\n\`\`\`\``, longer);
+        sideMarkdown(ticks.sides[0]) === `\`\`\`\`md\n${F}js\nx\n${F}\n\`\`\`\``, JSON.stringify(ticks));
     const around = parseCompare(`side: Python\nThis loop:\n${F}python\nfor x in y: pass\n${F}\nruns once per item.\nside: JavaScript\nlet a = 1;`);
     check('…also under a code language\'s name: the words around the fence are not drawn as code',
         around?.sides[0].kind === 'text' && around.sides[0].text.startsWith('This loop:') && around.sides[1].kind === 'code', JSON.stringify(around));
@@ -834,6 +834,10 @@ section('the drawing, in the real renderer');
     check('a whole pair inside a quote is drawn as its words, each under its name, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
         && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent)
         && root.querySelectorAll('blockquote p').length === 2, root.innerHTML.slice(-900));
+    draw(`~~~compare\nside: A\na\nside: B\nb\n~~~\n\n${block('side: C\nc\nside: D\nd', `${F}compare two`)}`);
+    check('a card fenced with tildes, or with a word after its name, is drawn too', root.querySelectorAll('[data-compare]').length === 2, root.innerHTML.slice(0, 900));
+    draw(`Open a block with ${F} first.\n\n${block('side: A\nIt costs $25,000$.\nside: B\nb')}`);
+    check('…and one after a loose run of backticks, with an amount in it', root.querySelectorAll('[data-compare]').length === 1, root.innerHTML.slice(0, 900));
     draw(block('before: See https://example.com/a now.\nafter: See https://example.com/a today.'));
     check('a bare link in a fix stays a link, and the changed words beside it stay marked', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2
         && /now/.test(root.querySelector('del')?.textContent ?? '') && /today/.test(root.querySelector('ins')?.textContent ?? ''), root.innerHTML.slice(0, 1200));

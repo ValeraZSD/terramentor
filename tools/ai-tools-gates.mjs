@@ -1686,6 +1686,9 @@ section('reading is bounded per TURN, not only per call');
         .map(([title, asked]) => [topicIn(oneP, title), asked]);
     const missed = scripts.filter(([id, asked]) => findTopic({ title: asked })?.id !== id).map(([, asked]) => asked);
     check('a topic is found by its title in any case and script, with or without its accents', missed.length === 0, missed.join(', '));
+    const [, friends, , school] = ['Мой', 'Мои друзья', 'Año', 'El ano escolar'].map(t => topicIn(oneP, t));
+    check('...a letter is not an accent (й, и), and a near title never beats one that holds the words in silence',
+        findTopic({ title: 'Мои' })?.id === friends && findTopic({ title: 'ano' }) === null && readTopic('ano').context.includes(`nodeId ${school}`), readTopic('ano').context);
     const [tieA, tieB] = [topicIn(oneP, 'Twin topic'), topicIn(twoP, 'twin Topic')];
     const tie = readTopic('TWIN TOPIC');
     check('two topics with one title: neither is read, both are named with their id and course',

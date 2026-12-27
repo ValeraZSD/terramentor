@@ -103,7 +103,7 @@ const KEY_LINE = /^[ \t]*([A-Za-z][A-Za-z0-9 _-]{0,20}?)[ \t]*:[ \t]?(.*)$/;
 /** A code fence's line: its run of backticks or tildes, and what follows it.
  *  A backtick fence's info has no backtick (CommonMark): "```x``` is" is prose. */
 const FENCE_LINE = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})(.*)$/;
-const OPENER = /^[ \t]{0,3}(`{3,})[ \t]*(compare|comparison)[ \t]*$/i;
+const OPENER = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})[ \t]*(compare|comparison)(?:[ \t].*)?$/i;
 /** A side's name and its text on one line: `side: Dutch: Hallo`. */
 const NAME_AND_TEXT = /^([^:\n]{1,30}):\s+(\S[\s\S]*)$/;
 /** A `topic:` value that is the course and topic ids, not words. */
@@ -550,7 +550,7 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
 
 /** The answer with each card written by `write` and every other block as prose. */
 function writeCompares(content: string, streaming: boolean, write: (block: CompareBlock, inner: string) => string): PreparedCompare {
-    if (typeof content !== 'string' || !/compar/i.test(content) || !content.includes('```')) return { body: content, pending: null, cards: [] };
+    if (typeof content !== 'string' || !/compar/i.test(content) || !/```|~~~/.test(content)) return { body: content, pending: null, cards: [] };
     // A provider may send CRLF; the lines are read without it, and an answer
     // with no card comes back exactly as it was.
     const lines = content.split(/\r?\n/);
@@ -592,7 +592,7 @@ function writeCompares(content: string, streaming: boolean, write: (block: Compa
             if (fence) { if (closes(line, fence)) fence = null; continue; }
             const f = line.match(FENCE_LINE);
             if (f) {
-                if (!f[2].trim() && f[1][0] === '`' && f[1].length >= open[1].length) {
+                if (!f[2].trim() && f[1][0] === open[1][0] && f[1].length >= open[1].length) {
                     // It opens code only when what follows reads as code, closed
                     // by a fence after which the block goes on (a key, or the
                     // block's own closer); still arriving, it is held back.
