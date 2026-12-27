@@ -670,12 +670,15 @@ async function writeSummary({ send, signal, startCall, endCall, tracker }, proje
 /**
  * Take away a summary written for another name or goal, so that a run stopped
  * before the new one is written still finds it missing. With no goal the
- * description was made from it, and is the name again until it is.
+ * description was made from it, and is the name again until it is, unless the
+ * learner wrote one meanwhile.
  */
 function dropSummary(project, goal) {
     project.summary = '';
-    if (!goal) project.description = project.name;
-    db.prepare('UPDATE projects SET summary = NULL, description = ? WHERE id = ?').run(project.description, project.id);
+    db.prepare('UPDATE projects SET summary = NULL WHERE id = ?').run(project.id);
+    if (goal) return;
+    db.prepare('UPDATE projects SET description = ? WHERE id = ? AND description IS ?').run(project.name, project.id, project.description);
+    project.description = project.name;
 }
 
 /** Name the model as the writer of these project fields. */

@@ -206,6 +206,7 @@ setSetting.run('ai_enabled', 'true');
 setSetting.run('creation_find_resources', 'false');   // no web search from a gate
 setSetting.run('embedding_enabled', 'false');
 setSetting.run('ui_language', 'en');
+const { buildSourceMap } = await import(`${B}sourceMap.js`);
 const { createApp } = await import(`${B}app.js`);
 
 const server = createServer(createApp());
@@ -334,16 +335,17 @@ const keptOf = (id) => { try { return db.prepare('SELECT * FROM creation_context
 
 /** A file as the dialog staged it, its contents from bookmarks the stored text cannot give back. */
 let books = 0;
-function stageBook() {
+function stageBook(numbered) {
     const id = `book-${++books}`;
-    const pages = ['Present forms are used for habits.', 'Past forms are used for finished events.', 'A relative clause adds a fact.'];
+    const pages = numbered ? ['1. Present\nHabits.', '1.1 Simple\nHabits.\n1.2 Continuous\nNow.', 'A relative clause adds a fact.']
+        : ['Present forms are used for habits.', 'Past forms are used for finished events.', 'A relative clause adds a fact.'];
     const at = [];
     let content = '';
     pages.forEach((text, i) => {
         at.push(content.length);
-        content += `\n${text} ${'More about it. '.repeat(30)}\n-- ${i + 1} of 3 --`;
+        content += `\n${text}${' More about it.'.repeat(numbered ? 2 : 30)}\n-- ${i + 1} of 3 --`;
     });
-    const map = {
+    const map = numbered ? buildSourceMap({ text: content, kind: 'pdf' }) : {
         title: 'The Grammar Book', titleFrom: 'info', method: 'bookmarks', pages: 3,
         // The second part ends on the page the third begins on.
         sections: ['Bookmark one', 'Bookmark two', 'Bookmark three'].map((title, i) => ({
@@ -357,7 +359,7 @@ function stageBook() {
 
 async function everyStop(label, body, { files = false, links = false, only = null, reread = false } = {}) {
     setSetting.run('creation_find_resources', String(links));
-    const make = () => stream('/api/ai/create-project', { content_language: 'en', ...body, ...(files ? { documentIds: stageBook() } : {}) });
+    const make = () => stream('/api/ai/create-project', { content_language: 'en', ...body, ...(files ? { documentIds: stageBook(files === 'numbered') } : {}) });
     calls = [];
     let run = await make();
     const whole = calls.filter(isCreation);
@@ -395,6 +397,7 @@ await everyStop('typed goal', { name: 'English 6', description: TYPED_GOAL });
 await everyStop('with a date', { name: 'English 6b', description: TYPED_GOAL, deadline: inFortyDays });
 await everyStop('from a file', { name: 'English 6c', description: TYPED_GOAL }, { files: true });
 await everyStop('from a file read again since', { name: 'English 6c2', description: TYPED_GOAL }, { files: true, reread: true, only: k => /^elements/.test(k) });
+await everyStop('from numbered headings read again since', { name: 'English 6c3', description: TYPED_GOAL }, { files: 'numbered', reread: true, only: k => /^elements/.test(k) });
 await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, {
     links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k),
 });
@@ -437,7 +440,10 @@ unreadable = () => false;
 const renamedId = frames.findLast(f => f.projectId).projectId;
 db.prepare("UPDATE projects SET name = 'Zq-new name' WHERE id = ?").run(renamedId);
 calls = [];
+stopAt = (c) => c.st === 'thinking' && !db.prepare("UPDATE projects SET description = 'Zq-typed' WHERE id = ?").run(renamedId).changes;
 await stream('/api/ai/continue-creation', { projectId: renamedId });
+stopAt = null;
+ok('a description typed while the notes are written stays', descriptionOf(renamedId) === 'Zq-typed', descriptionOf(renamedId));
 ok('a renamed course with no goal: its old name is not read as one', calls.length > 3 && !calls.some(c => c.user.includes('Zq-old')), calls.find(c => c.user.includes('Zq-old'))?.user);
 
 await new Promise(r => server.close(r));

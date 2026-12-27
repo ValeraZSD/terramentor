@@ -410,9 +410,15 @@ export function buildSourceMap({ text = '', kind = 'text', meta = {}, filename =
 /**
  * A map made on an earlier text of the same document, with its offsets on this
  * one (PDF recovery rewrites the text and keeps the pages): each section starts
- * where its page does. Null when a section has no page to be found by.
+ * where its page does, and one found by its heading where that heading is now.
+ * Null when the pages or the headings are no longer the same.
  */
-export function mapOnText(map, text) {
+export function mapOnText(map, text, kind) {
+    if (map.method === 'headings') {
+        const now = buildSourceMap({ text, kind }).sections;
+        const same = now.length === map.sections.length && now.every((s, i) => s.title === map.sections[i].title);
+        return same ? { ...map, sections: now } : null;
+    }
     const startOf = new Map(pageSpans(text).map(sp => [sp.page, sp.start]));
     if (map.sections.some(s => !startOf.has(s.from))) return null;
     const moved = closeRanges(

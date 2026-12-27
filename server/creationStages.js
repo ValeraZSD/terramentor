@@ -361,7 +361,7 @@ function keptSources(projectId, kept) {
     for (const file of kept.files) {
         const d = docOf.get(file.documentId, projectId);
         if (!d || !Array.isArray(file.map?.sections)) return null;
-        const map = String(d.content || '').length === file.length ? file.map : mapOnText(file.map, d.content);
+        const map = String(d.content || '').length === file.length ? file.map : mapOnText(file.map, d.content, file.kind);
         if (!map) return null;
         rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map });
     }
