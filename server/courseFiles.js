@@ -250,7 +250,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     const photoAlt = (subject, shows) => (shows ? `${subject}. ${shows}` : subject).slice(0, 1000);
     let cardCount = 0;
     let unresolvedMedia = 0;
-    const resolveMedia = (media) => {
+    const resolveMedia = ({ media, front }) => {
         if (!media) return null;
         const out = {};
         for (const side of ['front', 'back']) {
@@ -258,7 +258,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             for (const m of media[side] || []) {
                 const found = mediaByName?.get(m.name);
                 if (!found) { unresolvedMedia++; continue; }
-                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
             }
             if (kept.length) out[side] = kept;
         }
@@ -288,7 +288,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             insertQuiz.run(newNodeId, node.title, JSON.stringify(node.questions.map(q => importedQuestion(q))));
         }
         for (const card of node.flashcards || []) {
-            insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, resolveMedia(card.media),
+            insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, resolveMedia(card),
                 declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
             cardCount++;
         }

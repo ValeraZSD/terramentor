@@ -454,7 +454,7 @@ export const shortOfPole = (lat, cap) => POLE_MARGIN_SHARE * cap + POLE_MARGIN -
  * is the client's (`landView` in homeView.ts). A rotation changes no distance.
  * The weights are cap AREA.
  */
-function faceTheReader(dirs, caps) {
+export function faceTheReader(dirs, caps) {
     if (!dirs.length) return dirs;
     let best = [0, 0, 1], least = poleLoad(dirs, caps, best);
     for (const p of fibonacciSphere(POLE_CANDIDATES)) {
