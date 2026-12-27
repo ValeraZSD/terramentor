@@ -2771,12 +2771,12 @@ export const useStore = create<AppState>((set, get) => ({
                 await newerProjects(request);
                 return;
             }
+            set({ projectsLoadError: e ?? new Error('') });
             // A backgrounded phone (PWA switched away, screen off) drops in-flight
             // fetches; the 3s poll then piles up failures that all surface at once
             // on resume. Nothing is wrong and nothing is actionable — the next tick
             // refetches — so background callers stay quiet. Only a load the learner
             // actually triggered (app start, manual refresh) reports.
-            set({ projectsLoadError: e ?? new Error('') });
             // A newer load (one started while this one's probe was out) owns
             // the list and says its own failure.
             if (silent || await lostWithServer(e) || projectsRequest !== request) return;

@@ -1244,7 +1244,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     {showSource ? tr("Hide code") : tr("Code")}
                 </MenuItem>
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
-                    {tr("Copy code")}
+                    {/* A brief is words, and so may a widget's source be: that is no code. */}
+                    {sourceIsBrief || kind === 'widget' ? tr("Copy") : tr("Copy code")}
                 </MenuItem>
             </MenuPopover>
 
