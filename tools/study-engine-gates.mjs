@@ -892,6 +892,29 @@ section('8. some of the courses');
         check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2, JSON.stringify(here));
         check('...of a course with as many cards as ever', here.cards === 10 && there.cards === 10, JSON.stringify([here.cards, there.cards]));
         await p.close();
+        // What waits is shared out over days: the picture cards, owed the longest, take no part of a day's share there.
+        db.prepare('DELETE FROM flashcards').run();
+        const owes = (front, days) => insert('flashcards', { node_id, front, back: 'back', media: front ? null : on('sound'), ...met, next_review: isoAgo(days * DAY) });
+        for (let i = 0; i < 3; i++) owes('', 20 + i);
+        const inTurn = [owes('First', 9), owes('Second', 8), owes('Third', 7)];
+        setSetting('catch_up', JSON.stringify({ gap: day(-9), from: day(0), perDay: 2 }));
+        const plan = await holding(shown), share = await asks(plan.ask);
+        const ahead = (await plan.ask('GET', `/api/projects/${shown.id}/deck`)).body.forecast.days;
+        check('while catching up, a phone gives a day its share of the cards it can ask', share.sessions.every(s => s === inTurn.slice(0, 2).join()) && share.stream === inTurn.slice(0, 2).join() && share.due.every(n => n === 2), JSON.stringify(share));
+        check('...and foresees no others', ahead[0] === 2 && ahead.reduce((a, b) => a + b, 0) === 3, JSON.stringify(ahead));
+        await plan.close();
+        setSetting('catch_up', '');
+        db.prepare("DELETE FROM flashcards WHERE front <> ''").run();
+        // A line before its words is still words.
+        const worded = ['\n', '\u00a0'].map(blank => insert('flashcards', { node_id, front: `${blank}Word`, back: 'back', ...met }));
+        const odd = await holding(shown), both = await asks(odd.ask);
+        check('a front that begins with an empty line or a wide space is asked and counted', both.sessions.every(s => s === worded.join()) && both.due.every(n => n === 2), JSON.stringify(both));
+        await odd.close();
+        db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(...worded);
+        db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(node_id);
+        const bare = await holding(shown), said = await noticesOf(bare.ask, `&projectId=${shown.id}`);
+        check('with only sounds left to ask, no phone says that no review is due', said.length === 1 && said[0] === "That's everything this course has ready right now.", JSON.stringify(said));
+        await bare.close();
         db.prepare('DELETE FROM projects WHERE id = ?').run(shown.id);
     }
 

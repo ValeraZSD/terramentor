@@ -3,7 +3,7 @@
 // Reviews (owed) and new cards (rationed by a daily limit) are counted
 // separately. A never-seen card is not backlog.
 
-import { isAskable } from './cardFiles.js';
+import { askableSql, isAskable } from './cardFiles.js';
 import db from './database.js';
 import { askedOn, dueSql, gateOf, isActiveCourse, newCardsWait, offFrom, passesGate } from './catchUp.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
@@ -178,9 +178,9 @@ export function retentionForecast(projectId, { now = new Date() } = {}) {
  */
 export const reviewDue = (alias = 'f') => dueSql(alias);
 
-const CARD_COLUMNS = `
+const cardColumns = () => `
     f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses, f.stability,
-    f.photo_uuid, f.covers, SUBSTR(TRIM(f.front), 1, 1) AS front
+    ${askableSql('f')} AS askable
 `;
 
 /**
@@ -192,7 +192,7 @@ function loadCards(projectId) {
     // importer writes Anki's new-card queue order; see deckStructure.js). The
     // stage map's ticks rely on it.
     return db.prepare(`
-        SELECT ${CARD_COLUMNS}
+        SELECT ${cardColumns()}
         FROM live_flashcards f
         JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id = ?
@@ -200,7 +200,7 @@ function loadCards(projectId) {
     `).all(projectId);
 }
 
-const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review <= nowIso && isAskable(card) && (!gate || passesGate(card, gate));
+const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review <= nowIso && (!gate || passesGate(card, gate));
 
 /**
  * The daily counters Anki draws at the top of a deck. `introducedToday` comes
@@ -217,8 +217,8 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     for (const c of cards) {
         const state = cardState(c);
         totals[state]++;
-        if (state !== 'new' && isDueNow(c, nowIso, gate)) dueReviews++;
-        if (state === 'new' && isAskable(c)) newHere++;
+        if (state !== 'new' && c.askable && isDueNow(c, nowIso, gate)) dueReviews++;
+        if (state === 'new' && c.askable) newHere++;
         if (c.review_count > 0) {
             reviewed++;
             if ((Number(c.lapses) || 0) > 0) lapsed++;
@@ -286,7 +286,7 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
                COUNT(*) AS n
         FROM live_flashcards f
         JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id = ? AND f.next_review IS NOT NULL AND f.review_count > 0
+        WHERE n.project_id = ? AND f.next_review IS NOT NULL AND f.review_count > 0 AND ${askableSql('f')}
         GROUP BY offset
     `).all(...ends, projectId);   // the SELECT's `?` bind first
 
@@ -299,7 +299,7 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
     if (asked) {
         for (const id of db.prepare(`
             SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-            WHERE n.project_id = ? AND f.next_review IS NOT NULL AND f.review_count > 0
+            WHERE n.project_id = ? AND f.next_review IS NOT NULL AND f.review_count > 0 AND ${askableSql('f')}
         `).pluck().all(projectId)) {
             const k = asked.get(id) ?? days;
             if (k < days) buckets[k]++;
@@ -376,7 +376,7 @@ export function deckStages(projectId, { now = new Date() } = {}) {
             states[state]++;
             if (state !== 'new') seen++;
             if (state === 'mature') mature++;
-            if (state !== 'new' && isDueNow(c, nowIso, gate)) due++;
+            if (state !== 'new' && c.askable && isDueNow(c, nowIso, gate)) due++;
             if (cards.length <= MAP_MAX) map += STATE_CHAR[state];
         }
         out.push({

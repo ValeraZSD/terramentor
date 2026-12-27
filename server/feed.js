@@ -13,7 +13,9 @@ const HELD = new Set(['paused', 'waiting']);
  * not make a course one 'with cards': a slot kept for cards the feed never
  * serves would stay empty.
  */
-const inTheStream = () => `f.photo_uuid IS NULL AND ${askableSql('f')}`;
+const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
+/** Where files stay behind, no card that asks with one (cardFiles.js). */
+const inTheStream = () => `${NOT_PHOTO_CARD} AND ${askableSql('f')}`;
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
 import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
@@ -566,9 +568,9 @@ function cardBase(f) {
 const cardsLeftStmt = statementCache();
 
 /** Cards there that are new or due now. */
-const cardsOwed = (where, ids) => db.prepare(`
+const cardsOwed = (where, ids, those = inTheStream()) => db.prepare(`
     SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${inTheStream()}
+    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${those}
 `).get(...ids).c;
 
 /**
@@ -616,7 +618,8 @@ function courseCardsLeft(projectId, focusIds, onPage) {
  * What the given projects hold, for saying why a stream came back empty.
  * `topics` are work leaves, `cards` every card, `open` the topics still to do,
  * `openTaught` those in a course that teaches (the only kind a model writes
- * lessons for), `cardsLeft` the cards owed that today's limits held back.
+ * lessons for), `cardsLeft` the cards owed that today's limits held back,
+ * `cardsBehind` those owed whose picture or sound is not here.
  */
 function explainEmpty(projectIds) {
     const marks = projectIds.map(() => '?').join(',');
@@ -634,10 +637,11 @@ function explainEmpty(projectIds) {
     const open = count(openSql);
     const openTaught = count(openSql, projectIds.filter((id) => projectTeaches(id)));
     const cards = db.prepare(
-        `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${inTheStream()}`,
+        `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${NOT_PHOTO_CARD}`,
     ).get(...projectIds).c;
-    const cardsLeft = cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds) : 0;
-    return { topics, cards, open, openTaught, cardsLeft, building };
+    const owed = (those) => (cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds, those) : 0);
+    const cardsLeft = owed();
+    return { topics, cards, open, openTaught, cardsLeft, cardsBehind: owed(NOT_PHOTO_CARD) - cardsLeft, building };
 }
 
 /**
@@ -1593,7 +1597,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // found none is not an empty stream.
     const offers = items.filter(i => i.kind === 'lookback');
     if (!scoped && !teachingOnly && items.length === offers.length && projectInfos.length > 0) {
-        const { topics, cards, open, openTaught, cardsLeft, building } = explainEmpty(projectInfos.map(i => i.project.id));
+        const { topics, cards, open, openTaught, cardsLeft, cardsBehind, building } = explainEmpty(projectInfos.map(i => i.project.id));
         // First page: the learner holds nothing yet. Later, an empty draw means
         // they hold everything.
         const firstPage = excludeKeys.size === 0;
@@ -1635,8 +1639,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (!excluded('notice-today')) {
                 items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
-        } else if (open > 0) {
-            // Open topics nobody will write lessons for (the course does not
+        } else if (open > 0 || cardsBehind > 0) {
+            // Cards that wait for their files, or open topics nobody will write lessons for (the course does not
             // teach) and nothing of theirs to serve. Not finished either.
             if (firstPage && !excluded('notice-clear') && !offers.length) {
                 items.push({

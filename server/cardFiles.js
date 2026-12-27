@@ -19,11 +19,14 @@ let files = true;
 /** This library has no pictures or sounds (downloaded courses, src/offline/engine). */
 export function filesStayBehind() { files = false; }
 
+/** What `trim()` takes off in JavaScript, for SQLite: by itself it takes spaces alone. */
+const BLANK = `char(${[9, 10, 11, 12, 13, 32, 160, 5760, ...Array.from({ length: 11 }, (_, k) => 8192 + k), 8232, 8233, 8239, 8287, 12288, 65279].join()})`;
+
 /**
  * SQL: can this card be asked here? Built when the query is, never at load.
  * @param {string} alias
  */
-export const askableSql = (alias) => (files ? '1' : `(${alias}.photo_uuid IS NULL AND ${alias}.covers IS NULL AND TRIM(${alias}.front) <> '')`);
+export const askableSql = (alias) => (files ? '1' : `(${alias}.photo_uuid IS NULL AND ${alias}.covers IS NULL AND TRIM(${alias}.front, ${BLANK}) <> '')`);
 /**
  * The same for a card in hand.
  * @param {Parameters<typeof asksWithFile>[0]} card
