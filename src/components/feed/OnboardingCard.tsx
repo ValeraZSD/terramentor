@@ -252,8 +252,13 @@ export default function OnboardingCard({ targets, onShow }: {
             {/* One grid for the list and every row a subgrid of it, so the
                 buttons form one column of one width (the widest), their
                 edges lined up, whichever rows have one. role="list": Safari
-                drops a styled list's semantics without it. */}
-            <ol role="list" className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
+                drops a styled list's semantics without it.
+                On a card narrow for its text (the container's rem follows the
+                interface scale) that column left the labels one word a line,
+                so there the button goes under its label and fills the line, as
+                `ui/ActionLine` does. */}
+            <div className="mt-2 [container-type:inline-size]">
+            <ol role="list" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2 [@container_(max-width:20rem)]:grid-cols-[auto_minmax(0,1fr)]">
                 {STEPS.map(step => {
                     const done = !!status.steps[step.key];
                     const act = done ? null : action(step.key);
@@ -261,7 +266,7 @@ export default function OnboardingCard({ targets, onShow }: {
                     const button = act && 'run' in act ? act : null;
                     const labelId = `${ids}-${step.key}`;
                     return (
-                        <li key={step.key} className="col-span-3 grid grid-cols-subgrid items-center min-h-10 touch:min-h-11">
+                        <li key={step.key} className="col-span-full grid grid-cols-subgrid items-center min-h-10 touch:min-h-11">
                             <span
                                 aria-hidden="true"
                                 className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center ${done
@@ -290,7 +295,7 @@ export default function OnboardingCard({ targets, onShow }: {
                                 )}
                             </span>
                             {button && (
-                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full">
+                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2">
                                     {button.text}
                                 </Button>
                             )}
@@ -308,6 +313,7 @@ export default function OnboardingCard({ targets, onShow }: {
                     );
                 })}
             </ol>
+            </div>
         </section>
     );
 }
