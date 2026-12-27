@@ -2493,6 +2493,22 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// What a creation in phases read that its project does not hold, kept while the
+// course is unfinished so a continued run asks with the same context
+// (server/creationContext.js). `files` and `parts` are JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS creation_context (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    size TEXT,
+    phases INTEGER,
+    files TEXT,
+    parts TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+`);
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2693,12 +2709,6 @@ db.exec(`
 // that reads before it writes.
 addColumnIfMissing('flashcards', 'photo_uuid', 'TEXT DEFAULT NULL');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcards_photo_once ON flashcards(photo_uuid) WHERE photo_uuid IS NOT NULL');
-// A card that asks for one covered part of a picture (server/pictureCovers.js):
-// `covers` is the whole drawing with the number this card asks, as JSON, and
-// `cover_set` is the uuid the cards of one picture share (server/coverCards.js).
-addColumnIfMissing('flashcards', 'covers', 'TEXT DEFAULT NULL');
-addColumnIfMissing('flashcards', 'cover_set', 'TEXT DEFAULT NULL');
-db.exec('CREATE INDEX IF NOT EXISTS idx_flashcards_cover_set ON flashcards(cover_set) WHERE cover_set IS NOT NULL');
 // When the photo's card was made. The photo keeps it, so a card the learner
 // deleted and then removed for good from Recently deleted is not made again.
 addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');

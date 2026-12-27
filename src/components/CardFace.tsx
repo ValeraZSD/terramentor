@@ -5,15 +5,13 @@ import { splitWordReading, hasRichCardText, contextSentence, stripCardMarkup } f
 /** A line with markup, readings and spacing removed, for telling twins apart. */
 const bareLine = (s: string) => stripCardMarkup(s).replace(/\s+/g, ' ').trim().toLowerCase();
 import CardExtra from './CardExtra';
-import { useMemo, type ReactNode } from 'react';
-import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
+import { useRef, type ReactNode } from 'react';
+import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useAnswerInView, useHasLocalVoice, type CardMediaRef } from './CardMedia';
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
 import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
 import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 import { isPhotoPromptCard } from '../utils/photoCard';
-import { parseCovers } from '../utils/covers';
-import CoverFace from './covers/CoverFace';
 
 interface Props {
     front: string;
@@ -27,8 +25,6 @@ interface Props {
     media: CardMediaSides;
     /** The card's speech marks (`flashcards.say`), as stored. See below. */
     say?: string | null;
-    /** The drawing of a card that asks for a covered part of its picture (`flashcards.covers`), as stored. */
-    covers?: string | null;
     /** Play this side's clips as soon as it is shown. See CardMedia. */
     autoPlay?: boolean;
     /** The question side never spoke by itself here (the feed), so the flip
@@ -79,15 +75,7 @@ interface Props {
  * The three review surfaces (session, node panel, feed) all render through here
  * so they cannot drift apart; only the type scale differs.
  */
-export default function CardFace({ covers, ...props }: Props) {
-    const drawing = useMemo(() => parseCovers(covers), [covers]);
-    const picture = drawing && props.media.front.find(m => m.kind === 'image');
-    if (!drawing || !picture) return <WordsFace {...props} />;
-    return <CoverFace covers={drawing} picture={picture} heading={props.front} name={props.back} note={props.extra} flipped={props.flipped} size={props.size ?? 'review'} inList={props.inList} />;
-}
-
-/** A card of words, with whatever pictures and recordings go with them. */
-function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review', inList = false }: Omit<Props, 'covers'>) {
+export default function CardFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review', inList = false }: Props) {
     const review = size === 'review';
     const lang = useContentLang();
     // A review session is read at arm's length for an hour at a time, and
@@ -105,6 +93,10 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
     // What a credited photo opens under: the answer, once it is on screen.
     const photoTitle = flipped ? stripCardMarkup(back) : undefined;
     const sideMedia = flipped ? media.back : media.front;
+    const onBoth = flipped ? media.back.filter(m => m.kind === 'image' && media.front.some(f => f.hash === m.hash)) : [];
+    const stays = inList ? [] : onBoth;
+    const answerLine = useRef<HTMLParagraphElement>(null);
+    useAnswerInView(answerLine, stays.length > 0, `${front}\n${back}\n${stays[0]?.hash}`);
     const { t, i18n } = useTranslation();
     // A card whose front is only the photo asked about (server/photoCards.js).
     const photoPrompt = isPhotoPromptCard(front, media);
@@ -286,13 +278,15 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
                 longer the thing to guess. A clip with a line drawn further down is
                 that line's, which claims it only after this has rendered. */}
             {inList && <MediaRegion media={media.front.filter(m => !lineOf(m)).map(m => (m.prompt ? { ...m, prompt: false } : m))} placed={placed} size={size} fit title={photoTitle} />}
+            {/* A picture on both sides is the question's: it stays where it was, and the answer comes in under it. */}
+            {stays.length > 0 && <MediaRegion media={stays} placed={placed} size={size} fit={false} title={photoTitle} />}
 
             {flipped && (
                 <>
                     {/* Each side in the direction most of its words are in
                         (`contentDirection`): a Persian card that opens with a Latin
                         term stays right to left. */}
-                    <p dir={contentDirection(back)} className={`${answer} ${width} ${wrap}`}>
+                    <p ref={answerLine} dir={contentDirection(back)} className={`${answer} ${width} ${wrap}`}>
                         <span><CardText content={back} tail={backSound} /></span>
                     </p>
                     {/* The line divides the answer from the notes under it: no notes, no line. */}
@@ -307,7 +301,7 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
                 space around the media too. Only the play/stop BUTTONS are interactive,
                 so only they stop propagation (see CardMedia); an image is inert
                 and clicking it should flip like any other part of the card. */}
-            <MediaRegion media={sideMedia} placed={placed} size={size} fit={inList} title={photoTitle} />
+            <MediaRegion media={sideMedia.filter(m => !onBoth.includes(m))} placed={placed} size={size} fit={inList} title={photoTitle} />
         </div>
         </CardAudioProvider>
     );

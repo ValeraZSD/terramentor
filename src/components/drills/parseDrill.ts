@@ -152,8 +152,7 @@ export async function parseDrillSpec(fenceBody: string): Promise<DrillParseResul
  * card's own task line ("de или het?") stands there instead.
  */
 export function drillFromFlashcards(cards: Flashcard[], nodeTitle: string, t: TFunction): DrillSpec | null {
-    // A covered picture's question is the picture: its heading over a list of names asks nothing.
-    const usable = cards.filter(c => !c.covers && asString(c.front) && asString(c.back));
+    const usable = cards.filter(c => asString(c.front) && asString(c.back));
     if (usable.length < 4) return null; // too few to make a worthwhile round
     const pools = cardOptionPools(usable);
     const items: DrillItem[] = usable.map((c, i) => {

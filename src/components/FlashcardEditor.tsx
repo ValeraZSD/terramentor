@@ -5,8 +5,6 @@ import CardText from './CardText';
 import CardMedia, { parseCardMedia } from './CardMedia';
 import { api } from '../api';
 import { useStore } from '../store';
-import CoverEditor from './covers/CoverEditor';
-import { parseCovers } from '../utils/covers';
 import { Flashcard } from '../types';
 import { hasRichCardText } from '../utils/cardText';
 import { changedOf } from '../utils/changedOf';
@@ -19,23 +17,11 @@ interface Props {
     onClose: () => void;
     /** The saved card, so the session can show the edit without a reload. */
     onSaved: (card: Flashcard) => void;
-    onDeleted: (ids: number[]) => void;
+    onDeleted: (id: number) => void;
 }
 
 /**
- * Fix a card where you met it: its words, or, for a card that asks for a
- * covered part of a picture, the picture with all its parts. That saves every
- * card of the picture, so `onSaved` is called for each.
- */
-export default function FlashcardEditor(props: Props) {
-    const { card, onClose, onSaved, onDeleted } = props;
-    return card.cover_set && parseCovers(card.covers)
-        ? <CoverEditor card={card} onClose={onClose} onSaved={cards => cards.forEach(onSaved)} onDeleted={onDeleted} />
-        : <WordsEditor {...props} />;
-}
-
-/**
- * A card of words.
+ * Fix a card where you met it.
  *
  * A review session is the only place a bad card is ever noticed — a typo, an
  * answer that is wrong, an imported card whose sides came across the wrong way
@@ -52,7 +38,7 @@ export default function FlashcardEditor(props: Props) {
  * one line and content on the next, so an editor that showed only the raw
  * string would be asking the learner to compile it in their head.
  */
-function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
+export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
@@ -75,11 +61,12 @@ function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
     const dirty = front !== (card.front ?? '') || back !== (card.back ?? '') || extra !== (card.extra ?? '')
         || extraFront !== (card.extra_front ?? '');
 
-    // A picture can be the whole question (a photo card): its text may stay empty.
-    const frontPictures = parseCardMedia(card.media).front.filter(m => m.kind === 'image');
+    // A picture or a sound can be a whole side: its text may stay empty.
+    const media = parseCardMedia(card.media);
+    const frontPictures = media.front.filter(m => m.kind === 'image');
 
     const save = async () => {
-        if ((!front.trim() && !frontPictures.length) || !back.trim()) {
+        if ((!front.trim() && !media.front.length) || (!back.trim() && !media.back.length)) {
             addToast('error', t("A card needs both sides"), t("Question and answer cannot be empty."));
             return;
         }
@@ -112,7 +99,7 @@ function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
         setBusy(true);
         try {
             await api.deleteFlashcard(card.id);
-            onDeleted([card.id]);
+            onDeleted(card.id);
             addToast('success', t("Card deleted"));
             onClose();
         } catch (e: any) {
@@ -157,7 +144,7 @@ function WordsEditor({ card, onClose, onSaved, onDeleted }: Props) {
                 {/* An empty question over a photo is not a missing one: the card
                     asks it in words of its own (CardFace), so say which. */}
                 {field('Question', front, setFront, 2,
-                    isPhotoPromptCard(front, parseCardMedia(card.media))
+                    isPhotoPromptCard(front, media)
                         ? t("Left empty, the card asks \"Which one is this?\" over the photo.")
                         : undefined)}
                 {/* What the card shows WITH the question — a phrasebook asks
