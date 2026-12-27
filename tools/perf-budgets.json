@@ -6,7 +6,7 @@
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29200, "measured": { "value": 25356, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 201500, "measured": { "value": 175198, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
-        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 27200000, "measured": { "value": 26907968, "on": "vite build in CI (ubuntu-latest), 2026-12-26, with the water of a reload" } },
+        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 27250000, "measured": { "value": 27058435, "on": "vite build, 2026-12-26, with the islands a course is written as and the water of a reload" } },
         "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 42700000, "measured": { "value": 37090335, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
         "serverFirstStart": { "label": "Server start on a new library", "unit": "ms", "budget": 2500, "measured": { "value": 1143, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "serverRestart": { "label": "Server restart", "unit": "ms", "budget": 2200, "measured": { "value": 1045, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
