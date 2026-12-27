@@ -114,7 +114,7 @@ const manifestA = {
                 flashcards: [
                     { front: 'de krant', back: 'газета' },
                     { front: 'listen', back: 'Het boek.', media: { front: [{ name: 'clip.mp3', kind: 'audio', at: 'het boek' }] } },
-                    { front: 'picture', back: 'plaatje', media: { back: [{ name: 'pic.png' }] } },
+                    { front: '', back: 'plaatje', media: { front: [{ name: 'pic.png' }], back: [{ name: 'pic.png' }] } },
                 ],
             },
             { title: 'Reading', is_note: true, description: 'a material note' },
@@ -202,6 +202,8 @@ console.log('\n--- one project, out as a .studyvault and back in ---');
     let exportedAt = null;
     walk(m.nodes, n => { for (const c of n.flashcards || []) if (c.front === 'listen') exportedAt = c.media?.front?.map(x => x.at ?? null); });
     same('a clip keeps its line through import, export and import again', [clipAt(A), exportedAt, clipAt(back.body?.id)], [['het boek'], ['het boek'], ['het boek']]);
+    const pictured = db.prepare("SELECT f.media FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.back = 'plaatje'").get(back.body?.id);
+    same('...and so does a card whose question is only a picture', JSON.parse(pictured?.media ?? '{}').front?.map(x => [x.kind, x.prompt]), [['image', true]]);
     const a = await plain(A), b = await plain(back.body?.id);
     same('...and the course reads the same (topics, questions, cards, links)', b, a);
 }
