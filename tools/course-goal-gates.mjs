@@ -382,7 +382,7 @@ async function everyStop(label, body, { files = false, links = false, only = nul
             const same = asked.get(keyOf(c));
             if (c.user !== same?.user || c.system !== same.system) wrong.push(`${keyOf(c)}: ${same ? firstDiff(c.user + c.system, same.user + same.system) : 'never asked by the unbroken run'}`);
         }
-        ok(`${label}: stopped at ${stop.replace('|', ' ').trim()}, the ${later.length} later calls are the unbroken run's`,
+        ok(`${label}: stopped at ${stop.replaceAll('|', ' ').trim()}, the ${later.length} later calls are the unbroken run's`,
             cancelled && !!run.find(f => f.phase === 'complete') && later.length > 0 && !wrong.length,
             wrong[0] || JSON.stringify([cancelled, run.at(-1)]));
         ok(`${label}: …the outline is the same, and nothing is kept`, String(titlesOf(id).sort()) === String(titlesOf(wholeId).sort()) && !keptOf(id), JSON.stringify(titlesOf(id)));
