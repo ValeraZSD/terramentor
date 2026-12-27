@@ -52,7 +52,8 @@ export function addAssistantCard({ nodeId, front, back, extra = null, byLearner 
     }
     const node = cardTopic(nodeId);
 
-    const same = db.prepare('SELECT id FROM live_flashcards flashcards WHERE node_id = ? AND lower(trim(front)) = lower(?)').get(node.id, f);
+    // A covered picture's heading is on every card of it: it is no card that asks this.
+    const same = db.prepare('SELECT id FROM live_flashcards flashcards WHERE node_id = ? AND cover_set IS NULL AND lower(trim(front)) = lower(?)').get(node.id, f);
     if (same) return { id: same.id, existed: true };
 
     // Every card starts NEW (next_review NULL): the scheduler decides when it
