@@ -252,6 +252,8 @@ try {
         check('…while its 401 is', /didn't accept the key/.test(plainCause(atOR(401, '{}'))?.messageKey ?? ''));
         check('a 408 is a model that took too long', /took too long/.test(plainCause(inUse(408, '{}'))?.messageKey ?? '') && /took too long/.test(clientError.aiSentence({ httpStatus: 408 })?.messageKey ?? ''));
         check('a server that is loading offers Try again, whatever its sentence names', failureFix({ message: 'The provider answered with an error. Check the address and the key, or try again in a minute.', httpStatus: 503 }) === 'again');
+        check('a ChatGPT sign-in that ended goes to the settings, whatever its status', failureFix({ message: 'Your ChatGPT sign-in has ended.', httpStatus: 500 }) === 'settings');
+        check('a ChatGPT plan used up for now offers Try again', failureFix({ message: 'x', responseBody: 'subscription_sharing_usage_limit_exceeded', httpStatus: 403 }) === 'again');
         // The course screen gets the message without the body.
         const { withAccountMark } = await import('../server/spendLimit.js');
         const cut = inUse(403, OR_LONG);

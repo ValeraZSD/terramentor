@@ -258,8 +258,11 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
     // A plan's limit lifts with time, whatever status it came with; so does a busy or broken server.
-    if (PLAN_USED_UP.test(`${f.message || ''} ${f.responseBody || ''}`)) return 'again';
-    if (!outOfCredit(f) && !spentLimit(f) && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
+    const paid = !outOfCredit(f) && !spentLimit(f);
+    const said = `${f.message || ''} ${f.responseBody || ''}`;
+    if (paid && PLAN_USED_UP.test(said)) return 'again';
+    if (paid && CHATGPT_SAID.some(([words]) => words.test(said))) return 'settings';
+    if (paid && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
     return 'again';

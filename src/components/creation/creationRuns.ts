@@ -535,8 +535,9 @@ export function retryCreationRun(key: string) {
     treeSig.delete(key);
     thinkingVersion.delete(key);
     const { input, taskId } = run;
-    // Sent again: the form does not offer the same course a second time.
-    useCreationRuns.setState({ draft: null, draftOf: null });
+    // Sent again: the form does not offer the same course a second time. A
+    // draft from another run stays.
+    useCreationRuns.setState(s => (s.draftOf === key ? { draft: null, draftOf: null } : s));
     patch(key, () => newRun(key, input));
     void consume(key, replacing(taskId, freshStream(input)));
 }
