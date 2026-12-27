@@ -202,8 +202,6 @@ const enPlurals: Record<string, string> = {
     "{{count}} terms added to your daily review_other": "{{count}} terms added to your daily review",
     "{{count}} to revisit_one": "{{count}} answer to revisit",
     "{{count}} to revisit_other": "{{count}} answers to revisit",
-    "{{count}} topics did not match — see the list._one": "{{count}} topic did not match — see the list.",
-    "{{count}} topics did not match — see the list._other": "{{count}} topics did not match — see the list.",
     "{{count}} topics not started are left out._one": "{{count}} topic not started is left out.",
     "{{count}} topics not started are left out._other": "{{count}} topics not started are left out.",
     "{{count}} topics start with a head start._one": "{{count}} topic starts with a head start.",
