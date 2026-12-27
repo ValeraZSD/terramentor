@@ -258,7 +258,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setPhase('adjust');
         } catch (err: any) {
             setProblem(isUnreached(err)
-                ? `${t("Couldn't reach your computer, so this answer wasn't checked.")} ${t("Your photo is still here. Check your connection, then send it again.")}`
+                ? t("Couldn't reach your computer, so this answer wasn't checked. Your photo is still here. Check your connection, then send it again.")
                 : err.message);
             setPhase('adjust');
         } finally {
@@ -433,7 +433,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 {askAgain && (
                                     <>
                                         <div className="mt-2">{placeList}</div>
-                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part.")} {t("The rest is read and kept.")}</p>
+                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
                                     </>
                                 )}
                             </div>
@@ -488,7 +488,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 {unread.length > 0 && <div><p>{t("Still to read:")}</p>{placeList}</div>}
                                 <p>
                                     {unread.length > 0
-                                        ? <>{t("Drag the four corners around that part.")} {t("The rest is read and kept.")}</>
+                                        ? t("Drag the four corners around that part. The rest is read and kept.")
                                         : t("Drag the four corners onto the corners of your page.")}
                                 </p>
                             </div>
