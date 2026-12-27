@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen,
+    Play, Loader2, CheckCircle2, Settings2, CalendarDays, FastForward, Layers, ListOrdered, BookOpen, Plus,
 } from 'lucide-react';
 import { api } from '../../api';
 import { DashboardSection } from '../dashboard/DashboardSection';
@@ -10,6 +10,8 @@ import GlobalFlashcardReview from '../GlobalFlashcardReview';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
+import NewCard from '../flashcards/NewCard';
+import { ContentLang } from '../../utils/contentLang';
 import DeckBar from './DeckBar';
 import DeckForecast from './DeckForecast';
 import DeckStages from './DeckStages';
@@ -85,6 +87,9 @@ export default function CardsPanel({
     const [deck, setDeck] = useState<DeckData | null>(null);
     const [loading, setLoading] = useState(true);
     const [session, setSession] = useState<{ stage: DeckStage | null; ahead?: boolean } | null>(null);
+    /** Cards being written by hand, and whether any was. */
+    const [writing, setWriting] = useState(false);
+    const wrote = useRef(false);
     const [editingLimit, setEditingLimit] = useState(false);
     const [editingRetention, setEditingRetention] = useState(false);
     // Closed the target editor: focus goes back to its button, once. The flag
@@ -305,6 +310,29 @@ export default function CardsPanel({
     return (
         <>
             {sessionView}
+            {writing && (
+                <ContentLang projectId={projectId}>
+                    <NewCard
+                        places={deck.stages.filter(s => s.leaf).map((s, _, all) => ({
+                            id: s.nodeId,
+                            // Two units can each have a "Verbs": then the one it is in tells them apart.
+                            title: s.parentTitle && all.some(o => o !== s && o.title === s.title) ? `${s.parentTitle} / ${s.title}` : s.title,
+                        }))}
+                        startAt={deck.currentStageId}
+                        draftKey={`deck.${projectId}`}
+                        note={deck.project.name}
+                        onAdded={() => { wrote.current = true; }}
+                        onRemoved={() => { wrote.current = true; }}
+                        onClose={() => {
+                            setWriting(false);
+                            if (!wrote.current) return;
+                            wrote.current = false;
+                            void load({ silent: true });
+                            onSessionEnd?.();
+                        }}
+                    />
+                </ContentLang>
+            )}
 
             {/* ---- today: the one thing to do ------------------------ */}
             {/* The header IS the state ("Cards today", or "Done for today"
@@ -356,7 +384,13 @@ export default function CardsPanel({
             {/* ---- the state of the collection ---------------------- */}
             {/* Same shell as every section of a project's overview, which
                 this panel is part of (`DashboardSection`). */}
-            <DashboardSection icon={Layers} title={t("Your cards")}>
+            <DashboardSection
+                icon={Layers}
+                title={t("Your cards")}
+                action={deck.stages.some(s => s.leaf) && (
+                    <Button size="sm" onClick={() => setWriting(true)} icon={<Plus className="h-4 w-4" aria-hidden="true" />}>{t("New card")}</Button>
+                )}
+            >
                 <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
                 {deck.wordList && (
                     <WordListWaiting projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />

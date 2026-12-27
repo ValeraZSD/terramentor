@@ -380,7 +380,7 @@ export function normalizeImportTree(nodes, deps = {}) {
     if (cardBudget.marksDropped) {
         warnings.add(`Dropped ${cardBudget.marksDropped} speech mark(s) on the cards (${[...cardBudget.markReasons].join('; ')}); those cards keep their other marks, or none.`);
     }
-    return { nodes: tree, warnings: warnings.list(), count, questionCount: questionBudget.total, cardCount: cardBudget.total };
+    return { nodes: tree, warnings: warnings.list(), count, questionCount: questionBudget.total, cardCount: cardBudget.total, blankCards: cardBudget.blank ?? [] };
 }
 
 /**
@@ -507,6 +507,23 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
 const MEDIA_SIDES = ['front', 'back'];
 export const CARD_MEDIA_KINDS = ['image', 'audio'];
 
+/**
+ * Take out the cards a missing file left with a blank side, and return them.
+ * `files`: what arrived, by name; null for a file that carries none.
+ */
+export function dropBlankCards(nodes, files, warnings) {
+    const dropped = [];
+    const walk = (list) => list.forEach(n => {
+        const whole = n.flashcards.filter(c => MEDIA_SIDES.every(s => c[s] || c.media?.[s]?.some(m => files?.has(m.name))));
+        dropped.push(...n.flashcards.filter(c => !whole.includes(c)));
+        n.flashcards = whole;
+        walk(n.children);
+    });
+    walk(nodes);
+    if (dropped.length) warnings.push(`${dropped.length} card(s) were left out: one side is only a picture or a sound, and that file did not come along.`);
+    return dropped;
+}
+
 function normalizeCardMedia(raw, where, warnings) {
     if (raw == null) return null;
     if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -573,8 +590,12 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
         }
         const front = side(raw.front);
         const back = side(raw.back);
-        if (!front || !back) {
+        const media = normalizeCardMedia(raw.media, where, warnings);
+        // A side may be a picture or a sound alone.
+        if ((!front && !media?.front) || (!back && !media?.back)) {
             warnings.add(`Dropped a flashcard at ${where}: it needs both a front and a back.`);
+            // A plain course file carries no pictures, so this may be a card with one.
+            if (typeof raw.uuid === 'string') (budget.blank ??= []).push(raw.uuid);
             continue;
         }
         if (front.length > LIMITS.cardSide || back.length > LIMITS.cardSide) {
@@ -588,7 +609,6 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
             continue;
         }
         const card = { front, back, extra: extra || null, extra_front: extraFront || null };
-        const media = normalizeCardMedia(raw.media, where, warnings);
         if (media) card.media = media;
         // What the card says aloud (server/speechMarks.js), checked against its
         // own lines and the language the file says the course teaches.

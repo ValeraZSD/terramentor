@@ -238,7 +238,8 @@ Two consumers:
   too large is cut in two where it lies, and at the limit on regions two
   neighbours become one. The whole map is laid out again when the learner
   presses *Redraw the map*, or once a new embedding model has written its
-  vectors. How it is laid out and kept bounded:
+  vectors, by the same rules: like beside like, and a course's lands together.
+  How it is laid out and kept bounded:
   [TECHNICAL_DOCUMENTATION §7.2](TECHNICAL_DOCUMENTATION.md#72-atlas-serveratlasjs).
 
 ### The degradation contract

@@ -97,7 +97,7 @@ const LATER_FIELDS = new Set(['say']);
  *   keyed `${kind}:${uuid}`; project fields `{ field: { hash, edited } }`.
  * @param {Record<string, 'file'|'mine'>} [args.choices]  per conflict key; absent = mine
  */
-export function planCourseUpdate({ upstream, local, base, choices = {} }) {
+export function planCourseUpdate({ upstream, local, base, choices = {}, uncarried = new Set() }) {
     const baseEntities = base?.entities instanceof Map ? base.entities : new Map();
     if (base?.exportedAt && upstream.exportedAt && String(upstream.exportedAt) < String(base.exportedAt)) {
         return { refused: 'older', installedAt: base.exportedAt, fileAt: upstream.exportedAt };
@@ -314,6 +314,14 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (nb?.fields.parent) nb.fields.parent.edited = 1;
     }
 
+    // A card the file names but could not bring (its picture is a whole side):
+    // left as it is, and compared again with the next file that brings it.
+    for (const l of local.entities) {
+        if (l.kind !== 'card' || !uncarried.has(l.uuid)) continue;
+        protectedLocal.add(l);
+        const b = baseEntities.get(key('card', l.uuid));
+        if (b) newBase.push({ kind: 'card', uuid: l.uuid, fields: b.fields });
+    }
     // Under a topic that could not be matched, nothing is known to be gone.
     const protectedTopics = new Set([...protectedLocal].filter(l => l.kind === 'node').map(l => l.uuid));
     const underProtected = (e) => {
