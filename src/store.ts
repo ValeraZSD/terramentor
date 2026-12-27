@@ -3010,8 +3010,10 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const cards = kept(get().feedCards);
             const before = heldNow();
+            const missedBefore = missedSeq;
             const res = await api.getFeed(heldOf(cards.filter(c => !isAway(c))), 15, get().feedScope, heldCourses(cards), feedPractice);
-            const here = answeredHere(res, await before);
+            const held = await before;
+            const here = answeredHere(res, held);
             if (seq !== feedSeq) return;
             // Gone again, and this device has answered.
             if (fromDevice(res)) { set({ feedLoading: false }); return; }
@@ -3036,6 +3038,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
+                    feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     feedLoadError: null,

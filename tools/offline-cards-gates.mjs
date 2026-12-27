@@ -187,7 +187,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         p.close();
     }
 }
-for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope)], ['the next page', s => s.extendFeed()], ['new teaching', s => s.pullFeedUpdates({ force: true })]]) {
+for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope)], ['the next page', s => s.extendFeed()], ['new teaching', s => s.pullFeedUpdates({ force: true })], ['the computer back', s => s.continueFeed()]]) {
     // A page of the stream asked for before a rating, or before one was taken back, comes after it.
     let bring;
     const p = page({ routes: { '/api/feed': () => new Promise(ok => { bring = missed => ok(json({ date: '2026-12-02', header: { stats: STATS }, items: [], exhausted: true, topicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed } })); }) } });
