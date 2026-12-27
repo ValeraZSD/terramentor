@@ -2510,7 +2510,7 @@ console.log('\n--- the planet behind a page ---');
 {
     const el7 = window.document.body.appendChild(window.document.createElement('div'));
     let taken = 0;
-    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => [], pins: new Map(), settled: () => false, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], parts: () => [], pins: new Map(), marks: () => [], settled: () => false, names: () => null, veiled: () => false, onPaint() { }, onTake() { taken++; } };
     const g = globalThis.__mountGlobe(el7, { ...sheetProps, regions: atlas.regions, controls: false, stage, hues: courseHueMap }), map = g.ref.current;
     const u = map.placeOf(atlas.regions[0].topics[0].id), land = el7.querySelector('canvas');
     globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));

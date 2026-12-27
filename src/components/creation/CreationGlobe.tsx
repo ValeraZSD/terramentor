@@ -63,8 +63,8 @@ const END_TRIES = 3;
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
-/** How much of its colour another course's land keeps, on a dark page and on a light one, where all land is pale. */
-const QUIET_SAT = [0.4, 0.28];
+/** How much of its colour another course's land keeps, and the new one's, on a dark page and on a light one, where all land is pale. */
+const QUIET_SAT = [0.4, 0.28], OWN_SAT = [1, 1.7];
 /** A light this near the edge of its picture is cut by it. */
 const EDGE_PX = 8;
 /** Two changes of land are at least this far apart. */
@@ -457,7 +457,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
     const hues = useMemo(() => new Map([...courseHues((regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))))]
-        .map(([id, hue]) => [id, id === projectId ? hue : { ...hue, s: hue.s * QUIET_SAT[env?.dark ? 0 : 1] }])), [regions, projectId, env?.dark]);
+        .map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [regions, projectId, env?.dark]);
     const covered = useMemo(() => {
         if (!env || !box) return [];
         // A phone's buttons leave no room between them; a wide window's stand in its corners.
@@ -482,6 +482,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             return parts.current.list;
         },
         pins: pinsOf(memory),
+        marks: () => [...places.current.values()].map(p => p.u),
         settled: () => !!memory.current?.end,
         names: () => names.current,
         veiled: () => veiled.current,

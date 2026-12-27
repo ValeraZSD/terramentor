@@ -17,7 +17,7 @@ const LINES_COST = [0, 0.3, 0.9];
 const OTHERS = 0.6;
 const ROUND_PX = 60;
 /** A name wholly on ground that is not its own costs as much as so many circles. */
-const STRANGE = 10;
+const STRANGE = 28;
 
 export function stageSpot(own: readonly Point[], circles: readonly Point[], layouts: readonly NameLayout[], free: (layout: NameLayout, x: number, y: number) => boolean, strange: (layout: NameLayout, x: number, y: number) => number): { layout: NameLayout; x: number; y: number } | null {
     const round = (p: Point, of: readonly Point[]) => of.reduce((sum, q) => sum + Math.exp(-((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / ROUND_PX ** 2), 0);
