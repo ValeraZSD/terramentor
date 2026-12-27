@@ -190,6 +190,8 @@ const button = (re) => [...host.querySelectorAll('button')].find(b => re.test(b.
 const more = () => host.querySelector('button[aria-label="More"]');
 const items = () => [...window.document.querySelectorAll('[role="menu"] [role="menuitem"]')];
 const click = async (el) => { await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); };
+/** What "More" lists, opened and shut again. */
+const inMore = async () => { await click(more()); const names = items().map(b => b.textContent.trim()).join(', '); await click(more()); return names; };
 
 const brief = 'Shows: how a query vector scores every key.\nDraw: a Query token and a row of Key tokens.\nMoves: the Query projects onto each Key.\nNotice: the longest projection wins.';
 const base = { kind: 'animation', language: 'animation', code: brief, surface: 'assistant' };
@@ -233,6 +235,8 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     await settle(600);
     const after = globalThis.__author.calls.slice(1);
     check('pressing it is the consent: an authoring call WITHOUT cacheOnly', after.some(c => !c.opts.cacheOnly), JSON.stringify(after.map(c => c.opts)));
+    const listed = await inMore();
+    check('"More" on a drawn brief says Copy, not Copy code: a brief is words', listed === 'Code, Copy', listed);
     m.unmount();
 }
 

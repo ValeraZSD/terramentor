@@ -386,12 +386,19 @@ await onPage(STALE, 1, outline(1), async (s) => {
     await answerAllHubs(s, 1);
     await quiet(async () => { while (await s.answer(LIST, { error: 'boom' }, { status: 500 })) { /* every copy fails */ } });
     const again = s.button('Try again');
-    await s.act(async () => { again.click(); });
-    check('Try again is busy while it asks', again.getAttribute('aria-busy') === 'true' || again.disabled, again.outerHTML.slice(0, 200));
+    await s.act(async () => { again?.click(); });
+    check('Try again is busy while it asks', again?.getAttribute('aria-busy') === 'true' || again?.disabled, again?.outerHTML.slice(0, 200));
     await answerAllHubs(s, 1);
     await quiet(() => s.answer(LIST, { error: 'boom' }, { status: 500 }));
-    check('…and free again after', again.getAttribute('aria-busy') !== 'true' && !again.disabled);
+    check('…and free again after', again?.getAttribute('aria-busy') !== 'true' && !again?.disabled);
     check('a list that cannot be read again is a failed load, with its reason', s.shown.join(' → ') === 'spinner → failed' && s.text().includes('boom'), `${s.shown.join(' → ')} | ${s.text().slice(0, 120)}`);
+});
+await onPage({ ...STALE, projectsLoadError: new Error('old') }, 1, outline(1), async (s) => {
+    // The list could not be read again earlier, before this course was opened.
+    await s.answer(HUB(1), hub(1));
+    await answerAllHubs(s, 1);
+    await answerList(s, projects);
+    check('an old failure of the list is not said of the course being opened', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
 });
 await onPage(STALE, 1, null, async (s) => {
     // Three loads of the list, each started while the one before is out.

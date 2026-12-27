@@ -117,7 +117,9 @@ export default function StudyDashboard() {
     // Only the computer's word for this course. The list proves nothing: offline,
     // it has only the courses kept on this device.
     const missing = isMissing(hubError);
-    const failure = dashboard && project ? null : hubError ?? (project ? null : projectsLoadError);
+    // With a list here, an old failure to read it again waits for this course's answer.
+    const listError = project || (projectsLoaded && answeredFor !== currentProjectId) ? null : projectsLoadError;
+    const failure = dashboard && project ? null : hubError ?? listError;
     const unloaded = failure != null && !missing;
     const loadAgain = () => {
         setAttempt(n => n + 1);
