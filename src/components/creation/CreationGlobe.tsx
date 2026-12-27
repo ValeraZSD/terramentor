@@ -32,6 +32,8 @@ const ENTER_MS = 900;
 const LEAVE_MS = 380;
 /** New land shows through the picture it replaces in this long. */
 const LAND_MS = 900;
+/** With reduced motion a picture still fades, briefly. */
+const STILL_MS = 220;
 /** The planet comes to rest before its land changes, or the same coast would be seen in two places at once.
  *  Its longest turn, half the planet round, is within a pixel of its end in eight seconds. */
 const REST_MS = 9000;
@@ -49,6 +51,8 @@ const FAILED_MS = [AGAIN_MS, 10_000, 30_000];
 const TRIES = 1;
 /** And one with nothing of the course on it this many: the lights are what it is there for. */
 const BARE_TRIES = 2;
+/** After the run is over a model that does not answer is asked this many times: nothing new is being written. */
+const END_TRIES = 3;
 /** A course that is on the map already is waited for this long before the planet comes in without it. */
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
@@ -223,7 +227,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const free = () => { if (gone || mine !== shows) return; holding.current = false; if (!taken.current) setDrift(true); };
             if (veil) {
                 const ends = () => { veil.remove(); free(); };
-                veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
+                veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : still.current ? STILL_MS : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
             } else free();
         };
 
@@ -259,7 +263,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             if (course == null) return;
             const has = (id: string) => places.current.has(id);
-            let asked = NOT_ASKED;
+            let asked = NOT_ASKED, atEnd = 0;
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
@@ -281,10 +285,12 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         if (got?.nodes.some(n => placed.has(n.id) && !has(named(n.path)))) await show(got);
                         if (gone) return;
                         if (++failed > BARE_TRIES && !places.current.size) { live.current.onNone(false); return; }
+                        atEnd = end ? atEnd + 1 : 0;
+                        if (atEnd >= END_TRIES) { asked = answered(wanted, has, end, missing.length); atEnd = 0; }
                         await later();
                         continue;
                     }
-                    failed = 0;
+                    failed = atEnd = 0;
                     await show(got);
                     asked = answered(wanted, has, end, missing.length);
                 }
@@ -388,7 +394,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 const el = live.current.replaces ? null : host.current;
                 live.current.onDrawn();
                 if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
-                    : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
+                    : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? STILL_MS : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
             // Cities that took longer than the land was held for move a place into their middle.
             const stands = g.citiesSettled();

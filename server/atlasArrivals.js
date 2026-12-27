@@ -84,7 +84,7 @@ function begin(projectId) {
  */
 async function arrivalsNow(projectId) {
     // A sweep that failed altogether gives nothing back.
-    const sweep = /** @type {{ status?: string | null, skipped?: unknown } | undefined} */ (await syncNodeEmbeddings());
+    const sweep = /** @type {{ status?: string | null, skipped?: unknown } | undefined} */ (await syncNodeEmbeddings({ only: projectId }));
     // Naming regions is a model call each: it waits for the run's own model to be free.
     const map = await buildAtlas({ names: false });
     // What is on the map stays there, but nothing new gets a place: a picture of the run cannot be made of it.

@@ -2491,6 +2491,30 @@ console.log('\n--- new land under a still of the old ---');
     veiled = true;
     const kept = await shown(atlas.regions.slice(0, -1));
     check('…and the names that were there stay meanwhile', kept.size > 2 && [...kept].every(t => after.has(t)), `${kept.size} of ${after.size} lines`);
+    // Where a page has the planet look, and what it is told of it.
+    {
+        const map = g.ref.current, topics = atlas.regions[0].topics, u = map.placeOf(topics[0].id);
+        check('a topic has its place on the planet, and one that is not on it has none',
+            !!u && Math.abs(Math.hypot(...u) - 1) < 1e-6 && topics.every(t => map.placeOf(t.id)) && map.placeOf(-1) === null, JSON.stringify(u));
+        const off = () => { const v = map.view(), s = v.spot(u); return Math.hypot(s.x - v.cx, s.y - v.cy); };
+        // To the far side first, so that there is a way to go.
+        globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
+        for (let i = 0; i < 20; i++) { flush(4); await new Promise(r => setTimeout(r, 5)); }
+        const behind = map.view().spot(u).front < 0, before = map.atRest(1);
+        globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
+        flush(2);
+        const under = map.atRest(1);
+        let frames = 0;
+        while (!map.atRest(1) && frames < 3000) { flush(1); frames++; }
+        check('the planet turns to a place and is at rest when it is there, not before',
+            behind && before && !under && frames > 10 && off() < 2 && map.view().spot(u).front > 0.99 && Math.abs(map.camera().k - 1.9) < 0.02,
+            `behind ${behind}, rest ${before} ${under}, ${frames} frames, ${off().toFixed(2)} px off, k ${map.camera().k.toFixed(2)}`);
+        globalThis.__act(() => map.face(u.map(x => -x), 1.2, { instant: true }));
+        flush(1);
+        check('...and at once where it may not move', map.view().spot(u).front < -0.99 && Math.abs(map.camera().k - 1.2) < 0.02, `${map.view().spot(u).front.toFixed(3)}`);
+        globalThis.__act(() => map.face(u, 1, { instant: true }));
+        flush(4);
+    }
     // It is a picture behind a page's words: a press on it does nothing, so it does not stop the planet.
     {
         const land = el7.querySelector('canvas'), own = stage.onTake;

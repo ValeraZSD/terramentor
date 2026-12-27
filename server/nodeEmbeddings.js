@@ -207,15 +207,19 @@ function markFailed(nodes, status, model) {
     db.transaction(() => { for (const n of nodes) stmt.run(n.id, '', model, status); })();
 }
 
-async function runSync({ force = false } = {}) {
+// `only`: one course, for a page that asks by itself, again and again, while it is written. The
+// task list hears nothing of it, or a model that is away would be a new task at every try; and
+// a text of another course that the model cannot take is not this one's trouble.
+/** @param {{ force?: boolean, only?: number | null }} [opts] */
+async function runSync({ force = false, only = null } = {}) {
     if (!vecAvailable || !embeddingReady()) return { skipped: 'unavailable', embedded: 0, removed: 0 };
 
     const removed = dropStaleRows();
-    const pending = pendingNodes({ force });
+    const pending = pendingNodes({ force }).filter(n => only === null || n.project_id === only);
     if (pending.length === 0) return { embedded: 0, removed, pending: 0 };
 
     const model = getEmbeddingConfig().model;
-    const handle = tasks.registerExternal({
+    const handle = only !== null ? null : tasks.registerExternal({
         kind: 'embed',
         label: `Mapping ${pending.length} topic${pending.length === 1 ? '' : 's'}`,
         labelKey: 'Mapping {{count}} topics',
@@ -248,19 +252,19 @@ async function runSync({ force = false } = {}) {
             })();
             embedded += batch.length;
             const percent = Math.round((embedded / pending.length) * 100);
-            handle.update({ progress: percent, percent });
+            handle?.update({ progress: percent, percent });
         }
-        handle.finish();
+        handle?.finish();
         return { embedded, removed, pending: pending.length };
     } catch (err) {
         const status = isUnavailable(err) ? 'unavailable' : 'error';
         markFailed(pending.slice(embedded), status, model);
         if (status === 'unavailable') {
             console.warn(`[VEC] topic mapping paused — no embedding model: ${err.message}`);
-            handle.finish();
+            handle?.finish();
         } else {
             console.error(`[VEC] topic mapping failed: ${err.message}`);
-            handle.fail(err.message, err);
+            handle?.fail(err.message, err);
         }
         return { embedded, removed, ...publicBody(err), status };
     }

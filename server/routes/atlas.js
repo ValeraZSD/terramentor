@@ -1,4 +1,5 @@
 // /api/atlas and the topic-similarity routes built on the same vectors.
+import db from '../database.js';
 import { MIN_SIMILARITY, searchNodesSemantic, similarNodes } from '../nodeEmbeddings.js';
 import { applyTransfer, computeTransfer, getTransferInfo } from '../masteryTransfer.js';
 import { buildAtlas, drawnRegionSignatures, invalidateAtlas, redrawAtlas } from '../atlas.js';
@@ -45,6 +46,7 @@ app.post('/api/atlas/arrivals', async (req, res) => {
     try {
         const projectId = Number(req.body?.projectId);
         if (!Number.isInteger(projectId) || projectId < 1) return res.status(400).json(apiError('projectId is required'));
+        if (!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('No such course'));
         res.json(await mapArrivals(projectId));
     } catch (err) {
         console.error('[Atlas] Error:', err.message);

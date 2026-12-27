@@ -45,6 +45,7 @@ const stub = createServer((req, res) => {
     req.on('end', async () => {
         const say = (code, json) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
         if (!req.url.endsWith('/embeddings')) { named++; return say(200, { choices: [{ message: { content: '{"name":"A land"}' } }] }); }
+        if (/Unreadable/.test(body)) return say(400, { error: { message: 'stub: cannot take this text' } });
         if (down) return say(503, { error: { message: 'stub: down' } });
         const input = [].concat(JSON.parse(body).input);
         embedded += input.length;
@@ -60,6 +61,7 @@ process.env.AI_MODEL = 'stub-model';
 const B = new URL('../server/', import.meta.url).href;
 const { default: db, vecAvailable } = await import(B + 'database.js');
 const { buildAtlas } = await import(B + 'atlas.js');
+const { listTasks } = await import(B + 'tasks.js');
 const { embeddingRefused } = await import(B + 'embeddings.js');
 const { creationPaths, mapArrivals } = await import(B + 'atlasArrivals.js');
 const { routes } = await import(B + 'routes/atlas.js');
@@ -156,6 +158,7 @@ else {
     addNode(course, phase, 'Coins of a model that is away', 9);
     down = true;
     const without = await mapArrivals(course);
+    check('...and no task is listed for a page that asks by itself', listTasks().length === 0, listTasks().map(t => `${t.label} ${t.status}`).join());
     check('a model that does not answer is said, with the map there is', without.ready === false && without.atlas.regions.length > 0 && !without.atlas.off);
     // The date of a failure is part of what the map is read by: a new one after every try built it again.
     const LONG_AGO = '2026-01-01 00:00:00';
@@ -164,8 +167,14 @@ else {
     const dates = db.prepare("SELECT updated_at FROM node_embeddings WHERE status = 'error' OR status = 'unavailable'").pluck().all();
     check('...and asked again without an answer, the map is not worked out again', dates.length === 1 && dates[0] === LONG_AGO, dates.join());
     down = false;
+    const odd = addNode(old, null, 'Unreadable Knots', 40);
+    addNode(course, phase, 'Coins beside it', 10);
+    const beside = await mapArrivals(course);
+    check('a text of another course that the model cannot take does not hold this one up', beside.ready === true && placesOf(beside.atlas).has(beside.nodes.at(-1).id), beside.ready);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(odd);
 
     // A connection for chat only: nothing will ever answer.
+    addNode(course, phase, 'Coins for a chat model', 11);
     const status = async () => {
         let said = null;
         await embeddingRoutes.calls.find(c => c.method === 'get' && c.args[0] === '/api/embeddings/status').args.at(-1)({ query: { probe: 'false' } }, { json: (j) => { said = j; }, status() { return this; } });
@@ -208,6 +217,11 @@ console.log('\n--- the request ---');
         return out;
     };
     for (const projectId of [undefined, 0, -1, 1.5, 'x']) check(`"${projectId}" is not a course`, (await call({ projectId })).code === 400);
+    const was = embedded, trash = addProject('Thrown away');
+    addNode(trash, null, 'Knots nobody sees', 0);
+    db.prepare("UPDATE projects SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(trash);
+    const none = [(await call({ projectId: 99_999 })).code, (await call({ projectId: trash })).code];
+    check('one that is not there, or in the trash, starts nothing', none.join() === '404,404' && embedded === was, `${none}, ${embedded - was}`);
     const ok = await call({ projectId: course });
     check('a course gets the map and its nodes', ok.code === 200 && Array.isArray(ok.json?.nodes) && !!ok.json?.atlas);
 }
@@ -496,6 +510,15 @@ console.log('\n--- the globe on the page ---');
     away = false;
     await elapse(45_000);
     check('...and its answer is taken when it is back', onMap(3) && p.said.none.length === 0);
+    p = await open(['created', 'created'], { over: { status: 'complete' }, arrivals: async () => ({ ...with_(2), ready: false }) });
+    await elapse(100_000);
+    const tried = p.said.asked.length;
+    await elapse(100_000);
+    check('...but not for ever once the run is over', tried === 3 && p.said.asked.length === tried && p.said.none.length === 0, `${tried}, then ${p.said.asked.length}`);
+    G.arrivals = () => { p.said.asked.push(clock); return Promise.resolve(with_(5)); };
+    p.says(['created', 'created', 'generating']);
+    await elapse(40_000);
+    check('...and a run that is continued has it asked again', p.said.asked.length === tried + 1 && onMap(4), p.said.asked.length - tried);
     p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), atlas: { regions: land([99]) }, ready: false }) });
     await elapse(5000);
     const waited = p.said.none.length;
@@ -572,6 +595,14 @@ console.log('\n--- the globe on the page ---');
     check('...which have their names as the still goes', G.props.stage.veiled() === false && still() === veil);
     await elapse(1200);
     check('...and the planet is not turned while it lies there', G.faced.length > facedBefore && !G.faced.slice(facedBefore).some(f => f.still) && still() === null, G.faced.length - facedBefore);
+    check('...which takes its time', fades.find(f => f.el === veil).how.duration > 500);
+    planet = 2;
+    p = await open(['created', 'generating', 'pending'], { arrivals: async () => with_(planet), props: { look: () => ({ ...LOOK, still: true }) } });
+    await elapse(1000); planet = 4; fades = [];
+    p.says(['created', 'created', 'generating']);
+    for (let i = 0; i < 400 && !fades.some(f => f.el === still()); i++) await elapse(16);
+    check('...and hardly any where motion is reduced', !!still() && fades.find(f => f.el === still()).how.duration <= 250, fades.map(f => f.how.duration).join());
+    await elapse(1200);
     // In the learner's hand.
     await React.act(async () => G.props.stage.onTake());
     planet = 6; fades = [];
