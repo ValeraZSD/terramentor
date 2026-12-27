@@ -324,6 +324,7 @@ const parse = (raw, cands) => P.parseIdentityDecision(JSON.stringify(raw), { nam
 const keep = { keep_name: true, name: '', keep_description: true, description: '' };
 check('"nl" confirms the candidate', parse({ ...keep, teaches_language: 'nl' }, [nl]) === 'nl');
 check('"NL" is the same answer', parse({ ...keep, teaches_language: 'NL' }, [nl]) === 'nl');
+check('"zh-Hant" confirms Traditional Chinese', parse({ ...keep, teaches_language: 'zh-Hant' }, [{ code: 'zh-Hant', name: 'Traditional Chinese', endonym: '繁體中文' }]) === 'zh-Hant');
 check('"" is "not a language course"', parse({ ...keep, teaches_language: '' }, [nl]) === null);
 check('a language that was not a candidate is refused', parse({ ...keep, teaches_language: 'de' }, [nl]) === null);
 check('true with exactly one candidate confirms it', parse({ ...keep, teaches_language: true }, [nl]) === 'nl');

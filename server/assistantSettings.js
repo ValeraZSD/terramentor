@@ -82,7 +82,7 @@ const englishName = (code) => {
         return '';
     }
 };
-const UI_LANGUAGE_NAMES = UI_LANGUAGES.map(([code, own]) => [code, [own, englishName(code)].filter(Boolean).map(foldName)]);
+const UI_LANGUAGE_NAMES = UI_LANGUAGES.map(([code, own]) => [code, [own, englishName(code), code === 'zh' ? '中文' : ''].filter(Boolean).map(foldName)]);
 /** src/utils/numberFormat.ts NUMBER_STYLES ids, whitespace flattened. */
 const NUMBER_STYLE_IDS = ['1,234.5', '1.234,5', '1 234,5', '1 234.5', '1234.5'];
 const HEX6 = /^#[0-9a-f]{6}$/i;
@@ -117,7 +117,7 @@ function acceptedKey(rawKey, rawValue) {
     if (key === 'accent_color') return ACCENT_WORDS.includes(v) || HEX6.test(value) ? key : null;
     if (key === 'ui_language') {
         const folded = foldName(value);
-        return v === 'auto' || UI_LANGUAGE_NAMES.some(([code, names]) => code === v || names.includes(folded)) ? key : null;
+        return v === 'auto' || UI_LANGUAGE_NAMES.some(([code, names]) => code.toLowerCase() === v || names.includes(folded)) ? key : null;
     }
     if (key === 'number_format') return v === 'auto' || NUMBER_STYLE_IDS.includes(flat(value)) ? key : null;
     return null;

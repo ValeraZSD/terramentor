@@ -153,6 +153,7 @@ try {
         ok('nl in nl: a number before the full stop stays', say('Het kost 2.000 euro, niet 3.000.', 'nl', 'nl') === 'Het kost 2.000 euro, niet 3.000.', say('Het kost 2.000 euro, niet 3.000.', 'nl', 'nl'));
         ok('nl in ru: a number before Russian text is not said', say('de pijn 3 раза', 'ru', 'nl') === 'de pijn', say('de pijn 3 раза', 'ru', 'nl'));
         ok('nl in nl: bold markup is not read',say('**de missie**', 'nl', 'nl') === 'de missie');
+        ok('zh-Hant in zh-Hant: a label naming it leaves what follows', say('繁體中文：學習', 'zh-Hant', 'zh-Hant') === '學習');
         // Dutch explained in Russian: the Latin runs are the Dutch.
         ok('nl in ru: the Russian meaning is silent', say('домашнее задание', 'ru', 'nl') === null);
         ok('nl in ru: the Dutch word is said', say('het huiswerk', 'ru', 'nl') === 'het huiswerk');
