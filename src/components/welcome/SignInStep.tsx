@@ -212,7 +212,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                 </div>
             )}
 
-            <StepBar>
+            <StepBar problem={refusal ?? state?.connectError}>
                 {heading === 'ask' || heading === 'checking' ? <Button variant="quiet" edge onClick={() => void back()} disabled={busy || checking} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>{t("Back")}</Button>
                     : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.

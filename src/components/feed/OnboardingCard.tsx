@@ -289,7 +289,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                             >
                                 {done && <Check className="w-3 h-3" />}
                             </span>
-                            <span className="flex-1 min-w-0 flex items-center gap-1 [@container_(max-width:20rem)]:min-h-9 touch:[@container_(max-width:20rem)]:min-h-11">
+                            <span className="flex-1 min-w-0 flex items-center gap-1 [@container_(max-width:20rem)]:min-h-9 touch:[@container_(max-width:20rem)]:min-h-11 larger-ui:[@container_(max-width:20rem)]:min-h-11">
                                 {/* The strike goes on the label, never on the row:
                                     text-decoration propagates to every child and is
                                     placed by the ancestor's font. */}
@@ -309,7 +309,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 )}
                             </span>
                             {button && (
-                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2 touch:[@container_(max-width:20rem)]:mb-0">
+                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2 touch:[@container_(max-width:20rem)]:mb-0 larger-ui:[@container_(max-width:20rem)]:mb-0">
                                     {button.text}
                                 </Button>
                             )}

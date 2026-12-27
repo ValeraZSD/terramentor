@@ -345,7 +345,7 @@ export default function WelcomeFlow() {
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
+                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting} problem={aboutError}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
@@ -388,10 +388,10 @@ export default function WelcomeFlow() {
 /** Back on the left, the step's own buttons on the right. Every button keeps
  *  its own width at every size — on a narrow screen the group WRAPS, still
  *  right-aligned, rather than stretching into full-width bars. */
-function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
+function StepActions({ onBack, waiting = false, problem, children }: { onBack?: () => void; waiting?: boolean; problem?: string; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
-        <StepBar>
+        <StepBar problem={problem}>
             {onBack
                 ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
