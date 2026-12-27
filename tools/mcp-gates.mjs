@@ -1737,6 +1737,8 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const turned = shipped.filter(l => directions[l] === 'rtl');
     ok('a view is laid out right to left in the languages the app is, and left to right in every other',
         turned.length >= 3 && shipped.every(l => directions[l] === (appRtl.includes(l) ? 'rtl' : 'ltr')), JSON.stringify(directions));
+    const rule = (file, name) => new RegExp(`const ${name} = (.*);`).exec(readFileSync(join(repoRoot, ...file), 'utf8'))?.[1];
+    ok('the views tell words from markup as the app does', ['RTL_LETTER', 'NOT_WORDS', 'INLINE_TAG'].every(n => rule(['mcp', 'views', 'bridge.js'], n) && rule(['mcp', 'views', 'bridge.js'], n) === rule(['src', 'utils', 'direction.ts'], n)));
     ok('no rule of the views names a left or a right side', !/text-align:\s*(left|right)|(margin|padding|border)-(left|right)|[\s;{](left|right):/.test(readFileSync(join(repoRoot, 'mcp', 'views', 'view.css'), 'utf8')));
 
     const mixed = [
@@ -1744,7 +1746,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         { type: 'multiple_choice', question: 'Which one is first?', options: ['HTML או CSS כאן בדף', 'The second one'] },
     ];
     const mixedCheck = async (name) => {
-        if (name === 'check_questions') return answerWith({ topic: { title: 'Doppler effect' }, questions: mixed, passPct: 80 });
+        if (name === 'check_questions') return answerWith({ topic: { title: 'HTML چیست؟' }, questions: mixed, passPct: 80 });
         if (name === 'check_submit') {
             return answerWith({ result: { score: 1, total: 2, passed: false, unproven: false, passPct: 80, completed: false, items: [
                 { correct: true, answer: ['ראשון', 'שני'], correctAnswer: ['ראשון', 'שני'], explanation: '' },
@@ -1756,6 +1758,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     try {
         const { doc, until, press } = rtlCheck;
         await until(() => doc.querySelector('.sequence'));
+        ok('a title half in each script takes the view\'s side, not its first letter\'s', doc.querySelector('.title bdi')?.dir === 'rtl', doc.querySelector('.title')?.outerHTML);
         ok('a Hebrew question and its steps read right to left', doc.querySelector('.stem')?.dir === 'rtl' && doc.querySelector('.step-text')?.dir === 'rtl', doc.querySelector('.question')?.outerHTML);
         await press('next');
         ok('an English question in a right-to-left view reads left to right, its question mark at its end', doc.querySelector('.stem')?.dir === 'ltr', doc.querySelector('.stem')?.outerHTML);

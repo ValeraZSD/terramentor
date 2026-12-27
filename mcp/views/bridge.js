@@ -61,11 +61,12 @@ const TM = (() => {
     // reads left to right, its question mark at its own end. The rule is the
     // app's (src/utils/direction.ts): the script most of the words are in.
     const RTL_LETTER = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
-    const NOT_WORDS = /\$[^$\n]*\$|\\[A-Za-z]+|https?:\/\/\S+/g;
+    const NOT_WORDS = /\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\[A-Za-z]+|<\/?[A-Za-z!][^<>]{0,300}>|&#?\w{1,12};|```[\s\S]*?(?:```|$)|`[^`\n]*`|\]\([^()\s]*\)|https?:\/\/\S+|\[[a-z]+:[^[\]]{0,300}\]/g;
+    const INLINE_TAG = /^<\/?(?:a|abbr|b|del|em|font|i|ins|kbd|mark|q|s|small|span|strong|sub|sup|u)\b/i;
     function wordsLean(text) {
         let lean = 0;
         let some = false;
-        for (const word of String(text ?? '').replace(NOT_WORDS, ' ').split(/\s+/)) {
+        for (const word of String(text ?? '').replace(NOT_WORDS, (m) => (INLINE_TAG.test(m) ? '' : ' ')).split(/\s+/)) {
             const letters = word.match(/\p{L}/gu);
             if (!letters) continue;
             const rtl = RTL_LETTER.test(letters[0]);
@@ -81,8 +82,8 @@ const TM = (() => {
         if (lean) return lean > 0 ? 'rtl' : 'ltr';
         return some || !String(text ?? '').trim() ? null : 'ltr';
     }
-    /** Course text inside a line of the view's own: isolated, so neither reorders the other. */
-    const own = (text) => h('bdi', { dir: dirOf(text) }, text);
+    /** Course text inside a line of the view's own: isolated, so neither reorders the other. A <bdi> with no `dir` goes by its first letter, so a tie names the direction. */
+    const own = (text, tie = document.documentElement.dir) => h('bdi', { dir: dirOf(text) || tie }, text);
 
     function send(msg) {
         host.postMessage({ jsonrpc: '2.0', ...msg }, '*');

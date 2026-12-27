@@ -110,7 +110,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     const text = view.kind === 'downloading'
         ? (view.percent == null
             ? <Counting text={t("Preparing…")} />
-            : <Counting text={view.percent == null ? t("Preparing…") : preparing ? t("Preparing {{percent}}%", { percent: view.percent }) : t("Downloading {{percent}}%", { percent: view.percent })} />)
+            : <Counting text={preparing ? t("Preparing {{percent}}%", { percent: view.percent }) : t("Downloading {{percent}}%", { percent: view.percent })} />)
         : label;
 
     // On a phone the button is the icon alone, which readers passed over: a

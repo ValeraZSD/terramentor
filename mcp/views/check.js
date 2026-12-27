@@ -306,7 +306,7 @@
     const shown = (v) => {
         if (!Array.isArray(v)) return own(String(v ?? ''));
         const dir = dirOf(v.join(' ')) || document.documentElement.dir;
-        return h('bdi', { class: 'order', dir }, v.map((step, i) => [i ? (dir === 'rtl' ? ' ← ' : ' → ') : null, own(step)]));
+        return h('bdi', { class: 'order', dir }, v.map((step, i) => [i ? (dir === 'rtl' ? ' ← ' : ' → ') : null, own(step, dir)]));
     };
 
     function reviewList(r) {
