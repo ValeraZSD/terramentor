@@ -32,7 +32,7 @@ const UNIT_NAMES = new Map(Object.entries({
     s: 'sec(?:ond(?:e[ns]?|s)?)?s?|sekunden?', min: 'min(?:ute[ns]?|uut|uten)?s?', h: 'hours?|hrs?|uur|uren|stunden?|heures?',
     g: 'gram(?:me)?s?', kg: 'kilo(?:gram(?:me)?)?s?', mg: 'milligram(?:me)?s?',
     N: 'newtons?', J: 'joules?', kJ: 'kilojoules?', W: 'watts?', kW: 'kilowatts?', V: 'volts?', A: 'amp(?:ere|ère)?s?',
-    Ω: 'ohms?', Hz: 'hertz', kHz: 'kilohertz', Pa: 'pascals?', kPa: 'kilopascals?', K: 'kelvins?', C: 'coulombs?', T: 'teslas?', F: 'farads?',
+    Ω: 'ohms?|ом(?:а|ов|ів|и)?', Hz: 'hertz', kHz: 'kilohertz', Pa: 'pascals?', kPa: 'kilopascals?', K: 'kelvins?', C: 'coulombs?', T: 'teslas?', F: 'farads?',
     L: 'lit(?:er|re)s?', mL: 'millilit(?:er|re)s?', mol: 'moles?', rad: 'radians?|radialen',
     '°': 'deg(?:ree)?s?|graden|graad|grad|degrés?', '%': 'percent|procent|prozent',
     '€': 'euros?|eur', $: 'dollars?|usd', '₽': 'руб(?:л\\S*)?', 'km/h': 'kph|kmh',
@@ -193,9 +193,11 @@ function readNumberWithUnit(text) {
         if (!top || !bottom?.value || top.grouped || bottom.grouped) return null;
         read = { value: top.value / bottom.value, decimals: null, notation: 'fraction', written: `${top.value}/${bottom.value}` };
     } else {
-        const n = readDigits(m[7]);
+        let n = readDigits(m[7]);
         if (!n) return null;
         const power = m[8] ?? m[9];
+        // "6.022 × 10^23" groups no thousands.
+        if (power !== undefined && /^\d\.\d{3}$/.test(m[7])) n = { value: n.value, decimals: n.decimals };
         if (power !== undefined && n.grouped) return null;
         read = power === undefined
             ? { ...n, notation: 'decimal', written: m[7] }
@@ -381,9 +383,11 @@ const PLACES = [
     [/nearest\s+tenth|tienden/iu, 1], [/nearest\s+(?:hundredth|cent)\b|honderdsten/iu, 2], [/nearest\s+thousandth|duizendsten/iu, 3],
     [/nearest\s+ten\b|tientallen/iu, -1], [/nearest\s+hundred\b|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
 ];
-/** "To the nearest metre": a whole number, of metres. */
-const NEAREST_UNIT = /(?:nearest|\bhele|\bganzen?|\bvollen?)\s+((?:square\s+|cubic\s+|vierkante\s+|kubieke\s+)?\p{L}+)|(?:\bau|à la|à l['’])\s*(\p{L}+)\s+près/iu;
-const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|\sprès\b|≈/iu;
+const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|≈/iu;
+const MOST = 'smallest|largest|least|greatest|lowest|highest|shortest|longest|minimum|maximum|kleinste?|grootste|laagste|hoogste|minimale?|maximale?|größte?|niedrigste|höchste|petite?|grande?|наименьш\\p{L}*|наибольш\\p{L}*|минимальн\\p{L}*|максимальн\\p{L}*|найменш\\p{L}*|найбільш\\p{L}*';
+const POSSIBLE = 'possible|could|can|might|mogelijke?|kan|kon|möglich\\p{L}*|kann|könnte|возможн\\p{L}*|может|можлив\\p{L}*|може';
+/** It asks how far a rounded number may be off: 8.5 is the upper bound of 8, not a way to write it. */
+const BOUNDS = new RegExp(String.raw`(?<!\p{L})(?:(?:upper|lower)\s+(?:bound|limit)s?|bounds|(?:boven|onder)grens|(?:obere|untere)\s+(?:grenze|schranke)|(?:верхн|нижн)\p{L}*\s+(?:границ|меж)\p{L}*|(?:${MOST})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${POSSIBLE})|(?:${POSSIBLE})(?!\p{L})[^.?!]{0,60}(?<!\p{L})(?:${MOST}))(?!\p{L})`, 'iu');
 const EXACT = /\bexact|\bprecies|\bgenau|\bточн/iu;
 
 /** @param {string} word */
@@ -394,8 +398,7 @@ const countOf = (word) => {
 
 /**
  * The rounding a question asks for: `{ decimals }`, `{ figures }`, `{ some: true }` for one it only mentions, or null.
- * `of` is the unit a whole number is asked of ("to the nearest metre").
- * @param {unknown} stem @returns {{ decimals?: number, figures?: number, some?: true, of?: string } | null}
+ * @param {unknown} stem @returns {{ decimals?: number, figures?: number, some?: true } | null}
  */
 export function askedRounding(stem) {
     const s = String(stem ?? '');
@@ -405,10 +408,7 @@ export function askedRounding(stem) {
     if (decimals) return { decimals: countOf(decimals[1]) };
     if (ROUNDS.test(s)) {
         const place = PLACES.find(([words]) => words.test(s));
-        if (place) return { decimals: place[1] };
-        const unit = NEAREST_UNIT.exec(s);
-        const of = unit && canonicalUnit((unit[1] ?? unit[2]).normalize('NFD').replace(/\p{M}/gu, ''));
-        return of && isKnownUnit(of) ? { decimals: 0, of } : { some: true };
+        return place ? { decimals: place[1] } : { some: true };
     }
     return null;
 }
@@ -473,19 +473,20 @@ export function numberKeyAgrees(answer, question, { language = '' } = {}) {
     const boxUnit = canonicalUnit(question.unit ?? '');
     const v = lastOf(said);
     if (v.unit && (boxUnit ? v.unit !== boxUnit : unaskedScale(question.question, v.unit) || !stemNames(question.question, v.unit))) return false;
-    const rounding = askedRounding(question.question);
-    // "To the nearest centimetre" says nothing about whole metres.
-    /** @type {ReturnType<typeof askedRounding>} */
-    const asked = rounding?.of && rounding.of !== (boxUnit || v.unit) ? { some: true } : rounding;
+    const asked = askedRounding(question.question);
     const written = defaultTolerance(question.correct_answer);
     const stated = statedTolerance(question.tolerance);
     const tolerance = Number.isFinite(stated) && stated >= 0 ? stated : written;
     const widened = tolerance > numericWindow(written);
     if (near(v.value, key)) return true;
+    if (BOUNDS.test(question.question ?? '')) return false;
     if (asked && !asked.some) {
         const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.abs(key) || 1));
         const unit = 10 ** -places;
-        if (!near(Math.round(key / unit) * unit, key)) return false;
+        if (Math.abs(Math.round(key / unit) * unit - key) > 1e-12 * Math.abs(key)) return false;
+        // Half-way goes up: 13.5 is 14 as a whole number, not 13.
+        const off = Math.abs(v.value - key);
+        if (!widened && Math.abs(off - 0.5 * unit) <= 1e-9 * unit && Math.abs(key) < Math.abs(v.value)) return false;
         return within(v.value, key, widened ? tolerance : 0.5 * unit);
     }
     const slack = !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
