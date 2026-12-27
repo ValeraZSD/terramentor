@@ -8,6 +8,7 @@ import {
     fileToImageData, scanToBlob, imageDataToCanvas, orderCorners,
     type Point, type Quad,
 } from '../../utils/scan/warp';
+import { isUnreached } from '../../utils/serverReach';
 import { FeedPracticeCard, PaperGrade, PaperUnreadPoint } from '../../types';
 import {
     Camera, Check, Loader2, PenLine, RefreshCw, ScanLine, X, Eye, AlertTriangle,
@@ -69,6 +70,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     const [quad, setQuad] = useState<Quad | null>(null);
     const [grade, setGrade] = useState<PaperGrade | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
+    // Why the last photo was not marked. Apart from `problem`: a send that failed
+    // says nothing about the photo, so it is not shown over the unread points.
+    const [photoWhy, setPhotoWhy] = useState<string | null>(null);
     const [unread, setUnread] = useState<PaperUnreadPoint[]>(card.unread ?? []);
     // The corners a photo was sent with when it could not be read. While they
     // stand, sending it again would get the same answer.
@@ -116,6 +120,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
         setBusy(true);
         setProblem(null);
+        setPhotoWhy(null);
         try {
             const image = await fileToImageData(file);
             clock.input();
@@ -208,6 +213,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         if (!source || !quad || busy) return;
         setBusy(true);
         setProblem(null);
+        setPhotoWhy(null);
         setPhase('grading');
         try {
             // Re-order before warping: nothing stops a learner dragging one
@@ -234,7 +240,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             if (result.status === 'unreadable') {
                 const why = serverText({ error: result.reason, messageKey: result.messageKey }) ?? result.reason;
                 setUnread(result.unread ?? []);
-                setProblem(why);
+                setPhotoWhy(why);
                 setRefused(quad);
                 announce(why);
             } else {
@@ -242,7 +248,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             }
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(err.message);
+            setProblem(isUnreached(err) ? t("Couldn't reach your computer, so this answer wasn't checked.") : err.message);
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -297,7 +303,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // --- Render -------------------------------------------------------------
 
     const unreadIds = new Map(unread.map(u => [u.id, u.comment]));
-    const askAgain = unread.length > 0 && visionAvailable !== false && !done && (phase === 'brief' || phase === 'adjust');
+    const askAgain = !problem && unread.length > 0 && visionAvailable !== false && !done && (phase === 'brief' || phase === 'adjust');
     const sentAsIs = refused !== null && refused === quad;
 
     const modeLabel = card.mode === 'document' ? t("Written work") : t("Drawing / construction");
@@ -394,11 +400,11 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 )}
 
                 <div ref={noticeRef} tabIndex={-1} className="outline-none">
-                    {(problem || askAgain) && (
+                    {(problem || photoWhy || askAgain) && (
                         <div className="mt-4 flex gap-2">
                             <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                             <div className="min-w-0 text-sm">
-                                <p className="text-warning">{problem ?? t("Part of your work could not be read, so it is not marked yet.")}</p>
+                                <p className="text-warning">{problem ?? photoWhy ?? t("Part of your work could not be read, so it is not marked yet.")}</p>
                                 {askAgain && (
                                     <>
                                         <ul className="mt-2 space-y-2">
