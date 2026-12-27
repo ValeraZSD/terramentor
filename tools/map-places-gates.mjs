@@ -528,27 +528,27 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
 
 // ---- a course that comes section by section ---------------------------------
 console.log('\n--- a course keeps together ---');
+const mix = (...parts) => unit(parts[0][0].map((_, d) => parts.reduce((a, [s, w]) => a + s[d] * w, 0)));
+const gap = (a, b) => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG;
+const homeIn = (map, id) => map.find(r => r.members.some(m => m.id === id));
+const ofCourse = (map, course) => map.filter(r => r.members.filter(m => m.project_id === course).length * 2 > r.members.length);
+/** How many separate places a course has: its lands, those side by side counted as one. */
+const placesOfCourse = (map, course) => {
+    const left = new Set(ofCourse(map, course));
+    let n = 0;
+    while (left.size) {
+        const next = [left.values().next().value];
+        left.delete(next[0]); n++;
+        while (next.length) { const r = next.pop(); for (const o of [...left]) if (gap(r, o) < 8) { left.delete(o); next.push(o); } }
+    }
+    return n;
+};
 {
     const drawn = seed; // The checks after this one keep the topics they had.
     const flat = (r) => new Map(r.members.map((m, k) => [m.id, [k / 10 - 0.5, 0]]));
     const land = (id, s, n, course, u) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) })); return { id, key: `key ${id}`, u, labelId: null, labelSize: 0, size: n, members, away: [], off: flat({ members }), loose: new Set() }; };
-    const mix = (...parts) => unit(parts[0][0].map((_, d) => parts.reduce((a, [s, w]) => a + s[d] * w, 0)));
     const section = (from, s, course, n = 4) => Array.from({ length: n }, (_, k) => ({ id: from + k, project_id: course, vec: Float32Array.from(topicOf(s, 0.1)) }));
     const grow = async (map, fresh) => (await growMap(map, fresh, { threshold: 0.8, limit: 240, arrange: flat })).map((r, i) => ({ ...r, id: r.id ?? 100 + fresh[0].id + i, key: r.key ?? `key ${fresh[0].id} ${i}` }));
-    const gap = (a, b) => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG;
-    const homeIn = (map, id) => map.find(r => r.members.some(m => m.id === id));
-    const ofCourse = (map, course) => map.filter(r => r.members.filter(m => m.project_id === course).length * 2 > r.members.length);
-    /** How many separate places a course has: its lands, those side by side counted as one. */
-    const placesOfCourse = (map, course) => {
-        const left = new Set(ofCourse(map, course));
-        let n = 0;
-        while (left.size) {
-            const next = [left.values().next().value];
-            left.delete(next[0]); n++;
-            while (next.length) { const r = next.pop(); for (const o of [...left]) if (gap(r, o) < 8) { left.delete(o); next.push(o); } }
-        }
-        return n;
-    };
     // Three subjects the library knows, each on its own side of the globe. Every section of the new course is
     // about its own subject, and a little more like one of those three than like the section before it.
     const [core, ...known] = [S[0], S[1], S[2], S[3]], at = [[1, 0, 0], [-0.5, 0.87, 0], [-0.5, -0.87, 0]].map(unit);
@@ -743,9 +743,9 @@ const withIt = await buildAtlas({ redraw: true });
 check('a map drawn again seats the archived courses too', dusty.ids.every(placed));
 db.prepare('DELETE FROM nodes WHERE project_id = ?').run(dusty.p);
 const withoutIt = await buildAtlas({ redraw: true });
-// A region only the archived course has still needs room, and a neighbour gives way a hair for it.
+// Topics it shares make a region larger, and its neighbours, rim to rim with it, give way a little.
 check('...without their having a say in it', lively.ids.every(id => sameSeat(withIt, withoutIt, id)) && withIt.regions.length === withoutIt.regions.length
-    && withIt.regions.every((r, i) => Math.hypot(...r.u.map((x, d) => x - withoutIt.regions[i].u[d])) < 1e-3));
+    && withIt.regions.every((r, i) => angleBetween(r.u, withoutIt.regions[i].u) * DEG < 5));
 
 console.log('\n--- a join, stored ---');
 {
@@ -857,6 +857,30 @@ console.log('\n--- one at a time ---');
     // Read before the change, placed after it: the old vectors are still the old model's.
     const shown = await placeTopics(old, { ...opts, redraw: false, layout: null });
     check('...a new topic read before it is shown, and its place not kept either', shown.regions.some(r => r.members.some(m => m.id === last)) && asWas(), db.prepare('SELECT space FROM map_state').pluck().get());
+}
+
+// ---- a course on a map drawn again -------------------------------------------
+console.log('\n--- a course keeps together on a map drawn again ---');
+// One course has the subjects; every part of the others is about something of its own, and
+// about as like one of those subjects as like the rest of its own course.
+{
+    wipe();
+    const shared = S.slice(8, 13), half = subject(), put = (p, s, n) => Array.from({ length: n }, () => addTopic(p, topicOf(s, 0.1)));
+    const known = addProject('Subjects'), knownIds = shared.map(s => put(known, s, 6));
+    const courses = S.slice(0, 5).map((c, i) => { const p = addProject(`Course ${i}`); for (const s of shared) put(p, mix([c, 1], [s, 0.75], [subject(), 0.3]), 4); return p; });
+    // One part is about a subject alone, and one land is shared by two courses.
+    const lone = put(courses[0], mix([shared[4], 1], [subject(), 0.6]), 3), shares = courses.slice(1, 3).flatMap(p => put(p, half, 3));
+    await buildAtlas();
+    const again = await buildAtlas({ redraw: true }), print = (m) => JSON.stringify(m.regions.map(r => [r.u, r.cap, r.topics.map(t => t.id)]));
+    const lands = again.regions.map(r => ({ ...r, members: r.topics.map(t => ({ id: t.id, project_id: t.projectId })) }));
+    const loneLand = homeIn(lands, lone[0]), subjectOf = homeIn(lands, knownIds[4][0]);
+    const spread = courses.map(p => placesOfCourse(lands.filter(r => r !== loneLand), p));
+    check('a map drawn again has each course in one place', spread.every(n => n === 1) && lands.length > 15, `${spread.join()} places, ${lands.length} lands`);
+    const toOwn = Math.min(...ofCourse(lands, courses[0]).filter(r => r !== loneLand).map(r => gap(r, loneLand)));
+    check('...a part about another subject nearer that subject than its course', gap(loneLand, subjectOf) < toOwn, `${gap(loneLand, subjectOf).toFixed(1)}° and ${toOwn.toFixed(1)}°`);
+    check('...a land two courses share still shared', shares.every(id => homeIn(lands, id) === homeIn(lands, shares[0])));
+    check('...no two lands on one another, none on a pole', noOverlap(again) && again.regions.every(r => shortOfPole(Math.asin(r.u[2]), r.cap) <= 0));
+    check('...and the same map every time', print(await buildAtlas({ redraw: true })) === print(again));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
