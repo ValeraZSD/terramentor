@@ -359,7 +359,15 @@ function normalizeGrade(raw, exercise) {
 }
 
 /** A point the marker did not rule on, nor say where it would be: worth one more ask before the learner is sent for another photo. */
-const passedOver = (grade) => grade.readable && grade.results.some(r => r.unread && !r.comment);
+const isPassedOver = (r) => r.unread && !r.comment;
+const passedOver = (grade) => grade.readable && grade.results.some(isPassedOver);
+
+/** That second ask fills in only what the first left out: a point already ruled on keeps its ruling. */
+function fillIn(first, second) {
+    if (!second.readable) return first;
+    const results = first.results.map(r => (isPassedOver(r) ? second.results.find(s => s.id === r.id) ?? r : r));
+    return { ...first, results, ...totals(results) };
+}
 
 /**
  * Read and mark the page in ONE pass. Returns `{ grade, raw }`: `grade` is null
@@ -376,6 +384,7 @@ export async function gradePage(exercise, imageBuffer, { signal, model, mime = '
         try {
             raw = String(await transcribeImageToText(imageBuffer, { signal, model, prompt, mime, timeout: 180000, callId: 'paper.grade_page' }) || '').trim();
             const grade = normalizeGrade(parseObjectResponse(raw), exercise);
+            if (grade && part) return { grade: fillIn(part, grade), raw };
             if (grade && !passedOver(grade)) return { grade, raw };
             part ??= grade;
         } catch (err) {
@@ -399,6 +408,7 @@ export async function gradeTranscription(exercise, transcription, { signal, lang
             const { system, user } = AI_PROMPTS.paper_grade(exercise, transcription, isDrawing, { lang, earlier });
             const resp = await generateResponse(user, system, [], { temperature: 0.2, signal, job: 'checks', callId: 'paper.grade_text' });
             const grade = normalizeGrade(parseObjectResponse(resp), exercise);
+            if (grade && part) return fillIn(part, grade);
             if (grade && !passedOver(grade)) return grade;
             part ??= grade;
         } catch (err) {
@@ -479,11 +489,11 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     const nothing = (text, feedback = '') => {
         noteLook(feedItemId, { hash, model });
         const now = readingOf(feedItemId);
+        // With points settled a close-up will do, and the marker's feedback may say how those were marked.
+        if (now) return { ...partly(now), transcription: text };
         return {
             status: 'unreadable', imageHash: hash, transcription: text,
-            // With points settled, the marker's feedback may say how those were marked.
-            ...(feedback && !now ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
-            ...(now ? { unread: now.open } : {}),
+            ...(feedback ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
         };
     };
     const asked = openPart(exercise, held);
@@ -536,12 +546,7 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     if (!grade.readable || grade.total === 0) {
         return nothing(transcription, grade.feedback);
     }
-    // A sharp photo of another part is not "nothing could be read".
-    if (grade.results.every(r => r.unread)) {
-        noteLook(feedItemId, { hash, model });
-        const now = readingOf(feedItemId);
-        return now ? partly(now) : nothing(transcription);
-    }
+    if (grade.results.every(r => r.unread)) return nothing(transcription);
 
     // One grade per exercise: the caller's `claim` (consuming the feed card)
     // runs in the same transaction as the attempt and its evidence, so a

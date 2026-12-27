@@ -220,6 +220,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         setBusy(true);
         setProblem(null);
         setPhotoWhy(null);
+        setRefused(null);
         setPhase('grading');
         try {
             // Re-order before warping: nothing stops a learner dragging one

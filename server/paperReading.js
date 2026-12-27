@@ -17,7 +17,7 @@ import { parseJsonOrNull } from './jsonRepair.js';
  * @typedef {{ id: string, point: string, weight: number, of?: string }} RubricPoint
  * @typedef {RubricPoint & { met: boolean, comment: string, unread?: boolean }} Ruling
  * @typedef {{ id: string, comment: string }} Unread
- * @typedef {{ met: boolean, comment: string }} Settled
+ * @typedef {{ met: boolean, comment: string, point?: string }} Settled
  * @typedef {{ photos: { hash: string, model: string }[], transcription: string, settled: Record<string, Settled>, open: Unread[] }} Reading
  */
 
@@ -38,7 +38,7 @@ export const totals = (results) => ({
 /**
  * What earlier photos settled, from an exercise's `meta` text, or null:
  * `photos` looked at (`hash`, `model`), their `transcription`, the `settled`
- * points by id (`met`, `comment`) and the `open` ones (`unreadOf`).
+ * points by id (`point`, `met`, `comment`) and the `open` ones (`unreadOf`).
  * @param {string | null} meta @returns {Reading | null}
  */
 export function heldReading(meta) {
@@ -104,7 +104,7 @@ export function holdReading(feedItemId, held, { grade, transcription, photo, mod
     const reading = {
         photos: [...(held?.photos ?? []), { hash: photo, model }],
         transcription: joinReadings(held, transcription),
-        settled: Object.fromEntries(grade.results.filter(r => !r.unread).map(r => [r.id, { met: r.met, comment: r.comment }])),
+        settled: Object.fromEntries(grade.results.filter(r => !r.unread).map(r => [r.id, { point: r.point, met: r.met, comment: r.comment }])),
         open: unreadOf(grade),
     };
     if (feedItemId == null) return reading;

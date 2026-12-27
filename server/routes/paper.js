@@ -150,7 +150,7 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
             exercise: item.exercise,
             imageBuffer: req.file.buffer,
             timing: readTimingField(req.body?.timing),
-            // Its topic deleted while the model had the photo: nothing is written.
+            // Its topic deleted while the model had the photo: no mark is written.
             claim: (grade) => isLiveTopic(item.row.node_id) && !consumeFeedItem({
                 key: `fi-${feedItemId}`, kind: 'practice', feedItemId,
                 nodeId: item.row.node_id,

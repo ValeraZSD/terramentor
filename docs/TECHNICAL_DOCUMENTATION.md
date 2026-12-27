@@ -873,12 +873,13 @@ the gate.
   survives for models that fumble the combined ask.
 - **Could not be read is not wrong** (`server/paperReading.js`): a rubric point
   the photo does not show legibly is neither met nor missed, and nothing is
-  marked until every point has been read. The card names the part, the learner
-  sends a clearer photo of it, and what was already read stands.
+  marked until every point has been read. The answer is
+  `status:'unreadable'` with the open points in `unread`; the card names the part,
+  the learner sends a clearer photo of it, and what was already read stands.
 - **The score is counted from rubric verdicts server-side**, never taken from the
   model.
-- A page on which nothing can be read returns `status:'unreadable'` too, with
-  nothing marked or kept, and does not consume the card. A bad photo is not a wrong answer.
+- A page on which nothing can be read returns `status:'unreadable'` without
+  `unread`: nothing is marked or kept, and the card is not consumed. A bad photo is not a wrong answer.
 - **An exercise whose reference solution no audit confirmed is practice, never
   proof.** It is still served, and a vision mark or a self-mark on it is kept in
   `paper_attempts`, but neither writes `paper` evidence (the response says

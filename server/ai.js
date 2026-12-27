@@ -4559,7 +4559,7 @@ const paperUnreadableRule = (earlier) => 'met=false when you can read the page t
 /** What an earlier photo of the same page settled, for the marker of a clearer one (who sees the photo, or reads its transcription: `inWords`); '' for a first photo. */
 function paperEarlierPhoto(earlier, inWords = false) {
     if (!earlier) return '';
-    const settled = Object.values(earlier.settled).map(r => `- ${r.met ? 'met' : 'not met'}. ${r.comment || ''}`.trim());
+    const settled = Object.values(earlier.settled).map(r => `- ${r.point || 'a point'} (${r.met ? 'met' : 'not met'}). ${r.comment || ''}`.trim());
     return `
 
 ${inWords ? 'THE TRANSCRIPTION ABOVE IS OF A CLEARER PHOTO OF A PAGE ALREADY MARKED IN PART' : 'THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN'}. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo${inWords ? ' (the transcription above, never the first photo\'s below)' : ''}. A part this photo leaves out is not missing from the page: its point stays "unreadable". It is false when the photo legibly shows the place that work would be in and it is not there: a sharp photo of that place left empty is readable, not a blank page, as long as something in it (the work beside it, a part label) tells you which place it is. ${inWords ? '' : 'Say in the transcription what is there and what is left empty. '}A photo with nothing written in it at all is not readable.
