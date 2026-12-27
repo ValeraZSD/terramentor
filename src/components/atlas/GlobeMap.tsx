@@ -151,6 +151,9 @@ export interface GlobeView {
 /** A name over the places it is the name of: it keeps to the land of its course. A `quiet` one is there to tell the others from. */
 export interface StagePart { name: string; at: Vec3[]; course: number | null; quiet?: boolean }
 
+/** Where each name of a stage was put. The page keeps it, so a planet that is shown again has its names where they were. */
+export type StagePins = Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean; last: boolean; leaves?: boolean }>;
+
 /** The planet as the picture behind a page's own words: it can be turned and zoomed, and
  *  nothing on it is pressed, named by a card or controlled by a button. */
 export interface GlobeStage {
@@ -160,6 +163,7 @@ export interface GlobeStage {
     drift: boolean;
     /** The names on the planet, first the ones that matter most: the countries have none of their own here. */
     parts: () => StagePart[];
+    pins: StagePins;
     /** Nothing more is coming: each name may still take a better place, once. */
     settled: () => boolean;
     /** What of the page stands over the planet, its buttons and its words: no name is written there. In CSS pixels. */
@@ -316,6 +320,8 @@ const STAGE_NAME = 0.06;
 const STAGE_NAME_PX = 15;
 /** How much of itself a quiet name keeps. */
 const STAGE_QUIET = 0.72;
+/** While more may come, a name waits until some of it can stand on land of its own course: all at sea is 0.4. */
+const STAGE_ABROAD = 0.39;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -589,8 +595,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Each country's name: its one place (`countryNames.ts`), what that was
      *  worked out from, how far it has faded in and since when it has had room.
      *  `next` is a better place found since, taken once nobody is looking. */
-    /** A stage's names: each stays where it was put for as long as it can. */
-    const stageNamesRef = useRef(new Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean; last: boolean; leaves?: boolean }>());
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The map is close enough for its cities' names, so no country's is on it. */
@@ -2507,8 +2511,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
         }
         // ---- a stage's names: over their own places, once the planet stands.
-        const parts = stageRef.current?.parts() ?? [], pinned = stageNamesRef.current;
-        if (parts.length || pinned.size) {
+        const parts = stageRef.current?.parts() ?? [], pinned = stageRef.current?.pins;
+        // Each stays where it was put for as long as it can.
+        if (pinned && (parts.length || pinned.size)) {
             const seen = (at: Vec3[]) => at.map(turn).filter(v => v[2] > NAME_LIMB[1]).map(v => project(v, cx, cy, R));
             const circles = seen(parts.flatMap(p => p.quiet ? [] : p.at)), settled = !!stageRef.current?.settled();
             // The planet has nothing round it: a name that ran over its rim would hang in the air.
@@ -2522,13 +2527,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const near = (layout: NameLayout, x: number, y: number) => own.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
                 let it = pinned.get(name), at = it && turn(it.u), spot = at && project(at, cx, cy, R);
                 let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && clear(size, it.layout, spot.x, spot.y);
-                const search = () => {
-                    const strange = (layout: NameLayout, x: number, y: number) => {
-                        const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
-                        return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : +(courseOf.get(owner) !== part?.course)); }, 0) / under.length;
-                    };
-                    return stageSpot(own, circles, labeller.layouts(name, { size, weight }), (l, x, y) => clear(size, l, x, y), strange);
+                const strange = (layout: NameLayout, x: number, y: number) => {
+                    const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
+                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : +(courseOf.get(owner) !== part?.course)); }, 0) / under.length;
                 };
+                const search = () => stageSpot(own, circles, labeller.layouts(name, { size, weight }), (l, x, y) => clear(size, l, x, y), strange);
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
                     const best = search();
                     it.last = true;
@@ -2540,7 +2543,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (!own.length) continue;
                     if (!calm) { nameSoon = true; continue; }
                     const found = search(), u = found && worldAt(found.x, found.y);
-                    if (!found || !u) continue;
+                    if (!found || !u || (!settled && strange(found.layout, found.x, found.y) > STAGE_ABROAD)) continue;
                     pinned.set(name, it = { u, layout: found.layout, at: 0, on: false, last: settled });
                     at = turn(u); spot = project(at, cx, cy, R); fits = true;
                 }

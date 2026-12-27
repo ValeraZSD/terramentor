@@ -21,7 +21,7 @@ import { namesOf } from './globe/globeNames';
 import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
-import GlobeMap, { type GlobeMapHandle, type StagePart } from '../atlas/GlobeMap';
+import GlobeMap, { type GlobeMapHandle, type StagePart, type StagePins } from '../atlas/GlobeMap';
 import { prepareLand } from '../atlas/landBuild';
 import type { SceneFrame } from './CreationScene';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
@@ -89,6 +89,9 @@ export interface GlobeLook {
 }
 
 const NONE: AtlasRegion[] = [];
+/** Where the names of each run stand: the islands may be shown in between. */
+const PINS = new WeakMap<RefObject<SceneMemory | null>, StagePins>();
+const pinsOf = (run: RefObject<SceneMemory | null>) => PINS.get(run) ?? PINS.set(run, new Map()).get(run)!;
 
 export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
@@ -477,6 +480,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(memory.current?.tree ?? [], places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
             return parts.current.list;
         },
+        pins: pinsOf(memory),
         settled: () => !!memory.current?.end,
         names: () => names.current,
         veiled: () => veiled.current,
