@@ -920,7 +920,7 @@ if (C) {
     talk.querySelector('button').focus();
     await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     ok('on the control of a talk whose panel is open, Escape leaves the answer', !!bar());
-    talk.remove();
+    talk.lastChild.remove();
     // A field elsewhere on the page keeps its own Escape and Tab.
     const field = doc.createElement('input');
     doc.body.appendChild(field);
@@ -934,13 +934,10 @@ if (C) {
     ok('Escape and Tab in a field outside the lesson stay the field\'s, and the answer stays',
         fieldHeard === 2 && !!bar() && doc.activeElement === field, `heard ${fieldHeard}, bar ${!!bar()}, focus ${doc.activeElement?.tagName}`);
     field.remove();
-    // The same control with its panel shut: Escape is the answer's.
-    const shut = doc.body.appendChild(doc.createElement('div'));
-    shut.innerHTML = '<div data-over-dialogs=""><button>Talk</button></div>';
-    shut.querySelector('button').focus();
+    talk.querySelector('button').focus();
     await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     ok('...and closes it once that panel is shut', !bar());
-    shut.remove();
+    talk.remove();
     await m.unmount();
 
     // A passage: Explain yes, a card no.

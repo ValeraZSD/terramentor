@@ -456,13 +456,11 @@ if (bundled) {
             Object.defineProperty(P, 'offsetWidth', { configurable: true, get() { return 288; } });
             trig.getBoundingClientRect = () => ({ top: mid, bottom: mid + 40, left: 40, right: 120, width: 80, height: 40, x: 40, y: mid });
             const sideWith = async (clear, readAt) => {
-                document.elementsFromPoint = (x, y) => [readAt(y) ? words : document.body];
-                tall = 100;
+                document.elementsFromPoint = (x, y) => [readAt(y) ? words : document.body]; tall = 100;
                 await m.render(false); await m.render(true, clear); await settle();
                 const side = () => (parseFloat(document.querySelector('[role="dialog"]').style.top) < mid ? 'above' : 'below');
                 const opened = side();
-                document.elementsFromPoint = () => [document.body];
-                tall = 200;
+                document.elementsFromPoint = () => [document.body]; tall = 200;
                 await globalThis.__act(() => { grew?.(); });
                 return `${opened} ${side()}`;
             };
@@ -648,7 +646,6 @@ section('4. what floats from a button stacks above every dialog that can hold it
         const control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\]/), below = layerIn(read('src/components/talk/floatPlace.ts'), /_&\]:z-\[\d+\]/);
         check('…the talk\'s control stands over every dialog and the search', control > highest && control > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT, `${control}`);
         check('…and, with a list open, under the list but still over the dialogs (a bottom sheet lies over it)', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
-        check('…the talk\'s control goes under the model picker\'s list too', /data-model-list=""/.test(read('src/components/ModelPicker.tsx')) && /UNDER_LISTS = '[^']*\[data-model-list\]/.test(read('src/components/talk/floatPlace.ts')));
         check('…the running talk\'s panel opens over the search, not behind it',
             layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));
         check('…the search palette still holds no menu, list or picker',

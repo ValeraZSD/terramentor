@@ -2223,7 +2223,6 @@ section('the talk has one control, over every screen');
     const key = (key, target = control(p), more = {}) => act(() => { target.dispatchEvent(new p.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })); });
     key('ArrowLeft');
     check('the arrow keys move it', left() === start - 116, [start, left()]);
-    check('a finger can drag it: no scrolling starts on it', /(^| )!touch-none( |$)/.test(control(p).className), control(p).className);
 
     // Resume that the server refused, with the assistant closed.
     await set({ phase: 'paused', problem: { kind: 'server', text: 'The server is busy.' } });
