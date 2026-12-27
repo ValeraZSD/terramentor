@@ -81,7 +81,9 @@ function page({ build = 'aaaa1111bbbb2222', lang = 'en', serverBuild = 'cccc3333
         { url: 'http://app.test/', runScripts: 'outside-only' });
     const { window } = dom;
     const clock = fakeClock();
-    const did = { reloads: 0, beacons: [], probes: 0, unregistered: 0, cachesDeleted: [] };
+    const did = { reloads: 0, beacons: [], probes: 0, unregistered: 0, cachesDeleted: [], told: 0 };
+    // The page's own code, which puts back what a repair dropped (src/sw-register.ts).
+    window.addEventListener('terramentor:repaired', () => { did.told++; });
     const store = new Map(Object.entries(session));
     // 'works'; 'throws' (storage refused, as with every site's data blocked);
     // 'drops' (a write that does not stick, as when the quota is full).
@@ -162,6 +164,7 @@ if (guardSource !== null) {
         check('...naming the reason, both builds and the worker', [r?.reason, r?.page, r?.server, r?.worker, r?.repaired], ['timeout', 'aaaa1111bbbb2222', 'cccc3333dddd4444', '/sw.js', false]);
         ok('...and how long it waited', typeof r?.waitedMs === 'number' && r.waitedMs >= 15_000 && r.waitedMs <= 21_000, String(r?.waitedMs));
         check('then it drops the service workers and caches and reloads, once', [p.did.unregistered, p.did.cachesDeleted.length, p.did.reloads], [1, 2, 1]);
+        check('...and has nobody to tell', p.did.told, 0);
         ok('...and remembers, for this tab, that it tried', p.store.has('terramentor:boot-repair'));
         check('no panel while a repair is under way', !!p.panel(), false);
     }
@@ -246,8 +249,11 @@ if (guardSource !== null) {
         // in that time must not find the flag and take the next load for one
         // that follows a repair.
         ok('the tab forgets the attempt as soon as the app is up', !p.store.has('terramentor:boot-repair'));
+        // It would put back what is dropped a moment later.
+        check('...and the app is told nothing while the repair runs', p.did.told, 0);
         await p.clock.advance(10_000);
         check('an app that comes up during the repair is not reloaded', p.did.reloads, 0);
+        check('...but told, once, that its worker and its saved pages are gone', p.did.told, 1);
         check('...nor reported as recovered', (await p.reports()).map((r) => r.reason), ['timeout']);
         ok('...and the tab forgets the attempt', !p.store.has('terramentor:boot-repair'));
     }
@@ -341,6 +347,18 @@ if (guardSource !== null) {
         p.mount();
         await p.clock.advance(10_000);
         check('an app that comes up while Reload repairs is left running', p.did.reloads, 0);
+        check('...and told as well', p.did.told, 1);
+    }
+    {
+        const p = page({ session: { 'terramentor:boot-repair': '1' } });
+        await p.clock.advance(21_000);
+        p.setReachable('hang');
+        p.panel()?.querySelector('button')?.click();
+        await p.clock.advance(1_000);
+        p.mount();
+        await p.clock.advance(10_000);
+        check('an app that comes up while Reload asks for a server that is gone: nothing dropped, nothing to tell, no reload',
+            [p.did.unregistered, p.did.cachesDeleted.length, p.did.told, p.did.reloads], [0, 0, 0, 0]);
     }
 
     // The panel's two strings are the app's own translations, copied: the
