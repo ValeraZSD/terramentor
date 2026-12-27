@@ -376,8 +376,8 @@ const BAR: Record<string, string> = {
     'arc count': k('Each bar is a day, thicker when you did more.'),
 };
 const REST: Record<string, string> = {
-    'spoke': k('Grey dots are days off.'),
-    'arc': k('Empty bars are days off.'),
+    'spoke': k('Grey dots are days without study.'),
+    'arc': k('Empty bars are days without study.'),
 };
 
 /** What the ring's bars are, and what its empty ones are. */
@@ -391,7 +391,7 @@ export function ringLine(ring: Ring, text: SummaryText): string {
         : timed ? t('Each bar is {{days}} days, longer for more study.', { count: per, days: num(per) })
             : t('Each bar is {{days}} days, longer when you did more.', { count: per, days: num(per) });
     if (bars.every(Boolean)) return bar;
-    return `${bar} ${many ? t('A grey dot is {{days}} days off.', { count: per, days: num(per) }) : t(REST[shape])}`;
+    return `${bar} ${many ? t('A grey dot is {{days}} days without study.', { count: per, days: num(per) }) : t(REST[shape])}`;
 }
 
 /** The small lines under the numbers, each a full sentence or two. */

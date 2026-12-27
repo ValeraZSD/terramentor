@@ -3179,7 +3179,7 @@ export interface CompletionScene {
     cards: { day: string | null; n: number }[] | null;
     /** What a day's value counts: milliseconds studied, or things done. */
     measure: 'time' | 'count';
-    /** Every calendar day from the first to the last, the days off with 0. */
+    /** Every calendar day from the first to the last, the days without study with 0 and, among things done, a day only read on with a sliver. */
     days: { day: string; value: number }[];
 }
 

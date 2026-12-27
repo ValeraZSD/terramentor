@@ -469,7 +469,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
                     loader: 'tsx', resolveDir: join(ROOT, 'src/components/atlas'),
                     contents: `import { forwardRef, useImperativeHandle } from 'react';
                         export default forwardRef(function GlobeMap(props, ref) {
-                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse() { window.__framed++; } }));
+                            useImperativeHandle(ref, () => ({ flyTo: id => window.__flights.push(id), canvas: () => null, dismissCard: () => false, followJourney() { }, journeyAt: () => null, frameOnCourse: (course) => { (window.__framed ??= []).push([course.projectId, props.trace?.projectId ?? null].join('/')); } }));
                             return <div data-map={String(props.selectedId)}>{props.player}</div>;
                         });`,
                 }));
@@ -496,7 +496,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width });
         w.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: width, bottom: 700, width, height: 700 });
         w.IS_REACT_ACT_ENVIRONMENT = true; w.MessageChannel = MessageChannel;
-        w.__flights = []; w.__rows = []; w.__framed = 0;
+        w.__flights = []; w.__rows = []; w.__framed = [];
         // The courses this device's map has shown before.
         if (shown) w.localStorage.setItem('terramentor-map-seen', JSON.stringify(shown));
         let held = null, drawnAnew = null;
@@ -726,6 +726,13 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const before = a.player() && a.search();
         await a.x();
         check('computer: the list beside the map keeps its search throughout', before && !a.player() && a.search());
+        // The map can only go to a course it has been drawn with: asked any sooner it stays where it was.
+        const asked = a.p.w.__framed = [];
+        await a.press(a.tabs().find(b => b.textContent === 'Courses'));
+        const pick = async (name) => { await a.press([...a.p.w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => o.textContent.includes(name))); for (let i = 0; i < 40 && !asked.length; i++) await a.p.flush(); return asked.splice(0).join(); };
+        const first = await pick('Birds'), second = await pick('Course');
+        check('computer: a course picked in the list takes the map to it', first === '2/2', first);
+        check('...and one picked after it does too', second === '1/1', second);
         a.p.close();
     }
 
@@ -749,9 +756,9 @@ console.log('--- the Atlas line opens the map on the topic ---');
         const row = [...w.document.querySelectorAll('[role=listbox] [role=option]')].find(o => /Birds/.test(o.textContent));
         row.dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
         await a.press(row);
-        const first = w.__framed;
+        const first = w.__framed.length;
         next(); w.__gate.act(() => { gesture({ map }, w); }); next(); next();
-        check(`${what}: ${goes ? 'the map goes there' : 'the map stays with the reader'}`, a.player() && first === 0 && w.__framed === (goes ? 1 : 0), `${a.player()} ${first} ${w.__framed}`);
+        check(`${what}: ${goes ? 'the map goes there' : 'the map stays with the reader'}`, a.player() && first === 0 && w.__framed.length === (goes ? 1 : 0), `${a.player()} ${first} ${w.__framed.length}`);
         a.p.close();
     }
 }
