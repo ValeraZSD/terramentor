@@ -15,7 +15,7 @@ import { parseJsonOrNull } from './jsonRepair.js';
 
 /**
  * @typedef {{ id: string, point: string, weight: number, of?: string }} RubricPoint
- * @typedef {RubricPoint & { met: boolean, comment: string, unread?: boolean }} Ruling
+ * @typedef {RubricPoint & { met: boolean, comment: string, unread?: boolean, skipped?: boolean }} Ruling
  * @typedef {{ id: string, comment: string }} Unread
  * @typedef {{ met: boolean, comment: string, point?: string }} Settled
  * @typedef {{ photos: { hash: string, model: string }[], transcription: string, settled: Record<string, Settled>, open: Unread[] }} Reading
@@ -23,8 +23,8 @@ import { parseJsonOrNull } from './jsonRepair.js';
 
 /** The marker's word on one point (AI_PROMPTS.paper_grade_visual): true, false or "unreadable". @param {{ met?: unknown } | undefined} hit */
 export const isMet = (hit) => hit?.met === true;
-/** @param {{ met?: unknown } | undefined} hit */
-export const isUnread = (hit) => /^unreadable$/i.test(String(hit?.met ?? '').trim());
+/** Also with no ruling in it, or in the marker's own word for it. @param {{ met?: unknown } | undefined} hit */
+export const isUnread = (hit) => /^$|unread|illegib|unclear|not (readable|legible)/i.test(String(hit?.met ?? '').trim());
 
 /** The points a look could not rule on: where each is on the page, never what the others were marked. @param {{ results: Ruling[] }} grade @returns {Unread[]} */
 export const unreadOf = (grade) => grade.results.filter(r => r.unread).map(r => ({ id: r.id, comment: r.comment }));
@@ -70,7 +70,9 @@ export const openPart = (exercise, held) => (!held ? exercise : {
  * @param {{ rubric: RubricPoint[] }} exercise @param {Reading | null} held @param {G} look
  */
 export function mergeReading(exercise, held, look) {
-    const seen = new Map(look.results.map(r => [r.id, r]));
+    // A place an earlier look named stays named when this one says nothing of it.
+    const named = new Map(held?.open.map(o => [o.id, o.comment]));
+    const seen = new Map(look.results.map(r => [r.id, r.unread && !r.comment ? { ...r, comment: named.get(r.id) ?? '' } : r]));
     const results = exercise.rubric.map(({ id, point, weight }) => {
         const kept = held?.settled[id];
         return kept ? { id, point, weight, met: kept.met === true, comment: kept.comment } : seen.get(id) ?? { id, point, weight, met: false, comment: '', unread: true };

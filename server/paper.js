@@ -318,10 +318,12 @@ function normalizeGrade(raw, exercise) {
     );
     // Rulings that name none of the points are not a mark: ask again.
     if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
-    const listed = Array.isArray(raw.hidden) ? raw.hidden.map(String) : [];
+    // Points listed as hidden count only with the place that hides them named.
+    const place = typeof raw.unclear === 'string' ? restoreProseNewlines(raw.unclear).trim() : '';
+    const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
     // Asked about the open points only (paperReading.js openPart), an answer that
     // names any other numbered them its own way: which is which is a guess.
-    if (rubric.some(p => p.of) && [...byId.keys(), ...listed].some(id => !rubric.some(p => p.id === id))) return null;
+    if (rubric.some(p => p.of) && [...byId.keys(), ...hidden].some(id => !rubric.some(p => p.id === id))) return null;
 
     // Build results from the AUTHORED rubric, not the model's list: a model that
     // returns five results for a four-point rubric, or renames an id, must not be
@@ -329,18 +331,20 @@ function normalizeGrade(raw, exercise) {
     // was not ruled on, which is not the same as missed.
     // A small model names the blurred place and still says "nothing is drawn": a
     // miss it also lists as `hidden` in such a place is a point it could not read.
-    const place = restoreProseNewlines(raw.unclear).trim();
-    const hidden = new Set(place ? listed : []);
     const results = rubric.map(point => {
         const hit = byId.get(point.id);
-        const covered = hit && !isMet(hit) && !isUnread(hit) && hidden.has(point.id);
+        const own = restoreProseNewlines(hit?.comment).trim();
+        const covered = !isMet(hit) && hidden.has(point.id);
+        const unread = covered || !hit || isUnread(hit);
         return {
             id: point.of ?? point.id,
             point: point.point,
             weight: point.weight,
             met: isMet(hit),
-            comment: (covered ? place : restoreProseNewlines(hit?.comment).trim()).slice(0, 400),
-            ...(!hit || covered || isUnread(hit) ? { unread: true } : {}),
+            // Its own words about a point it calls a miss may be a verdict: the place stands in.
+            comment: (covered && !(own && isUnread(hit)) ? place : own).slice(0, 400),
+            ...(unread ? { unread } : {}),
+            ...(!hit && !covered ? { skipped: true } : {}),
         };
     });
 
@@ -358,15 +362,16 @@ function normalizeGrade(raw, exercise) {
     };
 }
 
-/** A point the marker did not rule on, nor say where it would be: worth one more ask before the learner is sent for another photo. */
-const isPassedOver = (r) => r.unread && !r.comment;
-const passedOver = (grade) => grade.readable && grade.results.some(isPassedOver);
+/** A point the marker said nothing about is worth one more ask before the learner is sent for another photo; one it called unreadable is not. */
+const passedOver = (grade) => grade.readable && grade.results.some(r => r.skipped);
 
 /** That second ask fills in only what the first left out: a point already ruled on keeps its ruling. */
 function fillIn(first, second) {
     if (!second.readable) return first;
-    const results = first.results.map(r => (isPassedOver(r) ? second.results.find(s => s.id === r.id) ?? r : r));
-    return { ...first, results, ...totals(results) };
+    const results = first.results.map((r, i) => (r.skipped ? second.results[i] : r));
+    // The words that go with the rulings: the second answer's only when it agrees with all of them.
+    const { feedback, nextAction } = results.every((r, i) => r.met === second.results[i].met) ? second : first;
+    return { ...first, results, ...totals(results), feedback, nextAction };
 }
 
 /**
@@ -487,7 +492,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     if (seen(held)) return partly(held);
     // Read again: another photo may have settled points while this one was with the model.
     const nothing = (text, feedback = '') => {
-        noteLook(feedItemId, { hash, model });
+        // No answer, or a model that saw no image, is not a look: the photo may be sent again.
+        if (text.trim() && !looksLikeNoImage(text)) noteLook(feedItemId, { hash, model });
         const now = readingOf(feedItemId);
         // With points settled a close-up will do, and the marker's feedback may say how those were marked.
         if (now) return { ...partly(now), transcription: text };

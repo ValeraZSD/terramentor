@@ -64,7 +64,7 @@ let pageReadable = true;
 // What the stub's marker reports reading off the page; `undefined` leaves the
 // field out, as a small model's one-pass answer sometimes does.
 let pageTranscription = 'Line 1: 3x + 2 = 11. Line 2: 3x = 9. Line 3: x = 3. Check: 3 times 3 plus 2 is 11.';
-// Its ruling per rubric point: true, false, 'unreadable' or 'left out'; and what it was asked.
+// Its ruling per rubric point: true, false, a word, 'left out' or { none: a word } with no comment; and what it was asked.
 let pageMet = {};
 let pageHidden = {};
 let pageStray = [];
@@ -91,7 +91,7 @@ const stub = createServer((req, res) => {
                 readable: pageReadable,
                 // Numbered from r1 in the order asked, as a marker does whatever ids it was given.
                 rubric_results: Object.keys(POINTS).filter(p => body.includes(`: ${POINTS[p]}`))
-                    .map((p, i) => ({ id: `r${i + 1}`, met: pageMet[p] ?? true, comment: `about ${p}` }))
+                    .map((p, i) => { const met = pageMet[p] ?? true; return { id: `r${i + 1}`, comment: `about ${p}`, ...(met.none ? { met: met.none, comment: '' } : { met }) }; })
                     .filter(r => r.met !== 'left out').concat(pageStray),
                 feedback: 'Every step is shown.',
                 next_action: 'Try one with fractions.',
@@ -472,6 +472,12 @@ let asks = 0;
 const once = await paperTopic('PJ');
 const askedTwice = await send(once.row, { get r1() { return asks > 0; }, get r2() { return asks++ ? false : 'left out'; } });
 check('...and is asked about once more before another photo is wanted, the points already ruled on standing', askedTwice.grade?.score === 2 && asks === 2, JSON.stringify(askedTwice));
+asks = 0; const terse = await paperTopic('PK');
+const bare = await send(terse.row, { get r2() { return asks++ ? false : 'left out'; }, get r3() { return asks > 1 ? false : { none: 'unreadable' }; }, r4: 'illegible' });
+check('...but never about a point it said it could not read, in whatever word', ids(bare) === 'r3,r4' && asks === 2, JSON.stringify(bare));
+const words = pageTranscription; pageTranscription = '';
+const mute = [await send(terse.row, {}, 'no answer'), pageTranscription = words, await send(terse.row, { r3: true, r4: 'left out' }, 'no answer')];
+check('a photo the marker gave no reading of may be sent again, and a place once named stays named', ids(mute[0]) === 'r3,r4' && ids(mute[2]) === 'r4' && mute[2].unread[0].comment === 'about r4', JSON.stringify(mute));
 const noHelp = await send(skipped.row, { r2: 'unreadable' }, 'no clearer');
 const askedOnce = markCalls;
 const again = await send(skipped.row, {}, 'no clearer');
@@ -524,7 +530,7 @@ if (scan) {
         const out = scan.finishForMode(page, 'document').data;
         return { line: out[(102 * 400 + 200) * 4], paper: out[(300 * 400 + 200) * 4] };
     };
-    const seen = { clear: inked(220, 0.6), smeared: inked(220, 0.6, 12), dark: inked(20, 0.3) };
+    const seen = { clear: inked(220, 0.6), smeared: inked(220, 0.3, 12), dark: inked(20, 0.3) };
     check('the scan keeps a clear line black on white paper', seen.clear.line === 0 && seen.clear.paper === 255, JSON.stringify(seen));
     check('...a line out of focus as a grey smear, not as clean paper', seen.smeared.line < 250 && seen.smeared.line > 100, JSON.stringify(seen));
     check('...and a line on a page photographed in the dark', seen.dark.line < 60 && seen.dark.paper === 255, JSON.stringify(seen));
