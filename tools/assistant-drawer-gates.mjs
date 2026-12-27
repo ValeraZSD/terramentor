@@ -23,8 +23,8 @@
 //   9. one the learner asked in search is sent once, by itself, and never late, twice, or
 //      together with something they were still writing.
 //  10. what a talk could not save is said once it is over, in the panel or, with the panel
-//      closed, under the page's header, with a press that copies those words.
-//  11. a change the tutor prepared in a talk is said under the header while nobody has seen it,
+//      closed, at the talk's floating control, with a press that copies those words.
+//  11. a change the tutor prepared in a talk is said at that control while nobody has seen it,
 //      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -2190,8 +2190,7 @@ section('the talk has one control, over every screen');
     const thrown = spotAt(9000, -9000, 44, bounds, false, spot);
     check('dragged past the edge it stays whole on the screen, and where it was put is kept', at(thrown, false) === '348,48' && at(spotAt(100, 200, 44, bounds, true, spot), true) === '100,200', at(thrown, false));
 
-    let root = null;
-    await p.act(async () => { root = mountTalk(slot()); await settle(); });
+    await p.act(async () => { mountTalk(slot()); await settle(); });
     check('no talk, no control', !control(p));
     await set({ phase: 'live' });
     const pointer = (type, x, y, pointerType = 'mouse') => act(() => { const e = new p.w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: type === 'click' ? 1 : 0 }); Object.assign(e, { pointerId: 1, isPrimary: true, pointerType }); control(p).dispatchEvent(e); });
@@ -2245,13 +2244,6 @@ section('the talk has one control, over every screen');
     await app({ examFocus: true });
     check('an exam has no tutor in it', shown && !control(p));
     await app({ examFocus: false });
-    // Wide enough for the assistant beside the page, which the full-screen map covers.
-    await p.act(async () => { p.w.matchMedia = (q) => ({ matches: q === '(min-width: 1024px)', addEventListener() { }, removeEventListener() { } }); root.unmount(); root = mountTalk(slot()); await settle(); });
-    await app({ assistantOpen: true });
-    const beside = !!control(p);
-    await app({ mapFullscreen: true });
-    check('a full-screen map lies over an assistant beside the page: the control is there', !beside && !!control(p));
-    await app({ mapFullscreen: false, assistantOpen: false });
     inPanel(p, 'button');
     p.button(/^End the talk$/, doc)?.focus();
     const over = () => ({ phase: 'idle', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 } });

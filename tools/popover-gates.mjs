@@ -386,6 +386,15 @@ if (bundled) {
         let m = globalThis.__mount(host, kind);
         await m.render(true); await settle();
         let surface = kind === 'menu' ? document.querySelector('[role="menu"]') : document.querySelector('[role="dialog"]');
+        if (kind === 'panel') {
+            // What floats over every dialog lies under a small panel: Tab does not go there.
+            const wrap = document.body.appendChild(document.createElement('div'));
+            wrap.setAttribute('data-over-dialogs', ''); wrap.append(document.createElement('button'));
+            const last = [...surface.querySelectorAll('button')].pop();
+            last.focus(); await pressKey('Tab');
+            check('Tab goes round inside a small panel, not to a control under it', surface.contains(document.activeElement), document.activeElement?.outerHTML);
+            wrap.remove();
+        }
         check(`${what} with a mouse floats beside its button (no sheet)`, !!surface && !document.querySelector('[data-bottom-sheet]'));
         check('…fixed, portalled to the body (no ancestor\'s transform or overflow traps it)',
             !!surface && surface.parentElement === document.body && /(^|\s)fixed(\s|$)/.test(surface.className), surface?.parentElement?.tagName);
@@ -614,6 +623,7 @@ section('4. what floats from a button stacks above every dialog that can hold it
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
         const search = read('src/components/SearchBar.tsx');
         const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
+        check('…the talk\'s control goes under the model picker\'s list too', /data-model-list=""/.test(read('src/components/ModelPicker.tsx')) && /UNDER_LISTS = '[^']*\[data-model-list\]/.test(read('src/components/talk/floatPlace.ts')));
         check('…the running talk\'s panel opens over the search, not behind it',
             layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));
         check('…the search palette still holds no menu, list or picker',

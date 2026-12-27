@@ -8,9 +8,9 @@ export interface Spot { x: number; y: number }
 
 /** At the end edge a little above the middle: dialogs keep their buttons in their corners and at their foot. */
 export const HOME: Spot = { x: 1, y: 0.42 };
-/** The control and its line go under an open menu, list or panel (`FLOAT_LAYER`), but for the control's own: they would lie
+/** The control and its line go under an open menu, list, model picker or panel (`FLOAT_LAYER`), but for the control's own: they would lie
  *  on a row, and moving them away would close it. */
-export const UNDER_LISTS = '[body:has([role=menu],[data-select-list],[data-panel-popover]:not(#talk-float-panel))_&]:z-[109]';
+export const UNDER_LISTS = '[body:has([role=menu],[data-select-list],[data-model-list],[data-panel-popover]:not(#talk-float-panel))_&]:z-[109]';
 const GAP = 8;
 
 const share = (at: number, room: number, else_: number) => (room > 0 ? Math.max(0, Math.min(1, at / room)) : else_);

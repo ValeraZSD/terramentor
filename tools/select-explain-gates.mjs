@@ -914,6 +914,13 @@ if (C) {
     window.removeEventListener('keydown', toDialog);
     dlg.remove();
     ok('with a dialog over it, Escape goes to the dialog and the answer stays', dialogHeard === 1 && !!bar(), `heard ${dialogHeard}, bar ${!!bar()}`);
+    // The running talk's control, with its own panel open: Escape is that panel's, not the answer's.
+    const talk = doc.body.appendChild(doc.createElement('div'));
+    talk.innerHTML = '<div data-over-dialogs=""><button>Talk</button></div><div id="talk-float-panel"></div>';
+    talk.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('on the control of a talk whose panel is open, Escape leaves the answer', !!bar());
+    talk.remove();
     // A field elsewhere on the page keeps its own Escape and Tab.
     const field = doc.createElement('input');
     doc.body.appendChild(field);

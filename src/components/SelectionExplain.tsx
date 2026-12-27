@@ -236,8 +236,8 @@ export default function SelectionExplain() {
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d) && !(region && d.contains(region)))) return;
             const inside = box.contains(document.activeElement);
             const at = document.activeElement;
-            // On the running talk's control, which Tab goes by on its way round this panel.
-            const onTalk = !!at?.closest('[data-over-dialogs]');
+            // On the running talk's control, which Tab goes by on its way round this panel. Its own, open, takes its keys first.
+            const onTalk = !!at?.closest('[data-over-dialogs]') && !document.getElementById('talk-float-panel');
             // A key pressed in the selected text's region, on the dialog or
             // page around it, or with focus nowhere; one in a field or panel
             // elsewhere is that field's.

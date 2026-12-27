@@ -99,7 +99,8 @@ export function trapTab(e: Pick<KeyboardEvent, 'shiftKey' | 'preventDefault'>, c
     const inside = !!active && container.contains(active);
     if (!inside && active && active !== document.body && active.closest('[aria-modal="true"]')) return false;
     const items = focusableIn(container);
-    const over = Array.from(document.querySelectorAll<HTMLElement>('[data-over-dialogs]')).flatMap(focusableIn);
+    // A small panel lies over the talk's control, unless it is the control's own.
+    const over = container.matches('[data-panel-popover]:not(#talk-float-panel)') ? [] : Array.from(document.querySelectorAll<HTMLElement>('[data-over-dialogs]')).flatMap(focusableIn);
     const floats = active ? over.indexOf(active) : -1;
     if (over.length && (floats >= 0 || (inside && active === (e.shiftKey ? items[0] ?? container : items[items.length - 1] ?? container)) || (e.shiftKey && active === container))) {
         e.preventDefault();
