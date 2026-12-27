@@ -121,7 +121,6 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                 ...numbers.map(key => api.setSetting(key, String(NUMBER_DEFAULTS[key]))),
                 ...switches.map(key => api.setSetting(key, 'true')),
             ]);
-            addToast('success', tr("Saved"), tr("Feed settings reset to their defaults."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }

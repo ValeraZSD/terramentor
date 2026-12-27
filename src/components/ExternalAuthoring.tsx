@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Copy, Check, Loader2, ArrowRight, AlertTriangle, BookOpen, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
 import { copyText } from '../utils/clipboard';
+import { listFormat } from '../utils/locale';
 import { usePointerVerb } from '../utils/platform';
 import { TextInput, Select } from './ui/Field';
 import { Button } from './ui/Button';
@@ -302,12 +304,11 @@ export function OutlineBriefPanel({
             // (`createProject`), and this one did not, so opening the new
             // project landed on a titleless header over "No Data Available".
             await useStore.getState().loadProjects();
-            addToast(
-                warnings.length ? 'info' : 'success',
-                tr("Imported \"{{name}}\"", { name: project.name }),
-                warnings.length ? warnings.join(' ') : undefined,
-            );
+            // The page below says the course is in the library. What did not come
+            // through with it is said nowhere else.
+            if (warnings.length) addToast('info', tr("Imported \"{{name}}\"", { name: project.name }), warnings.join(' '));
             setCreated({ id: project.id, name: project.name });
+            announce(tr("“{{name}}” is in your library", { name: project.name }));
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -434,7 +435,6 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
     // "2/2 written" while the step beside it still offered a prompt for topics
     // that now have their material — two counts of the same thing, disagreeing.
     const [merged, setMerged] = useState(0);
-    const addToast = useStore(s => s.addToast);
 
     const loadPhases = useCallback(() => {
         api.authoringPhases(projectId)
@@ -470,8 +470,11 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
         try {
             const r = await api.mergeMaterial(projectId, parsed);
             setResult(r);
-            addToast('success', tr("Added {{count}} readings", { count: r.added }),
-                r.unmatched.length ? tr("{{count}} topics did not match — see the list.", { count: r.unmatched.length }) : undefined);
+            // What was left out is heard too: it is the part that needs something.
+            announce([
+                tr("Added {{added}} readings to {{topics}} topics.", { count: r.added, added: r.added, topics: r.topics.length }),
+                r.unmatched.length > 0 && `${tr("Not added ({{length}}):", { length: r.unmatched.length })} ${listFormat(r.unmatched.map(u => u.title))}`,
+            ].filter(Boolean).join(' '));
             loadPhases();
             setMerged(n => n + 1);
         } catch (e) {
