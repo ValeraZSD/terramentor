@@ -3,6 +3,7 @@
 // Mounted in 4 blocks (see createApp in server/app.js), because the server
 // registers other areas' routes between them and Express matches in registration
 // order. A new route goes in the block it belongs with.
+import multer from 'multer';
 import db from '../database.js';
 import { softDelete } from '../softDelete.js';
 import { generateResponse, streamResponse } from '../ai.js';
@@ -11,6 +12,8 @@ import * as tasks from '../tasks.js';
 import { globalStudyQueue, studyQueue } from '../decks.js';
 import { answerIsKept } from '../answerTime.js';
 import { writeCard } from '../cardWrite.js';
+import { addNewCard, CARD_FILE_BYTES, CARD_FILES } from '../newCard.js';
+import { rejectOversizedBody } from '../uploadGuard.js';
 import { lateCardWrite } from '../lateRating.js';
 import { lessonCardsOf } from '../lessonCards.js';
 import { attachTaskStream, nodeTaskInfo, requestOrigin } from './taskStream.js';
@@ -120,6 +123,29 @@ app.get('/api/ai/flashcards/:nodeId', (req, res) => {
 app.get('/api/ai/flashcards/:nodeId/from-lesson', (req, res) => {
     const nodeId = Number(req.params.nodeId);
     res.json({ cards: lessonCardsOf(nodeId), words: !!taughtLanguage(nodeId) });
+});
+
+const cardUpload = multer({
+    storage: multer.memoryStorage(),
+    defParamCharset: 'utf8',
+    limits: { fileSize: CARD_FILE_BYTES, files: CARD_FILES.length, fields: 1, fieldSize: 64 * 1024 },
+}).fields(CARD_FILES.map(name => ({ name, maxCount: 1 })));
+
+// A card the learner wrote (server/newCard.js), with its pictures and sounds
+// in the same request: a file is kept only with its card.
+app.post('/api/nodes/:id/flashcards', rejectOversizedBody(CARD_FILES.length * CARD_FILE_BYTES + 1024 * 1024), (req, res) => {
+    cardUpload(req, res, (failed) => {
+        if (failed?.code === 'LIMIT_FILE_SIZE') return res.status(413).json(keyed('A file is larger than {{mb}} MB.', { mb: CARD_FILE_BYTES / 1024 / 1024 }));
+        if (failed) return res.status(400).json(errorBody(failed, 400));
+        try {
+            const { front, back, again } = JSON.parse(req.body?.data ?? '{}');
+            const files = Object.fromEntries(Object.entries(req.files ?? {}).map(([field, [file]]) => [field, file]));
+            res.json(addNewCard({ nodeId: req.params.id, front, back, again: again === true }, files));
+        } catch (err) {
+            const status = err instanceof SyntaxError ? 400 : err?.status || 500;
+            res.status(status).json({ ...errorBody(err, status), ...(err?.same ? { same: err.same } : {}) });
+        }
+    });
 });
 
 app.put('/api/ai/flashcards/:id', (req, res) => {

@@ -11,6 +11,7 @@ import { imageAltText, needsStoredDescription } from './cardImageAlt';
 import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
 import { fitPictureHeight } from '../utils/fitPicture';
+import { heldFileUrl } from '../utils/unsavedFiles';
 
 /**
  * The pictures and audio attached to one side of a flashcard.
@@ -91,7 +92,7 @@ export function parseCardMedia(raw: unknown): CardMediaSides {
     return { front: parseMediaList(obj?.front), back: parseMediaList(obj?.back) };
 }
 
-const srcFor = (hash: string) => `/api/media/${hash}`;
+const srcFor = (hash: string) => heldFileUrl(hash) ?? `/api/media/${hash}`;
 
 // A file's stored description, looked up once per file per page load; what is
 // kept and what is asked again is `utils/mediaDescriptions.ts`.
