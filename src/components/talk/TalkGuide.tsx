@@ -5,7 +5,7 @@ import { useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { popoverBounds } from '../ui/Popover';
 import { FOCUS_RING } from '../ui/vocabulary';
-import { preparedCount, useTalk } from './talk';
+import { lostShown, preparedCount, useTalk } from './talk';
 import { useLostWords } from './LostWords';
 import { useAssistantCovered } from './useAssistantCovered';
 import { usePreparedWords, useTalkEnd, useTalkWords } from './useTalkWords';
@@ -82,8 +82,9 @@ export default function TalkGuide({ accent }: { accent?: CSSProperties }) {
     const end = useTalkEnd();
     const over = useTalk(s => s.over);
     const box = useTalk(s => (preparedCount(s) > 0 ? Math.max(...s.prepared.map(b => b.id)) : null));
-    const waits = usePreparedWords();
+    const waits = usePreparedWords(true);
     const lost = useLostWords();
+    const lostKeys = useTalk(s => s.lost.filter(lostShown).map(turn => turn.key).join());
     const [text, setText] = useState('');
     const onShown = useRef(() => { });
     /** What the learner has been told of, here or in the assistant. */
@@ -110,7 +111,7 @@ export default function TalkGuide({ accent }: { accent?: CSSProperties }) {
 
     const paused = phase === 'paused' && (why === 'limit' || why === 'quiet');
     const runs = phase !== 'idle';
-    const gone = !runs && lost ? lost.words.map(turn => turn.key).join() || 'change' : null;
+    const gone = !runs && lost ? lostKeys : null;
     useEffect(() => {
         const news: News = { talk: paused ? why : !runs && end ? over : null, change: box, lost: gone };
         const was = told.current;

@@ -79,7 +79,7 @@ export function placePopover(
     anchor: Box,
     size: { width: number; height: number },
     bounds: Box,
-    { align = 'start', gap = 4, margin = MARGIN, rtl = false, span = false }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean; span?: boolean } = {},
+    { align = 'start', gap = 4, margin = MARGIN, rtl = false, span = false, first = 'below' }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean; span?: boolean; /** The side it takes where both hold it. */ first?: Placement['side'] } = {},
 ): Placement {
     const minX = bounds.left + margin, maxX = bounds.right - margin;
     const minY = bounds.top + margin, maxY = bounds.bottom - margin;
@@ -108,7 +108,7 @@ export function placePopover(
     let side: Placement['side'] = 'below';
     let height = Math.min(size.height, roomY);
     let top: number;
-    if (height <= roomBelow) {
+    if (height <= roomBelow && !(first === 'above' && height <= roomAbove)) {
         top = below;
     } else if (height <= roomAbove) {
         side = 'above';
@@ -127,6 +127,17 @@ export function placePopover(
         ...(fill ? { width: roomX } : {}),
         ...(height < size.height ? { maxHeight: height } : {}),
     };
+}
+
+const STEP = 24;
+/** How much of what a learner reads or presses lies under `box`: points of a grid that meet words, a picture or a control. `own` is not counted. */
+function covers(box: Box, own: (Element | null)[]): number {
+    let n = 0;
+    for (let x = box.left + STEP / 2; x < box.right; x += STEP) for (let y = box.top + STEP / 2; y < box.bottom; y += STEP) {
+        const el = document.elementsFromPoint?.(x, y).find(e => !own.some(o => o?.contains(e)));
+        if (el && (el.matches('button, a, input, select, textarea, img, svg, svg *, canvas') || [...el.childNodes].some(c => c.nodeType === 3 && c.textContent?.trim()))) n++;
+    }
+    return n;
 }
 
 /** Room for the phone's own Copy / Select all menu and its gap, by a selection. */
@@ -297,15 +308,18 @@ export function endOutsidePress(e: PointerEvent, back?: HTMLElement | null) {
  * outside both. The height is measured at its full content, not at the
  * `maxHeight` a cramped moment gave it, so it grows back when room returns.
  */
-function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }: {
+function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, onClose }: {
     active: boolean;
     anchorRef: RefObject<HTMLElement | null>;
     surfaceRef: RefObject<HTMLElement | null>;
     align: 'start' | 'end';
     gap?: number;
+    /** Opens on the side where it covers less, and stays on it. */
+    clear?: boolean;
     onClose: () => void;
 }): Placement | null {
     const [place, setPlace] = useState<Placement | null>(null);
+    const first = useRef<Placement['side'] | undefined>(undefined);
     // Read through a ref: a caller's inline `() => setOpen(false)` is a new
     // function every render, and an effect keyed on it re-ran on each one —
     // pulling focus back to the first row under the reader's arrow keys.
@@ -338,13 +352,21 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         el.style.maxWidth = maxWidth;
         el.style.minWidth = minWidth;
         el.style.width = spanned;
-        setPlace(placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(anchorRef.current), span: true }));
-    }, [anchorRef, surfaceRef, align, gap]);
+        const at = (side?: Placement['side']) => placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(btn), span: true, first: side });
+        if (clear && !first.current) {
+            const [below, above] = (['below', 'above'] as const).map(side => {
+                const p = at(side), w = p.width ?? Math.min(width, p.maxWidth ?? width);
+                return covers({ left: p.left, top: p.top, right: p.left + w, bottom: p.top + (p.maxHeight ?? height) }, [el, btn]);
+            });
+            first.current = above < below ? 'above' : 'below';
+        }
+        setPlace(at(first.current));
+    }, [anchorRef, surfaceRef, align, gap, clear]);
 
     // Measured before paint, so the surface never flashes at 0,0; it is
     // rendered hidden until then.
     useLayoutEffect(() => {
-        if (!active) { setPlace(null); return; }
+        if (!active) { first.current = undefined; setPlace(null); return; }
         measure();
     }, [active, measure]);
 
@@ -524,7 +546,7 @@ export function MenuPopover({ open, onClose, anchorRef, label, align = 'start', 
  * Tab stays inside, Escape closes, focus goes back to the button — floating
  * beside the button, under a finger as with a mouse.
  */
-export function PanelPopover({ open, onClose, anchorRef, label, describedBy, align = 'start', width, className, initialFocus, children }: {
+export function PanelPopover({ open, onClose, anchorRef, label, describedBy, align = 'start', clear, width, className, initialFocus, children }: {
     open: boolean;
     onClose: () => void;
     anchorRef: RefObject<HTMLElement | null>;
@@ -534,6 +556,8 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
      *  name as focus enters, so a panel of plain text is heard, not silent. */
     describedBy?: string;
     align?: 'start' | 'end';
+    /** Opens above its button where that covers less of the page: for a button that floats over it. */
+    clear?: boolean;
     /** The panel's width class (`w-72`); capped to the screen when narrower. */
     width: string;
     /** The content's own layout (`space-y-4`). */
@@ -544,7 +568,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
 }) {
     const panelRef = useRef<HTMLDivElement>(null);
     const startRef = useRef<HTMLElement | null>(null);
-    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, onClose });
+    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, clear, onClose });
     const { anchor: accentAnchor, accent } = usePortalAccent(open);
     const closeRef = useRef(onClose);
     closeRef.current = onClose;

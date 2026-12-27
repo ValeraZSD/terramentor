@@ -106,6 +106,8 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     const panel = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
     const [spot, setSpot] = useState(savedSpot);
+    /** Where it was put last: a finger lifts before the screen has drawn its last move. */
+    const put = useRef(spot);
     const [at, setAt] = useState<{ left: number; top: number } | null>(null);
     const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
     const [dragged, setDragged] = useState(false);
@@ -145,7 +147,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     useLayoutEffect(() => {
         const el = box.current;
         return () => {
-            if (!el?.contains(document.activeElement) && !panel.current?.contains(document.activeElement)) return;
+            if (!el?.contains(document.activeElement) && !panel.current?.closest('[data-panel-popover]')?.contains(document.activeElement)) return;
             requestAnimationFrame(() => {
                 if (document.activeElement !== document.body) return;
                 (openDialogs().pop() ?? document.querySelector<HTMLElement>('[data-assistant]'))?.focus({ preventScroll: true });
@@ -154,7 +156,8 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
     }, []);
 
     const move = (left: number, top: number) => {
-        const next = spotAt(left, top, box.current!.offsetWidth, room(), isRtl(), spot);
+        const next = spotAt(left, top, box.current!.offsetWidth, room(), isRtl(), put.current);
+        put.current = next;
         setSpot(next);
         return next;
     };
@@ -182,7 +185,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
         setTimeout(() => { if (drag.current === was) drag.current = null; }, 0);
         if (!was.moved) return;
         setDragged(false);
-        saveSpot(spot);
+        saveSpot(put.current);
     };
     const onKeyDown = (e: KeyboardEvent) => {
         const by = e.shiftKey ? BIG_STEP : STEP;
@@ -195,7 +198,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
 
     const how = t("Drag it, or press the arrow keys, to move it.");
     return createPortal(
-        <div ref={box} id={ID} data-over-dialogs="" className={`fixed z-[115] ${dragged ? 'cursor-grabbing' : ''}`}
+        <div ref={box} id={ID} data-over-dialogs="" className={`fixed ${/* Under its own panel, which lies over it where neither side has room. */ open ? 'z-[109]' : 'z-[115]'} ${dragged ? 'cursor-grabbing' : ''}`}
             style={{ ...accent, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}>
             <IconButton
                 ref={button}
@@ -204,7 +207,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 size="lg"
                 round
                 label={[t("Talk with the tutor"), runs && head, prepared && waits].filter(Boolean).join('. ')}
-                title={how}
+                title={`${t("Talk with the tutor")}. ${how}`}
                 aria-description={how}
                 aria-haspopup="dialog"
                 aria-expanded={open}
@@ -214,6 +217,7 @@ function Control({ accent, canOpen }: { accent?: CSSProperties; canOpen: boolean
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerEnd}
                 onPointerCancel={onPointerEnd}
+                onLostPointerCapture={onPointerEnd}
                 // A mouse press leaves the keyboard where it is: Space goes on turning the cards under it.
                 onMouseDown={e => e.preventDefault()}
                 className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
@@ -251,13 +255,14 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
     const { head } = useTalkWords();
     const waits = usePreparedWords();
     const topic = useTalkTopic();
+    const end = useTalkEnd();
     const openAssistant = useStore(s => s.openAssistant);
     const runs = phase !== 'idle';
     const toTalk = () => { onClose(); openAssistant(); };
     const way = canOpen && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
     return (
-        <PanelPopover open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={runs ? id : undefined} align="end" width="w-72">
+        <PanelPopover open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={id} align="end" clear width="w-72">
             <div ref={inside} className="space-y-3">
                 {runs && (
                     <div className="flex items-start gap-2">
@@ -271,6 +276,7 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
                         {way}
                     </div>
                 )}
+                {!runs && <p id={id} className="break-words text-body font-semibold text-strong">{end || t("The talk has ended.")}</p>}
                 {prepared && (
                     <div data-talk-line="prepared" className="rounded-lg bg-inset py-1.5 pe-1.5 ps-3 text-help text-normal">
                         <div className="flex items-start gap-2">
@@ -278,7 +284,8 @@ function Panel({ open, onClose, anchorRef, inside, canOpen }: { open: boolean; o
                             <p className="min-w-0 flex-1 break-words py-1">{waits}</p>
                             <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
                         </div>
-                        {canOpen && <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>}
+                        {canOpen ? <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>
+                            : <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
                     </div>
                 )}
                 {!runs && <LostWords className="rounded-lg px-3">{way}</LostWords>}

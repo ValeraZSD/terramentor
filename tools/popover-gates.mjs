@@ -270,6 +270,8 @@ if (typeof place === 'function') {
     // A wide window at 160%: the button stands at the margin, a part of a pixel past it.
     const at = place({ left: 1200.4, right: 1272.4, top: 300, bottom: 344 }, { width: 460, height: 190 }, { left: 0, top: 0, right: 1280, bottom: 800 }, { align: 'end', span: true });
     check('a panel at a button on the very edge keeps its own width', at.width === undefined && at.left === 812, JSON.stringify(at));
+    const room = { left: 0, top: 0, right: 400, bottom: 800 }, box = { width: 200, height: 150 }, above = { first: 'above' };
+    check('asked to open above it does where it fits there, and below where it does not', place({ left: 20, right: 60, top: 300, bottom: 344 }, box, room, above).side === 'above' && place({ left: 20, right: 60, top: 100, bottom: 144 }, box, room, above).side === 'below');
 }
 
 section('…and the app gives it that room');

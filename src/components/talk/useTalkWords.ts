@@ -32,11 +32,12 @@ export function useTalkTopic(): string {
     return useTalk(s => (at === s.nodeId || (at === null && (card === null || card === s.feedItemId)) ? s.title : ''));
 }
 
-/** How many changes it prepared; the assistant shows what each is. */
-export function usePreparedWords(): string {
+/** How many changes it prepared; the assistant shows what each is. `brief`: only that, for a line that lies over the page. */
+export function usePreparedWords(brief = false): string {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     const waiting = useTalk(preparedCount);
+    if (brief) return waiting > 1 ? t("Changes the tutor prepared for you: {{n}}.", { n: fmt(waiting) }) : t("The tutor prepared a change for you.");
     return waiting > 1 ? t("Changes the tutor prepared for you: {{n}}. Nothing changes until you confirm them in the assistant.", { n: fmt(waiting) })
         : t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
 }
