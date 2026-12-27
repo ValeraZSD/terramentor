@@ -370,7 +370,7 @@ const clockWas = db.prepare(`SELECT value FROM settings WHERE key = 'study_time_
 clockSince('2019-01-01');
 
 {
-    // Finished out of outline order, with a day off, a skip, a note and a deck slice.
+    // Finished out of outline order, with a day without study, a skip, a note and a deck slice.
     const course = mkProject('a walk');
     const late = mkNode(course, 'Section B', { position: 1 });
     const early = mkNode(course, 'Section A', { position: 0 });
@@ -388,7 +388,7 @@ clockSince('2019-01-01');
     eq('a skipped topic says so', s.topics.map(t => t.skipped).join(','), 'false,false,true');
     eq('the time is that topic’s own', s.topics.map(t => t.ms).join(','), `${30 * 60_000},${25 * 60_000},0`);
     eq('the day it was finished', s.topics[0].day, '2026-05-01');
-    eq('every calendar day has a bar, the day off too', s.days.map(d => `${d.day}:${d.value}`).join(' '),
+    eq('every calendar day has a bar, the day without study too', s.days.map(d => `${d.day}:${d.value}`).join(' '),
         `2026-05-01:${30 * 60_000} 2026-05-02:${10 * 60_000} 2026-05-03:0 2026-05-04:${15 * 60_000}`);
     eq('the bars are time', s.measure, 'time');
     eq('and a course of topics no cards', s.cards, null);
@@ -405,8 +405,11 @@ clockSince('2019-01-01');
     const s = completionScene(course);
     check('the clock missed some of it', projectCompletion(course).time?.partial === true);
     eq('so the bars count things done, on every day alike', s.measure, 'count');
-    eq('one a day and none on the day off', s.days.map(d => d.value).join(','), '1,0,1');
+    eq('one a day and none on the day without study', s.days.map(d => d.value).join(','), '1,0,1');
     eq('the topic nobody timed has no time, not zero', s.topics.find(t => t.id === one).ms, null);
+    mkTime(two, '2020-01-02T09', 20);
+    const [, read, done] = completionScene(course).days;
+    check('a day that was only read on is not one without study', read.value > 0 && read.value < done.value, JSON.stringify(read));
     clockSince('2019-01-01');
 }
 {
