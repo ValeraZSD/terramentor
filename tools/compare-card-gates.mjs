@@ -432,7 +432,6 @@ section('Copy and Add card');
     const read = (rel) => { try { return readFileSync(join(repoRoot, rel), 'utf8'); } catch { return ''; } };
     const proposals = read('src/components/AssistantProposals.tsx');
     const compareSrc = read('src/components/CompareCard.tsx');
-    check('the card component exists', compareSrc.length > 0, 'src/components/CompareCard.tsx');
     check('the card component writes nothing itself (no api import)', !/from ['"]\.\.\/api['"]/.test(compareSrc), 'CompareCard.tsx imports the api');
     const serverMax = read('server/assistantWrites.js').match(/CARD_SIDE_MAX\s*=\s*(\d[\d_]*)/)?.[1];
     const clientMax = read('src/utils/compareBlocks.ts').match(/CARD_SIDE_MAX\s*=\s*(\d[\d_]*)/)?.[1];

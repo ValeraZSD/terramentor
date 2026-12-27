@@ -305,22 +305,25 @@ section('3a. two passes, and an echo is not a verdict');
         { prompt: 'Meiosis', answer: 'Cell division that halves the chromosome number to make gametes' },
         { prompt: '47,500 in scientific notation', answer: '4.75 x 10^4' },
         { prompt: '0.0027 in scientific notation', answer: '2.7 x 10^-3' },
+        { prompt: '6,100,000 in scientific notation', answer: '6.1 x 10^6' },
         { prompt: 'He', answer: 'hydrogen' },
     ], { title: 'Science terms' });
     const longParsed = parseDrillBody(findDrills(LONG)[0].body);
     drillCalls = 0;
     arbiterCalls.length = 0;
     // Pass 1 (pool) agrees with every key, the wrong one included; pass 2
-    // (free) rewords the long keys, writes × for x, and names helium.
-    scripted = [longParsed.items.map(i => i.answer), ['water moving through a membrane', 'particles spreading out', 'cell division into two', 'division making gametes', '4.75 × 10^4', '2.7 × 10^-3', 'helium']];
+    // (free) rewords the long keys, writes one power with × for x (the same
+    // number, no second look), two in words, and names helium.
+    scripted = [longParsed.items.map(i => i.answer), ['water moving through a membrane', 'particles spreading out', 'cell division into two', 'division making gametes', '4.75 times ten to the fourth', '2.7 times ten to the minus third', '6.1 × 10^6', 'helium']];
     const long = await vetLessonDrills(LONG, 'Science');
     scripted = null;
     check('a reworded free answer is not even put to a second look against a long key', arbiterCalls.length === 1 && !/membrane|gametes/.test(arbiterCalls[0]), arbiterCalls[0]);
+    check('…nor is the same number with another multiplication sign', arbiterCalls.length === 1 && !/6\.1/.test(arbiterCalls[0]), arbiterCalls[0]);
     check('the same value in other notation survives the second look; the wrong key does not',
         long.removed.length === 1 && long.removed[0].key === 'hydrogen' && long.markdown.includes('4.75 x 10^4'), JSON.stringify(long.removed));
     check('the second look is never told which answer is the key', !/\bkey\b|correct answer is|stored/i.test(arbiterCalls[0] || ''));
     check('…and the key is not always in the same place (A, then B)',
-        /A: 4\.75 x 10\^4\n {3}B: 4\.75 × 10\^4/.test(arbiterCalls[0] || '') && /A: 2\.7 × 10\^-3\n {3}B: 2\.7 x 10\^-3/.test(arbiterCalls[0] || ''), arbiterCalls[0]);
+        /A: 4\.75 x 10\^4\n {3}B: 4\.75 times ten/.test(arbiterCalls[0] || '') && /A: 2\.7 times ten[^\n]*\n {3}B: 2\.7 x 10\^-3/.test(arbiterCalls[0] || ''), arbiterCalls[0]);
 }
 
 section('3b. a lesson the auditor could not read is not stamped as read');
