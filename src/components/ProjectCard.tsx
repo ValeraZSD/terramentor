@@ -9,7 +9,6 @@
 //     (projects/BehindLine.tsx), never a warning per card;
 //   - the description and where it was made from: the course itself, and
 //     `Open the source` in the menu;
-//   - Add material: the course page's Tools ("Add teaching material");
 //   - the drag handle: the page's Reorder mode (projects/ReorderList.tsx).
 import { useState, useRef } from 'react';
 import { useStore } from '../store';
@@ -17,7 +16,8 @@ import { Project } from '../types';
 import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
-import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
+import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
+import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -61,6 +61,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     const [showMenu, setShowMenu] = useState(false);
     const [showEdit, setShowEdit] = useState(false);
     const [showExport, setShowExport] = useState(false);
+    const [showMaterial, setShowMaterial] = useState(false);
     const [editName, setEditName] = useState(project.name);
     const [editDescription, setEditDescription] = useState(project.description);
     const [editColor, setEditColor] = useState(project.color);
@@ -123,6 +124,12 @@ export default function ProjectCard({ project }: { project: Project }) {
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
         setShowExport(true);
+        setShowMenu(false);
+    };
+
+    const handleAddMaterial = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        setShowMaterial(true);
         setShowMenu(false);
     };
 
@@ -213,6 +220,14 @@ export default function ProjectCard({ project }: { project: Project }) {
                 {!unwritten && (
                     <MenuItem onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
                         {hasWindow ? t("Open plan") : t("Set dates")}
+                    </MenuItem>
+                )}
+                {/* A deck has no phases and no topics to write readings for:
+                    its material is its cards. Nor has a course whose topics
+                    are not written. */}
+                {!isDeck && !unwritten && (
+                    <MenuItem onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
+                        {t("Add material")}
                     </MenuItem>
                 )}
                 {/* The finished-project screen shows itself once, the moment
@@ -377,6 +392,15 @@ export default function ProjectCard({ project }: { project: Project }) {
                         nameAutoFocus={true}
                     />
                 </div>
+            </Modal>
+
+            <Modal
+                isOpen={showMaterial}
+                onClose={() => setShowMaterial(false)}
+                title={t("Add material — {{name}}", { name: project.name })}
+                maxWidth="max-w-xl"
+            >
+                <MaterialPassPanel projectId={project.id} />
             </Modal>
 
             <ExportProjectModal

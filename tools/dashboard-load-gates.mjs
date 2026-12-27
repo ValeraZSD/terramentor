@@ -284,6 +284,9 @@ section('a course that is not in the library says so, with the way to another on
     const go = s.button('Go to Courses');
     if (go) await s.act(async () => { go.click(); });
     check('Go to Courses opens the course list', went.includes('/projects'), JSON.stringify(went));
+    const back = s.button('Recently deleted');
+    if (back) await s.act(async () => { back.click(); });
+    check('…and Recently deleted opens the place it can be brought back from', went.includes('/settings#library/recently-deleted'), JSON.stringify(went));
     s.close();
 }
 {

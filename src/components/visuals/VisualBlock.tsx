@@ -1148,7 +1148,6 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const handleCopy = async () => {
         if (!await copyText(code)) return;
         setCopied(true);
-        // The tick on "More" is all the row shows of it: say it as well.
         announce(tr("Copied!"));
         setTimeout(() => setCopied(false), 2000);
     };
@@ -1191,7 +1190,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 on a phone even this row can be wider than the card. */}
             <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs border-b border-slate-200 dark:border-slate-700">
                 <span className="flex items-center gap-1.5 min-w-0">
-                    {label}
+                    {/* Copied from the menu, which has shut: said here for a
+                        moment, in the drawing's name's place, so nothing moves. */}
+                    {copied
+                        ? <><Check size={14} className="text-success" aria-hidden="true" />{tr("Copied!")}</>
+                        : label}
                     {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
                 </span>
                 <div className="flex items-center shrink-0 -me-2.5">
@@ -1210,10 +1213,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         aria-expanded={feedbackOpen}
                         title={tr("Tell the AI what is wrong with this and rebuild it")}
                         icon={<MessageSquareWarning size={14} aria-hidden="true" />}
+                        // The row is one button tall and the card clips: a ring outside it is cut.
+                        className="focus-visible:ring-inset"
                     >
                         {tr("Fix this")}
                     </Button>
-                    {/* Copied from the menu: the tick shows where the finger is. */}
                     <IconButton
                         ref={moreRef}
                         {...TOOL}
@@ -1222,7 +1226,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         aria-haspopup="menu"
                         aria-expanded={moreOpen}
                         label={tr("More")}
-                        icon={copied ? <Check size={14} className="text-green-500" aria-hidden="true" /> : <MoreHorizontal size={14} aria-hidden="true" />}
+                        icon={<MoreHorizontal size={14} aria-hidden="true" />}
+                        className="focus-visible:ring-inset"
                     />
                 </div>
             </div>
@@ -1230,16 +1235,16 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
                 {canSave && (
                     <MenuItem icon={<Download className="w-4 h-4" />} onSelect={fromMenu(() => setExportOpen(true))}>
-                        {tr("Save")}
+                        {kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
                     </MenuItem>
                 )}
                 {/* "Code", not "Source": an answer's own Sources line (the
                     documents it read) sits right under this block. */}
                 <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
-                    {showSource ? tr("Hide code") : tr("Code")}
+                    {showSource ? tr("Hide code") : tr("Show code")}
                 </MenuItem>
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
-                    {tr("Copy")}
+                    {tr("Copy code")}
                 </MenuItem>
             </MenuPopover>
 

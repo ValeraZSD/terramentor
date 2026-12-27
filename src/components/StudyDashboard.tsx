@@ -42,6 +42,7 @@ export default function StudyDashboard() {
     const projectsLoaded = useStore(s => s.projectsLoaded);
     const projectsLoadError = useStore(s => s.projectsLoadError);
     const setView = useStore(s => s.setView);
+    const goTo = useStore(s => s._navigate);
     const studyProject = useStore(s => s.studyProject);
     const setWorkspaceView = useStore(s => s.setWorkspaceView);
     const addToast = useStore(s => s.addToast);
@@ -141,10 +142,11 @@ export default function StudyDashboard() {
                     <SearchX className="w-12 h-12 mx-auto mb-4 text-faint" aria-hidden="true" />
                     <h2 className="text-heading font-semibold text-strong">{tr("Course not found")}</h2>
                     <p className="mt-1 text-body text-balance text-secondary">
-                        {tr("It may have been deleted. Choose another course, or bring this one back from Recently deleted in Settings.")}
+                        {tr("It may have been deleted. Choose another course, or bring this one back.")}
                     </p>
-                    <div className="mt-5 flex justify-center">
+                    <div className="mt-5 flex flex-wrap justify-center gap-2">
                         <Button variant="primary" onClick={() => setView('projects')}>{tr("Go to Courses")}</Button>
+                        <Button variant="neutral" onClick={() => goTo?.('/settings#library/recently-deleted')}>{tr("Recently deleted")}</Button>
                     </div>
                 </div>
             </div>

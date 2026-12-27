@@ -331,25 +331,26 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
     check('Fix this is in the row, beside a "More" button', !!button(/^Fix this$/) && !!more(), text());
-    check('…and Save, Code and Copy are not', !button(/^Save$/) && !button(/^Code$/) && !button(/^Copy$/), text());
+    check('…and Save, Code and Copy are not', !button(/^Save/) && !button(/code$/i) && !button(/^Copy/), text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
-    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save","Code","Copy"]', JSON.stringify(names()));
+    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Show code","Copy code"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
-    const code = items().find(b => b.textContent.trim() === 'Code');
+    const code = items().find(b => b.textContent.trim() === 'Show code');
     await press(code);
     check('Code from the menu shows the code and shuts the menu', !!code && host.textContent.includes(SPEC) && items().length === 0, text());
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy"]', JSON.stringify(names()));
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save as image","Hide code","Copy code"]', JSON.stringify(names()));
     globalThis.__copied = [];
     Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { globalThis.__copied.push(t); } } });
-    await press(items().find(b => b.textContent.trim() === 'Copy'));
+    await press(items().find(b => b.textContent.trim() === 'Copy code'));
     await settle(200);
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
+    check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
     m.unmount();
 }
 
