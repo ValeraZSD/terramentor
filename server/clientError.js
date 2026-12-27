@@ -259,6 +259,13 @@ const AI_ANSWERED = {
 // is spent, so neither "check the key" nor "try again in a moment" helps.
 const AI_LIMIT = k("The spending limit you set at your AI provider is used up. Raise it on the provider's site to go on.");
 const AI_NO_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
+// A ChatGPT plan (server/chatgptWire.js) has no key and no credit to speak of.
+/** @type {[RegExp, string][]} */
+const CHATGPT_SAID = [
+    [/sign-in has ended|not signed in to ChatGPT|ChatGPT no longer accepts this sign-in/i, k("The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.")],
+    [/subscription_sharing_usage_limit_exceeded|ChatGPT plan's limit for this app is used up/i, k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.")],
+    [/ChatGPT account or workspace cannot use its plan/i, k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.")],
+];
 const AI_FAILED = k("The AI model had a problem on its side. Try again in a moment.");
 const AI_OTHER = k("The AI model didn't answer. Try again, or pick another one in Settings → AI & Models.");
 
@@ -274,6 +281,8 @@ export function aiSentence(err) {
     referenced(err);
     const body = String(err.responseBody ?? '').slice(0, 4000);
     if (SPEND_LIMIT_RE.test(body)) return keyed(AI_LIMIT);
+    const plan = CHATGPT_SAID.find(([said]) => said.test(body));
+    if (plan) return keyed(plan[1]);
     return keyed(NO_BALANCE_RE.test(body) ? AI_NO_CREDIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
 }
 

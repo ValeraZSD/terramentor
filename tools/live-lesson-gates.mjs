@@ -330,6 +330,21 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
     const ended = { nodeId: 1, state: 'failed', reason: 'The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.' };
     check('a sign-in that ended leads to Settings', failureFix(lessonFailureFacts(ended)) === 'settings');
+    // As the ChatGPT connection really sends them: a refusal with a status, which must not be read as a key or as credit.
+    const { createChatgptFetch, planErrorOf } = await import('../server/chatgptWire.js');
+    const { aiSentence } = await import('../server/clientError.js');
+    const lost = await createChatgptFetch({ accessToken: async () => { throw new Error(ended.reason); } })('https://api.openai.com/v1/models');
+    const used = planErrorOf('subscription_sharing_usage_limit_exceeded');
+    const barred = planErrorOf('subscription_sharing_user_not_eligible');
+    for (const [what, status, body, words] of [
+        ['a ChatGPT sign-in that ended', lost.status, await lost.text(), /^The ChatGPT sign-in has ended/],
+        ['a ChatGPT plan used up', used.status, JSON.stringify({ error: { message: used.message } }), /^Your ChatGPT plan's limit/],
+        ['a ChatGPT account without a plan to share', barred.status, JSON.stringify({ error: { message: barred.message } }), /^This ChatGPT account cannot use its plan/],
+    ]) {
+        const facts = lessonFailureFacts({ nodeId: 1, state: 'failed', reason: `Chat request failed (${status}): ${body}`, httpStatus: status });
+        const [there, here] = [aiSentence({ httpStatus: status, responseBody: body })?.messageKey, plainCause(facts)?.messageKey];
+        check(`${what} is said as that, on both sides, and leads to Settings`, words.test(there || '') && there === here && failureFix(facts) === 'settings', `${there} / ${here}`);
+    }
     check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
         && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply))?.messageKey || ''));
     check('a reply out of shape says what to do, and points at no raw reply',

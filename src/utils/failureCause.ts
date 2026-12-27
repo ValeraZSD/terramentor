@@ -34,6 +34,14 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
 const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|requires more credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
+/** What a ChatGPT plan refuses with: it has no key and no credit to speak of.
+ *  Mirrors CHATGPT_SAID in server/clientError.js. */
+const CHATGPT_SAID: [RegExp, string][] = [
+    [/sign-in has ended|not signed in to ChatGPT|ChatGPT no longer accepts this sign-in/i, k("The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.")],
+    [/subscription_sharing_usage_limit_exceeded|ChatGPT plan's limit for this app is used up/i, k("Your ChatGPT plan's limit for this app is used up for now. Review it in ChatGPT under Settings, Usage.")],
+    [/ChatGPT account or workspace cannot use its plan/i, k("This ChatGPT account cannot use its plan in other apps. ChatGPT Plus or Pro is needed, and a work account may not allow it.")],
+];
+
 /** Where the learner adds credit, for the providers whose page is known: the
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
  *  link in the reply's body, which any endpoint could fill. */
@@ -110,6 +118,8 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         if (addCreditUrl(f)) return { messageKey: k("Your {{who}} account is out of credit. Add credit there, then try again."), params: { who: 'OpenRouter' } };
         return { messageKey: k("Your account at the AI provider is out of credit. Add credit there, then try again.") };
     }
+    const plan = CHATGPT_SAID.find(([said]) => said.test(`${f.message || ''} ${f.responseBody || ''}`));
+    if (plan) return { messageKey: plan[1] };
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
     }

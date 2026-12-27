@@ -616,6 +616,20 @@ if (!HEAD) {
         check(`${label}: ${want.join(', ')}`, got.join() === want.join() && !dialog(), `${got.join(', ')}${dialog() ? ', and it did not close' : ''}`);
     }
 
+    section('leaving to set the AI up loses nothing that was typed');
+    const typed = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
+    const refused = { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, input: typed, taskId: 't9', failure: { message: 'x', httpStatus: 401 } };
+    await show(refused);
+    await click(button('Set up AI'));
+    await elapse(400);
+    const heldTask = { id: 't9', kind: 'create_project', label: 'Volcanoes', projectId: null };
+    check('nothing made: the screen closes, and Try again in the task bar still has the course', !dialog() && typeof screen.retryForTask(heldTask) === 'function');
+    check('...and the New course form gets the text and the files, once', JSON.stringify(screen.takeDraft()) === JSON.stringify(typed) && screen.takeDraft() === null);
+    await show({ ...refused, projectId: 1, tree: course(2, 'cancelled') });
+    await click(button('Set up AI'));
+    await elapse(400);
+    check('half a course: it is kept as a course, so the form stays empty', !dialog() && screen.takeDraft() === null);
+
     section('the page counts what the islands show');
     await show({ tree: course(3) }, { landed: 1 });
     check('a topic counts once it has landed', has('Topics: 1 of about 6') && !has('Topics: 3'), dialog().textContent);

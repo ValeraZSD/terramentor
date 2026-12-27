@@ -533,6 +533,8 @@ export function retryCreationRun(key: string) {
     treeSig.delete(key);
     thinkingVersion.delete(key);
     const { input, taskId } = run;
+    // Sent again: the form does not offer the same course a second time.
+    useCreationRuns.setState({ draft: null });
     patch(key, () => newRun(key, input));
     void consume(key, replacing(taskId, freshStream(input)));
 }
@@ -611,6 +613,15 @@ export function closeCreationView() {
     const key = useCreationRuns.getState().viewing;
     useCreationRuns.setState({ viewing: null });
     if (key) dismissCreationRun(key);
+}
+
+/** Leave a stopped run to put the AI right. With nothing made yet the run is
+ *  the only holder of what was typed and of its files: it stays, for Try again
+ *  in the task bar, and the New course form holds them too. */
+export function leaveToSetUp(key: string) {
+    const run = useCreationRuns.getState().runs[key];
+    if (canRetry(run)) useCreationRuns.setState({ draft: { ...run.input }, viewing: null });
+    else closeCreationView();
 }
 
 /** "Back" from a run that never made a project: the form, with what was typed. */

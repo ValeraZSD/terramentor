@@ -51,7 +51,7 @@ import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } 
 import { useFirstLessonWritten } from './useFirstLesson';
 import {
     type CreationRun, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
-    footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
+    footOffersStudy, isRunLive, leaveToSetUp, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
 } from './creationRuns';
 
 /** `pressed`: the words have begun to go and the page under it is still the old
@@ -252,7 +252,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const goToProject = (id: number) => goInto(id, () => void openProject(id), s => s.dashboardLoading);
     // Leaving never stops a live run: the course is studied while it is written.
     const startStudying = (id: number) => goInto(id, () => studyProject(id), s => s.feedLoading || s.feedScope?.id !== id);
-    const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
+    const setUpAI = () => { leaveToSetUp(run.key); navigate('/settings#ai'); };
     /** A button that went when it was pressed leaves the keyboard on this screen. */
     const keepFocus = () => { if ((document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true }); };
     const stop = async () => {
@@ -416,7 +416,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     ) : fix === 'settings' ? (
         <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
     ) : fix === 'wait' ? null : again('primary');
-    // Paid or set up, the reader comes back to this screen and goes on from it.
+    // Paid, the reader comes back to this screen; set up, to the task bar or the form (`leaveToSetUp`).
     // With nothing made yet, no model at all or too much material goes Back to
     // the form instead, still holding what was typed and the files to thin out.
     const toForm = foot === 'setup' && !!run.failure && (!!run.failure.noModel || tooLong(run.failure));
