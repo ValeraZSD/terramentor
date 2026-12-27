@@ -11,7 +11,7 @@ import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
     CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
-    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
+    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WordListProposals, WrongProposals,
 } from './AssistantProposals';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import { CompareFootContext } from './CompareCard';
@@ -2691,7 +2691,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
+                        + writes.shorts.length + writes.wordLists.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
                         + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
@@ -2889,6 +2889,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 attachments={conversationFiles}
                                                 turnKey={turnKey}
                                                 onOpen={() => { navigate('/projects'); if (!docked) onClose(); }}
+                                            />
+                                            {/* A list of words to learn: the press makes a
+                                                deck, and a task chooses its words. */}
+                                            <WordListProposals
+                                                lists={writes.wordLists}
+                                                turnKey={turnKey}
+                                                ready={!status || isAIUsable(status)}
+                                                onOpen={(projectId) => { navigate(`/project/${projectId}`); if (!docked) onClose(); }}
                                             />
                                             {/* A sentence they wrote about themselves,
                                                 offered for About you: drawn only once

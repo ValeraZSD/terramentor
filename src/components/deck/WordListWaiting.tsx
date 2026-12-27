@@ -7,8 +7,9 @@ import { Button } from '../ui/Button';
 import { fmt } from './deckPalette';
 
 /**
- * What a deck made from a word list still waits for: words with no meaning
- * yet (not cards) and cards with no example sentence. Without this line a
+ * What a deck made from a word list still waits for: its words, where the
+ * assistant's list has not been chosen yet, words with no meaning yet (not
+ * cards) and cards with no example sentence. Without this line a
  * typed word whose meaning never passed the check, or a cancelled run, would
  * be out of sight. Continue asks for all of it again; with no model connected
  * the button is greyed and the line says why. Nothing shows while a run is on:
@@ -42,7 +43,7 @@ export default function WordListWaiting({ projectId, status, onStarted }: {
     return (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-700">
             <p className="min-w-0 flex-1 text-sm text-slate-600 dark:text-slate-300">
-                {status.words > 0
+                {status.choosing ? t("The words are not chosen yet.") : status.words > 0
                     ? t("{{fmt}} words from your list wait for a meaning.", { count: status.words, fmt: fmt(status.words) })
                     : t("{{fmt}} cards wait for an example sentence.", { count: status.sentences, fmt: fmt(status.sentences) })}
                 {!status.modelReady && <> {t("Connect an AI model in Settings to write them.")}</>}

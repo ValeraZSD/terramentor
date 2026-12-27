@@ -25,6 +25,7 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { isSceneCode } from './scene3dCheck.js';
@@ -4490,6 +4491,15 @@ topics:
 - the next one, one per line, ${rangeText(SHORT_TOPICS)} in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
+- A LIST OF WORDS TO LEARN, when they ask for a list of words or vocabulary in a language ("make me 40 Dutch words for a job interview", "I want to learn the most common Spanish verbs"). Pressing makes a new deck of flashcards: the app chooses the words, leaves out the ones they already have, and checks each meaning and example sentence. At most 1 per message:
+\`\`\`words
+name: a short name for the list
+about: what the words are for and the level, as they said it; one line
+words in: the code of the language they learn (nl, es, ja, …)
+meaning in: the code of the language they want the meanings in
+count: how many words, at most ${WORD_ASK_MAX}
+\`\`\`
+Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Do not write the words out in your answer: the app chooses them. If you cannot tell which language they learn, ask that first. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**

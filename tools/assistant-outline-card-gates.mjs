@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * tools/assistant-outline-card-gates.mjs — the card that shows an outline
- * change the assistant prepared (OutlineProposals, AssistantProposals.tsx).
+ * change the assistant prepared (OutlineProposals, AssistantProposals.tsx),
+ * and the one that offers a word list (WordListProposals).
  *
  *   node tools/assistant-outline-card-gates.mjs
  *
@@ -17,7 +18,10 @@
  *      kept), and reads a fresh plan so Apply can be pressed again; when that
  *      plan cannot be read, the card stays with what Undo kept, and no Apply;
  *   5. after a reload the card shows the change on record, not a new plan;
- *   6. a course that is gone draws nothing.
+ *   6. a course that is gone draws nothing;
+ *   7. a word list says what will be made, makes nothing on "Not now", sends
+ *      one request on "Make the deck", and shows its deck as the server says
+ *      it stands: being made, made, still without words, or gone.
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -359,6 +363,75 @@ console.log('--- 6. a course that is gone ---');
     const m = await mount();
     check('draws nothing', m.host.textContent === '' && !m.host.querySelector('[data-outline-preview]'), m.host.innerHTML.slice(0, 200));
     m.done();
+}
+
+console.log('--- 7. a word list ---');
+{
+    const { WordListProposals } = require(out);
+    const LIST = { name: 'In the kitchen', about: 'cooking at home, A2', wordLanguage: 'nl', translateTo: null, count: 40 };
+    const opened = [], toasts = [];
+    const show = async (turnKey, over = {}) => {
+        const host = document.createElement('div'); document.body.append(host);
+        const root = createRoot(host);
+        act(() => root.render(h(WordListProposals, { lists: [LIST], turnKey, ready: true, onOpen: id => opened.push(id), ...over })));
+        await wait(40);
+        return { host, done: () => { act(() => root.unmount()); host.remove(); } };
+    };
+    globalThis.__setState({ aiTasks: [], projects: [], loadProjects: async () => { }, addToast: (...a) => toasts.push(a) });
+    // The server, as far as the card sees it.
+    let deck = null, posts = [];
+    const live = (over) => ({ live: true, cards: 0, words: 0, running: false, choosing: false, ...over });
+    globalThis.__api = {
+        getAssistantEdit: async () => ({ edit: deck && { id: 1, kind: 'word_list', targetId: 77, before: {}, after: {}, undone: false, list: deck } }),
+        makeAssistantWordList: async (b) => { posts.push(b); deck = live({ words: 40, running: true, choosing: true }); return { projectId: 77, taskId: 'a', existed: false }; },
+    };
+    const m = await show('701');
+    const text = m.host.textContent;
+    check('it says what will be made: the name, how many, both languages, what for, a new deck and the most a list holds',
+        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'cooking at home, A2', 'a new deck', 'at most 100 words'].every(w => text.includes(w)), text);
+    await press(m.host, 'Not now');
+    check('"Not now" makes nothing and says so', posts.length === 0 && /Nothing was made\./.test(m.host.textContent) && !button(m.host, 'Not now'));
+    check('...the focus goes to the button that is left, so it can still be made', document.activeElement === button(m.host, 'Make the deck'));
+    await press(m.host, 'Make the deck');
+    check('one press sends one request, with the message it came from and the page\'s language for the meanings',
+        posts.length === 1 && posts[0].source === '701:words:0' && posts[0].translateTo === 'en' && posts[0].count === 40 && posts[0].wordLanguage === 'nl', JSON.stringify(posts));
+    check('...and the card says the deck is being made, with Open', /Making the deck/.test(m.host.textContent) && !!button(m.host, 'Open') && !button(m.host, 'Make the deck'));
+    await press(m.host, 'Open');
+    check('Open opens that deck', opened.join() === '77');
+    deck = live({ cards: 38 });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'done' }] }); });
+    await wait(40);
+    check('when its task ends the card counts what was made', /Deck made with 38 cards/.test(m.host.textContent), m.host.textContent);
+    m.done();
+
+    const again = await show('701');
+    check('a conversation read again shows the deck, not the offer', /Deck made with 38 cards/.test(again.host.textContent) && !button(again.host, 'Make the deck'));
+    deck = live({ words: 40, choosing: true });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'error' }] }); });
+    await wait(40);
+    check('a run that failed before its words were chosen says so', /The words are not chosen yet\./.test(again.host.textContent) && !!button(again.host, 'Open'), again.host.textContent);
+    deck = { ...live(), live: false };
+    await act(async () => { globalThis.__setState({ projects: [{ id: 3, name: 'x', color: '#123456' }] }); });
+    await wait(40);
+    check('a deck deleted since is offered again', !!button(again.host, 'Make the deck') && !button(again.host, 'Open'), again.host.textContent);
+    again.done();
+
+    // No stored id for the answer: its deck can still be asked about.
+    deck = null; posts = [];
+    const fresh = await show('-5');
+    await press(fresh.host, 'Make the deck');
+    check('an answer with no stored id still sends a place its deck is found by', posts.length === 1 && /^press:.+/.test(posts[0].source) && /Making the deck/.test(fresh.host.textContent), JSON.stringify(posts));
+    fresh.done();
+
+    deck = null; posts = [];
+    globalThis.__api.makeAssistantWordList = async () => { throw new Error('Failed to fetch'); };
+    const offline = await show('703');
+    await press(offline.host, 'Make the deck');
+    check('a request that fails is said, and the button can be pressed again', toasts.length === 1 && toasts[0][0] === 'error' && button(offline.host, 'Make the deck')?.disabled === false, JSON.stringify(toasts));
+    offline.done();
+    const noModel = await show('704', { ready: false });
+    check('with no model the button is off and the card says why', button(noModel.host, 'Make the deck')?.disabled === true && /needs an AI connection/.test(noModel.host.textContent));
+    noModel.done();
 }
 
 finish();

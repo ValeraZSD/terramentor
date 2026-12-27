@@ -1930,6 +1930,14 @@ export const api = {
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
 
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
+
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {
         projectId?: number | null; nodeId?: number | null;

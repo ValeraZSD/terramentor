@@ -163,6 +163,13 @@ export default function ProjectsGrid() {
         if (!shortTaskKey) return;
         void loadProjects({ silent: true });
     }, [shortTaskKey, loadProjects]);
+    // A deck the assistant's word list makes goes away again when no word
+    // reaches it (server/wordListDeck.js), and its card count grows as it is written.
+    const deckTaskKey = useStore(s => taskStateKey(s.aiTasks, 'flashcards'));
+    useEffect(() => {
+        if (!deckTaskKey) return;
+        void loadProjects({ silent: true });
+    }, [deckTaskKey, loadProjects]);
     const recordChanged = useCallback(() => { void loadProjects({ silent: true }); }, [loadProjects]);
 
     const sensors = useSensors(

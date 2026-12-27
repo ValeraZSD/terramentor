@@ -243,7 +243,8 @@ Ways to bring things in, and to ask about them:
   whatever is on screen; with a topic open it knows that topic, your notes on it and its
   documents, and teaches it. It can look up a course's progress for itself and read the documents
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
-  from a link, a change to a course (its name, colour, description, a topic's title) or to its
+  from a link, a list of words to learn (up to 100, without the ones you have, made into a new
+  deck), a change to a course (its name, colour, description, a topic's title) or to its
   outline (topics added, moved, described anew, removed or skipped, each step listed under its
   section first), or a problem report, but nothing is added, changed or sent until you press the
   button under its answer, and a change can be undone. A topic you have started or studied, or
