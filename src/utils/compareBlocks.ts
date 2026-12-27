@@ -103,7 +103,7 @@ const KEY_LINE = /^[ \t]*([A-Za-z][A-Za-z0-9 _-]{0,20}?)[ \t]*:[ \t]?(.*)$/;
 /** A code fence's line: its run of backticks or tildes, and what follows it.
  *  A backtick fence's info has no backtick (CommonMark): "```x``` is" is prose. */
 const FENCE_LINE = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})(.*)$/;
-const OPENER = /^[ \t]{0,3}(`{3,})[ \t]*(compare|comparison)[ \t]*$/i;
+const OPENER = /^[ \t]{0,3}(`{3,}(?![^\n]*`)|~{3,})[ \t]*(compare|comparison)(?:[ \t].*)?$/i;
 /** A side's name and its text on one line: `side: Dutch: Hallo`. */
 const NAME_AND_TEXT = /^([^:\n]{1,30}):\s+(\S[\s\S]*)$/;
 /** A `topic:` value that is the course and topic ids, not words. */
@@ -227,7 +227,9 @@ function sideOf(field: Field): CompareSide | null {
             return { label, role, kind: 'code', lang, text };
         }
     }
-    const named = own(CODE_LABELS, label.toLowerCase());
+    // Words around a fence under a code language's name stay markdown: only
+    // text with no fence at all is that language's code.
+    const named = lines.some(l => FENCE_LINE.test(l)) ? null : own(CODE_LABELS, label.toLowerCase());
     if (named) return { label, role, kind: 'code', lang: named, text: dedent(lines).join('\n').replace(/^\n+|\s+$/g, '') };
     return { label, role, kind: 'text', lang: null, text: content.trim() };
 }
@@ -309,7 +311,10 @@ export function compareAsProse(inner: string): string {
         if (other) { parts.push([f.value, body].filter(Boolean).join('\n')); continue; }
         const label = body ? f.value : (role ? ROLE_WORDS[role] : '');
         const text = body || f.value;
-        parts.push([label && `**${flat(label)}**`, text].filter(Boolean).join('\n\n'));
+        // One plain line stands right under its name; anything that may open a
+        // list, a fence or maths is a paragraph of its own.
+        const close = /^\p{L}[^\n]*$/u.test(text);
+        parts.push([label && `**${flat(label)}**`, text].filter(Boolean).join(close ? '  \n' : '\n\n'));
     }
     return parts.filter(Boolean).join('\n\n');
 }
@@ -525,6 +530,8 @@ export interface PreparedCompare {
     body: string;
     /** A card still arriving: held back, so its half-written source is never drawn. */
     pending: { chars: number } | null;
+    /** The cards in `body`, in order. */
+    cards: { block: CompareBlock }[];
 }
 
 /**
@@ -534,12 +541,21 @@ export interface PreparedCompare {
  * forgot to close is prose, so the words after it stay the answer's own.
  */
 export function prepareCompareFences(content: string, streaming = false): PreparedCompare {
-    if (typeof content !== 'string' || !/compar/i.test(content) || !content.includes('```')) return { body: content, pending: null };
+    return writeCompares(content, streaming, (_block, inner) => {
+        const longest = Math.max(3, ...[...inner.matchAll(/^[ \t]*(`{3,})/gm)].map(m => m[1].length));
+        const run = '`'.repeat(longest + 1);
+        return `${run}compare\n${inner}\n${run}`;
+    });
+}
+
+/** The answer with each card written by `write` and every other block as prose. */
+function writeCompares(content: string, streaming: boolean, write: (block: CompareBlock, inner: string) => string): PreparedCompare {
+    if (typeof content !== 'string' || !/compar/i.test(content) || !/```|~~~/.test(content)) return { body: content, pending: null, cards: [] };
     // A provider may send CRLF; the lines are read without it, and an answer
     // with no card comes back exactly as it was.
     const lines = content.split(/\r?\n/);
     const out: string[] = [];
-    let cards = 0;
+    const cards: PreparedCompare['cards'] = [];
     let found = false;
     // A fence of the answer's own, which may QUOTE a card (a ````markdown
     // example): nothing inside it is a card.
@@ -576,7 +592,7 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
             if (fence) { if (closes(line, fence)) fence = null; continue; }
             const f = line.match(FENCE_LINE);
             if (f) {
-                if (!f[2].trim() && f[1][0] === '`' && f[1].length >= open[1].length) {
+                if (!f[2].trim() && f[1][0] === open[1][0] && f[1].length >= open[1].length) {
                     // It opens code only when what follows reads as code, closed
                     // by a fence after which the block goes on (a key, or the
                     // block's own closer); still arriving, it is held back.
@@ -624,45 +640,32 @@ export function prepareCompareFences(content: string, streaming = false): Prepar
         }
         if (end === -1 && streaming) {
             const rest = lines.slice(i + 1).join('\n');
-            return { body: out.join('\n').replace(/\s+$/, ''), pending: { chars: rest.length } };
+            return { body: out.join('\n').replace(/\s+$/, ''), pending: { chars: rest.length }, cards };
         }
         const inner = lines.slice(i + 1, end === -1 ? undefined : end).join('\n');
         // A block the model never closed is prose once the answer is whole:
         // the words after it would otherwise land in its last side.
-        const block = end !== -1 && cards < MAX_COMPARES ? parseCompare(inner) : null;
+        const block = end !== -1 && cards.length < MAX_COMPARES ? parseCompare(inner) : null;
         if (block) {
-            cards++;
-            const longest = Math.max(3, ...[...inner.matchAll(/^[ \t]*(`{3,})/gm)].map(m => m[1].length));
-            const run = '`'.repeat(longest + 1);
-            out.push(`${run}compare`, inner, run);
+            cards.push({ block });
+            out.push(write(block, inner));
         } else {
             const prose = compareAsProse(inner);
             if (prose) out.push('', prose, '');
         }
         i = end === -1 ? lines.length : end;
     }
-    return { body: found ? out.join('\n') : content, pending: null };
+    return { body: found ? out.join('\n') : content, pending: null, cards };
 }
 
 /** Every card in an answer as text, for Copy (`readableAnswer`). */
 export function compareBlocksAsText(content: string): string {
-    const prepared = prepareCompareFences(content).body;
-    if (prepared === content && !/^`{4,}compare$/m.test(prepared)) return content;
-    return prepared.replace(/^(`{4,})compare\n([\s\S]*?)\n\1$/gm, (_m, _run: string, inner: string) => {
-        const block = parseCompare(inner);
-        return block ? compareAsText(block) : inner;
-    });
+    return writeCompares(content, false, compareAsText).body;
 }
 
 /** Topic ids the answer's cards would add to, for the drawer's one label lookup. */
 export function compareTopicIds(content: string): number[] {
-    const prepared = prepareCompareFences(content).body;
-    const ids: number[] = [];
-    for (const m of prepared.matchAll(/^(`{4,})compare\n([\s\S]*?)\n\1$/gm)) {
-        const t = parseCompare(m[2])?.topic;
-        if (t) ids.push(t.nodeId);
-    }
-    return ids;
+    return prepareCompareFences(content).cards.flatMap(c => (c.block.topic ? [c.block.topic.nodeId] : []));
 }
 
 // ---------------------------------------------------------------------------
@@ -671,10 +674,16 @@ export function compareTopicIds(content: string): number[] {
 
 export interface DiffRun { text: string; changed: boolean }
 
-const TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}]+)*|\s+|[^\s\p{L}\p{N}]/gu;
+/** A web address standing in the text, without the punctuation after it, as the
+ *  renderer links it: one word to compare, and a link where it is marked. */
+const ADDRESS = /(?<![\p{L}\p{N}])https?:\/\/[^\s<>[\]|`()]*[^\s<>[\]|`()?!.,:;*_~'"]/giu;
+const TOKEN = new RegExp(`${ADDRESS.source}|[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)*|\\s+|[^\\s\\p{L}\\p{N}]`, 'giu');
 const isWord = (t: string) => /[\p{L}\p{N}]/u.test(t);
 /** Markdown a side would lose if it were drawn as marked words. */
 const MARKDOWN_SIGNS = /[`$*_#|<>[\]~\\]|^\s*(?:[-+]|\d+[.)])\s|\n\s*\n/m;
+/** What the renderer makes a link of on its own (GFM) and `ADDRESS` does not
+ *  read whole: `www.`, a mail address, brackets in a web address. */
+const OTHER_LINK = /https?:\/\/\S|\bwww\.\S|[^\s@]@[^\s@]+\.[^\s@]|\0\S*\(/i;
 const DIFF_TOKENS_MAX = 300;
 /** Bold and italic around words: a model writing a fix tends to bold what it
  *  changed, which the marks already show. */
@@ -685,21 +694,41 @@ const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\r\n]*?[^*_\s])\1(?![\p{
  * Where a side's words can be marked: its first paragraph with bold and italic
  * taken off (the marks say what changed instead), and the paragraphs after it,
  * such as a translation of the sentence, drawn as written under it. Null when
- * the first paragraph holds other markdown (maths, code, a link, a list), which
- * marked words would lose.
+ * the first paragraph holds other markdown (maths, code, a written link, a
+ * list), which marked words would lose. A bare web address is kept: it is
+ * compared as one word and drawn as a link (`addressPieces`).
  */
 export function diffLead(text: string): { lead: string; rest: string } | null {
     const cut = /\r?\n[ \t\r]*\n/.exec(text);
     const head = cut ? text.slice(0, cut.index) : text;
     const rest = cut ? text.slice(cut.index + cut[0].length).trim() : '';
+    // Underscores inside an address are not italic: taken off, it leads elsewhere.
+    const addresses = head.match(ADDRESS) ?? [];
+    let words = head.replace(ADDRESS, '\0');
     // Italic inside bold (`**very *big* dog**`) comes off in a second pass.
-    let lead = head;
     for (let pass = 0; pass < 3; pass++) {
-        const next = lead.replace(STRONG, '$2').replace(EMPHASIS, '$2');
-        if (next === lead) break;
-        lead = next;
+        const next = words.replace(STRONG, '$2').replace(EMPHASIS, '$2');
+        if (next === words) break;
+        words = next;
     }
-    return MARKDOWN_SIGNS.test(lead) ? null : { lead, rest };
+    if (MARKDOWN_SIGNS.test(words) || OTHER_LINK.test(words)) return null;
+    let n = 0;
+    const lead = words.replace(/\0/g, () => addresses[n++] ?? '');
+    // Bold that stood right before an address leaves a letter there, and it is no link any more.
+    return String(lead.match(ADDRESS) ?? []) === String(addresses) ? { lead, rest } : null;
+}
+
+/** A marked run's text cut at its web addresses, which are drawn as links. */
+export function addressPieces(text: string): { text: string; address: boolean }[] {
+    const out: { text: string; address: boolean }[] = [];
+    let at = 0;
+    for (const m of text.matchAll(ADDRESS)) {
+        if (m.index > at) out.push({ text: text.slice(at, m.index), address: false });
+        out.push({ text: m[0], address: true });
+        at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), address: false });
+    return out;
 }
 
 /**
