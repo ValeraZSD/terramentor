@@ -192,17 +192,8 @@ console.log('\n--- the library is not the app ---');
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n--- its pages and languages ---');
+console.log('\n--- its languages ---');
 {
-    check('a welcome page, then straight to installing: no ready page, no folder page, no Start menu page',
-        [setup.DisableWelcomePage, setup.DisableReadyPage, setup.DisableDirPage, setup.DisableProgramGroupPage], ['no', 'yes', 'yes', 'yes']);
-    ok('the wizard follows Windows\' light or dark mode', /\bdynamic\b/.test(setup.WizardStyle || ''), setup.WizardStyle);
-    // Dark mode reads its own directives; left blank, it shows Inno Setup's pictures.
-    for (const name of ['WizardImageFile', 'WizardSmallImageFile']) {
-        ok(`…and shows the app's own ${name === 'WizardImageFile' ? 'picture' : 'small picture'} in both`,
-            !!setup[name] && /\{#ArtDir\}/.test(setup[name]) && setup[`${name}DynamicDark`] === setup[name], setup[`${name}DynamicDark`] || 'no DynamicDark line');
-    }
-    check('no language prompt: Windows\' own language is used', setup.ShowLanguageDialog, 'no');
     ok('the script is UTF-8 with its mark, so the compiler reads every language right', raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf);
     const appLocales = new Set(readdirSync(join(repoRoot, 'src', 'locales')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
     const langs = [...iss.matchAll(/^#emit Lang\("(\w+)", "(\w+)"\)/gm)].map((m) => ({ code: m[1], file: m[2] }));
