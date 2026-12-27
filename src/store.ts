@@ -38,7 +38,7 @@ import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
-import { fromDevice } from './offline/fromDevice';
+import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -926,6 +926,12 @@ let feedOpen = false;
 /** What of this is on screen as a downloaded course has it (`fromDevice`): read again once the computer is back (`readAgain`).
  *  `courses`: the list has only those this device keeps, as the page has not been told of the others yet. */
 const fromHere = { settings: false, courses: false, nodes: false, feed: false };
+
+/** What answers change of a course's row. The rest of the row is the computer's: a course renamed there, or here since, is not shown by its old name. */
+const COUNTED = ['completed_count', 'completed_topic_count', 'last_done_at', 'progress_fraction', 'seen_card_count', 'due_flashcard_count'] as const;
+/** The computer's row, counted as `shown`, this device's: it has the answers that still wait. */
+const countedAs = (shown: Project | undefined, row: Project): Project => (shown
+    ? sameSource(shown, { ...row, ...Object.fromEntries(COUNTED.map(k => [k, shown[k]])) }) : row);
 /** The feed page registers how to read its reader's front (`readFeedFront`), and clears it on leaving. */
 export function setFeedReaderFront(read: (() => string | null) | null) {
     readFeedFront = read ?? (() => null);
@@ -2760,14 +2766,14 @@ export const useStore = create<AppState>((set, get) => ({
                 return;
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
-            const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
+            const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
             if (!here) noteLibrary(projects);
-            // The computer does not count the answers that still wait; the rows shown from this device do, so they stay until those are sent.
-            const shown = !here && fromHere.courses && answersToSend() ? new Map(get().projects.map(p => [p.id, p])) : null;
+            // The computer does not count the answers that still wait; the rows shown from this device do, so their counts stay until those are sent.
+            const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
             set(state => ({
                 projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))]
-                    : shown ? projects.map(p => shown.get(p.id) ?? p) : projects,
+                    : shown ? projects.map(p => countedAs(shown.get(p.id), p)) : projects,
                 projectsLoaded: true, projectsLoadError: null, loading: false,
             }));
             const currentId = get().currentProjectId;
