@@ -124,7 +124,7 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
             </ActionState>
         );
     }
-    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: check.reason })}</ActionState>;
+    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: check.reason?.replace(/\.(\)?)$/, '$1') })}</ActionState>;
 }
 
 /**
@@ -222,6 +222,9 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
     return { outcome, busy, similar, inactive, add, undo };
 }
 
+/** The line that says which way a pair's card asks ("*English → Dutch*"), which is not its question. */
+const COMPARE_WAY = /^\*[^*]+ → [^*]+\*\s+/;
+
 /** What the check said and Add card, then Added and Undo: the foot of every offered card. */
 function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; inset?: boolean }) {
     const { t } = useTranslation();
@@ -234,7 +237,7 @@ function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCard
         <>
             {!outcome && (similar || inactive) && (
                 <div className={cx('space-y-1 text-help text-muted', inset !== false && 'px-3 pb-2')}>
-                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar })}</p>}
+                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar.replace(COMPARE_WAY, '') })}</p>}
                     {inactive && <p>{t("This course is not active, so the card will not come up in your reviews.")}</p>}
                 </div>
             )}
@@ -297,7 +300,7 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
 }
 
 function CompareCardOffer({ card, labels, offerKey: key }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; offerKey: string }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const resolved = labels[card.nodeId];
     // `topic: 4:17` names the course too: a node of another course is no card.
     const label = (resolved?.kind === 'topic' || resolved?.kind === 'stage') && resolved.projectId === card.projectId ? resolved : null;
@@ -313,13 +316,15 @@ function CompareCardOffer({ card, labels, offerKey: key }: { card: CompareCardPr
     }) as AssistantCheck | undefined;
     const state = useCardAdd(key, card, label);
     if (!label) return null;
+    // The app's own words, so they run the interface's way under an answer
+    // written the other way; the names inside keep theirs (U+2068, U+2069).
     return (
-        <div className="not-prose space-y-2">
+        <div dir={i18n.dir?.()} className="not-prose space-y-2">
             <p className="inline-flex max-w-full items-center gap-2 text-help text-muted">
                 <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 truncate" title={`${label.title} · ${label.projectName}`}>
-                    {t("As a card for {{topic}}", { topic: label.title })}
-                    <span> · {label.projectName}</span>
+                    {t("As a card for {{topic}}", { topic: `\u2068${label.title}\u2069` })}
+                    <span> · <bdi>{label.projectName}</bdi></span>
                 </span>
             </p>
             <CardAddFoot state={state} check={check} inset={false} />

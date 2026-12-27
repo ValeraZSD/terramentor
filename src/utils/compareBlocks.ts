@@ -311,7 +311,10 @@ export function compareAsProse(inner: string): string {
         if (other) { parts.push([f.value, body].filter(Boolean).join('\n')); continue; }
         const label = body ? f.value : (role ? ROLE_WORDS[role] : '');
         const text = body || f.value;
-        parts.push([label && `**${flat(label)}**`, text].filter(Boolean).join('\n\n'));
+        // One plain line stands right under its name; anything that may open a
+        // list, a fence or maths is a paragraph of its own.
+        const close = /^\p{L}[^\n]*$/u.test(text);
+        parts.push([label && `**${flat(label)}**`, text].filter(Boolean).join(close ? '  \n' : '\n\n'));
     }
     return parts.filter(Boolean).join('\n\n');
 }

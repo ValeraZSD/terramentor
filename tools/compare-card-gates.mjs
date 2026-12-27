@@ -831,8 +831,9 @@ section('the drawing, in the real renderer');
     // …and so is a whole pair there: only a card the preparation counted is
     // drawn, or a quote would add a fourth card and draw a half-written one.
     draw(`${block('side: A\na\nside: B\nb')}\n\n> ${F}compare\n> side: English\n> Hello\n> side: Dutch\n> Hallo\n> ${F}`);
-    check('a whole pair inside a quote is drawn as its words, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
-        && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent), root.innerHTML.slice(-900));
+    check('a whole pair inside a quote is drawn as its words, each under its name, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
+        && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent)
+        && root.querySelectorAll('blockquote p').length === 2, root.innerHTML.slice(-900));
     draw(block('before: See https://example.com/a now.\nafter: See https://example.com/a today.'));
     check('a bare link in a fix stays a link, and the changed words beside it stay marked', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2
         && /now/.test(root.querySelector('del')?.textContent ?? '') && /today/.test(root.querySelector('ins')?.textContent ?? ''), root.innerHTML.slice(0, 1200));
@@ -964,6 +965,13 @@ section('Add card, mounted: what is asked, and when Add is offered');
         m = await mount(tr, { 17: { ...labels[17], projectId: 5 } });
         check('a topic that belongs to another course draws nothing and asks nothing', m.host.innerHTML === '' && sent.length === before, m.host.innerHTML.slice(0, 300));
         await m.done();
+        globalThis.__api.getFlashcards = async () => [{ front: fix.front }];
+        const seen = await mount(fix);
+        await reply({ verdict: 'unchecked', reason: 'could not be asked (No AI model is connected.)' });
+        await settle();
+        check('the notes under a pair read as sentences: no stars of the card, one full stop', /similar card: “[^*→”]+”/.test(seen.host.textContent)
+            && /connected\)\.(?!\))/.test(seen.host.textContent), seen.host.textContent);
+        await seen.done();
         delete globalThis.__api;
 
         // jsdom has neither way to copy, as a browser that refuses both.
