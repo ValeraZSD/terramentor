@@ -91,6 +91,14 @@ export function providerWords(f: FailureFacts): string {
     return fromBody(f.responseBody) ?? fromBody(tail) ?? message;
 }
 
+/** Time ran out. Only where no status came back: a refusal that has one said why itself. */
+const timedOut = (f: FailureFacts): boolean => f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(f.message || '');
+
+/** The model thought and never answered: the same model does it again, so the way on is another one, or less thinking. */
+const onlyThought = (f: FailureFacts): boolean => f.emptyReply
+    ? !!(f.reasoningTokens || f.produced?.thinkingChars)
+    : timedOut(f) && (f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars;
+
 /** The likeliest cause, in words, for the handful of failures that are
  *  recognisable from the record alone. Returns a messageKey plus params — the
  *  SAME shape the server's creation frames use, and callers render it
@@ -134,7 +142,7 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         // The message already carries the numbers (emptyReplyReason in
         // server/ai.js); this says what kind of failure they add up to, which
         // is the part that reads as an app fault when it is not one.
-        if (f.reasoningTokens || f.produced?.thinkingChars) {
+        if (onlyThought(f)) {
             return { messageKey: k('The model spent its whole reply on thinking and never wrote an answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
@@ -171,12 +179,11 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
         return unreachable(f.endpoint);
     }
     if (f.httpStatus === 408) return { messageKey: k("The AI model took too long to answer. Try again.") };
-    // Only where no status came back: a refusal that has one said why itself.
-    if (f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(msg)) {
+    if (timedOut(f)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
         // opposite: a model that talked the whole time without answering. The
         // record distinguishes them, so let it.
-        if ((f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars) {
+        if (onlyThought(f)) {
             return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
         return { messageKey: k("The AI model took too long to answer. Try again.") };
@@ -265,6 +272,7 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (paid && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
+    if (!f.stalled && !f.looped && onlyThought(f)) return 'settings';
     return 'again';
 }
 

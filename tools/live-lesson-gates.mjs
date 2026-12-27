@@ -336,14 +336,14 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const lost = await createChatgptFetch({ accessToken: async () => { throw new Error(ended.reason); } })('https://api.openai.com/v1/models');
     const used = planErrorOf('subscription_sharing_usage_limit_exceeded');
     const barred = planErrorOf('subscription_sharing_user_not_eligible');
-    for (const [what, status, body, words] of [
-        ['a ChatGPT sign-in that ended', lost.status, await lost.text(), /^The ChatGPT sign-in has ended/],
-        ['a ChatGPT plan used up', used.status, JSON.stringify({ error: { message: used.message } }), /^Your ChatGPT plan's limit/],
-        ['a ChatGPT account without a plan to share', barred.status, JSON.stringify({ error: { message: barred.message } }), /^This ChatGPT account cannot use its plan/],
+    for (const [what, status, body, words, fix] of [
+        ['a ChatGPT sign-in that ended', lost.status, await lost.text(), /^The ChatGPT sign-in has ended/, 'settings'],
+        ['a ChatGPT plan used up', used.status, JSON.stringify({ error: { message: used.message } }), /^Your ChatGPT plan's limit/, 'again'],
+        ['a ChatGPT account without a plan to share', barred.status, JSON.stringify({ error: { message: barred.message } }), /^This ChatGPT account cannot use its plan/, 'settings'],
     ]) {
         const facts = lessonFailureFacts({ nodeId: 1, state: 'failed', reason: `Chat request failed (${status}): ${body}`, httpStatus: status });
         const [there, here] = [aiSentence({ httpStatus: status, responseBody: body })?.messageKey, plainCause(facts)?.messageKey];
-        check(`${what} is said as that, on both sides, and leads to Settings`, words.test(there || '') && there === here && failureFix(facts) === 'settings', `${there} / ${here}`);
+        check(`${what} is said as that, on both sides, and leads to ${fix === 'again' ? 'Try again: it lifts with time' : 'Settings'}`, words.test(there || '') && there === here && failureFix(facts) === fix, `${there} / ${here}`);
     }
     check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
         && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply))?.messageKey || ''));
@@ -364,6 +364,11 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         && /a moment/.test(plainCause(lessonFailureFacts({ ...refused, attempts: 1 }))?.messageKey || ''));
     check('a model that went round in circles is said so, and Try again may help',
         /round in circles/.test(plainCause(lessonFailureFacts(looped))?.messageKey || '') && failureFix(lessonFailureFacts(looped)) === 'again');
+    const thoughtTooLong = { message: 'The operation was aborted due to timeout', produced: { thinkingChars: 900, contentChars: 0 } };
+    check('a model that only thought leads to the settings its sentence names, not to the same run again',
+        [lessonFailureFacts(thought), lessonFailureFacts(thoughtChars), thoughtTooLong].every((f) =>
+            /less thinking/.test(plainCause(f)?.messageKey || '') && failureFix(f) === 'settings')
+        && failureFix({ message: 'The operation was aborted due to timeout' }) === 'again');
     check('an empty reply after reasoning says the model spent it thinking (tokens, or characters)',
         /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought))?.messageKey || '')
         && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars))?.messageKey || ''));
