@@ -611,7 +611,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; others: NameSpot[]; hung: boolean; nextHung: boolean; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The stage's names there was no room for, each with what was on the picture then. */
-    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>(), homes: new Map<string, number>() });
+    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>(), homes: new Map<string, number[]>() });
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
     /**
@@ -2609,19 +2609,21 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
             if (missedRef.current.of !== parts) {
                 // The land of a name is the one the most of its places are on, and no two have the same if it can be helped.
-                const homes = new Map<string, number>(), on = parts.filter(p => !p.quiet).flatMap(p => {
+                const homes = new Map<string, number[]>(), on = parts.filter(p => !p.quiet).flatMap(p => {
                     const count = new Map<number, number>();
                     for (const u of p.at) { const owner = terrain.ownerNear(u, NAME_GROUND_PX / R); if (courseOf.get(owner) === p.course) count.set(owner, (count.get(owner) ?? 0) + 1); }
                     return [...count].map(([land, n]) => ({ name: p.name, land, n }));
                 }).sort((a, b) => b.n - a.n);
-                for (const alone of [true, false]) for (const { name, land } of on) if (!homes.has(name) && !(alone && [...homes.values()].includes(land))) homes.set(name, land);
+                for (const alone of [true, false]) for (const { name, land } of on) if (!homes.has(name) && !(alone && [...homes.values()].some(l => l[0] === land))) homes.set(name, [land]);
+                // Its other lands come after it, for when that one has no room.
+                for (const { name, land } of on) { const its = homes.get(name)!; if (its[0] !== land) its.push(land); }
                 missedRef.current = { of: parts, at: new Map(), homes };
             }
             const cam = camRef.current, missed = missedRef.current.at;
             const scene = [parts.length, circles.length, settled, w, h, Math.round(cx), Math.round(cy), Math.round(R), ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
             for (const name of new Set([...parts.map(p => p.name), ...pinned.keys()])) {
-                const part = parts.find(p => p.name === name), home = missedRef.current.homes.get(name), there = home === undefined ? [] : seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === home));
-                const every = seen(part?.at ?? []), own = there.length ? there : every, weight = part?.quiet ? 600 : 700;
+                const part = parts.find(p => p.name === name), lands = missedRef.current.homes.get(name) ?? [];
+                const every = seen(part?.at ?? []), weight = part?.quiet ? 600 : 700;
                 const size = (part?.quiet ? MIN_LABEL_PX : clamp(R * STAGE_NAME, MIN_LABEL_PX, STAGE_NAME_PX)) * labelScale();
                 const near = (layout: NameLayout, x: number, y: number) => every.some(p => Math.hypot(p.x - x, p.y - y) < STAGE_REACH + layout.w / 2);
                 const fair = (layout: NameLayout, x: number, y: number) => clear(size, layout, x, y)
@@ -2633,23 +2635,31 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 else if (it && !it.last && !it.on && !it.at) it = undefined;
                 let at = it && turn(it.u), spot = at && project(at, cx, cy, R);
                 let fits = !!it && !!at && !!spot && at[2] > NAME_LIMB[0] && near(it.layout, spot.x, spot.y) && fair(it.layout, spot.x, spot.y);
-                /** `next`: what the ground of another land of the same course counts for. */
-                const strange = (layout: NameLayout, x: number, y: number, next = 0) => {
+                /** With a `home`, the ground of another land of the same course counts too. */
+                const strange = (layout: NameLayout, x: number, y: number, home?: number) => {
                     const under = [-0.5, -0.17, 0.17, 0.5].flatMap(i => [-0.3, 0.3].map(j => worldAt(x + i * layout.w, y + j * layout.h)));
-                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : courseOf.get(owner) !== part?.course ? 1 : there.length && owner !== home ? next : 0); }, 0) / under.length;
+                    return under.reduce((sum, u) => { const owner = u ? terrain.ownerNear(u, NAME_GROUND_PX / R) : OCEAN; return sum + (owner === OCEAN ? 0.4 : courseOf.get(owner) !== part?.course ? 1 : home !== undefined && owner !== home ? STAGE_NEXT : 0); }, 0) / under.length;
                 };
-                const among = (of: typeof own) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), fair, (layout, x, y) => strange(layout, x, y, STAGE_NEXT));
-                // No room on that land: by any other of its places.
-                const search = () => among(own) ?? (own === every ? null : among(every));
+                const among = (of: typeof every, home?: number) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), fair, (layout, x, y) => strange(layout, x, y, home));
+                // Land by land, so that it lies inside one of them; between them only when none has room.
+                const search = () => {
+                    for (const land of lands) {
+                        const spot = among(seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)), land);
+                        if (spot && strange(spot.layout, spot.x, spot.y, land) < STAGE_ABROAD) return spot;
+                    }
+                    return among(every);
+                };
+                const astray = () => !!it && !!spot && strange(it.layout, spot.x, spot.y) > STAGE_ASTRAY;
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
                     const best = search();
                     it.last = true;
-                    it.leaves = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY;
+                    // The land under it can have become another course's since: then it goes, even to no place at all.
+                    it.leaves = astray() || !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY;
                 }
                 fits &&= !it?.leaves;
                 // It comes back where it was, and looks for another place only when that one is taken or gone.
                 if (!fits && !it?.on && !it?.at) {
-                    if (!own.length) continue;
+                    if (!every.length) continue;
                     if (!calm || (going && !part?.quiet)) { nameSoon = true; continue; }
                     // Where there was no room is looked at again when the view or the names on it are others.
                     if (missed.get(name) === scene) continue;
@@ -2657,7 +2667,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
                         missed.set(name, scene);
                         // The better place is taken: the old one will do.
-                        if (it?.leaves) { it.leaves = false; nameFading = true; }
+                        if (it?.leaves && !astray()) { it.leaves = false; nameFading = true; }
                         continue;
                     }
                     missed.delete(name);
@@ -2668,7 +2678,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const had = it.on || it.at > 0;
                 Object.assign(it, arrive(it.at, it.on, fits && (it.on || calm) ? 1 : 0, step));
                 // Gone now: another place is looked for on the next frame.
-                if (had && !it.on && !it.at && own.length) nameFading = true;
+                if (had && !it.on && !it.at && every.length) nameFading = true;
                 if (it.at !== +it.on) nameFading = true;
                 if (fits && !it.on) nameSoon = true;
                 labeller.placeName(it.layout, spot.x, spot.y, { size, weight, alpha: it.at * (part?.quiet ? STAGE_QUIET : 1) }, it.on);
