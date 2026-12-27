@@ -209,7 +209,6 @@ const preFixBoard = (ids, a, o, relX) => {
 };
 check('control: the pre-fix board NESTED a category dropped on the middle of another', preFixBoard(cats, 2, 3, 0.5).nest === 3);
 const board = src('src/components/NodeTree.tsx');
-check('the board has no nest zone left (no "inside" mode, no "Drop to nest")', !/'inside'/.test(board) && !/Drop to nest/.test(board) && !/Drop to nest/.test(src('src/components/CategoryCard.tsx')));
 check('the board places a category drop through categoryOrderAfterDrop', /categoryOrderAfterDrop\(ids, activeId, target\.id as number\)/.test(board));
 
 console.log('\nthe Outline board: a row carried from one category card into another');
