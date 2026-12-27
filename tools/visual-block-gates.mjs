@@ -208,7 +208,7 @@ console.log('\n--- a brief while the reply is still streaming ---');
     await settle(600);
     check('says the scene is described and drawn once the reply finishes', /drawn once the reply finishes/.test(text()), text());
     check('shows what the picture will be about', /how a query vector scores every key/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/couldn't be drawn|Fix with AI/.test(text()), text());
     check('looks nothing up while the words are still changing', globalThis.__author.calls.length === 0, `${globalThis.__author.calls.length} calls`);
     check('offers no Draw button yet', !button(/Draw it/));
 
@@ -230,7 +230,7 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     await settle(600);
     check('exactly one cache lookup, nothing built', globalThis.__author.calls.length === 1 && globalThis.__author.calls[0].opts.cacheOnly === true, JSON.stringify(globalThis.__author.calls.map(c => c.opts)));
     check('offers to draw it from its description', /Ready to draw from this description/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/couldn't be drawn|Fix with AI/.test(text()), text());
     const draw = button(/Draw it/);
     check('offers Draw it', !!draw);
     // "Code", not "Source": the answer's own Sources line sits under the block.
@@ -249,7 +249,7 @@ console.log('\n--- a real failure keeps the error card ---');
     globalThis.__author.answer = new Error('No model selected — choose or install one in Settings → AI & Models');
     const m = globalThis.__mount(host, { ...base, live: false, autoRepair: false, autoBuild: true });
     await settle(600);
-    check('the model being unreachable is reported as an error', /Couldn't render/.test(text()) && /No model selected/.test(text()), text());
+    check('no model to ask is said as that, not as a drawing to fix', /No AI model is chosen yet/.test(text()) && !/couldn't be drawn/.test(text()), text());
     check('with Fix with AI on offer', !!button(/Fix with AI/));
     m.unmount();
 }
@@ -315,8 +315,8 @@ console.log('\n--- an unasked build the server declines ---');
     const m = globalThis.__mount(host, { ...widgetBase, live: false, autoRepair: true, autoBuild: true });
     await settle(600);
     check('a build this model already failed is not run again', globalThis.__widget.calls.filter(c => !c.opts.cacheOnly).length === 1);
-    check('…the offer says how it failed last time', /Its last build failed: the build is not an HTML document/.test(text()), text());
-    check('…and offers to try again, not an error card', !!button(/Try again/) && !/Couldn't render/.test(text()), text());
+    check('…the offer says how it failed last time', /didn't work last time/.test(text()) && /Technical details[\s\S]*the build is not an HTML document/.test(text()), text());
+    check('…and offers to try again, not an error card', !!button(/Try again/) && !/couldn't be drawn/.test(text()), text());
     m.unmount();
 
     globalThis.__widget.calls = [];
@@ -425,7 +425,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const plotBase = { kind: 'plot', language: 'plot', live: false, surface: 'assistant' };
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
-    const errorCard = () => /Couldn't render/.test(text());
+    const errorCard = () => /couldn't be drawn/.test(text());
     const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');

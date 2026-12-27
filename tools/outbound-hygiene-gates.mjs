@@ -195,9 +195,9 @@ try {
 
         // The learner's own attempt is still pending: with the right state the
         // server goes on to exchange the code (which the network spy refuses,
-        // so it answers "Could not reach", not "expired").
+        // so it answers "Can't reach", not "expired").
         const real = await api('/api/ai/openrouter/finish', { code: 'the-real-code', state });
-        check('the real return still finishes after a forged one', real.status === 502 && /^OpenRouter (could not|timed out|answered)/.test(real.json.error || ''), JSON.stringify(real));
+        check('the real return still finishes after a forged one', real.status === 502 && /^Can't reach OpenRouter\./.test(real.json.error || ''), JSON.stringify(real));
         // Ended at the pinned instant exactly: a hold that was never taken reads 0.
         check('the spent attempt lets the hold go', signInHold.heldUntil() === HOLD_AT, signInHold.heldUntil());
         signInHold.setHoldClock(null);

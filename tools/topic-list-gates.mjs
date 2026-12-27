@@ -291,7 +291,7 @@ for (const [what, effect, want] of [
     ['a topic that empties a phase: the title names both rows', async () => ({ removes: { id: 1, title: 'Mechanics', parent_id: null } }),
         [['showConfirm', 'Delete "Energy" and the phase "Mechanics"?', '"Mechanics" holds nothing else. You can bring both back from Recently deleted in Settings.']]],
     ['an unanswered lookup: nothing is asked, a toast names the topic', async () => { throw new Error('offline'); },
-        [['addToast', 'error', 'Failed to delete "Energy"']]],
+        [['addToast', 'error', '"Energy" wasn\'t deleted']]],
 ]) {
     globalThis.__deleteEffect = effect;
     board = await mountBoard(topics, {

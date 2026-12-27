@@ -800,7 +800,7 @@ for (const [how, broken] of [
     refuse = false;
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    check('a save the server refused: Submit again resends the same sitting without asking the checker again', checks === 1 && /Mastery|passed|score/i.test(m.host.textContent) && !/were not saved/.test(m.host.textContent),
+    check('a save the server refused: Submit again resends the same sitting without asking the checker again', checks === 1 && /Mastery|passed|score/i.test(m.host.textContent) && !/weren't saved|were not saved/.test(m.host.textContent),
         `checker asked ${checks} times; ${m.host.textContent.slice(0, 200)}`);
     m.done();
 }
@@ -840,7 +840,7 @@ for (const [how, broken] of [
     }
     // The first send may be stored, so the refused retry cannot say "not saved".
     check('a refused retry after an unconfirmed save still says the save could not be confirmed, never "not saved"',
-        /Couldn't confirm that your answers were saved/.test(afterRefused?.note || '') && !/were not saved/.test(afterRefused?.text || ''),
+        /Couldn't confirm that your answers were saved/.test(afterRefused?.note || '') && !/weren't saved|were not saved/.test(afterRefused?.text || ''),
         `note: ${JSON.stringify(afterRefused?.note)}`);
     check('lost save, then a refused one, then sent: one grading, one id, one score throughout',
         sent.length === 3 && checks === 1 && new Set(sent.map(s => `${s.attemptId} ${s.score}`)).size === 1,
@@ -871,7 +871,7 @@ for (const [how, broken] of [
     const text = m.host.textContent;
     check('a mastery check whose open answer timed out on a computer that is there: nothing submitted, it says it took too long',
         sent.length === 0 && /took too long/.test(m.host.querySelector('[data-unchecked-note]')?.textContent ?? '')
-            && !/were not saved/.test(text) && !/Mastery check passed|Not yet mastered/.test(text),
+            && !/weren't saved|were not saved/.test(text) && !/Mastery check passed|Not yet mastered/.test(text),
         `sent=${sent.length}; ${text.slice(0, 300)}`);
     m.done();
 }

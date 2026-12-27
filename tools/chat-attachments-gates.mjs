@@ -676,7 +676,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     URL.revokeObjectURL = u => { urls.revoked.push(u); };
 
     const stubs = {
-        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) });',
+        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) }); export const initReactI18next = { type: "3rdParty", init() {} };',
         'api': "export const api = { uploadAttachment: (...a) => globalThis.__chip.upload(...a), discardAttachment: async () => ({ removed: true }), attachmentFileUrl: id => '/files/' + id };",
         'attachImage': 'export const prepareImage = f => globalThis.__chip.prepare(f);',
         'viewer': 'export default function ImageViewer() { return null; } export const attachmentPictures = items => items;',

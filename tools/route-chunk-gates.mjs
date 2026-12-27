@@ -159,8 +159,8 @@ console.log('\n--- a chunk that never arrived ---');
     // already failed, so a "Try Again" here would be a button that cannot work.
     check('the screen offers a RELOAD, not a retry',
         /Reload/.test(text(host)) && !/Try Again/.test(text(host)), JSON.stringify(text(host).slice(0, 100)));
-    check('and it does not call it an unexpected error',
-        !/went wrong|unexpected error/i.test(text(host)), JSON.stringify(text(host).slice(0, 100)));
+    check('and it does not call it a crash',
+        !/stopped working/i.test(text(host)), JSON.stringify(text(host).slice(0, 100)));
     check('nothing re-imported behind the reader’s back', calls.n === 1, `${calls.n}`);
 }
 

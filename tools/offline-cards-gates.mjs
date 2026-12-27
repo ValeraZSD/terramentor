@@ -145,7 +145,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
-    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /failed to save/i.test(m)) && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
+    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
     check('...nor keeps a new build of the app from loading', p.g.canReloadNow());
     p.close();
 }
@@ -170,7 +170,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         says = 404;
         await p.comeBack();
         if (away) { c = card(); await p.wait(); }
-        check('a rating refused in the end is said, once', p.toasts().filter(m => /failed to save/i.test(m)).length === 1, p.toasts().join(' | '));
+        check('a rating refused in the end is said, once', p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length === 1, p.toasts().join(' | '));
         check('...and its card has no tick', !ticked(c.host) && !p.g.useStore.getState().feedDone[FCARD.key]);
         if (!away) {
             check('...no word on when it comes back, and nothing to undo', !/coming back|next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0, c.host.textContent.slice(-200));
@@ -202,9 +202,9 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     check('refused by way of another tab: the card has no tick and can be rated again', !ticked(c.host) && !/next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0
         && ratingButtons(c.host).length === 4 && ratingButtons(c.host).every(b => !b.disabled), c.host.textContent.slice(-200));
     check('...the question can be sent again', !p.g.useStore.getState().feedDone[QCARD.key] && p.buttons(q.host, 'Continue').length === 1, q.host.textContent.slice(-200));
-    const said = p.toasts().filter(m => /failed to save/i.test(m)).length;
+    const said = p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length;
     await p.comeBack();
-    check('...this tab says so too, and does not ask the server again', said >= 1 && p.toasts().filter(m => /failed to save/i.test(m)).length === said && p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.sent(CONSUME).length === 0,
+    check('...this tab says so too, and does not ask the server again', said >= 1 && p.toasts().filter(m => /^Your progress wasn't saved$/.test(m)).length === said && p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.sent(CONSUME).length === 0,
         `${said} said; ${p.toasts().join(' | ')}`);
     p.close();
 }
@@ -358,7 +358,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
         if (refused) says.set(9, true);
         await p.comeBack(600);
         if (refused) {
-            check('...the computer refuses one: the review does not call the ratings saved', p.toasts().some(m => /failed to save/i.test(m)) && !KEPT.test(words()) && !SAVED.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+            check('...the computer refuses one: the review does not call the ratings saved', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && !KEPT.test(words()) && !SAVED.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
             p.close();
             continue;
         }
@@ -414,7 +414,7 @@ for (const [view, surface, whole] of [['full-screen', 'GlobalFlashcardReview', '
     for (let i = 0; i < 2; i++) { await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); }
     check(`fixture: ${view} review, both cards rated and both ratings wait`, p.kept().length === 2 && /Session complete/.test(words()) && !words().includes(whole), `${p.kept().length} kept; ${words().slice(-200)}`);
     await p.comeBack(600);
-    check('...one is refused, of a card that is reported: it is not among the reviewed', p.toasts().some(m => /failed to save/i.test(m)) && words().includes(whole), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+    check('...one is refused, of a card that is reported: it is not among the reviewed', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && words().includes(whole), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
     p.close();
 }
 for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic', 'FlashcardView']]) {
@@ -436,7 +436,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     // On from the learning step too, where the rating leaves one.
     if (p.buttons(body, 'Reveal answer')[0]) await rate(2);
     await p.comeBack(600);
-    check('...which is refused: the card is still among the reviewed, for its first', p.toasts().some(m => /failed to save/i.test(m)) && /Session complete/.test(words()) && /You reviewed (all )?2 flashcards/.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+    check('...which is refused: the card is still among the reviewed, for its first', p.toasts().some(m => /^Your progress wasn't saved$/.test(m)) && /Session complete/.test(words()) && /You reviewed (all )?2 flashcards/.test(words()), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
     p.close();
 }
 {
@@ -453,7 +453,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.wait(200);
     await press(0);
     await p.comeBack(600);
-    const refused = p.toasts().some(t => /failed to save/i.test(t));
+    const refused = p.toasts().some(t => /^Your progress wasn't saved$/.test(t));
     p.net.routes['/api/ai/flashcards/9'] = () => json(early);
     await p.click(m.host.querySelector('button[aria-label="Undo the last rating"]') ?? p.buttons(m.host, 'Undo the last rating')[0]);
     await p.wait(300);
@@ -478,7 +478,7 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await press();
     check('fixture: a card reviewed, studied again, and its second rating waits', first && p.kept().length === 1 && /You reviewed 1 flashcard/.test(m.host.textContent), `${first} ${p.kept().length} kept; ${m.host.textContent.slice(-200)}`);
     await p.comeBack(600);
-    check('...which is refused: this round has reviewed no card', p.toasts().some(t => /failed to save/i.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
+    check('...which is refused: this round has reviewed no card', p.toasts().some(t => /^Your progress wasn't saved$/.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
     p.close();
 }
 {
