@@ -98,7 +98,6 @@ function answer(st, user) {
     }
     if (st === 'shape') return JSON.stringify({ shape: 'phased' });
     if (st === 'thinking') return user.includes(EDITED_GOAL) ? NEW_NOTES : NOTES;
-    // A summary that widens the goal, as a real one did.
     if (st === 'summary') return user.includes(EDITED_GOAL) ? NEW_SUMMARY : 'A course on English: reading, writing, speaking and listening.';
     if (st === 'categories') return JSON.stringify({ size: planSize, categories: [
         { title: 'Tenses', description: 'Verb tenses', sections: [1, 2] },
@@ -350,7 +349,6 @@ function stageBook(numbered) {
     };
     const add = db.prepare(`INSERT INTO staged_documents (id, title, original_filename, file_type, content, page_count, source_map, created_at)
         VALUES (?, 'scan-0041', 'scan-0041.pdf', 'pdf', ?, 3, ?, ?)`);
-    // Before it, a scan with no text yet: recovery may give it some.
     add.run(`${id}-scan`, '\n-- 1 of 1 --', JSON.stringify({ ...map, method: 'none', sections: [] }), new Date().toISOString());
     add.run(id, content, JSON.stringify(map), new Date().toISOString());
     return [`${id}-scan`, id];
