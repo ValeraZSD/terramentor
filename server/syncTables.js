@@ -51,6 +51,9 @@ const TABLE_LIST = [
     // part's one earlier version (server/savedLessons.js). The stream's copy of
     // the same parts is `feed_items`, a cache.
     ['lessons', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at', ['part_index']) }],
+    // Was a lesson text explained well: one row per text, named by it, so a tap
+    // on two copies is one rating (server/lessonRatings.js).
+    ['lesson_ratings', { class: 'content', uuid: true, sameAs: ['lesson_id', 'lessons'] }],
     ['documents', { class: 'content', uuid: true, derive: D([['node_id', 'nodes'], ['project_id', 'projects']], 'created_at', ['file_hash']) }],
     ['chat_conversations', { class: 'content', uuid: true, derive: D([['node_id', 'nodes']], 'created_at') }],
     ['media_files', { class: 'content', uuid: true, derive: D([['project_id', 'projects']], 'created_at', ['hash']) }],

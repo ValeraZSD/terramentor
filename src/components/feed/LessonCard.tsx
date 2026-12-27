@@ -3,6 +3,7 @@ import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
 import { explainRegion } from '../../utils/lessonSelection';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
+import LessonRating from './LessonRating';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
 import { api, newAttemptId } from '../../api';
@@ -283,6 +284,12 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         requestAnimationFrame(reread);
     };
 
+    // Asked wherever the part's text is, read or not; never of a part the
+    // learner reported, which is out of the lesson.
+    const rate = card.lessonId != null && !reported
+        ? <LessonRating lessonId={card.lessonId} rating={card.rating ?? null} />
+        : null;
+
     return (
         // One item: the line under a weak explain-back verdict opens this
         // part's own flag.
@@ -395,6 +402,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
+            {rate && (read || card.saved) && <div className="mt-5">{rate}</div>}
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : card.saved ? (
@@ -418,7 +426,8 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex justify-end">
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
+                    {rate && <div className="me-auto">{rate}</div>}
                     {/* Under "Not there yet" a primary "Got it" read as the
                         right answer to a wrong one: the way on stays, quietly,
                         and says what it is. Two buttons rather than a variant

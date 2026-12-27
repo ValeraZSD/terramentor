@@ -67,6 +67,8 @@ export const topicsWithState = (projectId) => {
     for (const s of stateQueries) for (const r of s.all(projectId)) ids.add(r.id);
     // A practice set this library's model wrote is the learner's too.
     for (const r of prep('SELECT DISTINCT node_id AS id FROM live_quizzes quizzes WHERE generated_by IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
+    // A rating taken back leaves its row (server/lessonRatings.js) and is no longer anything of theirs.
+    for (const r of prep('SELECT DISTINCT node_id AS id FROM lesson_ratings WHERE rating IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
     return ids;
 };
 /** Whether a topic holds anything of the learner's; `withState` is `topicsWithState`. */

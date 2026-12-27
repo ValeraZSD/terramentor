@@ -310,7 +310,7 @@ for (const t of UUID_TRAVELLING) {
             ? [keyOf(db, fk.table, fk.to, makeRow(fk.table))]
             : /INT/i.test(c.type) ? [Number(current ?? 0) + 1, 0, 1]
                 : /REAL|FLOA|DOUB|NUM/i.test(c.type) ? [Number(current ?? 0) + 0.25, 0.5]
-                    : [`changed-${++serial}`, '[]', '{}', '2026-12-02T10:00:00.000Z', 'in_progress', 'done', 'assistant', 'skipped', 'session', 'found', 'none'];
+                    : [`changed-${++serial}`, '[]', '{}', '2026-12-02T10:00:00.000Z', 'in_progress', 'done', 'assistant', 'skipped', 'session', 'found', 'none', 'good'];
         if (!c.notnull) candidates.push(null);
         let changed = false;
         clear();

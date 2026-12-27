@@ -63,6 +63,7 @@ export const OWNED_LISTS = Object.freeze({
     'answerLog.js#VERDICTS': ['right', 'partly', 'wrong', 'unsure', 'not_marked'],
     'instruments/contract.js#KINDS': ['item', 'session'],
     'lessonPrompts.js#PRE_OUTCOMES': ['answered', 'skipped'],
+    'lessonRatings.js#LESSON_RATINGS': ['good', 'not_good'],
 });
 const list = (name) => OWNED_LISTS[name];
 
@@ -233,6 +234,10 @@ const DECLARATION = {
         content: text(LONG), meta: json(TEXT, [site.id('$.sources[].documentId', 'documents')], isPlainObject),
         generated_by: json(SHORT, [], isPlainObject), source_hash: text(128),
         read_at: time(), reported: flag(), created_at: time(), superseded_at: time(),
+    },
+    lesson_ratings: {
+        lesson_id: ref('lessons'), node_id: ref('nodes'), part_index: int(0, 1e4),
+        rating: oneOf(list('lessonRatings.js#LESSON_RATINGS')), generated_by: json(SHORT, [], isPlainObject), rated_at: time(),
     },
     documents: {
         node_id: ref('nodes'), project_id: ref('projects'),
@@ -466,7 +471,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'a1d37b8d82d62dc76103d66296ab091d2f6b843f0edee50aca209639bc7b2222',
+    1: 'f7ff214c4f198b28d672c51dd2dc7db097b5295afcc34f3644d7f155764a0b32',
 });
 
 /**
@@ -1193,6 +1198,13 @@ const TABLE_RULES = {
     node_mastery(ctx, row) {
         const topic = ctx.prep('SELECT uuid FROM nodes /* with deleted */ WHERE id = ?').pluck().get(row.node_id);
         return topic === row.uuid ? null : { column: 'node_id', detail: 'a topic\'s estimate is named by its topic' };
+    },
+    // One row per lesson text, named by it; a text no longer kept leaves the name.
+    lesson_ratings(ctx, row) {
+        if (row.lesson_id == null) return null;
+        const lesson = ctx.prep('SELECT uuid, node_id FROM lessons WHERE id = ?').get(row.lesson_id);
+        if (lesson?.uuid !== row.uuid) return { column: 'lesson_id', detail: 'a rating is named by the lesson part it rates' };
+        return lesson.node_id === row.node_id ? null : { column: 'node_id', detail: 'a rating is in its lesson\'s topic' };
     },
 };
 

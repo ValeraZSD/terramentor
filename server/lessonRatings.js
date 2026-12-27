@@ -1,0 +1,56 @@
+// The learner's own word on a lesson part: was it explained well, or not.
+//
+// One row per lesson text (`lesson_ratings`, database.js), named by the row of
+// `lessons` it was given on, never by the part's place in the topic: a part
+// written again is a new text with no rating, and the old text keeps its own,
+// with the model that wrote it, after the text itself is gone.
+//
+// Not the "this is wrong" flag (itemReports.js): a rating takes nothing out of
+// the lesson, counts as no answer and is no evidence. It stays in the library:
+// no course file carries it and nothing here sends it anywhere.
+
+import { statementCache } from './statements.js';
+
+const stmt = statementCache();
+
+export const LESSON_RATINGS = Object.freeze(['good', 'not_good']);
+
+/**
+ * Give a lesson text its rating, change it, or take it back (`rating` null).
+ * A rating taken back keeps its row with no rating, so the learner's other
+ * copies hear of it as a change. Answers `{ rating }`, or null when the text
+ * is no longer kept or its topic was deleted.
+ */
+export function rateLesson(lessonId, rating) {
+    const lesson = stmt(`
+        SELECT l.id, l.node_id, l.part_index, l.generated_by
+        FROM lessons l JOIN live_nodes n ON n.id = l.node_id WHERE l.id = ?
+    `).get(lessonId);
+    if (!lesson) return null;
+    const at = new Date().toISOString();
+    if (rating === null) {
+        stmt('UPDATE lesson_ratings SET rating = NULL, rated_at = ? WHERE lesson_id = ? AND rating IS NOT NULL').run(at, lesson.id);
+    } else {
+        stmt(`
+            INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, generated_by, rated_at) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(lesson_id) DO UPDATE SET rating = excluded.rating, rated_at = excluded.rated_at
+            WHERE rating IS NOT excluded.rating
+        `).run(lesson.id, lesson.node_id, lesson.part_index, rating, lesson.generated_by, at);
+    }
+    return { rating };
+}
+
+/** The rating a lesson text has now, or null. */
+export const ratingOf = (lessonId) => stmt('SELECT rating FROM lesson_ratings WHERE lesson_id = ?').get(lessonId)?.rating ?? null;
+
+/**
+ * What a card needs to show and send a part's rating: the text it shows, by
+ * its record, and that text's rating. Empty when the part has no record.
+ */
+export function ratingFields(nodeId, partIndex) {
+    const row = stmt('SELECT id FROM lessons WHERE node_id = ? AND part_index = ? AND superseded_at IS NULL').get(nodeId, partIndex);
+    return row ? { lessonId: row.id, rating: ratingOf(row.id) } : {};
+}
+
+/** Whether a part of this topic has a rating that stands. */
+export const hasLessonRating = (nodeId) => !!stmt('SELECT 1 FROM lesson_ratings WHERE node_id = ? AND rating IS NOT NULL LIMIT 1').get(nodeId);

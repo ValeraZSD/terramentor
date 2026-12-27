@@ -1098,6 +1098,9 @@ export interface FeedCardCommon {
     nodeTitle: string;
 }
 
+/** The learner's word on how well a lesson part was explained (`server/lessonRatings.js`). */
+export type LessonRating = 'good' | 'not_good';
+
 export interface FeedLessonCard extends FeedCardCommon {
     kind: 'lesson';
     /** feed_items row id for generated lessons; null for degraded reading cards. */
@@ -1106,6 +1109,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     partCount: number;
     partTitle: string | null;
     markdown: string;
+    /** The record of the text shown, which a rating is given on; absent when
+     *  no model wrote the part for this lesson (a topic's own Overview). */
+    lessonId?: number;
+    rating?: LessonRating | null;
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
