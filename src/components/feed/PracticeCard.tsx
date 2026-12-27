@@ -303,8 +303,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // --- Render -------------------------------------------------------------
 
     const unreadIds = new Map(unread.map(u => [u.id, u.comment]));
-    const askAgain = !problem && unread.length > 0 && visionAvailable !== false && !done && (phase === 'brief' || phase === 'adjust');
+    const taking = phase === 'brief' || phase === 'adjust';
     const sentAsIs = refused !== null && refused === quad;
+    const askAgain = !problem && unread.length > 0 && visionAvailable !== false && !done && taking;
 
     const modeLabel = card.mode === 'document' ? t("Written work") : t("Drawing / construction");
 
@@ -400,7 +401,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 )}
 
                 <div ref={noticeRef} tabIndex={-1} className="outline-none">
-                    {(problem || photoWhy || askAgain) && (
+                    {(problem || askAgain || (photoWhy && taking)) && (
                         <div className="mt-4 flex gap-2">
                             <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
                             <div className="min-w-0 text-sm">
@@ -417,7 +418,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                                 </li>
                                             ))}
                                         </ul>
-                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
+                                        {(phase === 'brief' || sentAsIs) && (
+                                            <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
+                                        )}
                                     </>
                                 )}
                             </div>
