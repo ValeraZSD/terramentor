@@ -87,6 +87,7 @@ async function bring(id: number, it: Running): Promise<End> {
     try {
         const course = await downloadCourse(id, {
             signal: it.by.signal,
+            quiet: () => it.quiet,
             onShare: (share) => {
                 const percent = Math.min(ARRIVED, Math.floor(share * 100)), last = now.get(id);
                 if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', ...whose(), percent });
