@@ -284,8 +284,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         requestAnimationFrame(reread);
     };
 
-    // Asked wherever the part's text is, read or not; never of a part the
-    // learner reported, which is out of the lesson.
+    // Asked at the end of a part's own card, read or not (the earlier parts
+    // folded above a card have none); never of a part the learner reported,
+    // which is out of the lesson.
     const rate = card.lessonId != null && !reported
         ? <LessonRating lessonId={card.lessonId} rating={card.rating ?? null} />
         : null;

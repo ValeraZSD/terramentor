@@ -439,8 +439,9 @@ await require('esbuild').build({
             import QuestionCard from '../src/components/feed/QuestionCard';
             const act = React.act;
             globalThis.__gate = { useStore, api, act };
-            globalThis.__mount = (kind, card, onDone) => {
+            globalThis.__mount = (kind, given, onDone) => {
                 const Host = () => {
+                    const card = useStore(s => s.feedCards.find(c => c.key === given.key)) ?? given;
                     const done = useStore(s => !!s.feedDone[card.key]);
                     const handle = (k) => { onDone(k); useStore.getState().markFeedCardDone(k); };
                     return kind === 'lesson'
@@ -520,6 +521,40 @@ section('a lesson whose save was refused can be sent again, with the same attemp
     await click(button(m2.el, 'Got it, continue'));
     check('another lesson is another attempt id', !!sent[2]?.attemptId && sent[2].attemptId !== sent[0].attemptId, `${sent[2]?.attemptId}`);
     m2.unmount();
+}
+
+section('a rating of a lesson part: the last tap stands, and a refused one goes back');
+{
+    reset();
+    const card = { ...common, key: 'fi-rated', kind: 'lesson', feedItemId: 44, lessonId: 9, rating: null, partIndex: 1, partCount: 1, partTitle: 'De en het', markdown: 'Body text.', degraded: false, source: 'generated' };
+    useStore.setState({ feedCards: [card] });
+    const calls = [];
+    api.rateLesson = (id, rating) => new Promise((resolve, reject) => calls.push({ id, rating, resolve, reject }));
+    const m = globalThis.__mount('lesson', card, () => { });
+    const thumb = (label) => m.el.querySelector(`button[aria-label="${label}"]`);
+    const chosen = () => ['Yes', 'No'].filter(l => thumb(l)?.getAttribute('aria-pressed') === 'true').join();
+    const reply = async (how, value) => { await act(async () => { calls.at(-1)[how](value); }); await flush(); };
+    await click(thumb('Yes')); await click(thumb('No')); await click(thumb('No')); await click(thumb('No'));
+    check('four quick taps: shown at once, one request on its way', chosen() === 'No' && calls.length === 1, `${chosen()} ${calls.length}`);
+    check('nothing waits on it: the way on is there', !!button(m.el, 'Got it, continue'));
+    await reply('resolve', {});
+    check('...then the last tap alone is sent', calls.map(c => c.rating).join() === 'good,not_good', JSON.stringify(calls.map(c => c.rating)));
+    // The stream reloaded while the tap was on its way: the server had the earlier rating.
+    act(() => useStore.setState({ feedCards: [{ ...card, rating: 'good' }] }));
+    await reply('resolve', {});
+    check('...and it stands over a page loaded meanwhile', chosen() === 'No' && calls.length === 2, `${chosen()} ${calls.length}`);
+    check('a part rated down offers its own report dialog', !!button(m.el, 'Report it'), m.el.textContent.slice(0, 200));
+    await click(button(m.el, 'Report it'));
+    check('...the one its flag opens, and no request', document.querySelectorAll('[role=dialog]').length === 1 && calls.length === 2);
+    await click(button(document, 'Cancel'));
+    await click(thumb('Yes'));
+    await reply('reject', Object.assign(new Error('no'), { status: 500 }));
+    check('a refused tap goes back to the rating that is saved, and says so', chosen() === 'No' && /^Your rating was not saved/.test(errorToasts()[0]?.message), JSON.stringify([chosen(), errorToasts()]));
+    await click(thumb('Yes'));
+    await reply('reject', Object.assign(new Error('Lesson not found'), { status: 404 }));
+    check('a text no longer kept is not asked about again', !thumb('Yes') && /no longer kept/.test(errorToasts()[1]?.message) && m.el.textContent.includes('Body text.'), JSON.stringify(errorToasts()));
+    m.unmount();
+    useStore.setState({ feedCards: [] });
 }
 
 section('an answered question whose save was refused keeps the answer and sends it again');

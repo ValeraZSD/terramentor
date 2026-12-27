@@ -5,6 +5,7 @@ import { useStore } from '../../store';
 import { useServerDown } from '../../hooks/useServerDown';
 import { LessonRating as Rating } from '../../types';
 import { IconButton } from '../ui/Button';
+import { ReportLink } from '../ui/ReportItem';
 
 /**
  * Was this part explained well: one tap, at the end of a part a model wrote.
@@ -19,27 +20,37 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
     const askedId = useId();
     const press = (to: Rating) => void rateLesson(lessonId, rating === to ? null : to);
     const good = rating === 'good', bad = rating === 'not_good';
+    // The chosen thumb is filled and in the accent: a hovered one is grey too,
+    // and after a refused save the two looked equally chosen.
+    const icon = (on: boolean) => `h-4 w-4 ${on ? 'fill-current text-accent-fg' : ''}`;
     return (
-        <div role="group" aria-labelledby={askedId} className="flex items-center gap-1 text-sm text-secondary">
-            <span id={askedId} className="me-1">{t("Was this explained well?")}</span>
-            <IconButton
-                size="sm"
-                variant={good ? 'subtle' : 'quiet'}
-                label={t("Yes")}
-                aria-pressed={good}
-                disabled={down}
-                onClick={() => press('good')}
-                icon={<ThumbsUp className={`h-4 w-4 ${good ? 'fill-current' : ''}`} aria-hidden="true" />}
-            />
-            <IconButton
-                size="sm"
-                variant={bad ? 'subtle' : 'quiet'}
-                label={t("No")}
-                aria-pressed={bad}
-                disabled={down}
-                onClick={() => press('not_good')}
-                icon={<ThumbsDown className={`h-4 w-4 ${bad ? 'fill-current' : ''}`} aria-hidden="true" />}
-            />
+        <div>
+            <div role="group" aria-labelledby={askedId} className="flex flex-wrap items-center gap-x-2 text-sm text-secondary">
+                <span id={askedId}>{t("Was this explained well?")}</span>
+                <span className="inline-flex items-center gap-1">
+                    <IconButton
+                        size="sm"
+                        variant={good ? 'subtle' : 'quiet'}
+                        label={t("Yes")}
+                        aria-pressed={good}
+                        disabled={down}
+                        onClick={() => press('good')}
+                        icon={<ThumbsUp className={icon(good)} aria-hidden="true" />}
+                    />
+                    <IconButton
+                        size="sm"
+                        variant={bad ? 'subtle' : 'quiet'}
+                        label={t("No")}
+                        aria-pressed={bad}
+                        disabled={down}
+                        onClick={() => press('not_good')}
+                        icon={<ThumbsDown className={icon(bad)} aria-hidden="true" />}
+                    />
+                </span>
+            </div>
+            {/* A mistake is not told by a thumb: the part's own flag is up at
+                its top, off the screen by now, and the next part's is nearer. */}
+            {bad && <ReportLink ask={t("Is something in it wrong?")} />}
         </div>
     );
 }
