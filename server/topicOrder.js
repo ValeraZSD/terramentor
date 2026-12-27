@@ -1,10 +1,11 @@
 // server/topicOrder.js — the order of a set that mixes topics.
 //
-// Practice that mixes topics works because each question makes the learner
-// notice which kind it is (Rohrer et al. 2020); two in a row on one topic give
-// that away. A plain shuffle of ten questions from four topics holds such a pair
-// about five times in six. So the order is random, but only among the orders
-// with the fewest such neighbours.
+// Mixing kinds of problem makes the learner work out which kind each one is: it
+// raised scores in 54 maths classes (Rohrer et al. 2020, Journal of Educational
+// Psychology 112(1)). Two in a row on one topic give that away, and a plain
+// shuffle of ten questions from four topics holds such a pair about five times
+// in six. So the order is random, but only among the orders with the fewest
+// such neighbours.
 //
 // Used by the look back and a mock drawn from the course (mockExams.js) and by
 // photo rounds (photoPractice.js). Never by a mastery check, nor by a real past
