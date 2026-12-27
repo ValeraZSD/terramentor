@@ -16,7 +16,7 @@ import { useTapGuard } from '../../hooks/useTapGuard';
 import { Button, IconButton } from '../ui/Button';
 import { DialogFooter, FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
-import { LoadFailed } from '../LoadFailed';
+import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
 import { announce } from '../../utils/a11y';
@@ -153,6 +153,9 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         );
         return () => { here = false; };
     }, [found, tries]);
+    // As LoadFailed says: what the computer never answered for comes by itself once it does.
+    useReloadOnReturn(loadError != null, load);
+    useReloadOnReturn(openError != null, () => setTries(n => n + 1));
 
     const parts = useMemo(() => coverParts(shapes), [shapes]);
     const change = useMemo(() => cardChange(shapes, set), [set, shapes]);
