@@ -1853,12 +1853,12 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
             : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
             : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
                 : <>
-                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done">{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
                     {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
                 </>
         : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
             : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
-                : ended === 'owned' ? <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
+                : ended === 'owned' ? <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")} {t("Ask for harder words or another topic.")}</ActionState>
                     : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
     return (
         <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>

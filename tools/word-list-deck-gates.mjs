@@ -593,6 +593,22 @@ setWords(['de soeplepel']);
 await call('POST', `/api/projects/${secondTry}/deck/word-list/continue`);
 await waitIdle();
 check('...and Continue asks for its words again', same(frontsOf(secondTry), ['de soeplepel']) && deck.wordListStatus(secondTry) === null, JSON.stringify(frontsOf(secondTry)));
+// Stages made for words that all failed go with them, but not one the learner used.
+const allDisputed = Array.from({ length: 60 }, (_, i) => `qqq ${'abcdefghij'[i % 10]}${'abcdef'[Math.floor(i / 10)]}`);
+for (const w of allDisputed) { WRITES_TRANSLATION[w] = WRITES_TRANSLATION.qqq; TRUTH[w] = TRUTH.qqq; }
+const staged = await touchWhileChoosing(allDisputed, puts['a link']);
+const stagesOf = (id) => db.prepare('SELECT title FROM live_nodes n WHERE project_id = ? AND parent_id IS NOT NULL ORDER BY id').pluck().all(id);
+check('...and none of the stages made for them stays empty', deck.wordListStatus(staged)?.held === true && same(stagesOf(staged), []), JSON.stringify([deck.wordListStatus(staged), stagesOf(staged)]));
+// A card of the learner's own that a model wrote is not one of the list's.
+const theirCard = await touchWhileChoosing(['qqq'], (id, root) => db.prepare("INSERT INTO flashcards (node_id, front, back, generated_by) VALUES (?, 'eigen', 'own', '{}')").run(root));
+check('...and a card the assistant added there is not taken for one of the list', deck.wordListStatus(theirCard)?.held === true && deck.wordListStatus(theirCard).choosing === true, JSON.stringify(deck.wordListStatus(theirCard)));
+// Deleted while the words were chosen, then brought back: nothing failed.
+const broughtBack = await touchWhileChoosing(['de deegroller'], (id) => softDelete('projects', id));
+db.prepare('UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(broughtBack);
+check('a deck deleted while its words are chosen waits when it is brought back', deck.wordListStatus(broughtBack)?.held === true && deck.wordListStatus(broughtBack).choosing === true, JSON.stringify(deck.wordListStatus(broughtBack)));
+// Another list took the same word while this one was being chosen.
+const lateTwin = await touchWhileChoosing(['de zeef', 'de rasp'], () => deck.createWordListDeck({ name: 'Meanwhile', wordLanguage: 'nl', text: 'de zeef;sieve', examples: false }));
+check('a word another list took meanwhile is left out', same(frontsOf(lateTwin), ['de rasp']), JSON.stringify(frontsOf(lateTwin)));
 const keptOwned = await touchWhileChoosing(['de lepel'], puts['a link']);
 check('...and though the learner has every word: held, its words not chosen', listTasks().find(t => t.projectId === keptOwned)?.errorKey?.startsWith('You already have every word') && isLive(keptOwned) && deck.wordListStatus(keptOwned)?.choosing === true && deck.wordListStatus(keptOwned).held === true);
 const untouched = await touchWhileChoosing(['qqq'], () => { });

@@ -438,7 +438,8 @@ console.log('--- 7. a word list ---');
     await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'cancelled' }] }); });
     await wait(40);
     check('a deck written in part says what is there and what waits', /Deck made with 10 cards/.test(again.host.textContent) && /30 words do not have a card yet/.test(again.host.textContent), again.host.textContent);
-    for (const [ended, says] of [['owned', /already have every word/], ['none', /No words came back/], ['stopped', /Nothing was made/]]) {
+    check('...with no tick, which would say it is finished', !again.host.querySelector('[data-action-foot] .lucide-check'), again.host.querySelector('[data-action-foot]')?.innerHTML);
+    for (const [ended, says] of [['owned', /already have every word.*Ask for harder words or another topic/], ['none', /No words came back/], ['stopped', /Nothing was made/]]) {
         deck = { ...live(), live: false, ended };
         await act(async () => { globalThis.__setState({ aiTasks: [{ id: ended, kind: 'flashcards', status: 'error' }] }); });
         await wait(40);
