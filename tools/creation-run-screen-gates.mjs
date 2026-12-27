@@ -627,10 +627,12 @@ if (!HEAD) {
     check('...and the New course form gets the text and the files, once', JSON.stringify(screen.takeDraft()) === JSON.stringify(typed) && screen.takeDraft() === null);
     check('...and from then on the form alone: a second course from the task bar is not on offer', screen.retryForTask(heldTask) === undefined);
     check('...and its failed row leaves the task bar', globalThis.__dismissed?.includes('t9'));
+    globalThis.__dismissed = [];
     await show({ ...refused, projectId: 1, tree: course(2, 'cancelled') });
     await click(button('Open AI settings'));
     await elapse(400);
     check('half a course: it is kept as a course, so the form stays empty', !dialog() && screen.takeDraft() === null);
+    check('...and its row stays in the task bar, to continue from', !globalThis.__dismissed.length && typeof screen.retryForTask({ ...heldTask, projectId: 1 }) === 'function');
 
     section('the page counts what the islands show');
     await show({ tree: course(3) }, { landed: 1 });

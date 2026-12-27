@@ -625,11 +625,12 @@ export function closeCreationView() {
  *  the only holder of what was typed and of its files: it stays, for Try again
  *  in the task bar, and the New course form gets them too: whichever is used
  *  first has them alone (`takeDraft`, `retryCreationRun`), so one course is
- *  made and its files are not let go from under it. */
+ *  made and its files are not let go from under it. One with a course stays
+ *  in the task bar as well: that is where it is continued from. */
 export function leaveToSetUp(key: string) {
     const run = useCreationRuns.getState().runs[key];
     if (canRetry(run)) useCreationRuns.setState({ draft: { ...run.input }, draftOf: key, viewing: null });
-    else closeCreationView();
+    else useCreationRuns.setState({ viewing: null });
 }
 
 /** "Back" from a run that never made a project: the form, with what was typed. */
