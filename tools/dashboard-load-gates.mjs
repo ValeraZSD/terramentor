@@ -265,6 +265,10 @@ section('a hub that cannot load says so');
     s.close();
 }
 
+const LIST = /\/api\/projects$/;
+// Every copy: the due count asks for the list too, when a course is not in it.
+const answerList = async (s, list) => { let n = 0; while (await s.answer(LIST, list)) n++; return n > 0; };
+const answerNoHub = (s, id) => quiet(async () => { while (await s.answer(HUB(id), { error: 'Course not found' }, { status: 404 })) { /* every copy asked for */ } });
 section('a course that is not in the library says so, with the way to another one');
 {
     // An old link, or a course deleted on another device.
@@ -274,7 +278,7 @@ section('a course that is not in the library says so, with the way to another on
     await s.open(9);
     await s.answer(NODES(9), []);
     check('nothing is said before the server has answered', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
-    await quiet(async () => { while (await s.answer(HUB(9), { error: 'Course not found' }, { status: 404 })) { /* every copy */ } });
+    await answerNoHub(s, 9);
     check('it is not a failed load to try again', s.shown.at(-1) === 'gone' && !s.text().includes('Try again'), s.text().slice(0, 200));
     const go = s.button('Go to Courses');
     if (go) await s.act(async () => { go.click(); });
@@ -294,6 +298,40 @@ section('a course that is not in the library says so, with the way to another on
     s.close();
 }
 {
+    // An old link opened cold: the refusal comes before the list.
+    const s = page();
+    s.useStore.setState({ projects: [], projectsLoaded: false });
+    await s.open(9);
+    await s.answer(NODES(9), []);
+    await answerNoHub(s, 9);
+    check('a refusal that lands before the course list waits for it too', s.shown.join(' → ') === 'spinner', s.shown.join(' → '));
+    await s.act(async () => { s.useStore.setState({ projects, projectsLoaded: true }); });
+    check('…then the course is not found', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
+    s.close();
+}
+{
+    // Deleted on another device: this list still has it.
+    const s = page();
+    s.useStore.setState({ projectsLoaded: true });
+    await s.open(1);
+    await s.answer(NODES(1), []);
+    await answerNoHub(s, 1);
+    check('a listed course the server no longer has: the list is read again', await answerList(s, [projects[1]]));
+    check('…and the course is not found', s.shown.join(' → ') === 'spinner → gone', s.shown.join(' → '));
+    s.close();
+}
+{
+    // Added on another device: this list does not have it yet.
+    const s = page();
+    s.useStore.setState({ projects: [projects[1]], projectsLoaded: true });
+    await s.open(1);
+    await s.answer(NODES(1), outline(1));
+    await answerAllHubs(s, 1);
+    check('a course the list does not have yet: the list is read again', await answerList(s, projects));
+    check('…and its hub opens, never "Course not found"', s.shown.join(' → ') === 'spinner → hub1', s.shown.join(' → '));
+    s.close();
+}
+{
     const s = page();
     s.useStore.setState({ projects: [], projectsLoaded: false });
     await s.open(1);
@@ -302,7 +340,7 @@ section('a course that is not in the library says so, with the way to another on
     check('a course list that failed says it could not load, with Try again', s.text().includes("Couldn't load your study hub") && s.text().includes('Try again'), s.text().slice(0, 160));
     const again = s.button('Try again');
     if (again) await s.act(async () => { again.click(); });
-    check('…which asks for the list again', s.waiting(/\/api\/projects$/) === 1, String(s.waiting(/\/api\/projects$/)));
+    check('…which asks for the list again', s.waiting(LIST) === 1, String(s.waiting(LIST)));
     s.close();
 }
 

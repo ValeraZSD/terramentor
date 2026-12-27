@@ -343,6 +343,13 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
     check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy"]', JSON.stringify(names()));
+    globalThis.__copied = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { globalThis.__copied.push(t); } } });
+    await press(items().find(b => b.textContent.trim() === 'Copy'));
+    await settle(200);
+    check('Copy from the menu copies the code and says so to a screen reader',
+        globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
+        `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
     m.unmount();
 }
 

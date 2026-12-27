@@ -77,7 +77,15 @@ export default function StudyDashboard() {
         // topic finished in Study changes both.
         const { projects: courses, loadPaceData } = useStore.getState();
         if (courses.find(p => p.id === currentProjectId)?.deadline) void loadPaceData(currentProjectId);
-        void useStore.getState().loadDashboard(currentProjectId).then(result => {
+        void useStore.getState().loadDashboard(currentProjectId).then(async result => {
+            // The list on screen can be older than the course: added or deleted on
+            // another device since. When the two disagree the list is read again
+            // before the page says anything.
+            const { projects: listed, projectsLoaded: listHere, loadProjects } = useStore.getState();
+            const gone = (result.cause as { status?: number } | undefined)?.status === 404;
+            if (live && listHere && (result.success || gone) && listed.some(p => p.id === currentProjectId) === gone) {
+                await loadProjects({ silent: true });
+            }
             if (!live) return;
             setAsking(false);
             setAnsweredFor(currentProjectId);
@@ -87,12 +95,13 @@ export default function StudyDashboard() {
     }, [currentProjectId, attempt]);
     // The page needs the hub and the course's own row. Opened by its address, the
     // hub can answer before the list of courses, or the list can fail alone.
-    const listError = project || projectsLoaded ? null : projectsLoadError;
-    const failure = dashboard ? listError : loadError ?? listError;
+    const listError = project ? null : projectsLoadError;
+    const failure = project ? (dashboard ? null : loadError) : listError;
     const unloaded = failure != null;
     const loadAgain = () => {
-        if (listError != null) void useStore.getState().loadProjects({ silent: true });
         setAttempt(n => n + 1);
+        // Handed back, so Try again shows it is trying.
+        if (listError != null) return useStore.getState().loadProjects({ silent: true });
     };
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
@@ -124,7 +133,7 @@ export default function StudyDashboard() {
 
     // An old link, or a course deleted on another device: the list is here and
     // the course is not in it. Trying again would not bring it.
-    if (!project && projectsLoaded) {
+    if (!project && projectsLoaded && listError == null && answeredFor === currentProjectId) {
         return (
             <div className="flex-1 flex items-center justify-center page-canvas">
                 <div role="status" className="w-full max-w-sm mx-auto px-6 text-center">
