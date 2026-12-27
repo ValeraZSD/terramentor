@@ -311,12 +311,9 @@ function normalizeGrade(raw, exercise) {
     if (!raw || typeof raw !== 'object') return null;
 
     const rubric = exercise.rubric || [];
-    const byId = new Map(
-        (Array.isArray(raw.rubric_results) ? raw.rubric_results : [])
-            // An entry with no ruling in it leaves its point out, whatever it says.
-            .filter(r => r && r.id != null && String(r.met ?? '').trim())
-            .map(r => [String(r.id), r])
-    );
+    const entries = (Array.isArray(raw.rubric_results) ? raw.rubric_results : []).filter(r => r && r.id != null);
+    // An entry with no ruling in it leaves its point out, whatever it says.
+    const byId = new Map(entries.filter(r => String(r.met ?? '').trim()).map(r => [String(r.id), r]));
     // Rulings that name none of the points are not a mark: ask again.
     if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
     // Points listed as hidden count only with the place that hides them named.
@@ -324,7 +321,7 @@ function normalizeGrade(raw, exercise) {
     const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
     // Asked about the open points only (paperReading.js openPart), an answer that
     // names any other numbered them its own way: which is which is a guess.
-    if (rubric.some(p => p.of) && [...byId.keys(), ...hidden].some(id => !rubric.some(p => p.id === id))) return null;
+    if (rubric.some(p => p.of) && [...entries.map(r => String(r.id)), ...hidden].some(id => !rubric.some(p => p.id === id))) return null;
 
     // Build results from the AUTHORED rubric, not the model's list: a model that
     // returns five results for a four-point rubric, or renames an id, must not be
@@ -516,7 +513,8 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         // JSON, so the refusal lands in `raw` and never parses. Catch it here or
         // the fallback below spends a second call re-asking a blind model.
         if (!grade && isUnreadable(pass.raw)) {
-            return nothing(pass.raw);
+            // Too short to be a mark, and not the word for a blank page: no reading of the photo.
+            return nothing(isBlankOrRefusal(pass.raw) ? pass.raw : '');
         }
     } catch (err) {
         if (err?.name === 'AbortError') throw err;

@@ -104,7 +104,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
     // The notice stands above the photo and the buttons below it, so on a phone
     // the answer to "Scan & submit" would be off screen.
-    useEffect(() => { if (refused) noticeRef.current?.focus(); }, [refused]);
+    useEffect(() => { if (refused || problem) noticeRef.current?.focus(); }, [refused, problem]);
 
     // The button that opened the picker goes with the photo before it.
     useEffect(() => { if (source) submitRef.current?.focus({ preventScroll: true }); }, [source]);
@@ -250,7 +250,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 keepUnread(card.key, result.unread ?? []);
                 // The marker gave no reading of it: this same photo may be sent again.
                 if (result.again) setProblem(why);
-                else { setPhotoWhy(why); setRefused(quad); announce(why); }
+                else { setPhotoWhy(why); setRefused(quad); }
+                announce(why);
             } else {
                 setProblem(serverText(result) ?? null);
             }

@@ -485,7 +485,7 @@ check('a second photo that shows no more is not asked about again either', ids(n
 
 const two = await paperTopic('PH');
 await send(two.row, { r2: 'unreadable', r4: 'unreadable' });
-pageStray = [{ id: 'r4', met: true, comment: 'nobody asked' }];
+pageStray = [{ id: 'r4', met: null, comment: 'nobody asked' }];
 const stray = await send(two.row, { r2: false });
 pageStray = [];
 check('a second look that rules on a point nobody asked about settles nothing', stray.status === 'error' && ids(practiceCard(two.node) ?? {}) === 'r2,r4', JSON.stringify(stray));

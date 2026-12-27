@@ -23,7 +23,7 @@ import { parseJsonOrNull } from './jsonRepair.js';
 
 /** The marker's word on one point (AI_PROMPTS.paper_grade_visual): true, false or "unreadable". @param {{ met?: unknown } | undefined} hit */
 export const isMet = (hit) => /^true$/i.test(String(hit?.met).trim());
-/** Any word that is neither a yes nor a no: "illegible", "cannot tell". @param {{ met?: unknown } | undefined} hit */
+/** Any word that is neither `true` nor a kind of no: "illegible", "cannot tell". @param {{ met?: unknown } | undefined} hit */
 export const isUnread = (hit) => !isMet(hit) && !/^(false|no|not met|partial|partially|partly|missing|wrong|incorrect|incomplete)$/i.test(String(hit?.met).trim());
 
 /** The points a look could not rule on: where each is on the page, never what the others were marked. @param {{ results: Ruling[] }} grade @returns {Unread[]} */
