@@ -305,7 +305,10 @@ export function reconcile() {
             if (own || row.key_origin) storeKey(row, '', '');
         }
     }
-    if (savedId !== row.id) writeSetting('ai_active_connection', String(row.id));
+    if (savedId !== row.id) {
+        writeSetting('ai_active_connection', String(row.id));
+        db.prepare('UPDATE ai_connections SET used_at = ? WHERE id = ?').run(now(), row.id);
+    }
     return row.id;
 }
 
@@ -342,8 +345,8 @@ export function saveKeyFor(key, baseUrl) {
         const ident = identityOf({ ai_provider: 'openai', ai_openai_base_url: base });
         const saved = allRows();
         const held = activeKey();
-        // Connections may share one key: the one at the address the rows name was
-        // in use, and of two at that address the one used last.
+        // Connections may share one key: the one at the address the rows name is
+        // meant, and of two at that address the one used last.
         const holders = key || baseUrl || !held.key ? [] : saved
             .filter(r => r.key_origin === held.origin && keyOf(r).key === held.key)
             .sort((a, b) => String(b.used_at || '').localeCompare(String(a.used_at || '')));

@@ -1199,6 +1199,29 @@ ai.clearActiveKey();
         conns.saveKeyFor('');
         check(`...with one key for two connections at ${where} too`, saved(second) === '' && saved(first) === 'same-key' && !ai.activeKey().stored, JSON.stringify([saved(first), saved(second)]));
     }
+    {
+        const { ds } = start();
+        const first = conns.addConnection({ kind: 'custom', baseUrl: A, apiKey: 'same-key', model: 'm' });
+        const second = conns.addConnection({ kind: 'custom', baseUrl: A, apiKey: 'same-key', model: 'm' });
+        conns.useConnection(second);
+        conns.useConnection(ds);
+        db.prepare("UPDATE ai_connections SET used_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(second);
+        put('ai_openai_base_url', A);
+        const used = conns.listConnections().activeId;
+        local();
+        conns.saveKeyFor('');
+        check('...also when it came into use by its address', used === first && saved(first) === '' && saved(second) === 'same-key', JSON.stringify([used, first, saved(first), saved(second)]));
+    }
+    {
+        start();
+        const a = conns.addConnection({ kind: 'custom', baseUrl: A, apiKey: 'same-key', model: 'm' });
+        const b = conns.addConnection({ kind: 'custom', baseUrl: B, apiKey: 'same-key', model: 'm' });
+        conns.useConnection(b);
+        local();
+        db.prepare("UPDATE ai_connections SET used_at = '2099-01-01T00:00:00.000Z' WHERE id = ?").run(a);
+        conns.saveKeyFor('');
+        check('...and the address goes before the time of use', saved(b) === '' && saved(a) === 'same-key', JSON.stringify([saved(a), saved(b)]));
+    }
     for (const plan of [false, true]) {
         start();
         db.prepare('DELETE FROM ai_connections').run();
