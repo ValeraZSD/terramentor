@@ -7,7 +7,7 @@ import {
 } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { buildTodayBriefingContext } from './today.js';
-import { formatSourceContext, resolveCitations } from './citations.js';
+import { formatSourceContext, resolveCitations, withoutCitations } from './citations.js';
 import { webSearchEnabled } from './webContext.js';
 import {
     alreadyRan, chatTools, createTailGuard, extractToolTail, hasDocumentTools, hasWebTool, isToolRefusalError,
@@ -16,6 +16,8 @@ import {
 } from './aiTools.js';
 import { getUiLanguage } from './language.js';
 import { passageTitle } from './libraryReads.js';
+import { chunkStretch } from './lessonSources.js';
+import { citationsFor, readCitations } from './passageLinks.js';
 import { keywordPassages, questionWords } from './passageSearch.js';
 import { findInChatsTool } from './chatSearch.js';
 import { settingsTools } from './settingsTools.js';
@@ -25,7 +27,7 @@ import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, MARKS_SA
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
-    chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
+    chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp, withoutSendStamp,
 } from './chatContext.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { activeGenerations } from './creationRuns.js';
@@ -62,7 +64,7 @@ function withActions(row) {
         const parsed = row.actions ? JSON.parse(row.actions) : null;
         if (Array.isArray(parsed) && parsed.length) actions = parsed;
     } catch { /* not JSON: the message still renders */ }
-    return { ...row, actions };
+    return { ...row, actions, ...(row.citations !== undefined ? { citations: readCitations(row.citations) } : {}) };
 }
 
 /**
@@ -111,7 +113,7 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
 
     // Each passage is named by its page too ("exam.pdf, page 4"), so the
     // Sources line under the answer opens the document where the answer read it.
-    const items = chunks.map(c => ({ title: passageTitle(c), content: c.content }));
+    const items = chunks.map(c => ({ title: passageTitle(c), content: c.content, documentId: c.document_id, ...(chunkStretch(c.document_id, c.chunk_index) ?? {}) }));
 
     // Whether a web lookup is on the wire is the setting alone; the model decides
     // mid-answer whether it needs it. Library tools are always on: local, free,
@@ -576,6 +578,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // Handed back on the terminal frame with the stored content: a client that
     // swaps in the resolved answer needs positions measured in it too.
     let finalActions = null;
+    // The sentences it took from a source, each with the words that support it.
+    let finalCitations = null;
     // Who wrote it and what its setting markers replace, as stored: the client
     // shows both without reading the conversation back.
     let answeredBy = null;
@@ -590,7 +594,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let othersReadBefore = false;
     // Read as it will be stored: a photo marker taken out of the middle of another
     // marker would leave a setting nobody had judged.
-    const answerText = () => stripSendStamp(resolveCitations(photoTurn.place(fullResponse, { append: !signal.aborted }).text, ragSources).text);
+    const answerText = () => stripSendStamp(resolveCitations(photoTurn.place(fullResponse, { append: !signal.aborted }).text, ragSources, ragItems.map(i => i.content)).text);
     // The markers that were judged. A stored answer with any other waits for a press,
     // whatever was taken out of it in between.
     const markersOf = (text) => JSON.stringify([settingMarkersIn(text), markersUnclear(text)]);
@@ -614,7 +618,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     };
     // The photos the stored answer placed, as the screen draws them.
     let finalPhotos = [];
-    const terminal = () => ({ content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos });
+    const terminal = () => ({ content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations });
     const changesMade = () => toolCalls.flatMap(c => c.change ?? []);
     const saveAssistant = () => {
         // A turn that changed something happened, words or not.
@@ -633,27 +637,32 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         // The stored text and its lookup rows, measured in that same text.
         const stored = (placedText) => {
-            const content = stripSendStamp(resolveCitations(placedText.text, ragSources).text);
-            const calls = placedText.placed.length || placedText.text !== fullResponse
+            const moved = placedText.placed.length || placedText.text !== fullResponse
                 ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))
                 : toolCalls;
-            return { content, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '' }) : null };
+            // The stamp goes first: a mark is placed by the stored words before it.
+            const { text: raw, calls } = withoutSendStamp(placedText.text, moved);
+            const resolved = resolveCitations(raw, ragSources, ragItems.map(i => i.content));
+            const content = resolved.text;
+            const citations = citationsFor(resolved.marks, ragItems);
+            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw, stored: content, reasoning: keptReasoning || '', sources: ragSources, contents: ragItems.map(i => i.content) }) : null };
         };
         const whole = { append: !signal.aborted };
         const photos = photoTurn.place(fullResponse, whole);
-        ({ content: finalContent, actions: finalActions } = stored(photos));
+        ({ content: finalContent, actions: finalActions, citations: finalCitations } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
         // `held` is how the page, and a reload, tell a change to make from one
         // that waits for a press; what it would replace is kept for its Undo.
         before = settingsReplaced(finalContent);
         answeredBy = chatModelIdentity(() => firstChoice('conversation'));
-        const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before, citations) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
                 keptReasoning,
                 finalActions ? JSON.stringify(finalActions) : null,
                 answeredBy ? JSON.stringify(answeredBy) : null,
-                before ? JSON.stringify(before) : null);
+                before ? JSON.stringify(before) : null,
+                finalCitations ? JSON.stringify(finalCitations) : null);
         const messageId = Number(info.lastInsertRowid);
         // A photo that cannot be kept is left out, its marker with it; the
         // answer is stored anyway.
@@ -666,9 +675,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             try {
                 const again = stored(photoTurn.placeKept(fullResponse, photos.placed, finalPhotos.map(p => p.uuid), whole));
                 const replaced = settingsReplaced(again.content);
-                db.prepare('UPDATE chat_messages SET content = ?, actions = ?, settings_before = ? WHERE id = ?')
-                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, replaced ? JSON.stringify(replaced) : null, messageId);
-                ({ content: finalContent, actions: finalActions } = again);
+                db.prepare('UPDATE chat_messages SET content = ?, actions = ?, settings_before = ?, citations = ? WHERE id = ?')
+                    .run(again.content, again.actions ? JSON.stringify(again.actions) : null, replaced ? JSON.stringify(replaced) : null, again.citations ? JSON.stringify(again.citations) : null, messageId);
+                ({ content: finalContent, actions: finalActions, citations: finalCitations } = again);
                 before = replaced;
             } catch (e) {
                 console.error('[chat photos] could not tidy the answer:', e.message);
@@ -1004,7 +1013,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // A lookup line held back from the screen is no part of it.
             const guarded = !tryNativeTools || nativeRefusedNow || !ragTools.length;
             const streamed = guarded ? extractToolTail(fullResponse, ragTools).head : fullResponse;
-            const unmarked = (text) => (text.trim() ? resolveCitations(placeChatPhotos(text, []).text, []).text : '');
+            const unmarked = (text) => (text.trim() ? withoutCitations(placeChatPhotos(text, []).text) : '');
             fullResponse = unmarked(streamed);
             streamedMore = fullResponse ? streamed.length - fullResponse.length : 0;
             thinkingChars = thinkingText.length;
