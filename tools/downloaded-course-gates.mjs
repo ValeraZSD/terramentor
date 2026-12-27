@@ -688,6 +688,24 @@ scenario('an outline keeps what was answered while the computer cannot save the 
     c.check('…and at no moment it counted fewer', all.length > 0 && all.every((n) => n === 2), all);
 });
 
+scenario('the courses not kept here are listed while the computer cannot save an answer', async (c) => {
+    const g = await c.device();
+    const mine = course(2), other = course(1);
+    const tab = await c.open(g, 'store');
+    await tab.run(inPage.keep, mine.id);
+    await c.off(g, tab);
+    c.expect((await tab.run(inPage.rate, mine.node, mine.cards[0], 'easy')).name);
+    const listed = () => tab.run(() => t.useStore.getState().projects.map((p) => p.id));
+    await tab.run(() => t.useStore.getState().loadProjects());
+    c.check('fixture: without the computer only the one kept here is listed', same(await listed(), [mine.id]), await listed());
+    await c.back(g, tab, (r) => (r.id ? { status: 500 } : 'pass'));
+    c.check('back, and it cannot save the answer: the others are listed all the same', await until(async () => (await listed()).includes(other.id), 15_000), await listed());
+    c.check('fixture: the answer still waits', (await tab.run(inPage.waiting)) === 1, await tab.run(inPage.waiting));
+    g.rule = UP;
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…and it is sent once the computer can save it', await until(async () => (await tab.run(inPage.waiting)) === 0, 30_000), await tab.run(inPage.waiting));
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
