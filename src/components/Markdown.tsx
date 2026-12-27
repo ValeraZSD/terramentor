@@ -295,6 +295,7 @@ const renderSideCode = (language: string, code: string) => (
         <CodeHighlight language={language} value={code} padding="0" />
     </div>
 );
+const renderSideLink = (address: string) => <MarkdownLink href={address}>{address}</MarkdownLink>;
 
 /**
  * Renderers for element names that are not HTML, so `Components` (keyed by the
@@ -335,7 +336,7 @@ const htmlComponents: Components = {
         // answers are prepared for it, so elsewhere the fence stays code.
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
             const block = preparedCompares.has(value) ? parseCompareOnce(value) : null;
-            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
+            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} renderLink={renderSideLink} />;
             // One the preparation did not reach (inside a quote) was not
             // counted and may still be arriving: its words, never a card and
             // never the fence's source.

@@ -671,12 +671,16 @@ export function compareTopicIds(content: string): number[] {
 
 export interface DiffRun { text: string; changed: boolean }
 
-const TOKEN = /[\p{L}\p{N}]+(?:['’][\p{L}]+)*|\s+|[^\s\p{L}\p{N}]/gu;
+/** A web address standing in the text, without the punctuation after it, as the
+ *  renderer links it: one word to compare, and a link where it is marked. */
+const ADDRESS = /(?<![\p{L}\p{N}])https?:\/\/[^\s<>[\]|`()]*[^\s<>[\]|`()?!.,:;*_~'"]/giu;
+const TOKEN = new RegExp(`${ADDRESS.source}|[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)*|\\s+|[^\\s\\p{L}\\p{N}]`, 'giu');
 const isWord = (t: string) => /[\p{L}\p{N}]/u.test(t);
 /** Markdown a side would lose if it were drawn as marked words. */
 const MARKDOWN_SIGNS = /[`$*_#|<>[\]~\\]|^\s*(?:[-+]|\d+[.)])\s|\n\s*\n/m;
-/** An address the renderer makes a link of on its own (GFM): marked words would lose it. */
-const BARE_LINK = /https?:\/\/\S|\bwww\.\S|[^\s@]@[^\s@]+\.[^\s@]/i;
+/** What the renderer makes a link of on its own (GFM) and `ADDRESS` does not
+ *  read whole: `www.`, a mail address, brackets in a web address. */
+const OTHER_LINK = /https?:\/\/\S|\bwww\.\S|[^\s@]@[^\s@]+\.[^\s@]|\0\S*\(/i;
 const DIFF_TOKENS_MAX = 300;
 /** Bold and italic around words: a model writing a fix tends to bold what it
  *  changed, which the marks already show. */
@@ -687,8 +691,9 @@ const EMPHASIS = /(?<![\p{L}\p{N}\\*_])([*_])(?=\S)([^*_\r\n]*?[^*_\s])\1(?![\p{
  * Where a side's words can be marked: its first paragraph with bold and italic
  * taken off (the marks say what changed instead), and the paragraphs after it,
  * such as a translation of the sentence, drawn as written under it. Null when
- * the first paragraph holds other markdown (maths, code, a link, bare or not, a list), which
- * marked words would lose.
+ * the first paragraph holds other markdown (maths, code, a written link, a
+ * list), which marked words would lose. A bare web address is kept: it is
+ * compared as one word and drawn as a link (`addressPieces`).
  */
 export function diffLead(text: string): { lead: string; rest: string } | null {
     const cut = /\r?\n[ \t\r]*\n/.exec(text);
@@ -701,7 +706,23 @@ export function diffLead(text: string): { lead: string; rest: string } | null {
         if (next === lead) break;
         lead = next;
     }
-    return MARKDOWN_SIGNS.test(lead) || BARE_LINK.test(lead) ? null : { lead, rest };
+    // Underscores inside an address are not italic: taken off, it leads elsewhere.
+    if (String(head.match(ADDRESS)) !== String(lead.match(ADDRESS))) return null;
+    const words = lead.replace(ADDRESS, '\0');
+    return MARKDOWN_SIGNS.test(words) || OTHER_LINK.test(words) ? null : { lead, rest };
+}
+
+/** A marked run's text cut at its web addresses, which are drawn as links. */
+export function addressPieces(text: string): { text: string; address: boolean }[] {
+    const out: { text: string; address: boolean }[] = [];
+    let at = 0;
+    for (const m of text.matchAll(ADDRESS)) {
+        if (m.index > at) out.push({ text: text.slice(at, m.index), address: false });
+        out.push({ text: m[0], address: true });
+        at = m.index + m[0].length;
+    }
+    if (at < text.length) out.push({ text: text.slice(at), address: false });
+    return out;
 }
 
 /**

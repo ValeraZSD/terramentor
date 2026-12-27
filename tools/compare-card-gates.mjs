@@ -834,7 +834,11 @@ section('the drawing, in the real renderer');
     check('a whole pair inside a quote is drawn as its words, beside the card that is drawn', root.querySelectorAll('[data-compare]').length === 1
         && /Hello[\s\S]*Hallo/.test(root.querySelector('blockquote')?.textContent ?? '') && !/side:/.test(root.textContent), root.innerHTML.slice(-900));
     draw(block('before: See https://example.com/a now.\nafter: See https://example.com/a today.'));
-    check('a bare link in a fix stays a link', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2, root.innerHTML.slice(0, 900));
+    check('a bare link in a fix stays a link, and the changed words beside it stay marked', root.querySelectorAll('[data-compare] a[href="https://example.com/a"]').length === 2
+        && /now/.test(root.querySelector('del')?.textContent ?? '') && /today/.test(root.querySelector('ins')?.textContent ?? ''), root.innerHTML.slice(0, 1200));
+    draw(block('before: See https://example.com/a.\nafter: See https://example.com/_b_/c.'));
+    check('…a changed address goes where it is written, underscores included', !!root.querySelector('[data-compare] a[href="https://example.com/a"]')
+        && !!root.querySelector('[data-compare] a[href="https://example.com/_b_/c"]'), root.innerHTML.slice(0, 1200));
 
     draw(block('side: English\nHello\nside: Dutch\nHallo'), 'lesson');
     check('outside the assistant the card is not drawn (lessons are a separate decision)', !root.querySelector('[data-compare]'));
@@ -966,7 +970,7 @@ section('Add card, mounted: what is asked, and when Add is offered');
         const host = doc.createElement('div');
         doc.body.appendChild(host);
         const r = createRoot(host);
-        await act(() => r.render(React.createElement(CompareCard, { block: parseCompare('side: English\nHello\nside: Dutch\nHallo'), renderText: s => s, renderCode: (_l, c) => c })));
+        await act(() => r.render(React.createElement(CompareCard, { block: parseCompare('side: English\nHello\nside: Dutch\nHallo'), renderText: s => s, renderCode: (_l, c) => c, renderLink: a => a })));
         await act(async () => { host.querySelector('button').click(); });
         await settle();
         check('a Copy that could not happen says so, and stays there to press again', globalThis.__toasts?.some(a => a[0] === 'error' && a[1] === 'Could not copy')
