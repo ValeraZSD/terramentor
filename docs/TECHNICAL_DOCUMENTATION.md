@@ -318,10 +318,16 @@ asks nothing; or `local` with a reason, "on this computer only": `damaged` (its
 bytes here do not hash to its name), `too_large`, `wrong_type`, or `over_plan`
 (the site's plan has no room: asked again every round); or `refused` with a
 reason, for bytes from the master this computer would not store. `local` and
-`refused` files are looked at again on a recheck (`fileRound(..., { recheck })`,
+`refused` files are looked at again on a whole recheck (`fileRound(..., { recheck: true })`,
 which also asks the master again about every `both` file, in case its files
 went back to an older backup than its rows, and fetches a file lost from this
-disk). A restored master clears the
+disk); the app itself never runs one. The driver makes the first round of each day a recheck of the
+`both` files alone (`recheckDue`, `recheck: 'settled'`), and starts one when a day
+passed without a round: a master that went back to a backup
+taken between a row and its file moved no number, so nothing else tells. A row can
+also come before its file is up, and no news tells when it is: while a file is
+waiting the driver tries again after 1, 5, 15 and 60 minutes, then every 6 hours,
+from the start for each new one. A restored master clears the
 `both` and `refused` marks. A part on the master already as long as its file
 (a rename that failed) is judged and stored at the next ask. A row whose file has not arrived is counted as waiting
 (`fileState`) and its route answers 404, which the card shows as its
@@ -778,8 +784,14 @@ every case only when `courseReadiness` finds 4 topics and 10 questions it can
 mark alone. A deck, an archived course and a finished one get none. A look back is
 a course draw (`drawCourseMock(…, {lookBack: true})`, `exam_papers.look_back = 1`)
 of 10 questions with no clock: the topics practised longest ago take a question
-each first. Its result has no range and no pass line; it writes the same `mock`
-practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
+each first. Its questions, like any course draw's, are laid out by
+`spreadTopics` (`server/topicOrder.js`), in a random order. Three topics or more:
+the fewest neighbours from one topic. Mostly two topics (the others fewer than
+half the second one): up to three in a row, since strict turns would give the
+next one away. A topic too large to keep apart: no run more than one longer than
+the set needs, or three. The order is stored in `exam_paper_parts.position`, so
+an open one keeps it. A look back's result has no range and no pass line; it
+writes the same `mock` practice rows a mock does. "Not now" stamps `projects.look_back_skipped_at`.
 A look back left open stops being offered as Continue once put off, once 14 days
 old, or inside the mock window. Start on such a one finishes it when anything was
 answered (the answers count), else drops it (`discardSitting`), and draws a fresh

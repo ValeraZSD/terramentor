@@ -1225,19 +1225,35 @@ async function drawApart(topics, threshold) {
  * @param {boolean} [opts.includeArchived]
  * @param {boolean} [opts.refresh] rebuild even if the cache is warm
  * @param {boolean} [opts.redraw] lay the whole map out again: every place moves
- * @param {boolean} [opts.names] false: ask no model to name what is new; a later build does
+ * @param {boolean} [opts.names] false: ask no model for region names now. The next
+ *   build asked for without it does, also one answered from the cache.
  */
 const inflight = new Map();
 const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
 /** The presses the map was drawn again for since the server started. */
 const pressesDone = new Set();
 
+/** The naming a build with `names: false` left for the next one, or null. @type {(() => void) | null} */
+let namesOwed = null;
+
 export function buildAtlas(opts = {}) {
+    const built = joinBuild(opts);
+    // On the side: whoever joins a running build gets that same promise back.
+    if (opts.names !== false) built.then((map) => {
+        if (!map.available) return; // its topics may be gone; the next map drawn replaces them
+        const name = namesOwed;
+        namesOwed = null;
+        name?.();
+    }, () => { /* the caller hears of a failed build */ });
+    return built;
+}
+
+function joinBuild(opts) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
     const key = opts.redraw ? redrawKey(opts.includeArchived)
-        : `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${edition}|${opts.names !== false}`;
+        : `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${edition}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));
@@ -1250,7 +1266,7 @@ async function buildAtlasNow({
     includeArchived = false,
     refresh = false,
     redraw = false,
-    names: naming = true,
+    names: nameNow = true,
 } = {}, sig) {
     // A library with no topics has nothing to map, whatever the model; that
     // is the reason to give, not the embedding model.
@@ -1261,7 +1277,7 @@ async function buildAtlasNow({
     if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.', true);
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
-    if (!refresh && !redraw && cache.key === key && cache.value && (cache.naming || !naming)) return cache.value;
+    if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
     // Whoever asks from here on waits for the new map.
     if (redraw) invalidateAtlas();
     let began = edition;
@@ -1382,7 +1398,7 @@ async function buildAtlasNow({
     // The build yields, so a write meanwhile can split the result. Answer with
     // it, but cache only if the library is still the one the key describes.
     if (edition === began && signature(includeArchived) === sig) {
-        cache = { key, value, naming, plain: regionSimilarity == null && !includeArchived };
+        cache = { key, value, plain: regionSimilarity == null && !includeArchived };
         if (cache.plain) drawnSignatures = summaries.map(r => r.signature).filter(Boolean);
     }
 
@@ -1393,7 +1409,9 @@ async function buildAtlasNow({
     // `onNamed` drops the atlas cache, because the cache key does not read region
     // names. It is a callback, not an import: regionNaming.js importing this
     // module back would be a cycle that `node --check` cannot see.
-    if (naming) scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() });
+    const name = () => { scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() }); };
+    namesOwed = nameNow ? null : name;
+    if (nameNow) name();
 
     return value;
 }

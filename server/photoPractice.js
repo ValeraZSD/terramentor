@@ -6,8 +6,10 @@
 // Look-alike categories are learned from many short trials, each answered and
 // corrected at once (Kellman), with the categories MIXED (Kornell & Bjork 2008;
 // Carvalho & Goldstone 2014) and a mistaken pick seen beside the real thing (Kang
-// & Pashler 2012). So a round mixes every kind of the course, avoids two photos of
-// one kind side by side, and a wrong pick answers with both photos.
+// & Pashler 2012). So a round mixes every kind of the course and spreads the photos
+// of one kind (topicOrder.js: a round of mostly two kinds may show a few of one in
+// a row, since strict turns would give the next away), and a wrong pick answers
+// with both photos.
 //
 // ## What the learner names
 //
@@ -43,6 +45,7 @@ import { standingRefs } from './itemReports.js';
 import { statusError } from './clientError.js';
 import { answerKey, answerLabel, answerSpellings } from './photoCards.js';
 import { statementCache } from './statements.js';
+import { spreadTopics } from './topicOrder.js';
 
 /** A round's length when the screen does not ask for another. */
 export const ROUND_SIZE = 12;
@@ -140,33 +143,6 @@ export function practiceState(projectId) {
     };
 }
 
-/**
- * Lay out a round from one list per topic so that no two neighbours share a
- * topic when that can be avoided, and as few do as possible when it cannot.
- * Each list keeps its own order. Greedy: next comes the topic with the most
- * still to place, never the one just placed; that leaves the fewest
- * neighbours possible, max(0, largest - rest - 1).
- */
-export function interleave(groups) {
-    const left = groups.map(g => [...g]);
-    const out = [];
-    let last = -1;
-    for (;;) {
-        let best = -1;
-        for (let i = 0; i < left.length; i++) {
-            if (!left[i].length || i === last) continue;
-            if (best < 0 || left[i].length > left[best].length) best = i;
-        }
-        if (best < 0) {
-            if (last >= 0 && left[last].length) best = last;
-            else break;
-        }
-        out.push(left[best].shift());
-        last = best;
-    }
-    return out;
-}
-
 /** When each photo was last answered here: uuid -> ISO time. */
 function lastAsked(nodeIds) {
     const out = new Map();
@@ -228,11 +204,8 @@ export function drawRound(projectId, { size = ROUND_SIZE } = {}) {
     ranked.sort((a, b) => order(a.x, b.x) || a.pass - b.pass || a.r - b.r);
     const picked = kinds.map(() => []);
     for (const c of ranked.slice(0, want)) picked[c.i].push(c.x);
-    // The order kinds enter the layout in is shuffled, so a round does not
-    // always open on the course's first one.
     const all = new Map(kinds.map(k => [k.key, k]));
-    const lanes = shuffle(kinds.map((k, i) => ({ k, photos: picked[i] })).filter(l => l.photos.length));
-    const laid = interleave(lanes.map(l => l.photos.map(x => ({ k: l.k, ...x }))));
+    const laid = spreadTopics(kinds.map((k, i) => picked[i].map(x => ({ k, ...x }))));
     return {
         items: laid.map(({ k, p, t }) => ({
             photo: p.uuid,

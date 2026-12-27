@@ -18,7 +18,7 @@ import { CompareFootContext } from './CompareCard';
 import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlocks';
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
 import { ChoiceButtons } from './AssistantChoices';
-import { screenItems } from '../utils/itemReportStore';
+import { learnerPage } from '../utils/learnerPage';
 import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
 import MessageAttachments from './attachments/MessageAttachments';
@@ -31,6 +31,7 @@ import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
 import { photoSegments } from '../utils/photoMarkers';
+import { pieceCitations } from '../utils/citeMarks';
 import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
@@ -38,7 +39,7 @@ import { taskStateKey } from '../utils/taskList';
 import SettingChanges from './SettingChanges';
 import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
-import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
+import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto, Citation } from '../types';
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
@@ -80,7 +81,9 @@ import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
-import { askInTalk, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
+import { askInTalk, clearTalkNotice, forgetPreparedIn, preparedSeen, takeTalkDraft, useTalk } from './talk/talk';
+import { useAssistantCovered } from './talk/TalkLine';
+import { useTalkTopic } from './talk/TalkWay';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -145,6 +148,9 @@ function typingIsCheap(): boolean {
 
 /** The drawer's resolved labels, read by the Add card foot under a side-by-side pair. */
 const CompareLabels = createContext<Record<number, ResolvedTarget>>({});
+
+/** The least of a prepared change's foot that shows its button. */
+const BUTTON_PX = 24;
 
 function CompareFoot({ card, turnKey }: { card: CompareCardProposal; turnKey: string }) {
     return <CompareCardAdd card={card} labels={useContext(CompareLabels)} turnKey={turnKey} />;
@@ -1025,6 +1031,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 rows = await api.getConversationMessages(id);
             } catch (e: any) {
                 if (!/not found/i.test(String(e?.message))) throw e;
+                forgetPreparedIn(id);
                 if (conversationIdRef.current !== id) return null;
                 setAsking(null);
                 switchTo(null);
@@ -1222,7 +1229,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // assistant to RE-READ an answer is at least as common as asking a new
         // question. There the learner taps the box when they mean to type.
         if (!typingIsCheap()) return;
-        const id = requestAnimationFrame(() => inputRef.current?.focus());
+        // While a talk goes on its bar has the message box's place.
+        const id = requestAnimationFrame(() => (useTalk.getState().phase === 'idle' ? inputRef.current : talkBarRef.current)?.focus());
         return () => cancelAnimationFrame(id);
     }, [open, inputRef]);
 
@@ -1511,6 +1519,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
@@ -1524,6 +1533,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     if (typeof evt.content === 'string' && evt.content.trim()) {
                         settledContent = evt.content;
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
+                        settledCitations = Array.isArray(evt.citations) ? evt.citations as Citation[] : null;
                     }
                     settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
@@ -1590,6 +1600,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     actions: rows,
                     ...wroteIt,
                     ...(settledContent != null && settledPhotos?.length ? { photos: settledPhotos } : {}),
+                    ...(settledContent != null && settledCitations?.length ? { citations: settledCitations } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(shown);
@@ -1804,7 +1815,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const talk = useTalk.getState();
         if (talk.over && talk.conversationId === conversationIdRef.current) {
             const held = new Set(messagesRef.current.map(m => m.id));
-            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
+            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) || !content.trim() ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
             if (said.length) {
                 messagesRef.current = [...messagesRef.current, ...said];
                 setMessages(messagesRef.current);
@@ -1915,6 +1926,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         // …and the photos THAT text places (server/chatPhotos.js).
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // Reasoning arrived: the server keeps a failed turn that got this far
         // (its question and the trace), so its failure is read from history.
         let reasoned = false;
@@ -1923,10 +1935,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             const stream = api.streamAssistant(message, {
                 conversationId: conversationIdRef.current,
                 // WHERE the learner is, as ids; the server reads what is there.
-                // The items are refs and what the screen showed of their
-                // answer: "this question is wrong" is checked against the key
-                // the server holds, never a copy the client sent.
-                context: { view, projectId: currentProjectId, nodeId: selectedNodeId, feedItemId: feedFocusItemId, items: screenItems() },
+                context: learnerPage(),
                 attachments: sentAttachments.map(a => a.id),
                 // A pressed answer: if the turn fails as a background task, its
                 // retry must leave the composer alone too.
@@ -1934,7 +1943,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -2036,6 +2045,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
                 const settledPics = settledPhotos as ChatPhoto[] | null;
+                const settledCites = settledCitations as Citation[] | null;
                 const stored = !!settledText?.trim() || (!full.trim() && !!settledRows);
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
@@ -2049,6 +2059,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
                     ...wroteIt,
                     ...(stored && settledPics?.length ? { photos: settledPics } : {}),
+                    ...(stored && settledCites?.length ? { citations: settledCites } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(stored && settledText ? settledText : full);
@@ -2120,7 +2131,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // stored a new question, so the log is read to show what it holds.
             else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
-    }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
+    }, [streaming, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
     // The model cannot answer, and the panel knows it before anything is
     // typed: AI turned off, or no model on the list a chat turn reads (the
@@ -2234,7 +2245,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const talkBegun = useTalk(s => s.begun);
     const talkKept = useTalk(s => s.kept);
     const talkConversation = useTalk(s => s.conversationId);
-    const talkTitle = useTalk(s => s.title);
+    const talkTopic = useTalkTopic();
     /** From the first word until the line saying what it cost is put away. */
     const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
     /** Words of a talk stand in the log: what a new chat says of itself does not belong around them. */
@@ -2291,7 +2302,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [talking, open, inputRef]);
     const heldIds = useMemo(() => new Set(messages.map(m => m.id)), [messages]);
 
-    const openConversation = (c: ChatConversation, messageId?: number) => {
+    const openConversation = (c: Pick<ChatConversation, 'id'>, messageId?: number) => {
         if (streaming) return;
         // Only the talk itself brings the view to its newest words, not coming back to it later.
         if (!talking) followTalkRef.current = false;
@@ -2362,6 +2373,95 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .finally(() => setLoadingHistory(false));
     };
 
+    // Changes the tutor prepared in a talk: the line under the header speaks of each until its answer is in view
+    // here, and its press brings the conversation up.
+    const prepared = useTalk(s => s.prepared);
+    const bringPrepared = useTalk(s => s.showPrepared);
+    const covered = useAssistantCovered();
+    const inSight = open && !covered && !showList;
+    /** Their answers in the conversation on screen, oldest first. */
+    const preparedHere = useMemo(() => prepared.filter(b => b.in === conversationId).map(b => b.id), [prepared, conversationId]);
+    // Those that came while the learner could not see them (the assistant closed or covered, on its list or another
+    // conversation): more may have been said since, so the first of them is what opens.
+    const missedRef = useRef(new Set<number>());
+    /** The newest that was brought up as it came. */
+    const followedRef = useRef(0);
+    /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
+     *  check found), so the button at its foot stays until the reader touches the log. */
+    const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
+    useEffect(() => {
+        for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
+        if (!open || covered || streaming || loadingHistory || !prepared.length) return;
+        if (!preparedHere.length) {
+            if (!bringPrepared || talking) return;
+            useTalk.setState({ showPrepared: false });
+            openConversation({ id: prepared[prepared.length - 1].in });
+            return;
+        }
+        if (bringPrepared) { useTalk.setState({ showPrepared: false }); setShowList(false); }
+        if (showList) return;
+        const missed = preparedHere.find(id => missedRef.current.has(id));
+        const newest = preparedHere[preparedHere.length - 1];
+        for (const id of preparedHere) missedRef.current.delete(id);
+        if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
+        // Scrolled up in what was said, the reader is left where they are.
+        else if (newest > followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
+        // The newest left may be an older one, once the last was seen.
+        followedRef.current = Math.max(followedRef.current, newest);
+    }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
+    useEffect(() => {
+        if (!boxShown) return;
+        // Away from it, or on to the next question: it has been seen.
+        if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
+        return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`, () => setBoxShown(null));
+    }, [boxShown, open, streaming, showList, conversationId, docked, scroll]);
+    // Closed again before it could go there: a later opening is for something else.
+    const wasOpenRef = useRef(open);
+    useEffect(() => {
+        if (wasOpenRef.current && !open) useTalk.setState({ showPrepared: false });
+        wasOpenRef.current = open;
+    }, [open]);
+    // Seen is a box that stands in the view to its foot, where its button is; what is under it in the answer (read
+    // aloud, copy) does not count.
+    useEffect(() => {
+        const log = scroll.ref.current;
+        const content = scroll.contentRef.current;
+        if (!inSight || loadingHistory || !preparedHere.length || !log || !content) return;
+        const look = () => {
+            const view = log.getBoundingClientRect();
+            preparedSeen(preparedHere.filter(id => {
+                const row = content.querySelector(`[data-message-id="${id}"]`);
+                const box = (row?.querySelector('[data-answer-foot]')?.previousElementSibling ?? row)?.getBoundingClientRect();
+                return box && box.bottom >= view.top + BUTTON_PX && box.bottom <= view.bottom + 8;
+            }));
+        };
+        // From the next frame: by then the log stands where it is brought or was left, and a page in the background draws none.
+        const first = requestAnimationFrame(look);
+        log.addEventListener('scroll', look, { passive: true });
+        const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look);
+        watch?.observe(content);
+        return () => { cancelAnimationFrame(first); log.removeEventListener('scroll', look); watch?.disconnect(); };
+    }, [inSight, loadingHistory, preparedHere, messages, boxShown, docked, scroll]);
+    // The conversation on screen was read before they were stored, or could not be read since: once more, and what
+    // is still not in it was deleted.
+    const soughtRef = useRef(new Set<number>());
+    useEffect(() => {
+        if (!inSight) soughtRef.current.clear();
+        if (!inSight || loadingHistory || streaming || talking) return;
+        const lacking = preparedHere.filter(id => !heldIds.has(id) && !soughtRef.current.has(id));
+        if (!lacking.length) return;
+        for (const id of lacking) soughtRef.current.add(id);
+        const reading = loadHistory(conversationId);
+        const seq = loadSeqRef.current;
+        reading
+            .then(rows => {
+                if (rows && loadSeqRef.current === seq) preparedSeen(lacking.filter(id => !rows.some(m => m.id === id)));
+                // A question went out or it was read again meanwhile: these rows may be older, so it is looked up again.
+                else for (const id of lacking) soughtRef.current.delete(id);
+            })
+            .catch(() => { /* read again when the assistant is next opened */ });
+    }, [inSight, loadingHistory, streaming, talking, preparedHere, heldIds, conversationId, loadHistory]);
+
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
         if (streaming) return false;
@@ -2369,6 +2469,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (c.id === conversationIdRef.current) setAsking(null);
         try {
             await api.deleteConversation(c.id);
+            forgetPreparedIn(c.id);
             setConversations(prev => prev.filter(x => x.id !== c.id));
             setSearchFound(prev => (prev ? { ...prev, rows: prev.rows.filter(x => x.id !== c.id) } : prev));
             if (c.id === conversationIdRef.current) { switchTo(null); resetView(); setShowList(true); }
@@ -2580,7 +2681,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             )}
 
             <AssistantHeader status={status} loading={status ? statusStale : statusLoading}
-                about={talking ? `Google Gemini · ${talkTitle || tr("Talk with the tutor")}` : undefined}>
+                about={talking ? `Google Gemini · ${talkTopic || tr("Talk with the tutor")}` : undefined}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams or a talk runs: what is
                         written or said belongs to the conversation on screen. */}
@@ -2689,16 +2790,17 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // then, and only the first, so the rest are lists and no
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
-                    const prepared = writes.cards.length + writes.reports.length
+                    // The text of the pieces drawn so far: a repeated sentence is counted from the top.
+                    let drawnText = '';
+                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
+                    const prepared = choices.length + changesOf(m.actions).length + settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
-                        + changesOf(m.actions).length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
                     const mark = marks.get(m.id);
-                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     return (
                     <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
@@ -2765,6 +2867,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     }
                                                     const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     const shown = settings.length ? plainSettingWords(drawn) : drawn;
+                                                    const cited = pieceCitations(m.citations, drawnText, seg.text);
+                                                    drawnText += `${seg.text}\n`;
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
@@ -2779,6 +2883,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             surface="assistant"
+                                                            citations={cited}
                                                             messageId={savedMessageId(m.id)}
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />
@@ -2908,7 +3013,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 are an instruction to this app, and mean
                                                 nothing anywhere else. */}
                                             {(body.trim() || prepared) && (writes.breaks.length + writes.catchUps.length === 0 || body.trim().length > 200) && (
-                                                <div className="flex items-center gap-1">
+                                                <div data-answer-foot="" className="flex items-center gap-1">
                                                     <ReadAloudButton
                                                         find={b => {
                                                             // Every rendered piece of THIS answer, as one text.

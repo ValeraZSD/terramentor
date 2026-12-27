@@ -14,6 +14,7 @@ import { liftChangeTriggers, restoreChangeTriggers, syncIsOn } from './syncChang
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
 import { stampUnstampedLessons } from './topicSource.js';
+import { NOW_ISO, NOT_REPORTED } from './sqlText.js';
 import {
   BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
 } from './schemaGuard.js';
@@ -1270,10 +1271,9 @@ try {
 // topic the part was written from (server/topicSource.js); a part from before
 // the stamp gets the topic as it was then (below), so it can only say "changed"
 // about an edit made after it was written.
-// At every start, lesson rows with no record get one (idempotent). `NOW_ISO` is
-// declared further down; its text is inlined.
+// At every start, lesson rows with no record get one (idempotent).
 try {
-  const LESSON_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+  const LESSON_NOW = NOW_ISO;
   // A meta field of the row `r`, or NULL when the meta is not JSON (a trigger
   // that failed on it would fail the write to the stream with it).
   const field = (r, key) => `json_extract(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.${key}')`;
@@ -1825,34 +1825,15 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// The sentences an answer took from a source, each with the words that support
+// it (server/passageLinks.js). Null for a turn that cited nothing and for every
+// turn written before the column.
+addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
 
-/**
- * `now` as a string that compares correctly against a stored ISO timestamp.
- *
- * **`datetime('now')` does not.** It renders `YYYY-MM-DD HH:MM:SS`, while
- * `Date.toISOString()`, which every writer stores, renders
- * `YYYY-MM-DDTHH:MM:SS.sssZ`. The comparison is a plain string compare and 'T'
- * sorts after ' ', so a card due earlier today read as not due until the next UTC
- * midnight.
- *
- * `strftime` with the ISO shape matches `toISOString()` and, unlike wrapping the
- * column in `datetime(...)`, keeps `idx_flashcards_next_review` usable.
- */
-export const NOW_ISO = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-
-/**
- * A feed row the learner reported as wrong (server/itemReports.js) is closed
- * with `result.reported` and stays in its slot so the topic's plan moves past
- * it. It is neither taught text nor a lesson read, so every reader of either
- * adds this clause. `json_valid` first, so a non-JSON result reads as
- * unreported. A declaration, so the startup sweep above can use it.
- */
-export function NOT_REPORTED(col = 'result') {
-  return `COALESCE(json_extract(CASE WHEN json_valid(${col}) THEN ${col} END, '$.reported'), 0) = 0`;
-}
+export { NOW_ISO, NOT_REPORTED };
 
 // `projects.hours_per_day` is dropped: it never reached a date (the allocator
 // multiplied by it and divided by it again). A column nothing writes still
@@ -2562,6 +2543,14 @@ addColumnIfMissing('explain_backs', 'follow_ups', 'TEXT');
 addColumnIfMissing('projects', 'made_from', 'TEXT DEFAULT NULL');
 // The same, for a source Read staged before its course exists.
 addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
+// The page or video a document's text was read from, so a passage of it can be
+// opened where it lives (server/passageLinks.js). No row for a file. A table of
+// this computer's own rather than a column of `documents`: a column would be
+// sent to copies whose build refuses one it does not know (server/syncWire.js).
+db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    url TEXT NOT NULL
+)`);
 // A mock exam drawn from the course's own questions (server/mockExams.js) is a
 // question set in the past paper's tables, kept apart from any attempt at it:
 // `source` 'course' (a draw) or 'paper' (a past paper); `pass_right` the real

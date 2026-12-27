@@ -36,6 +36,9 @@ const LIMB = 0.34;
 /** A light under a name loses this much of itself, from this many pixels beside it on. */
 const UNDER = 0.6;
 const UNDER_PX = 10;
+/** The glow of a phase that is written falls to this once the next one lights up, in so many seconds: what glows is the phase that is named. */
+const PAST = 0.4;
+const PAST_S = 1.6;
 
 export interface Place {
     u: Vec3;
@@ -198,11 +201,20 @@ export function createLights(look: LightsLook): Lights {
 
         // ---- rings and lights, the ones already lit first
         g.globalCompositeOperation = 'source-over';
-        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number }[] = [];
+        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number; phase: number; glow: number }[] = [];
         let k = 0;
         for (const p of m.tree) for (const s of p.sections) for (const t of s.topics) {
             const q = at(t.id);
-            if (q) topics.push({ t, q, lit: litFrom(t, q.p) + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0)) });
+            if (q) topics.push({ t, q, lit: litFrom(t, q.p) + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0)), phase: p.i, glow: 1 });
+        }
+        let next = Infinity;
+        for (let i = topics.length - 1, first = Infinity; i >= 0; i--) {
+            const x = topics[i];
+            if (topics[i + 1] && topics[i + 1].phase !== x.phase) next = first;
+            first = Math.min(first, x.lit + FLIGHT_S);
+            // The whole course glows again when it is done.
+            const past = ease(clamp((now - next) / PAST_S, 0, 1)) * (m.end === null ? 1 : 1 - ease(clamp((now - m.endedAt) / PAST_S, 0, 1)));
+            x.glow = 1 - (1 - PAST) * past;
         }
         const order = topics.filter(x => Number.isFinite(x.lit)).sort((a, b) => a.lit - b.lit || a.t.n - b.t.n);
         const before = new Map(order.map((x, i) => [x.t.id, i ? order[i - 1] : null]));
@@ -210,13 +222,13 @@ export function createLights(look: LightsLook): Lights {
 
         // The ground round what is written is lit first, under every light: one lit land, not dots with edges.
         g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-        for (const { q, lit } of topics) {
+        for (const { q, lit, glow } of topics) {
             const on = clamp((now - lit - (still ? 0 : FLIGHT_S)) / (still ? 0.4 : 1.4), 0, 1);
-            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * (dark ? 0.3 : 0.34));
+            if (on > 0) stamp(g, halo, q.x, q.y, POOL * zoom, q.on * ease(on) * glow * (dark ? 0.3 : 0.34));
         }
         g.globalCompositeOperation = 'source-over';
 
-        for (const { t, q, lit } of topics) {
+        for (const { t, q, lit, glow } of topics) {
             const up = ease(clamp((now - q.p.at - t.i * STAGGER_S) / RISE_S, 0, 1));
             const flown = still ? now - lit : now - lit - FLIGHT_S;
             const glowed = clamp(flown / (still ? 0.4 : 0.22), 0, 1);
@@ -242,7 +254,7 @@ export function createLights(look: LightsLook): Lights {
                 const wave = over >= 0 && !still ? Math.exp(-(((over - 0.15 - (t.n / Math.max(1, m.done)) * 1.1) / 0.16) ** 2)) : 0;
                 const a = q.on * glowed;
                 g.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * (0.78 + 0.22 * Math.max(bloom, wave)));
+                stamp(g, halo, q.x, q.y, (24 + 30 * bloom + 18 * wave) * zoom, a * Math.max(glow, bloom) * (0.78 + 0.22 * Math.max(bloom, wave)));
                 g.globalCompositeOperation = 'source-over';
                 g.globalAlpha = a;
                 g.beginPath();

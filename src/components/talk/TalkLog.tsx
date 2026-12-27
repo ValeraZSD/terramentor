@@ -2,6 +2,7 @@ import { useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Search } from 'lucide-react';
 import { useTalk } from './talk';
+import { useLookingWords } from './useTalkWords';
 
 /** A sentence that is whole as it stands: an ellipsis after its full stop would read as a slip. */
 const ENDED = /[.?!…。！？।؟]["'”’»)]*$/;
@@ -45,15 +46,17 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
     const heard = useTalk(s => s.heard);
     const said = useTalk(s => s.said);
     const next = useTalk(s => s.next);
-    const looking = useTalk(s => s.looking);
+    const looking = useTalk(s => s.looking !== null);
+    const { head: where } = useLookingWords();
     const running = useTalk(s => s.phase !== 'idle');
     // Once it is over, LostWords says what became of them.
     const unsaved = running && turns.some(turn => turn.id === null);
-    const waiting = turns.filter(turn => turn.id === null || !held.has(turn.id));
+    // One without words holds only a prepared change, which the log above draws once it has read it.
+    const waiting = turns.filter(turn => turn.text.trim() && (turn.id === null || !held.has(turn.id)));
 
     useLayoutEffect(onGrow, [onGrow, waiting.length, unsaved, heard, said, next, looking]);
 
-    if (!waiting.length && !heard && !said && !next && looking === null) return null;
+    if (!waiting.length && !heard && !said && !next && !looking && !unsaved) return null;
     return (
         <div data-talk-log="" className="space-y-4">
             {waiting.map(turn => (turn.role === 'user' ? <Mine key={turn.key} text={turn.text} /> : <Tutors key={turn.key} text={turn.text} />))}
@@ -64,10 +67,10 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
                 </p>
             )}
             {heard.trim() && <Mine open text={onePause(heard)} />}
-            {looking !== null && (
+            {looking && (
                 <p className="flex items-center gap-2 text-sm text-secondary">
                     <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 break-words">{t("Looking in your files…")}</span>
+                    <span className="min-w-0 break-words">{where}</span>
                 </p>
             )}
             {said.trim() && <Tutors text={said.trim()} />}
