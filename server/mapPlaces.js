@@ -432,6 +432,8 @@ async function separateRegions(regions) {
     }
 }
 
+const nextTo = (a, b) => angleBetween(a.u, b.u) - a.cap - b.cap <= NEXT_TO;
+
 /** The largest place among a course's `lands`: those that lie next to each other. */
 function largestPlace(lands) {
     const left = new Set(lands);
@@ -440,7 +442,7 @@ function largestPlace(lands) {
         if (!left.delete(first)) continue;
         const place = [first];
         for (const r of place) for (const o of left) {
-            if (angleBetween(r.u, o.u) - r.cap - o.cap <= NEXT_TO) { left.delete(o); place.push(o); }
+            if (nextTo(r, o)) { left.delete(o); place.push(o); }
         }
         const topics = place.reduce((n, r) => n + r.members.length, 0);
         if (topics > most) { most = topics; home = place; }
@@ -471,11 +473,14 @@ async function bringHome(regions, owners) {
         const still = [];
         for (const r of away) {
             await breathe();
-            const others = regions.filter(o => o !== r), home = homes.get(owners.get(r));
-            const own = ownLands(new Map(others.map(o => [o, owners.get(o)])), owners.get(r), r.centroid).filter(o => home.has(o));
+            const others = regions.filter(o => o !== r), course = owners.get(r), home = homes.get(course);
+            // Another of its lands that is away as well is no reason to stay away.
+            const asked = others.filter(o => owners.get(o) !== course || home.has(o));
+            const own = ownLands(new Map(asked.map(o => [o, owners.get(o)])), course, r.centroid);
             if (!own.length) { still.push(r); continue; }
             r.u = findSpot(others, r, own);
-            home.add(r);
+            // Where there was no room beside them, the next is not to come to it.
+            if (own.some(o => nextTo(r, o))) home.add(r);
             any = true;
         }
         away = still;
@@ -803,7 +808,8 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
     // Drawn without them, a map would lose the places of every topic still to come.
     const refuse = () => { throw Object.assign(learnerError(k('Some topics are not mapped yet. Redraw the map once they are.')), { status: 409 }); };
     if (redraw && early()) refuse();
-    // Archived topics never shape the map: they are seated on it.
+    // Archived topics never shape the map: they are seated on it, and a land they make larger
+    // pushes its neighbours a little.
     const active = topics.filter(t => !t.archived);
     const shaping = active.length ? active : topics;
 

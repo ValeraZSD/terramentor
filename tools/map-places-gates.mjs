@@ -41,7 +41,7 @@ const { default: db, vecAvailable } = await import(B + 'database.js');
 const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas, redrawAtlas } = await import(B + 'atlas.js');
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
-const { capsFor, growMap, offer, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
+const { capsFor, gatherCourses, growMap, offer, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
 const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
@@ -532,6 +532,7 @@ const mix = (...parts) => unit(parts[0][0].map((_, d) => parts.reduce((a, [s, w]
 const gap = (a, b) => (angleBetween(a.u, b.u) - a.cap - b.cap) * DEG;
 const homeIn = (map, id) => map.find(r => r.members.some(m => m.id === id));
 const ofCourse = (map, course) => map.filter(r => r.members.filter(m => m.project_id === course).length * 2 > r.members.length);
+const asLands = (map) => map.regions.map(r => ({ ...r, members: r.topics.map(t => ({ id: t.id, project_id: t.projectId })) }));
 /** How many separate places a course has: its lands, those side by side counted as one. */
 const placesOfCourse = (map, course) => {
     const left = new Set(ofCourse(map, course));
@@ -746,7 +747,7 @@ const withoutIt = await buildAtlas({ redraw: true });
 // Topics it shares make a region larger, and its neighbours, rim to rim with it, give way a little.
 const gaveWay = Math.max(...withIt.regions.map((r, i) => angleBetween(r.u, withoutIt.regions[i]?.u ?? r.u) * DEG));
 check('...without their having a say in it', lively.ids.every(id => sameSeat(withIt, withoutIt, id)) && withIt.regions.length === withoutIt.regions.length
-    && gaveWay < 4, `${gaveWay.toFixed(2)}°`);
+    && gaveWay < 4 && placesOfCourse(asLands(withIt), lively.p) === 1, `${gaveWay.toFixed(2)}°, ${placesOfCourse(asLands(withIt), lively.p)} places`);
 
 console.log('\n--- a join, stored ---');
 {
@@ -873,7 +874,7 @@ console.log('\n--- a course keeps together on a map drawn again ---');
     const lone = put(courses[0], mix([shared[4], 1], [subject(), 0.6]), 3), shares = courses.slice(1, 3).flatMap(p => put(p, half, 3));
     await buildAtlas();
     const again = await buildAtlas({ redraw: true }), print = (m) => JSON.stringify(m.regions.map(r => [r.u, r.cap, r.topics.map(t => t.id)]));
-    const lands = again.regions.map(r => ({ ...r, members: r.topics.map(t => ({ id: t.id, project_id: t.projectId })) }));
+    const lands = asLands(again);
     const loneLand = homeIn(lands, lone[0]), subjectOf = homeIn(lands, knownIds[4][0]);
     const spread = courses.map(p => placesOfCourse(lands.filter(r => r !== loneLand), p));
     check('a map drawn again has each course in one place', spread.every(n => n === 1) && lands.length > 15, `${spread.join()} places, ${lands.length} lands`);
@@ -882,6 +883,13 @@ console.log('\n--- a course keeps together on a map drawn again ---');
     check('...a land two courses share still shared', shares.every(id => homeIn(lands, id) === homeIn(lands, shares[0])));
     check('...no two lands on one another, none on a pole', noOverlap(again) && again.regions.every(r => shortOfPole(Math.asin(r.u[2]), r.cap) <= 0));
     check('...and the same map every time', print(await buildAtlas({ redraw: true })) === print(again));
+
+    // Two parts more like each other than like the rest of their course, each on a side of its own.
+    const twin = subject(), part = () => mix([S[0], 1], [twin, 1.2], [subject(), 0.6]);
+    const made = [[S[0], 12, 1, [1, 0, 0]], [part(), 4, 1, [-0.5, 0.87, 0]], [part(), 4, 1, [-0.5, -0.87, 0]], [S[1], 12, 2, [-1, 0, 0]]]
+        .map(([s, n, course, u], i) => ({ centroid: s, u: unit(u), members: Array.from({ length: n }, (_, k) => ({ id: i * 100 + k, project_id: course, vec: s })) }));
+    await gatherCourses(made);
+    check('...two parts more like each other than their course with it too', placesOfCourse(made, 1) === 1, `${placesOfCourse(made, 1)} places`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
