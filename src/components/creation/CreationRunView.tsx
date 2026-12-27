@@ -215,11 +215,11 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** The window and the buttons in it whose words together are wider than it: the Outline's goes, as on a narrow one. */
     const [crowded, setCrowded] = useState('');
     const head = useRef<HTMLDivElement>(null);
-    const buttons = [width, em, i18n.language, phone, mapped].join('|');
+    const buttons = [width, em, i18n.language, phone, mapped, run.status, pictured].join('|');
     useLayoutEffect(() => {
         const row = head.current;
         if (row && row.scrollWidth > row.clientWidth) setCrowded(buttons);
-    }, [buttons, run.status]);
+    }, [buttons]);
     const wordless = narrow || crowded === buttons;
     /** The plain water of a late picture has come in: before, the page shows through it. */
     const [flooded, setFlooded] = useState(false);
