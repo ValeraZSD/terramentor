@@ -245,7 +245,7 @@ export default function WelcomeFlow() {
                 {/* Wraps: in large text the row is wider than a small phone, and a page
                     wider than the window puts the buttons held to its bottom off screen. */}
                 <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
-                    <span className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
+                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
                         {/* The cut follows the app icon setting, as the assistant's
                             header does; the default is the detailed one. */}
                         <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
