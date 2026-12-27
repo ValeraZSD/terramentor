@@ -334,7 +334,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         if (end) readPlaces(true);
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
-                        if (++failed > BARE_TRIES && !places.current.size && !nodes.current.some(n => n.waits)) { live.current.onNone(false); return; }
+                        if (++failed > BARE_TRIES && !places.current.size && ![...nodes.current, ...(got?.nodes ?? [])].some(n => n.waits)) { live.current.onNone(false); return; }
                         // Named with the places there are: the others may be long in coming.
                         if (end && m) complete.current = m.endedAt;
                         atEnd = end ? atEnd + 1 : 0;
@@ -344,7 +344,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                     }
                     failed = atEnd = 0;
                     await show(got);
-                    asked = answered(wanted, has, end, missing.length);
+                    const waits = new Set(got.nodes.filter(n => n.waits).map(n => named(n.path)));
+                    asked = answered(wanted, has, end, missing.length, id => waits.has(id));
                 }
                 complete.current = end && m ? m.endedAt : null;
                 // Never over: a run that ended can be continued on this same screen.

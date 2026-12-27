@@ -217,16 +217,17 @@ export function createLights(look: LightsLook): Lights {
 
         // ---- rings and lights, the ones already lit first
         g.globalCompositeOperation = 'source-over';
-        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number; phase: number; land: number; glow: number }[] = [];
+        const topics: { t: SceneTopic; q: NonNullable<ReturnType<typeof at>>; lit: number; from: number; phase: number; glow: number }[] = [];
         let k = 0;
         for (const p of m.tree) for (const s of p.sections) for (const t of s.topics) {
             const q = at(t.id);
             if (!q) continue;
-            const lit = litFrom(t, q.p) + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0));
-            topics.push({ t, q, lit, phase: p.i, land: lit + (still ? 0 : FLIGHT_S), glow: 1 });
+            const from = litFrom(t, q.p), lit = from + (still ? 0 : (k++ % 24) * (t.doneDur < 1 ? STAGGER_S : 0));
+            topics.push({ t, q, lit, from, phase: p.i, glow: 1 });
         }
         const order = topics.filter(x => Number.isFinite(x.lit)).sort((a, b) => a.lit - b.lit || a.t.n - b.t.n);
-        const takes = still ? 0.4 : PAST_S, levels = glowOf(order, now, takes);
+        // By when they were written: lights that come on together do so in no order that says which phase is in work.
+        const takes = still ? 0.4 : PAST_S, levels = glowOf([...order].sort((a, b) => a.from - b.from || a.t.n - b.t.n).map(x => ({ phase: x.phase, land: x.from + (still ? 0 : FLIGHT_S) })), now, takes);
         // The whole course glows when it is done, until it goes on.
         const whole = m.end === null ? 1 - clamp((now - m.resumedAt) / takes, 0, 1) : clamp((now - m.endedAt) / takes, 0, 1);
         for (const x of topics) x.glow = PAST + (1 - PAST) * ease(Math.max(whole, levels.get(x.phase) ?? 0));

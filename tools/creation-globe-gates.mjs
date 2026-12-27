@@ -19,7 +19,7 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const place = (at) => ({ u: [0, 0, 1], from: [0, 0, 1], movedAt: -1, at }), lit = G.litFrom({ doneAt: 10 }, place(20));
     check('a topic is lit when it is written and has a place, whichever comes last', G.litFrom({ doneAt: null }, place(2)) === Infinity && G.litFrom({ doneAt: 10 }, place(2)) === 10 && lit > 20 && lit < 21, lit);
     const wanted = ['p0', 'p0s0t0'], has = (id) => id === 'p0', none = G.answered(wanted, has, 'done|9', 1);
-    check('a part that never gets a place is not asked about for ever, a new one is', G.askDue(wanted, has, '', G.NOT_ASKED) && !G.askDue(wanted, has, 'done|9', none) && G.askDue([...wanted, 'p1'], has, '', none));
+    check('a part that never gets a place is not asked about for ever, a new one is', G.askDue(wanted, has, '', G.NOT_ASKED) && !G.askDue(wanted, has, 'done|9', none) && G.askDue([...wanted, 'p1'], has, '', none) && !G.askDue(['p0', 'p1', 'p2'], has, '', G.answered(['p0', 'p1', 'p2'], has, '', 3, id => id !== 'p0')));
     const glows = (now, ...landed) => [0, 1, 2].map(p => G.glowOf(landed.map(([phase, land]) => ({ phase, land })), now, 2).get(p) ?? '').join(), back = [[0, 1], [1, 5], [0, 20], [2, 99]];
     check('the phase whose lights land glows, one gone back to comes up again, and none in one step', glows(4, ...back) === '1,,' && glows(6, ...back) === '0.5,1,' && glows(9, ...back) === '0,1,' && glows(21, ...back) === '0.5,0.5,' && glows(30, ...back) === '1,0,', glows(21, ...back));
     // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.

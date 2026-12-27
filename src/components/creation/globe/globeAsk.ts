@@ -23,8 +23,9 @@ export function askDue(wanted: string[], has: (id: string) => boolean, end: stri
     return (left !== '' && left !== asked.without) || (end !== '' && asked.end !== end);
 }
 
-/** After an answer to what was asked at `end`: `before` parts of `wanted` had no place when it was asked for. */
-export function answered(wanted: string[], has: (id: string) => boolean, end: string, before: number): Asked {
+/** After an answer to what was asked at `end`: `before` parts of `wanted` had no place when it was asked for.
+ *  Those that `waits` names have land only when more like them are written: asking again brings nothing. */
+export function answered(wanted: string[], has: (id: string) => boolean, end: string, before: number, waits: (id: string) => boolean = () => false): Asked {
     const left = missing(wanted, has);
-    return { without: left.length === before ? left.join() : '', end };
+    return { without: left.length === before || left.every(waits) ? left.join() : '', end };
 }

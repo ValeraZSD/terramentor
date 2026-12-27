@@ -842,7 +842,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         let away = 0;
         for (const p of placed) {
             const its = p.topics.filter(t => tracePlaces ? tracePlaces.has(t.topic.id) : t.topic.projectId === onStage).length;
-            if (its && its * 2 < p.topics.length) { ids.add(p.region.id); away += its; }
+            if (its && its * 2 < p.topics.length + (onStage != null && p.region.projects[0]?.id !== onStage ? 1 : 0)) { ids.add(p.region.id); away += its; }
         }
         if (tracePlaces && away * 2 > tracePlaces.size) ids.clear();
         return ids;
@@ -2614,9 +2614,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     for (const u of p.at) { const owner = terrain.ownerNear(u, NAME_GROUND_PX / R); if (courseOf.get(owner) === p.course) count.set(owner, (count.get(owner) ?? 0) + 1); }
                     return [...count].map(([land, n]) => ({ name: p.name, land, n }));
                 }).sort((a, b) => b.n - a.n);
-                for (const alone of [true, false]) for (const { name, land } of on) if (!homes.has(name) && !(alone && [...homes.values()].some(l => l[0] === land))) homes.set(name, [land]);
+                for (const alone of [true, false]) for (const { name, land, n } of on) if (!homes.has(name) && !(alone && (n * 3 < on.find(o => o.name === name)!.n || [...homes.values()].some(l => l[0] === land)))) homes.set(name, [land]);
                 // Its other lands come after it, for when that one has no room.
                 for (const { name, land } of on) { const its = homes.get(name)!; if (its[0] !== land) its.push(land); }
+                // An answer that came after the names: each looks once more whether it stands well.
+                if (missedRef.current.of) for (const it of pinned.values()) it.last = false;
                 missedRef.current = { of: parts, at: new Map(), homes };
             }
             const cam = camRef.current, missed = missedRef.current.at;
