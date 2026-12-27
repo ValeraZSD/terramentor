@@ -137,7 +137,7 @@ function mostSaid(texts) {
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
  *   gone     a set -> its deleted parts, `[{ n, hash, node, withdrawn }]`: number, picture, topic's uuid,
- *            and whether a course update took the card back
+ *            and whether the app took the card back, as a course update does
  */
 export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();

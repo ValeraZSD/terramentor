@@ -643,7 +643,7 @@ export async function buildProjectApkg(deps, projectId, { progress = true } = {}
     const crtSec = day ? Math.floor(day.startMs / 1000) : collectionCreationSec();
     const mediaName = exportMediaNamer();
     const gone = new Map();
-    // Withdrawn: a course update took the card back, or the topic it was in, whoever had deleted the card.
+    // Withdrawn: the app took the card back (a course update, a reported card), or the topic it was in, whoever had deleted the card.
     for (const row of db.prepare(`
         WITH RECURSIVE taken(id) AS (
             SELECT id FROM nodes /* with deleted */ WHERE project_id = ? AND deleted_by = 'app'
