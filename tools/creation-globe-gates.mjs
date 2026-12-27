@@ -562,6 +562,14 @@ console.log('\n--- the globe on the page ---');
     p.says(['created', 'pending']);
     await elapse(40_000);
     check('...also with the same outline as before it was stopped', stopped === 3 && p.said.asked.length === stopped + 1 && onMap(3), `${stopped}, then ${p.said.asked.length}`);
+    // Continued and stopped again between two questions: the new end has all its tries.
+    p = await open(['created', 'pending'], { over: { status: 'cancelled' }, arrivals: async () => ({ ...with_(2), ready: false }) });
+    for (let i = 0; i < 4000 && p.said.asked.length < 2; i++) await elapse(16);
+    await elapse(100);
+    p.says(['created', 'pending']);
+    p.says(['created', 'pending'], { status: 'cancelled', updatedAt: 'later' });
+    await elapse(200_000);
+    check('...and an end that comes after another has as many tries as the first', p.said.asked.length === 5, p.said.asked.length);
     p = await open(['created', 'generating'], { arrivals: async () => ({ ...with_(3), atlas: { regions: land([99]) }, ready: false }) });
     await elapse(5000);
     const waited = p.said.none.length;
@@ -666,9 +674,11 @@ console.log('\n--- the globe on the page ---');
     // The land is traced beside the page before the planet gets it, the first and any later one.
     {
         const known = globalThis.Worker, asked = [];
+        let working = 0;
         globalThis.Worker = class {
+            constructor() { working++; }
             postMessage(seeds) { asked.push({ ids: seeds.map(s => s.id).join(), answer: () => this.onmessage({ data: { land: {} } }) }); }
-            terminate() { }
+            terminate() { working--; }
         };
         const traced = (id, m) => ({ ...m, regions: m.regions.map(r => ({ ...r, id, u: [1, 0, 0], cap: 0.3 })) });
         planet = 2;
@@ -695,6 +705,14 @@ console.log('\n--- the globe on the page ---');
         for (let i = 0; i < 400 && asked.length < 4; i++) await elapse(16);
         await elapse(8000);
         check('...and a worker that never answers is not waited for long', asked.length === 4 && onMap(5), asked.length);
+        check('...nor left at work', working === 0, working);
+        asked.length = 0;
+        p = await open(['created', 'generating'], { arrivals: async () => parts(), props: { resumed: true } });
+        await elapse(1000);
+        const ahead = asked.length === 1 && p.said.drawn === 0;
+        asked[0]?.answer();
+        await elapse(1000);
+        check('...and so is the land of a course that is on the map already', ahead && p.said.drawn === 1 && p.said.atlas === 0, JSON.stringify([ahead, p.said]));
         await close();
         globalThis.Worker = known;
     }

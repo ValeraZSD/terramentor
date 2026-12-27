@@ -191,7 +191,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         // The frame after it: a page nobody sees asks for nothing.
         const pause = (ms: number) => new Promise<void>(done => { window.setTimeout(done, ms); }).then(() => until(() => true, 0));
 
-        const traced = (land: AtlasRegion[]) => Promise.race([prepareLand(land), new Promise<void>(done => { window.setTimeout(done, TRACE_MS); })]);
+        const traced = (land: AtlasRegion[]) => prepareLand(land, new Promise<void>(done => { window.setTimeout(done, TRACE_MS); }));
 
         /** New land comes in through a still of the old one. */
         const show = async (next: AtlasArrivals) => {
@@ -277,11 +277,12 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
             if (course == null) return;
             const has = (id: string) => places.current.has(id);
-            let asked = NOT_ASKED, atEnd = 0, gaveUp = false;
+            let asked = NOT_ASKED, atEnd = 0, ended = '', gaveUp = false;
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
                 const missing = wanted.filter(id => !has(id)), end = m && m.end !== null ? `${m.end}|${m.endedAt}|${wanted.length}` : '';
+                if (end !== ended) { ended = end; atEnd = 0; }
                 // Continued, what was given up at the end is asked for again, also with nothing new in it.
                 if (gaveUp && !end) { gaveUp = false; asked = NOT_ASKED; }
                 if (askDue(wanted, has, end, asked)) {

@@ -1084,6 +1084,15 @@ if (!HEAD) {
     await patchRun({ status: 'starting' });
     await elapse(40);
     check('...and when Continue is', doc.activeElement === dialog() && !button('Continue creating'), doc.activeElement?.outerHTML.slice(0, 80));
+    await show({ tree: course(2) }, { landed: 2 });
+    const wideOutline = button('Outline');
+    wideOutline.focus();
+    globalThis.__width = 200;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(40);
+    check('...and when a narrow window has another button for the Outline', !wideOutline.isConnected && doc.activeElement === dialog(), `${wideOutline.isConnected}, ${doc.activeElement?.outerHTML.slice(0, 80)}`);
+    globalThis.__width = 1100;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
     await show({ tree: course(4), track: { ...track(4, true), topicsDone: 2 } }, { landed: 4 });
     await click(button('Outline'));
     check('topics that only wait for their links are written in the Outline as on the page', !doc.body.textContent.includes('Topics: 2 of 4') && doc.body.textContent.split('Topics: 4 of 4').length === 3, doc.body.textContent.slice(0, 400));
@@ -1140,7 +1149,10 @@ if (!HEAD) {
     check('a finished run says how long it took, a continued one does not', said.includes('Took') && !has('Took'), `${said} / ${dialog().textContent}`);
 
     section('the globe\'s code does not come: the app was updated under this page');
+    // The step back it takes as it goes must not reach the next page, which is another copy of the app.
+    const wentBack = new Promise(r => { window.addEventListener('popstate', r, { once: true }); setTimeout(r, 1000); });
     await act(async () => page.unmount());
+    await wentBack;
     delete require.cache[screenOut];
     Object.assign(globalThis, { __noGlobe: true, __maps: true, __globe: null });
     globalThis.__toasts.length = 0;

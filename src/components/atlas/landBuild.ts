@@ -26,8 +26,8 @@ export function tracedLand(seeds: TerritorySeed[]): TracedLand | undefined {
     return last?.key === keyOf(seeds) ? last.land : undefined;
 }
 
-/** Traces it. Over when the land is there, or will not be: it never fails. */
-export function prepareLand(regions: AtlasRegion[]): Promise<void> {
+/** Traces it. Over when the land is there, or will not be: it never fails. One that is `late` is stopped. */
+export function prepareLand(regions: AtlasRegion[], late?: Promise<void>): Promise<void> {
     if (typeof Worker === 'undefined') return Promise.resolve();
     const seeds = regions.map(r => ({ id: r.id, u: unit3(r.u as Vec3), cap: r.cap }));
     const key = wanted = keyOf(seeds);
@@ -37,8 +37,10 @@ export function prepareLand(regions: AtlasRegion[]): Promise<void> {
         try {
             worker = new Worker(new URL('./landWorker.ts', import.meta.url), { type: 'module' });
         } catch { resolve(); return; }
-        const over = () => { worker.terminate(); resolve(); };
+        let ended = false;
+        const over = () => { if (ended) return; ended = true; worker.terminate(); resolve(); };
         worker.onerror = over;
+        void late?.then(over);
         worker.onmessage = (e: MessageEvent) => {
             // A slower one must not take the place of what was asked for since.
             if (e.data?.land && wanted === key) last = { key, land: e.data.land };
