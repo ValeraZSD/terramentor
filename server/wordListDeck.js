@@ -533,7 +533,7 @@ function keepForNextRun(it) {
 }
 
 /** A run that ends with nothing made, in words the task shows. */
-const nothingMade = (key) => Object.assign(new WordListError(422, key), { final: true });
+const nothingMade = (key, params) => Object.assign(new WordListError(422, key, params), { final: true });
 
 /**
  * The first step of an asked-for list: a model chooses the words, and they
@@ -549,7 +549,9 @@ async function chooseListWords(projectId, pending, name, { emit, signal }) {
     if (!liveProject().get(projectId)) return null;
     if (!words.length) {
         dropEmptyDeck(projectId);
-        throw nothingMade(known && replies ? 'You already have every word it came up with, so no deck was made.' : 'No words came back that could be used, so no deck was made.');
+        throw known && replies
+            ? nothingMade('You already have every word it came up with, so no deck was made.')
+            : nothingMade('No words came back that could be used, so no deck was made.');
     }
     const { ask: _ask, ...rest } = pending;
     const next = db.transaction(() => {
