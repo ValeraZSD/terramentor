@@ -13,9 +13,9 @@
 //   2. a round asks each photo of the course once, up to the round's size, one
 //      topic after another; its options are the course's by-sight topics and
 //      nothing else, the photo's own topic always among them; it never puts
-//      two photos of one topic side by side when the pool allows, and as few
-//      as possible when it does not (checked against the count formula, not
-//      against the code's rule); nothing that names the answer goes out with
+//      two photos of one topic side by side when three topics or more allow
+//      it, and lets mostly two topics run a little, never in strict turns;
+//      nothing that names the answer goes out with
 //      the photo before it is answered (no example name, no credit, no file
 //      page);
 //   3. an answer is graded on the server by the topic the photo belongs to,
@@ -271,8 +271,8 @@ ok('a round of four over four by-sight topics asks one photo of each', four.leng
     && new Set(four.map(i => truthOf(i.photo)?.topic.id)).size === 4, four.map(i => truthOf(i.photo)?.topic.title).join(' | '));
 const skew = await round(COURSES.skewed, 50);
 const skewCounts = sightTopics(COURSES.skewed).map(t => skew.filter(i => truthOf(i.photo)?.topic === t).length);
-ok('five photos of one topic and one of another: all six asked, as few neighbours as possible', skew.length === 6
-    && sameTopicNeighbours(skew) === fewestPossible(skewCounts), skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
+ok('five photos of one topic and one of another: all six asked, the five never in one block', skew.length === 6
+    && Math.max(...skewCounts) === 5 && sameTopicNeighbours(skew) < 4, skew.map(i => truthOf(i.photo)?.topic.title).join(' | '));
 // The rule itself, over every pool of up to nine photos in up to four topics:
 // the fewest neighbours, except that mostly two topics (the others fewer than
 // half the second) may stand three in a row, since strict turns would give every

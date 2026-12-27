@@ -6,8 +6,10 @@
 // Look-alike categories are learned from many short trials, each answered and
 // corrected at once (Kellman), with the categories MIXED (Kornell & Bjork 2008;
 // Carvalho & Goldstone 2014) and a mistaken pick seen beside the real thing (Kang
-// & Pashler 2012). So a round mixes every kind of the course, avoids two photos of
-// one kind side by side, and a wrong pick answers with both photos.
+// & Pashler 2012). So a round mixes every kind of the course and spreads the photos
+// of one kind (topicOrder.js: a round of mostly two kinds may show a few of one in
+// a row, since strict turns would give the next away), and a wrong pick answers
+// with both photos.
 //
 // ## What the learner names
 //
