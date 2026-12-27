@@ -1,0 +1,38 @@
+/**
+ * Where a name stands that belongs to no country of its own: beside or over the places it is the
+ * name of, in the picture as it is now. The heart of them is the one the others are nearest to; the
+ * best place is close to that, covers the fewest circles, lies on the least `strange` ground (0 to 1)
+ * and is `free`.
+ */
+import type { NameLayout } from './topicNames';
+
+interface Point { x: number; y: number }
+
+/** A name stands this far from the circle it is set beside, px. */
+const BESIDE = 9;
+/** So many pixels from the heart weigh as much as one circle covered. */
+const ASTRAY_PX = 36;
+const LINES_COST = [0, 0.3, 0.9];
+/** A name wholly on ground that is not its own costs as much as so many circles. */
+const STRANGE = 5;
+
+export function spareSpot(own: readonly Point[], circles: readonly Point[], layouts: readonly NameLayout[], free: (layout: NameLayout, x: number, y: number) => boolean, strange: (layout: NameLayout, x: number, y: number) => number): { layout: NameLayout; x: number; y: number } | null {
+    const from = (p: Point) => own.reduce((sum, q) => sum + Math.hypot(p.x - q.x, p.y - q.y), 0);
+    const heart = own.length ? own.reduce((a, b) => from(b) < from(a) ? b : a) : null;
+    if (!heart) return null;
+    const tried: { layout: NameLayout; x: number; y: number; cost: number }[] = [];
+    for (const layout of layouts) for (const p of own) for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) {
+        const x = p.x + i * (layout.w / 2 + BESIDE), y = p.y + j * (layout.h / 2 + BESIDE);
+        const under = circles.filter(c => Math.abs(c.x - x) < layout.w / 2 + BESIDE / 2 && Math.abs(c.y - y) < layout.h / 2 + BESIDE / 2).length;
+        tried.push({ layout, x, y, cost: under + Math.hypot(x - heart.x, y - heart.y) / ASTRAY_PX + (LINES_COST[layout.lines.length - 1] ?? 2) });
+    }
+    // The ground is the dear question: it is asked only of a place that could still be the best.
+    let best: (typeof tried)[number] | null = null, least = Infinity;
+    for (const t of tried.sort((a, b) => a.cost - b.cost)) {
+        if (t.cost >= least) break;
+        if (!free(t.layout, t.x, t.y)) continue;
+        const cost = t.cost + strange(t.layout, t.x, t.y) * STRANGE;
+        if (cost < least) { least = cost; best = t; }
+    }
+    return best;
+}

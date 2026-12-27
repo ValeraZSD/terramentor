@@ -8,7 +8,9 @@
  * under the reader would be another place.
  */
 import type { AtlasRegion } from '../../../types';
+import type { Vec3 } from '../../atlas/globeProjection';
 import type { ScenePhase } from '../sceneState';
+import type { Place } from './globeLights';
 
 type Land = Pick<AtlasRegion, 'signature' | 'label'> & { projects: { id: number }[]; topics: { id: number }[] };
 
@@ -43,4 +45,12 @@ export function nameLands(lands: Land[], projectId: number | null, nodes: { id: 
         names.set(l.signature, name);
     }
     return names;
+}
+
+/** The phases with the places of their topics. A short course has none, and one with a single topic on the map is not told by it. */
+export function partsOf(tree: ScenePhase[], places: Map<string, Place>): { name: string; at: Vec3[] }[] {
+    return tree.flatMap(p => {
+        const topics = p.plain ? [] : p.sections.flatMap(s => s.topics), at = topics.map(t => places.get(t.id)?.u).filter((u): u is Vec3 => !!u);
+        return at.length && at.length >= Math.min(ENOUGH, topics.length) ? [{ name: p.title, at }] : [];
+    });
 }

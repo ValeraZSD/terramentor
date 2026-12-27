@@ -17,7 +17,7 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { DEFAULT_THEME_TINT, useStore } from '../../store';
-import { nameLands } from './globe/globeNames';
+import { nameLands, partsOf } from './globe/globeNames';
 import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
 import { courseHues } from '../atlas/atlasColors';
@@ -63,8 +63,8 @@ const END_TRIES = 3;
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
-/** How much of its colour another course's land keeps. */
-const QUIET_SAT = 0.4;
+/** How much of its colour another course's land keeps, on a dark page and on a light one, where all land is pale. */
+const QUIET_SAT = [0.4, 0.12];
 /** A light this near the edge of its picture is cut by it. */
 const EDGE_PX = 8;
 /** Two changes of land are at least this far apart. */
@@ -437,7 +437,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (!holding.current) faceNow.current(m);
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
-            if (m !== shown) { shown = m; shownAt = t; }
+            if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
             const quiet = m.end !== null && t - Math.max(shownAt, changedAt.current) > QUIET_MS;
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
@@ -467,7 +467,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
     const hues = useMemo(() => new Map([...courseHues((regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))))]
-        .map(([id, hue]) => [id, id === projectId ? hue : { ...hue, s: hue.s * QUIET_SAT }])), [regions, projectId]);
+        .map(([id, hue]) => [id, id === projectId ? hue : { ...hue, s: hue.s * QUIET_SAT[env?.dark ? 0 : 1] }])), [regions, projectId, env?.dark]);
     const covered = useMemo(() => {
         if (!env || !box) return [];
         // A phone's buttons leave no room between them; a wide window's stand in its corners.
@@ -484,11 +484,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         inset, drift: drift && !aimed && !leaving,
         covered: () => covered,
         nameOf: (r: AtlasRegion) => called.current.get(r.signature) ?? null,
+        // At the end every phase is named, also one that shares its land with a larger one.
+        parts: () => memory.current?.end ? partsOf(memory.current.tree, places.current) : [],
+        own: (r: AtlasRegion) => r.projects[0]?.id === projectId,
         names: () => names.current,
         veiled: () => veiled.current,
         onPaint: (now: Named[]) => { written.current = now; turn.current.painted = turn.current.frame; painter.current(); },
         onTake: () => { taken.current = true; setDrift(false); },
-    }), [inset, drift, aimed, leaving, covered]);
+    }), [inset, drift, aimed, leaving, covered, memory, projectId]);
     const nothing = useCallback(() => {}, []);
 
     if (!env || !box || regions === null) return null;

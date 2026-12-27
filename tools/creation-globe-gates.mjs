@@ -13,7 +13,7 @@ const check = (label, cond, extra = '') => {
 mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
 const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
 await createRequire(import.meta.url)('esbuild').build({
-    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild'].map(f => `export * from './src/components/${f}';`).join('\n')
+    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/spareNames'].map(f => `export * from './src/components/${f}';`).join('\n')
         + "export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', outfile: join(dir, 'globe.mjs'), logLevel: 'silent',
 });
@@ -46,6 +46,11 @@ rmSync(dir, { recursive: true, force: true });
     const of = (signature, ids, project = 7) => ({ signature, label: 'x', projects: [{ id: project }], topics: ids.map(id => ({ id })) });
     const names = G.nameLands([of('a', [2, 3, 4]), of('b', [0, 1, 5, 6]), of('c', [5], 8)], 7, nodes, tree, new Map()), later = G.nameLands([of('b', [0, 1, 2, 3]), of('d', [5])], 7, nodes, tree, names), early = G.nameLands([of('a', [0, 1])], 7, nodes, [{ title: 'A', sections: [0, 1, 2] }], new Map());
     check('a land is called by a phase, each phase once, no other course\'s, and it keeps its name; a phase that has just begun names none', early.size === 0 && JSON.stringify([[...names], [...later]]) === '[[["a","A"],["b","B"]],[["b","B"]]]', JSON.stringify([[...names], [...later]]));
+    const topics = (...ids) => [{ topics: ids.map(id => ({ id })) }], placed = new Map(['a', 'b', 'c'].map((id, i) => [id, place(i)]));
+    const parts = G.partsOf([{ title: 'A', sections: topics('a', 'b') }, { title: 'B', sections: topics('c', 'x') }, { title: 'C', sections: topics('y') }, { title: '', plain: true, sections: topics('a') }], placed).map(p => [p.name, p.at.length]);
+    const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.spareSpot(spots, spots, layouts, free, strange);
+    const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
+    check('a phase without a land of its own is named beside its own topics, on no light, only on free ground and rather on its own', JSON.stringify(parts) === '[["A",2]]' && spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
     const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
     let broken = true, left = 0;
     globalThis.Worker = class {
