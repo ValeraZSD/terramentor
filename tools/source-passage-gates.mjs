@@ -507,7 +507,7 @@ await require('esbuild').build({
         setup(b) {
             b.onResolve({ filter: /\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             b.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
-                contents: 'export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => "0123456789abcdef";',
+                contents: 'export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const setSignedOutHandler = () => {}; export const newAttemptId = () => "0123456789abcdef";',
                 loader: 'js',
             }));
             b.onResolve({ filter: /^\.\/(visuals\/VisualBlock|drills\/DrillLauncher)$/ }, () => ({ path: 'blocks', namespace: 'stub' }));
