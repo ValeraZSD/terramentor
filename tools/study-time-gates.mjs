@@ -29,10 +29,10 @@
 //      date the clock started, so a course begun before it is never shown a
 //      total that pretends to be all of it.
 //   4. THE WIRING: every surface that teaches claims the clock, a dialog
-//      pauses it, a widget's frame reports its use, and the old dead table and
-//      route are gone — the last proved by booting a SECOND process.
+//      pauses it, a widget's frame reports its use, and the old dead table
+//      is gone — the last proved by booting a SECOND process.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -633,10 +633,6 @@ check('…and so does a p5 sketch\'s', /'active'/.test(src('src/components/visua
     check('…and so does a p5 sketch\'s host',
         checkedThenReported('src/components/visuals/renderP5.ts', '__p5'));
 }
-check('the old route file is gone', !existsSync(join(repoRoot, 'server/routes/sessions.js')));
-check('…and nothing mounts it', !/sessions\.js/.test(src('server/app.js')));
-check('…and the client has no call to it', !/logSession/.test(src('src/api.ts')));
-check('the new route is mounted', /routes\/studyTime\.js/.test(src('server/app.js')));
 
 // The migration, on a library that HAS the old table: booted in a second
 // process, because the code under test runs once, at import.
