@@ -334,9 +334,9 @@ console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "
     check('…and Save, Code and Copy are not', !button(/^Save/) && !button(/code$/i) && !button(/^Copy/), text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
-    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Show code","Copy code"]', JSON.stringify(names()));
+    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Code","Copy code"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
-    const code = items().find(b => b.textContent.trim() === 'Show code');
+    const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
     check('Code from the menu shows the code and shuts the menu', !!code && host.textContent.includes(SPEC) && items().length === 0, text());
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;

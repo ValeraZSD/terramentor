@@ -1241,7 +1241,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 {/* "Code", not "Source": an answer's own Sources line (the
                     documents it read) sits right under this block. */}
                 <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
-                    {showSource ? tr("Hide code") : tr("Show code")}
+                    {showSource ? tr("Hide code") : tr("Code")}
                 </MenuItem>
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
                     {tr("Copy code")}
