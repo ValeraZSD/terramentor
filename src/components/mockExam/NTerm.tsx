@@ -63,7 +63,6 @@ export function NTermDialog({ paper, onClose, onSaved }: { paper: ExamPaper; onC
     const value = readNTerm(text);
     const save = () => {
         if (value === undefined || busy) return;
-        if (value === paper.nTerm) { onClose(); return; }
         setBusy(true);
         setError(null);
         api.setNTerm(paper.id, value)
