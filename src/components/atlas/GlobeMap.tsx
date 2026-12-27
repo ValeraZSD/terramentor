@@ -738,14 +738,27 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         for (const p of tracePlaces.values()) ids.add(p.regionId);
         return ids;
     }, [tracePlaces]);
+    /** Those of them that are mostly another course's: faded with the rest, but for the course's own
+     *  cities. None where most of the course stands in such countries: then they are where it is. */
+    const visited = useMemo(() => {
+        const ids = new Set<number>();
+        if (!tracePlaces) return ids;
+        let away = 0;
+        for (const p of placed) {
+            const its = p.topics.filter(t => tracePlaces.has(t.topic.id)).length;
+            if (its && its * 2 < p.topics.length) { ids.add(p.region.id); away += its; }
+        }
+        if (away * 2 > tracePlaces.size) ids.clear();
+        return ids;
+    }, [placed, tracePlaces]);
 
     const live = useRef({
         placed, terrain, selectedId, matches, colorMode, hues, onSelect, onOpenTopic,
-        trace, journeyStep, tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById,
+        trace, journeyStep, tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById,
     });
     live.current = {
         placed, terrain, selectedId, matches, colorMode, hues, onSelect, onOpenTopic,
-        trace, journeyStep, tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById,
+        trace, journeyStep, tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById,
     };
     /** Canvas pixels per CSS pixel — set by the sizing observer, read by the
      *  draw, so the two can never scale by different numbers. */
@@ -1016,7 +1029,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // frame's reading and the arrow drawn from the next one's.
         const {
             trace: tracing, journeyStep: stepNow, tracePlaces: traceAt,
-            tracedRegions: tracedIn, pace: paceNow,
+            tracedRegions: tracedIn, visited: visits, pace: paceNow,
         } = live.current;
         // A course let go leaves the sheet exactly where it is: camera, scale and middle. The
         // player gives its room back and the phone's list grows, and the lift takes the difference
@@ -1672,9 +1685,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         /** How present a region is on this frame: search and a traced course
          *  both dim the rest, and multiply rather than replace each other. */
         const presence = new Map<number, number>();
+        const aside = (id: number) => !!tracedIn && (!tracedIn.has(id) || visits.has(id));
         for (const p of all) {
             presence.set(p.region.id, (regionMatches(p.region) ? 1 : 0.16)
-                * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1));
+                * (aside(p.region.id) ? TRACE_REGION_DIM : 1));
         }
 
         // Shallow water: the coastline stroked wide and faint BEFORE the land,
@@ -1815,11 +1829,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 for (const c of country.cities) {
                     const topic = topicById.get(c.id);
                     if (!topic) continue;
-                    const off = !!traceAt && !traceAt.has(c.id);
+                    const off = !!traceAt && !traceAt.has(c.id), visiting = visits.has(land.id);
+                    // A country it only visits is faded as a whole, and its own city is painted on that.
+                    if (visiting && off) continue;
                     // Another course's city, in a country the picked one shares
                     // with it: bare ground, so the picked course stands out.
                     const fill = off ? palette.ground : ground.cities.get(c.id) ?? ground.country;
-                    if (fill === ground.country || !c.loops.some(facesUs)) continue;
+                    if ((fill === ground.country && !visiting) || !c.loops.some(facesUs)) continue;
                     if (clipped === null) {
                         ctx.save();
                         ctx.beginPath();
@@ -1833,7 +1849,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     let any = false;
                     for (const loop of c.loops) if (facesUs(loop)) any = traceLoop(loop) || any;
                     if (!any) continue;
-                    ctx.globalAlpha = open.ground * here * (off ? 0.75 : 1);
+                    ctx.globalAlpha = open.ground * (visiting && regionMatches(p.region) ? 1 : here) * (off ? 0.75 : 1);
                     ctx.fillStyle = fill;
                     ctx.fill('evenodd');
                 }
@@ -2400,7 +2416,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // course's own regions stay bright, which is what makes the route
             // legible as a route.
             const alpha = name.at * (regionMatches(p.region) ? 1 : 0.3)
-                * (tracedIn && !tracedIn.has(id) ? TRACE_REGION_DIM : 1);
+                * (aside(id) ? TRACE_REGION_DIM : 1);
             // One on its way out has given its ground up already.
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
             if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
@@ -2770,7 +2786,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // something else happened to move it.
     useEffect(() => { requestDraw(); },
         [placed, terrain, selectedId, matches, colorMode, hues, palette, spinning, trace, journeyStep,
-            tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById, requestDraw]);
+            tracePlaces, tracedRegions, visited, pace, regionNames, cityMap, topicById, requestDraw]);
 
     // The card is on the page a moment after the pointer found its place, and
     // the names under it make room once it is there.
