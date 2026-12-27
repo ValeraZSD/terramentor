@@ -1,13 +1,13 @@
 {
     "about": "Budgets for tools/perf-budget-gates.mjs. `measured` is the number the budget was set from, where and when. Bytes: about 15% above it; the release zips about 10%; times: about twice the slower CI runner, the phone screens 1.5 times (their time is mostly the emulated network, which does not vary). Raise a budget here, on purpose, with the reason in the commit.",
     "budgets": {
-        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 392000, "measured": { "value": 383940, "on": "vite build in CI (windows-latest), 2026-12-25, with the spoken talk (15.7 kB of it)" } },
-        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1300000, "measured": { "value": 1130864, "on": "vite build, 2026-12-22, Markdown and KaTeX out of the first load" } },
+        "firstLoadJsBrotli": { "label": "First load JavaScript, brotli", "unit": "bytes", "budget": 403000, "measured": { "value": 394856, "on": "vite build, 2026-12-26, with the spoken talk and the study engine a phone keeps with a course" } },
+        "firstLoadJsRaw": { "label": "First load JavaScript, raw", "unit": "bytes", "budget": 1330000, "measured": { "value": 1299192, "on": "vite build, 2026-12-26, with the spoken talk and the study engine a phone keeps with a course" } },
         "firstLoadCssBrotli": { "label": "First load CSS, brotli", "unit": "bytes", "budget": 29200, "measured": { "value": 25356, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "firstLoadCssRaw": { "label": "First load CSS, raw", "unit": "bytes", "budget": 201500, "measured": { "value": 175198, "on": "vite build in CI, 2026-12-22, Markdown and KaTeX out of the first load, with colour tokens" } },
         "largestJsChunk": { "label": "Largest JavaScript chunk, raw", "unit": "bytes", "budget": 1730000, "measured": { "value": 1498958, "on": "vite build, 2026-11-19" } },
-        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 27250000, "measured": { "value": 27058435, "on": "vite build, 2026-12-26, with the islands a course is written as and the water of a reload" } },
-        "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 42700000, "measured": { "value": 37090335, "on": "vite build in CI (ubuntu-latest), 2026-12-10, twenty interface languages" } },
+        "allJsRaw": { "label": "All JavaScript, raw", "unit": "bytes", "budget": 32000000, "measured": { "value": 27818500, "on": "vite build, 2026-12-26, with the spoken talk and the study engine a phone keeps with a course" } },
+        "distRaw": { "label": "Whole build, raw", "unit": "bytes", "budget": 49200000, "measured": { "value": 42750338, "on": "vite build, 2026-12-26, with the spoken talk and the study engine a phone keeps with a course" } },
         "serverFirstStart": { "label": "Server start on a new library", "unit": "ms", "budget": 2500, "measured": { "value": 1143, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "serverRestart": { "label": "Server restart", "unit": "ms", "budget": 2200, "measured": { "value": 1045, "on": "CI windows-latest (the slower runner), 2026-11-19" } },
         "searchWarm": { "label": "Library search, 3,000 topics", "unit": "ms", "budget": 20, "measured": { "value": 7, "on": "CI windows-latest (the slower runner), 2026-12-15; a floor of 20 ms, as a single-digit time jitters (the code before: 342 ms on a desktop)" } },

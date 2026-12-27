@@ -30,6 +30,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const { t } = useTranslation();
     const showConfirm = useStore(s => s.showConfirm);
     const addToast = useStore(s => s.addToast);
+    const logout = useStore(s => s.logout);
     const [devices, setDevices] = useState<ConnectedDevice[] | null>(null);
     const [tailscale, setTailscale] = useState<{ login: string | null; on: boolean; served: boolean } | null>(null);
     const [offer, setOffer] = useState<PairingOffer | null>(null);
@@ -151,7 +152,8 @@ export default function OtherDevices({ active }: { active: boolean }) {
         if (!confirmed) return;
         try {
             await api.removeDevice(d.id);
-            await load();
+            // This page is locked out from now on, and the courses kept on this device go with it.
+            await (d.current ? logout() : load());
         } catch (e: any) { addToast('error', e?.message || t("Could not remove the device.")); }
     };
 

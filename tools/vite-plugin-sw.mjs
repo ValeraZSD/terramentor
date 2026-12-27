@@ -7,18 +7,22 @@
 // apart. See the long note at the top of `src/sw-template.js` for what a
 // fixed cache name does to a slow launch.
 //
-// This stamps two things into the template:
+// This stamps five things into the template:
 //   __BUILD__     a hash of the emitted file names. Deterministic, so rebuilding
 //                 unchanged sources produces an identical worker and browsers
 //                 correctly see no update; and it moves whenever any hashed
 //                 asset does, which is exactly when the cache must be replaced.
 //   __PRECACHE__  the shell this build needs before it can paint.
 //   __STARTUP__   the hashed files of it that every page of this build loads.
+//   __LANGUAGES__ the file of each interface language, for a device that uses it.
+//   __ENGINE__    what a downloaded course is opened with (tools/vite-plugin-engine.mjs),
+//                 for a device that keeps one.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENGINE_NAME, WASM_NAME } from './vite-plugin-engine.mjs';
 import { RELOAD_WATER } from './lib/reloadWater.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,11 +38,12 @@ const TEMPLATE = join(root, 'src', 'sw-template.js');
 const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js', 'update-moment.js'];
 
 /** What the first screen does without and an offline launch must not: the
- *  feed's cards and what the app frame opens over any page, each fetched by its
- *  own import (`feed/feedCards.tsx`, `overlays.tsx`), with the Markdown and
- *  KaTeX they bring. Installed with the shell, so a lesson opens offline though
- *  none was opened online. `tools/freshness-gates.mjs` holds this list to the
- *  imports in those two files. */
+ *  feed's cards, what the app frame opens over any page and the other screens,
+ *  each fetched by its own import (`feed/feedCards.tsx`, `overlays.tsx`,
+ *  `App.tsx`), with the Markdown and KaTeX they bring. Installed with the shell,
+ *  so a lesson opens offline though none was opened online. The app fetches all
+ *  of it in its first idle moment anyway. `tools/freshness-gates.mjs` holds this
+ *  list to the imports in those files. */
 export const ON_DEMAND = [
     'src/components/feed/cardCode.ts',
     'src/components/AssistantDrawer.tsx',
@@ -47,15 +52,23 @@ export const ON_DEMAND = [
     'src/components/AnkiImportModal.tsx',
     'src/components/SelectionExplain.tsx',
     'src/components/feed/TodayActivityModal.tsx',
+    'src/components/Workspace.tsx',
+    'src/components/ProjectsGrid.tsx',
+    'src/components/Settings.tsx',
+    'src/components/AtlasView.tsx',
+    'src/components/ScheduleModal.tsx',
 ];
 /** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
  *  rest are kept the first time a page draws them. */
 const MATH_FONTS = /KaTeX_(Main-Regular|Math-Italic|Size[1-4]-Regular)[^/]*\.woff2$/;
 
+/** The study engine's two files, by the names their plugin gives them. */
+const ENGINE_FILE = new RegExp(`^assets/(${ENGINE_NAME}|${WASM_NAME})-[^/]+$`);
+
 /** The entry chunk and everything it imports up front, plus the stylesheets:
  *  what the browser must already have to paint offline, and the on-demand code
- *  above. Lazy route chunks are deliberately not here: they are cached the
- *  first time they are opened. `startup`: the part index.html itself loads. */
+ *  above. Any other lazy chunk is cached the first time it is opened.
+ *  `startup`: the part index.html itself loads. */
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);
     // Built, but under a name that never changes: the water of a reload.
@@ -89,6 +102,11 @@ function shellFiles(bundle) {
     return { shell: [...out], startup };
 }
 
+/** The file of each interface language (`src/i18n/index.ts`). English is in the app itself. */
+const languageFiles = (bundle) => Object.entries(bundle)
+    .filter(([, c]) => c.type === 'chunk' && /[\\/]src[\\/]locales[\\/]\w+\.json$/.test(c.facadeModuleId ?? ''))
+    .map(([fileName]) => '/' + fileName).sort();
+
 export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root, 'public', f)) } = {}) {
     return {
         name: 'terramentor-service-worker',
@@ -103,7 +121,9 @@ export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root
             const source = readFileSync(TEMPLATE, 'utf8')
                 .replace('__BUILD__', build)
                 .replace('__PRECACHE__', JSON.stringify(shell))
-                .replace('__STARTUP__', JSON.stringify(startup));
+                .replace('__STARTUP__', JSON.stringify(startup))
+                .replace('__LANGUAGES__', JSON.stringify(languageFiles(bundle)))
+                .replace('__ENGINE__', JSON.stringify(names.filter(n => ENGINE_FILE.test(n)).map(n => '/' + n)));
             this.emitFile({ type: 'asset', fileName: 'sw.js', source });
         },
     };
