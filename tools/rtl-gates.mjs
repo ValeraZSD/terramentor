@@ -230,8 +230,8 @@ for (const f of SOURCES) {
         ok(`${r}: no position read from offsetLeft`, !/\.offsetLeft\b/.test(text.replace(/\bvv\?\.offsetLeft\b/g, '')), 'reads .offsetLeft');
     }
     ok(`${r}: a sideways drag goes through inlineDelta()`, rawDeltaX(text) === 0, 'reads .delta.x raw');
-    ok(`${r}: icons come from lucide by a named import only`, !lucideImports(raw).includes('icons') && (raw.match(/(?:from|import|\()\s*['"`]lucide-react[^'"`]*['"`]/g) || []).length === (raw.match(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"]lucide-react['"]/g) || []).length, 'rule 7 cannot read which icon it draws');
-    for (const name of lucideImports(raw)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
+    ok(`${r}: icons come from lucide by a named import only`, !lucideImports(text).includes('icons') && (text.match(/(?:from|import|\()\s*['"`]lucide-react[^'"`]*['"`]/g) || []).length === (text.match(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"]lucide-react['"]/g) || []).length, 'rule 7 cannot read which icon it draws');
+    for (const name of lucideImports(text)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
 }
 
 // ------------------------------------------------------------------ 4. stylesheets
