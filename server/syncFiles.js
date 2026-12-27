@@ -57,7 +57,7 @@ export const STALE_PART_MS = 7 * 24 * 3_600_000;
 
 /** Refusals that are about the master's room, not the file: asked again next round. */
 export const HELD_FILE_REASONS = Object.freeze(['over_plan', 'library_full']);
-/** Refusals that keep a file on this computer until a recheck: the bytes will not change. */
+/** Refusals that keep a file on this computer until a whole recheck (`fileRound`): the bytes will not change. */
 const LOCAL_REASONS = ['too_large', 'wrong_type', 'damaged'];
 
 const STORES = ['vault', 'media'];
@@ -305,7 +305,8 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * here is asked about again (the master's files may have gone back to an
  * older backup than its rows), one lost here is fetched. The driver asks for
  * it once a day (`recheckDue`), as `'settled'`: only those files, not the ones
- * kept here or refused, whose bytes would be read or fetched whole again.
+ * kept here or refused, whose bytes would be read or fetched whole again
+ * (`true` takes those too; the driver never asks for that).
  * `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
  * `stopped` is asked at every pause in the first look, which can last minutes:
@@ -343,7 +344,7 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             // Lost here since: unmarked, so every round fetches it until it is back.
             cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(f.store, f.hash);
         }
-        // Kept here, or refused when fetched: looked at again on a recheck
+        // Kept here, or refused when fetched: looked at again on a whole recheck
         // (the file mended, or a build that takes more kinds).
         if (m?.state === 'local' && !HELD_FILE_REASONS.includes(m.reason) && !all) { tally.local++; continue; }
         const store = stores[f.store];
@@ -434,7 +435,7 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         // only be wrong: the next round starts the file again.
         if (offset > 0 && (res?.refused === 'bad_value' || (sizeOk(size) && offset > size))) store.dropPart(f.hash);
         // Larger than this computer takes (a bundle brings originals up to
-        // twice the cap): refused until a recheck, not asked for every round.
+        // twice the cap): refused until a whole recheck, not asked for every round.
         if (sizeOk(size) && size > FILE_CAPS[f.store]) {
             store.dropPart(f.hash);
             mark(db, f, 'refused', 'too_large', at);
@@ -460,7 +461,7 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         if (offset + data.length < size) { fault?.('part'); continue; }
         const reason = judgeBytes(f.store, f.hash, size, (o, n) => store.readPartRange(f.hash, o, n));
         if (reason) {
-            // Not fetched again every round: the next recheck asks again.
+            // Not fetched again every round: a whole recheck asks again.
             store.dropPart(f.hash);
             mark(db, f, 'refused', reason, at);
             tally.waiting++;

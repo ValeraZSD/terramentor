@@ -318,10 +318,10 @@ asks nothing; or `local` with a reason, "on this computer only": `damaged` (its
 bytes here do not hash to its name), `too_large`, `wrong_type`, or `over_plan`
 (the site's plan has no room: asked again every round); or `refused` with a
 reason, for bytes from the master this computer would not store. `local` and
-`refused` files are looked at again on a recheck (`fileRound(..., { recheck })`,
+`refused` files are looked at again on a whole recheck (`fileRound(..., { recheck: true })`,
 which also asks the master again about every `both` file, in case its files
 went back to an older backup than its rows, and fetches a file lost from this
-disk). The driver makes the first round of each day a recheck of the
+disk); the app itself never runs one. The driver makes the first round of each day a recheck of the
 `both` files alone (`recheckDue`, `recheck: 'settled'`), and starts one when a day
 passed without a round: a master that went back to a backup
 taken between a row and its file moved no number, so nothing else tells. A row can

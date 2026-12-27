@@ -135,6 +135,7 @@ export function createSyncDriver(deps) {
         // The next round that only the files ask for: one still to come, else the
         // daily recheck. `filesTries` counts those rounds since a new file was waited for.
         filesAt: null,
+        filesWait: 0,
         filesWaited: new Set(),
         filesTries: 0,
         lastAttemptAt: null,
@@ -282,7 +283,8 @@ export function createSyncDriver(deps) {
         s.files = await fileState(db, stores, { stopped });
         if (s.files.toCome.some(k => !s.filesWaited.has(k))) s.filesTries = 0;
         s.filesWaited = new Set(s.files.toCome);
-        s.filesAt = now() + (s.files.toCome.length ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS);
+        s.filesWait = s.files.toCome.length ? FILE_WAIT_MS[Math.min(s.filesTries, FILE_WAIT_MS.length - 1)] : RECHECK_EVERY_MS;
+        s.filesAt = now() + s.filesWait;
         // A file the plan just refused: the storage bar is asked again now, or
         // it shows room beside "waits for room" until the 5-minute refresh.
         const planRefused = overPlan(s.files) > heldBefore;
@@ -750,8 +752,8 @@ export function createSyncDriver(deps) {
             return;
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
-        // Further off than a day: the clock was set back since.
-        if (s.filesAt && (t >= s.filesAt || s.filesAt - t > RECHECK_EVERY_MS)) { s.filesAt = null; s.filesTries++; kick('files'); return; }
+        // Further off than the wait that was set: the clock was set back since.
+        if (s.filesAt && (t >= s.filesAt || s.filesAt - t > s.filesWait)) { s.filesAt = null; s.filesTries++; kick('files'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             ask(checkNews);

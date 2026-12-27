@@ -756,6 +756,13 @@ console.log('--- a file the other side lost, or has not got yet ---');
     check('...then the file is on the master', mediaStorage.exists(late), true);
     await tickAt(Bd, 61_000);
     check('...and the clock alone fetches it, a minute later', [Bd.stores.media.exists(late), Bd.status().files.waiting], [true, 0]);
+    Bd.stores.media.remove(late);
+    Bd.run('DELETE FROM sync_files WHERE hash = ?', late);
+    mediaStorage.remove(late);
+    await round(Bd);
+    mediaStorage.put(picture(5));
+    await tickAt(Bd, -2 * HOUR);
+    check('a clock set back two hours does not put the next try two hours off', Bd.stores.media.exists(late), true);
 
     // One nobody has any more is asked for ever more rarely.
     const lost = add(A, picture(7), 'lost.jpg');

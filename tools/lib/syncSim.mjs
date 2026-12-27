@@ -814,7 +814,14 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         return settled;
     };
     let settled = await settleAll();
-    // A day passes only for those: a file missing for any other reason must not need one.
+    // A day passes only for those: a file missing for any other reason must not need one,
+    // and the recheck that follows would send it too, so it is reported before.
+    if (settled) {
+        for (const d of desktops) {
+            const unsent = [...namedFiles(d.db).values()].filter(f => d.stores[f.store].exists(f.hash) && !master.stores[f.store].exists(f.hash) && !waitsForDay(f));
+            if (unsent.length) problems.push(`${d.name}: ${unsent.length} files it holds never went to the master (${unsent[0].store} ${unsent[0].hash.slice(0, 12)})`);
+        }
+    }
     if (settled && [...namedFiles(master.db).values()].some(waitsForDay)) {
         sim.now += RECHECK_EVERY_MS;
         sim.recheck = true;
