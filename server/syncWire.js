@@ -1159,7 +1159,9 @@ export function readRow(ctx, w) {
  * `{ column, detail }` or null.
  * Study time: a new row names its device (the schema's default is this
  * computer's own name), and one device adds at most an hour to one clock
- * hour, over every topic and activity, as studyTime.js writes it. Topics: a
+ * hour, over every topic and activity, as studyTime.js writes it (time measured
+ * twice around a restore has its second part under a name of its own,
+ * syncMaster.js `studyDeviceFor`). Topics: a
  * topic's parent is in its course, and a topic is never moved under itself or
  * under a topic below it (a cycle the tree's recursive walks would never leave).
  */
