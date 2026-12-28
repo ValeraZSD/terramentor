@@ -1,11 +1,13 @@
 // /api/atlas and the topic-similarity routes built on the same vectors.
+import db from '../database.js';
 import { MIN_SIMILARITY, searchNodesSemantic, similarNodes } from '../nodeEmbeddings.js';
 import { applyTransfer, computeTransfer, getTransferInfo } from '../masteryTransfer.js';
 import { buildAtlas, drawnRegionSignatures, invalidateAtlas, redrawAtlas } from '../atlas.js';
+import { mapArrivals } from '../atlasArrivals.js';
 import { clearRegionName, regionNameStats, setRegionName, validateUserName } from '../regionNaming.js';
 import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
-import { errorBody, k, keyed, sendError } from '../clientError.js';
+import { apiError, errorBody, k, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('atlas');
 
@@ -19,6 +21,7 @@ app.get('/api/atlas', async (req, res) => {
             regionSimilarity: Number.isFinite(raw) ? Math.max(0.5, Math.min(0.95, raw)) : undefined,
             includeArchived: req.query.archived === 'true',
             refresh: req.query.refresh === 'true',
+            names: req.query.names !== 'false',
         });
         res.json(atlas);
     } catch (err) {
@@ -35,6 +38,19 @@ app.post('/api/atlas/redraw', async (req, res) => {
     } catch (err) {
         if (err.status !== 409) console.error('[Atlas] Error:', err.message);
         sendError(res, err);
+    }
+});
+
+// A course that is being written takes its places on the map (server/atlasArrivals.js).
+app.post('/api/atlas/arrivals', async (req, res) => {
+    try {
+        const projectId = Number(req.body?.projectId);
+        if (!Number.isInteger(projectId) || projectId < 1) return res.status(400).json(apiError('projectId is required'));
+        if (!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId)) return res.status(404).json(keyed('No such course'));
+        res.json(await mapArrivals(projectId));
+    } catch (err) {
+        console.error('[Atlas] Error:', err.message);
+        res.status(500).json(errorBody(err));
     }
 });
 

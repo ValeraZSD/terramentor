@@ -21,13 +21,16 @@ process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.DATA_DIR = scratch;
 
 let asked = 0;
+let vectorsFor = null;  // what an embedding request is answered with
 let answer = null;      // what the model says next; null = a new made-up name each time
 const letters = (n) => String.fromCharCode(97 + (n % 26)) + String.fromCharCode(97 + (Math.floor(n / 26) % 26));
 const stub = createServer((req, res) => {
-    req.resume();
+    let body = '';
+    req.on('data', c => { body += c; });
     req.on('end', () => {
-        asked++;
         res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (req.url.endsWith('/embeddings')) return res.end(JSON.stringify({ data: vectorsFor([].concat(JSON.parse(body).input)) }));
+        asked++;
         res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ name: answer ?? `Land ${letters(asked)}` }) } }] }));
     });
 });
@@ -43,6 +46,7 @@ const { buildAtlas, invalidateAtlas, redrawAtlas } = await import(B + 'atlas.js'
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
 const { capsFor, gatherCourses, growMap, offer, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
 const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
+const { mapArrivals } = await import(B + 'atlasArrivals.js'); const { listTasks } = await import(B + 'tasks.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
 let pass = 0, fail = 0;
@@ -829,6 +833,27 @@ console.log('\n--- a library that began with two topics ---');
     const like = (await buildAtlas({ redraw: true })).stats.regionSimilarity;
     check('the likeness that makes a region is measured again once the library has doubled', tiny.stats.regionSimilarity < like - 0.05 && Math.abs(large.stats.regionSimilarity - like) < 0.03, `${tiny.stats.regionSimilarity} then ${large.stats.regionSimilarity}, drawn anew ${like}`);
     check('...and what was there stays where it was', begun2.ids.every(id => sameSeat(tiny, large, id)) && homeOf(tiny, begun2.ids[0]).id === homeOf(large, begun2.ids[0]).id);
+}
+
+console.log('\n--- a library of one course, and one that is being written ---');
+{
+    wipe();
+    const only = addCourse('Only', S.slice(0, 6), 4), alone = await buildAtlas();
+    // From the first region over its neighbours: all of them, when they are one stretch of land.
+    const land = new Set(alone.regions.slice(0, 1)); for (const a of land) for (const b of alone.regions) if ((angleBetween(a.u, b.u) - a.cap - b.cap) * DEG < 8) land.add(b);
+    check('the lands of a first course lie side by side', alone.regions.length === 6 && land.size === 6 && noOverlap(alone), land.size);
+    naming(true); const course = addProject('Being written'), texts = [], before = asked;
+    vectorsFor = (input) => { texts.push(...input); return input.map((_, index) => ({ index, embedding: topicOf(S[9]) })); };
+    const add = (parent, title, position) => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, ?, ?, ?)').run(course, parent, title, position).lastInsertRowid);
+    const section = add(add(null, 'Phase', 0), 'Section', 0);
+    const topics = [3, 2, 1, 0].map(i => add(section, `Part ${i}`, i)).reverse(); // Saved last first: the screen knows a topic by its position, not by when it came.
+    const came = await mapArrivals(course);
+    check('its topics have a place while it is written, under the names the screen has for them',
+        came.ready && movesOf(alone, came.atlas).at(-1) < 8 && only.ids.every(id => homeOf(came.atlas, id)) && topics.every((id, i) => homeOf(came.atlas, id) && came.nodes.find(n => n.id === id)?.path === `p0s0t${i}`), JSON.stringify(came.nodes));
+    await settled(); check('...and the model that writes the course is not asked for names meanwhile', texts.length === 6 && asked === before, `${texts.length}, ${asked - before}`);
+    vectorsFor = (input) => input.map((_, index) => ({ index, embedding: topicOf(S[10]) })); const guests = addProject('Guests'), waits = async (...more) => { for (const t of more) db.prepare('INSERT INTO nodes (project_id, title, position) VALUES (?, ?, ?)').run(guests, t, 0); return (await mapArrivals(guests)).nodes.map(n => !!n.waits).join(); }, two = await waits('A', 'B'), three = await waits('C'); db.prepare('UPDATE map_places SET loose = 1 WHERE node_id = (SELECT MAX(id) FROM nodes WHERE project_id = ?)').run(guests); const own = await waits();
+    check('a topic on land that is not its own waits, until three alike have theirs', two === 'true,true' && three === 'false,false,false' && own === three, `${two} | ${three} | ${own}`); naming(false); db.prepare("UPDATE settings SET value = ? WHERE key = ?").run('gone:model', 'embedding_space'); const answers = vectorsFor, sent = [], failed = () => db.prepare("SELECT COUNT(*) c FROM node_embeddings e JOIN nodes n ON n.id = e.node_id WHERE e.status != 'indexed' AND n.project_id != ?").get(guests).c, told = listTasks().length; vectorsFor = () => []; await waits('D'); await waits(); const away = `${failed()}, ${listTasks().length - told}`; vectorsFor = (input) => { sent.push(input.join()); return answers(input); }; await waits(); const whole = await buildAtlas();
+    check('...a model that is away costs the other courses nothing, and then the new course is first', away === '0, 0' && sent[0] === 'A,B,C,D' && sent.length > 1, JSON.stringify([away, sent[0]])); check('vectors of another model are made anew for the whole library, not for the new course alone', [...only.ids, ...topics].every(id => homeOf(whole, id)), whole.stats.mapped);
 }
 
 console.log('\n--- one at a time ---');

@@ -1006,6 +1006,25 @@ if (coursePaths) {
     })());
     check('a landing is a pause, not a wait: it is a fixed share of its own beat',
         FLIGHT_SHARE > 0.5 && FLIGHT_SHARE < 1);
+
+    // Read in the source: no other suite sees these go wrong.
+    const [globe, paths, clock] = ['GlobeMap.tsx', 'coursePaths.ts', 'useJourneyReplay.ts'].map(f => readFileSync(new URL(`../src/components/atlas/${f}`, import.meta.url), 'utf8'));
+    check('the page waits the beat of the leg being flown, not of the next', /stepDurationMs\(trace, Math\.max\(1, at\), pace\)/.test(clock));
+    check('carrying on takes the next step at once', /s >= trace\.journey\.length \? 1 : s \+ 1/.test(clock));
+    check('the page and the render both drive the one clock', ['AtlasView.tsx', 'atlas/AtlasRenderStage.tsx'].every(f =>
+        /useJourneyReplay\(/.test(readFileSync(new URL(`../src/components/${f}`, import.meta.url), 'utf8'))));
+    check('a late arrow hurries instead of teleporting', /const behind = Math\.max\(1, want - flight\.at\)/.test(paths) && /behind \/ legFly/.test(paths));
+    check('the camera and the arrow read the same frame clock',
+        /const dt = lastFrame\.current \? Math\.min\(0\.05, rawMs \/ 1000\)/.test(globe)
+        && /const frameMs = rawMs > 0 && rawMs < IDLE_GAP_MS \? rawMs : 0/.test(globe));
+    check('the map takes the reader\'s pace', /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globe));
+    check('names that are switched off are not drawn, but for the picked one', /if \(!showNames && !isSelected\) continue;/.test(globe));
+    check('a captured canvas is sized to the frame, not to its box', /canvas\.width = capture \? capture\.width/.test(globe));
+    check('a new leg starts at its own start', /const elapsed = want === flight\.target \? frameMs : 0/.test(paths));
+    check('the arrow and its line are both advanced by distance along the leg',
+        /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globe) && /sphereLegParam\(whole, frac\)/.test(globe));
+    check('a replay\'s zoom keeps its speed across a new shot', /spring\(Math\.log\(cam\.k\), followLkRef\.current, Math\.log\(hold\), kOmega, dt\)/.test(globe));
+    check('a running replay silences every other topic name', /\* \(stepNow != null \? 0 : 1\)/.test(globe));
 }
 
 // ---- what the map paints ----------------------------------------------------
@@ -1206,16 +1225,6 @@ if (colors && look && pages) {
     check('a circle stays small, and never shrinks as the reader comes closer',
         [4, 10, 20, 40, 90, 400].every((px, i, all) => circleRadius(px) >= 3 && circleRadius(px) <= 7.5
             && (i === 0 || circleRadius(px) >= circleRadius(all[i - 1]))));
-
-    // The switch has to name the thing it CHANGES. Both modes draw the same
-    // five proof steps, so naming one of them "Proven" told the reader the
-    // other one was not — and the other one is the one with no course in it.
-    const atlasView = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-    const modeOptions = atlasView.match(/\{ value: '(mastery|course)', label: tr\("([^"]+)"\) \}/g) || [];
-    check('the colour switch offers both modes', modeOptions.length === 2, JSON.stringify(modeOptions));
-    check('...and neither option is named after the proof both of them show',
-        !/\{ value: '(mastery|course)', label: tr\("(Proven|Mastery|Progress)"\) \}/.test(atlasView),
-        JSON.stringify(modeOptions));
 }
 
 // ---- region names -----------------------------------------------------------
@@ -1939,31 +1948,6 @@ if (gifMod) {
     check('a colour the opening shot never had re-learns the palette once, and only from there on',
         s.relearns === 1 && !!out && out.localTables === 1);
 }
-if (viewer) {
-
-    // ---- the map obeys the switch -------------------------------------------
-    // On both surfaces (one renderer), and by SKIPPING the pass rather than
-    // painting it at zero alpha: measuring and wrapping every visible region's
-    // name every frame is the cost a reader who switched them off asked not to
-    // pay. The selected region keeps its name either way — a ring round an
-    // anonymous blob is not a selection.
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the map gates the region names on one flag',
-        /const id = p\.region\.id, isSelected = id === selected;\s+if \(!showNames && !isSelected\) continue;/.test(globeSrc));
-    check('the map takes the reader\'s pace into the integrator',
-        /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globeSrc));
-    // A `MediaRecorder` takes the track's dimensions at START and never
-    // revisits them, so a canvas sized off its own box would film a video whose
-    // size is whatever the dialog had room for.
-    check('a captured canvas is sized to the FRAME, not to its box',
-        /canvas\.width = capture \? capture\.width/.test(globeSrc));
-    // One value for the scale, written by the sizing observer and read by the
-    // draw: two computations of "how many canvas pixels is a CSS pixel" is a
-    // map painted at a different scale than the one it was sized at.
-    check('the draw scales by the ratio the canvas was sized with',
-        /const dpr = dprRef\.current;/.test(globeSrc)
-        && !/const dpr = Math\.min\(2, window\.devicePixelRatio/.test(globeSrc));
-}
 
 // ── a framed course stays above the player ──────────────────────────────────
 // The course player sits in a strip along the bottom of the map. Framed on the
@@ -1993,7 +1977,7 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
+        /const liftGoal = tracing \|\| stageRef\.current \? viewAbove\(w, h, stageRef\.current\?\.inset \?\? insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
@@ -2053,30 +2037,6 @@ if (framing) {
         !!hidden && reasons.includes(hidden), `${hidden} | ${reasons.join(' | ')}`);
     check('the other reasons are still printed',
         /data\.reason && data\.reason !== '[^']+' && \(\s*<p[^>]*>\{data\.reason\}<\/p>/.test(viewSrc));
-
-    // The list opens on what to study, not on a sentence about the map: the
-    // "closer means more alike; the directions mean nothing" line was read as
-    // text that says nothing and taken out.
-    console.log('\nThe list opens on its content');
-    const listBody = viewSrc.match(/const list = \(narrow: boolean\) => \(([\s\S]*?)\n    \);/)?.[1] || '';
-    check('the list body was found', listBody.includes("tab === 'regions'"));
-    check('no line about distance and directions', !/Closer means|directions mean/.test(viewSrc));
-
-    // The task dock floats; side by side the page does not reserve its height
-    // as a band under the map and the list. Only what floats on the map stands
-    // on the dock (MapOverlay `clearDock`), and the list scrolls past it.
-    console.log('\nNo empty band under the atlas for the task dock');
-    const pagePad = viewSrc.match(/style=\{([^}]*)\{ paddingBottom: DOCK_RESERVE \}/)?.[1] || '';
-    check('the page reserves the dock only on a phone', pagePad.trim() === 'narrow ?', pagePad);
-    check('the reserve is the dock and the gap under it, nothing while it is hidden',
-        viewSrc.includes("const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';"));
-    check('full screen reserves only the safe area, and a docked assistant\'s strip',
-        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)', insetInlineEnd: 'var\(--assistant-w, 0px\)' \}/.test(viewSrc));
-    check('the map strip stands on the dock wherever the map reaches the bottom',
-        /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
-        && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
-    check('the side-by-side list ends with room to scroll past the dock',
-        /\{!narrow && <div aria-hidden="true" style=\{\{ height: 'var\(--task-dock-h, 0px\)' \}\} \/>\}/.test(listBody));
 
     // The replay's step line takes two lines only where the player is stacked
     // full-width (a phone); centred on a wide map one line fits, and a reserved

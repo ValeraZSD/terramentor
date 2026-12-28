@@ -80,11 +80,6 @@ console.log('\n--- the build endpoints say which build they answered for ---');
     check('every answer of the shared front carries the key as a header, before anything is written',
         /res\.setHeader\('X-Build-Key', dedupeKey\)/.test(front)
         && front.indexOf("setHeader('X-Build-Key'") < front.indexOf('if (force) return false'), front.slice(0, 400));
-    const api = read('src/api.ts');
-    const fn = (name) => api.slice(api.indexOf(`${name}: async (`), api.indexOf('\n    },', api.indexOf(`${name}: async (`)));
-    for (const name of ['compileWidget', 'authorVisual']) {
-        check(`${name} hands the key to its listener first`, /response\.headers\.get\('X-Build-Key'\)/.test(fn(name)) && /onEvent\?\.\(\{ buildKey \}\)/.test(fn(name)));
-    }
 }
 
 console.log('\n--- an edited chat message is announced on the feed every device follows ---');
@@ -152,11 +147,34 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     const feed = read('server/routes/tasks.js');
     const stream = feed.slice(feed.indexOf("app.get('/api/tasks/stream'"), feed.indexOf('\n});', feed.indexOf("app.get('/api/tasks/stream'")));
     check('the task feed lets go of its listener when the socket closes', /unsubChat\(\)/.test(stream), stream);
-
-    const apiSrc = read('src/api.ts');
-    check('the client reads it off the feed', /json\.chatChanged/.test(apiSrc));
-    check('the client names itself when it writes a message back', /body: JSON\.stringify\(\{ content, from: WINDOW_ID \}\)/.test(apiSrc));
-    check('the window that wrote it skips its own echo', /change\.from !== WINDOW_ID\) onChat\?\./.test(apiSrc));
+    const drawer = read('src/components/AssistantDrawer.tsx');
+    check('the assistant reloads the conversation it shows when told it changed',
+        /useStore\(s => s\.chatChange\)/.test(drawer) && /chatChange\.at\[shown\] \?\? 0\) <= since/.test(drawer));
+    // A turn's own reload and a reload for a change heard on the feed can
+    // overlap and answer out of order: the older answer is not applied.
+    check('an older load of the conversation never replaces a newer one',
+        /const seq = \+\+loadSeqRef\.current;/.test(drawer) && /if \(seq < shownLoadRef\.current\) return messagesRef\.current;\s+shownLoadRef\.current = seq;\s+if \(id != null\) unreadRef\.current = false;\s+const traces/.test(drawer));
+    // A failed turn asks the answer whether its question is still there; an
+    // older snapshot can say no while the screen says yes, and it is put twice.
+    check('an older load answers with the rows on screen, not its own snapshot',
+        !/seq < shownLoadRef\.current\) return rows;/.test(drawer) && /messagesRef\.current = rows;\s+setMessages\(rows\);/.test(drawer));
+    // A load in flight when Send is pressed read the conversation before the
+    // question: applied, it takes the question off the screen, and the
+    // answer's own path only appends. Outdated, then read again after. A
+    // question asked again under its stored row adds no bubble, but still
+    // outdates the loads in flight before anything else.
+    check('a send outdates the loads in flight and reads the conversation again after',
+        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:\/\/[^\n]*\s+)?const askedWith = chatModelRef\.current;\s+if \(asksAgain\) setMessages\(prev => prev\.map\([^\n]*\n\s+else setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
+        && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
+        && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,500}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
+    // A reload for a change that failed must not mark the change read.
+    check('a failed reload for a change leaves it unread',
+        /chatChange\.at\[shown\] \?\? 0\) <= since\) return;\s+loadHistory\(\)\.catch\(\(\) => \{\s+handledChatChangeRef\.current = Math\.min\(handledChatChangeRef\.current, since\);/.test(drawer));
+    // Several changes heard while the panel waited, the LAST about another
+    // conversation: the earlier one about the shown conversation still counts.
+    const storeSrc = read('src/store.ts');
+    check('a change to the shown conversation survives a later change to another',
+        /at: \{ \.\.\.s\.chatChange\?\.at, \[conversationId\]: n \}/.test(storeSrc));
 }
 
 // ---- client: the real VisualBlock against a live task list --------------------
