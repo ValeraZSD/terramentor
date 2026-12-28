@@ -475,11 +475,7 @@ export function releaseStaged(id) {
         const row = staging.get(id);
         if (!row) return;
         dropStaged(id);
-        const going = [...row.byHash.keys()].filter(hash => !previewed(hash));
-        if (!going.length) return;
-        const saved = savedLibraryFiles(dirname(DB_PATH));
-        // A saved library that cannot be read may name any of them: they wait for a sweep.
-        if (!saved.unreadable) freeMediaFiles(going.filter(hash => !saved.media.has(hash)));
+        freeMediaFiles([...row.byHash.keys()].filter(hash => !previewed(hash)));
     }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
 }
 
