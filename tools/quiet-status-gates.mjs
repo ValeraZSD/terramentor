@@ -626,15 +626,15 @@ section('a job started from Settings is watched there, so no notice says it star
         await press(byName(el, 'Re-index all'));
         await act(async () => { handle.setEmbModelInput('nomic-em'); });
         await flush(80);
-        check('Re-index all against a model that is gone says so', /No embedding model reachable/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
-        check('…and is heard saying so', /No embedding model reachable/.test(await heard()), await heard());
+        check('Re-index all against a model that is gone says so', /Searching by meaning isn't working/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
+        check('…and is heard saying so', /Searching by meaning isn't working/.test(await heard()), await heard());
         check('…and leaves a model name being typed', handle.embModelInput === 'nomic-em', handle.embModelInput);
         // Pressed again, and the model is back before the refusal arrives.
         await press(byName(el, 'Re-index all'));
         up = true;
         await act(async () => { await handle.loadEmbStatus({ force: true }); });
         await flush(80);
-        check('a refusal that arrives after a newer answer is not shown', !/No embedding model reachable/.test(el.textContent), el.textContent.slice(-300));
+        check('a refusal that arrives after a newer answer is not shown', !/Searching by meaning isn't working/.test(el.textContent), el.textContent.slice(-300));
         // The provider is changed while the first read still waits for the old one.
         const of = (model) => ({ ...status(), config: { ...status().config, model } });
         let older;
@@ -693,7 +693,7 @@ for (const [name, element, api, press1, api2] of [
     await mounted(name, element(), async (el) => {
         await press(byName(el, press1));
         await flush();
-        check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /No gain/.test(announced(el)), `${said()} / ${announced(el)}`);
+        check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /already fit best/.test(announced(el)), `${said()} / ${announced(el)}`);
         await press(byName(el, 'Reset to defaults'));
         await flush();
         for (const again of ['Reset to defaults', press1]) {
