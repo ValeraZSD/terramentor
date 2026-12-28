@@ -19,6 +19,7 @@ import {
     projectSources, rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
+import { suggestCourseLook } from '../courseLook.js';
 import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
@@ -1538,6 +1539,18 @@ app.post('/api/ai/cancel-creation', (req, res) => {
     }
     for (const gen of activeGenerations.values()) gen.cancel();
     res.json({ success: true, projectId: null, message: 'All active generations cancelled' });
+});
+
+// An icon and a colour for the title typed in the New course form, `look: null`
+// when there is none to offer. A form that closes stops it.
+app.post('/api/ai/course-look', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        res.json({ look: await suggestCourseLook(req.body?.name, { signal: gone.signal }) });
+    } catch (err) {
+        if (!gone.signal.aborted) res.status(500).json(publicBody(err));
+    }
 });
 
 // Live snapshot of every in-flight creation, for a reload to reattach: phase,

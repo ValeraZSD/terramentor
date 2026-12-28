@@ -17,7 +17,7 @@
  * never guessed from the project row.
  */
 import { create } from 'zustand';
-import { api, type AIProjectProgress, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
+import { api, type AIProjectProgress, type CourseLook, type CreationTrack, type ShapeBy, type SizeChoice } from '../../api';
 import type { AITaskSummary, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
@@ -59,6 +59,8 @@ export interface CreationInput {
     size?: SizeChoice;
     /** The form's Deadline row, YYYY-MM-DD; absent or '' = none. */
     deadline?: string;
+    /** The learner chose neither icon nor colour, so the form may still choose them (useCourseLook). */
+    lookOpen?: boolean;
 }
 
 export interface CreationRun {
@@ -340,6 +342,8 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
         queuePosition: null,
     }));
     controllers.delete(key);
+    // A run followed after its stream dropped names its course only here.
+    wearLook(key);
     const run = useCreationRuns.getState().runs[key];
     forgetSavedLog(run?.runId ?? null);
     const { loadProjects, addToast } = useStore.getState();
@@ -358,15 +362,37 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
 
 // ---- starting and stopping -------------------------------------------------
 
-/** Start a creation. Returns at once with the run's key; the stream runs here. */
-export function startCreationRun(input: CreationInput): string {
+/** Start a creation. Returns at once with the run's key; the stream runs here.
+ *  `coming` is a look the form had asked for and did not have yet when Create was pressed. */
+export function startCreationRun(input: CreationInput, coming: Promise<CourseLook | null> | null = null): string {
     const key = `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     useCreationRuns.setState(s => ({
         runs: { ...s.runs, [key]: newRun(key, input) },
         order: [...s.order, key],
     }));
     void consume(key, freshStream(input));
+    void coming?.then(look => {
+        if (!look) return;
+        looks.set(key, { look, made: { icon: input.icon, color: input.color } });
+        patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
+        wearLook(key);
+    });
     return key;
+}
+
+/** Looks that came after Create, each until its course exists to wear it, beside the look it was made with. */
+const looks = new Map<string, { look: CourseLook; made: CourseLook }>();
+function wearLook(key: string) {
+    const late = looks.get(key);
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    if (!late || !id) return;
+    const { look, made } = late;
+    looks.delete(key);
+    // The course was given another look by hand meanwhile: that one stays.
+    const now = useStore.getState().projects.find(p => p.id === id);
+    if (now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase())) return;
+    api.updateProject(id, { icon: look.icon, color: look.color })
+        .then(() => useStore.getState().loadProjects({ silent: true }), () => { /* it keeps the look it was made with */ });
 }
 
 type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
@@ -390,6 +416,7 @@ async function consume(key: string, open: Stream) {
             if (frame.phase === 'error' && !frame.runId && useCreationRuns.getState().runs[key]?.runId) break;
             applyFrame(key, frame);
             const run = useCreationRuns.getState().runs[key];
+            wearLook(key);
             if (!listed && run?.projectId) {
                 listed = true;
                 useStore.getState().loadProjects({ silent: true });

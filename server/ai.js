@@ -4738,6 +4738,14 @@ ALREADY MARKED (final; leave them out of rubric_results, but the feedback and ne
 ${settled.join('\n') || '(none)'}`;
 }
 
+// The app's icons for a course as a model reads them, a hint where the name alone says too little.
+const ICON_HINTS = {
+    planet: 'orbits, astronomy', history: 'a scroll', museum: 'a building with columns: state, law, antiquity', scale: 'scales: justice',
+    zap: 'lightning: electricity', theater: 'drama masks', tools: 'a wrench', sigma: 'the sum sign: mathematics', cpu: 'a chip',
+    chef: 'cooking', mic: 'speaking, singing', money: 'coins', chart: 'a rising line', brush: 'painting', dice: 'chance, board games',
+};
+const COURSE_ICONS = PROJECT_ICON_NAMES.filter(n => n !== 'folder').map(n => (ICON_HINTS[n] ? `${n} (${ICON_HINTS[n]})` : n)).join(', ');
+
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
     //
@@ -5148,6 +5156,25 @@ Rules:
 ${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic && `Topic: "${topic}"`].filter(Boolean).join('\n')}
 
 Write the searches.`
+    }),
+    // A look for a new course (server/courseLook.js). The names are the ones the
+    // app stores; a hint stands where the word alone says too little.
+    course_look: ({ name, colours }) => ({
+        system: `You choose the icon and the colour of a new course from its title, which may be in any language.
+
+CRITICAL: Output ONLY a JSON object: {"icon": "...", "colour": "..."}
+
+Icons: ${COURSE_ICONS}
+Colours: ${colours.join(', ')}
+
+Rules:
+1. The icon is the one a learner would expect beside this title: the thing the course is about, else its field. A course that teaches a language is "languages".
+2. Prefer an icon of the subject itself to a general one (book, graduation, idea, target, star, brain).
+3. The colour is the one people connect with the subject (plants and ecology green, the sea and the sky blue, fire and energy orange). When none is, choose the one that suits it best.
+4. Copy both names exactly as they stand above. When the title names no subject at all, answer {"icon": null, "colour": null}.`,
+        user: `The course is called: "${name}"
+
+Choose its icon and colour.`
     }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now

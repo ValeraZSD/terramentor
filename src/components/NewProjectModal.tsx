@@ -49,6 +49,7 @@ import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
+import { useCourseLook } from './creation/useCourseLook';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
@@ -205,9 +206,9 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // Colour and icon start as the first palette colour no other project
     // wears (so a library does not turn one purple) and the folder. They are
     // one tile at the start of the Name field (creation/AppearancePicker),
-    // which costs no row and shows what the course will wear.
-    const [newColor, setNewColor] = useState(() => draft?.color || freeColour(projects));
-    const [newIcon, setNewIcon] = useState(() => draft?.icon || DEFAULT_PROJECT_ICON);
+    // which costs no row and shows what the course will wear. Left alone, the
+    // two are chosen from the title (useCourseLook, below).
+    const [firstLook] = useState(() => ({ icon: draft?.icon || DEFAULT_PROJECT_ICON, color: draft?.color || freeColour(projects) }));
     const [newLanguage, setNewLanguage] = useState(draft?.language ?? '');
     // Auto by default: the AI judges the size, as before the row existed.
     const [newSize, setNewSize] = useState<SizeChoice>(draft?.size ?? 'auto');
@@ -231,6 +232,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [files, setFiles] = useState<SourceFile[]>(() => fromDraft(draft?.documents));
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
+    const [nameFocused, setNameFocused] = useState(false);
 
     // What a cancel lets go. Set on every render, so it always sees the
     // current list. Not an unmount cleanup: React's development double-mount
@@ -468,6 +470,13 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
     const nameIsLink = onlyLinks(newName);
+    // Asked once the title is left, or at once for a title a file brought.
+    const { look, glow, choose, setPicking, handOver } = useCourseLook({
+        start: firstLook,
+        chosen: !!(draft?.icon || draft?.color) && !draft?.lookOpen,
+        subject: noModel || paused || nameIsLink ? '' : name || firstTitle,
+        settled: !nameFocused || !nameTyped.current,
+    });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
     // dialog offers no empty-project button. The other doors are Import and
@@ -482,16 +491,18 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const handleCreateWithAI = (button: Element) => {
         if (blockedAI || badDate || paused || handed.current) return;
         handed.current = true;
+        const { lookOpen, coming } = handOver();
         const key = startCreationRun({
             name,
             description: newDescription,
-            color: newColor,
-            icon: newIcon || 'brain',
+            color: look.color,
+            icon: look.icon,
             language: newLanguage,
             documents: claimable,
             size: newSize,
             deadline,
-        });
+            lookOpen,
+        }, coming);
         openCreationRun(key, button, onClose);
     };
 
@@ -577,12 +588,15 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                             where the card will show them, beside the name. */}
                         <div className="relative min-w-0">
                             <div className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
-                                <AppearancePicker icon={newIcon} color={newColor} onIcon={setNewIcon} onColor={setNewColor} />
+                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={setPicking} />
                             </div>
                             <TextInput
                                 id={id}
                                 value={newName}
                                 onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
+                                onFocus={() => setNameFocused(true)}
+                                // Another window coming forward blurs the field too, but it is still the active one.
+                                onBlur={e => { if (document.activeElement !== e.currentTarget) setNameFocused(false); }}
                                 placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
                                 className="ps-11 touch:ps-12"
                             />

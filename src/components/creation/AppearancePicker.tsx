@@ -12,28 +12,37 @@
 // dialog while it is open, so Escape and Tab are its own and the course dialog
 // under it keeps still; focus goes back to the tile when it closes. It opens
 // at the tile on a phone too.
-import { useRef, useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import IconPicker from '../IconPicker';
-import { ProjectIcon } from '../ProjectIcon';
+import { ProjectIcon, PROJECT_ICONS } from '../ProjectIcon';
 import ColorField, { PROJECT_COLORS } from '../ui/ColorField';
 import { IconButton } from '../ui/Button';
 import { PanelPopover } from '../ui/Popover';
-import { accentSolidTriplet } from '../../utils/color';
+import { accentSolidTriplet, hexToRgba } from '../../utils/color';
+import { projectColourName } from '../../../server/projectFields.js';
 
-export default function AppearancePicker({ icon, color, onIcon, onColor }: {
+export default function AppearancePicker({ icon, color, glow, onIcon, onColor, onOpen }: {
     icon: string;
     color: string;
+    /** Counts the times the app chose the look itself (useCourseLook): each
+     *  one glows, so a tile that changed on its own is seen to. */
+    glow: number;
     onIcon: (icon: string) => void;
     onColor: (color: string) => void;
+    onOpen: (open: boolean) => void;
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    const show = (to: boolean) => { setOpen(to); onOpen(to); };
     const buttonRef = useRef<HTMLButtonElement>(null);
 
     // The tile shows the colour the card and the course's buttons will wear:
     // the chosen one made safe for a white label (accentSolidTriplet).
     const tile = { backgroundColor: `rgb(${accentSolidTriplet(color)})` };
+    const light = { '--look-ring': hexToRgba(color, 0.45), '--look-glow': hexToRgba(color, 0.55) } as CSSProperties;
+    const drawing = PROJECT_ICONS.find(d => d.name === icon);
+    const colourName = projectColourName(color);
 
     return (
         <>
@@ -43,16 +52,22 @@ export default function AppearancePicker({ icon, color, onIcon, onColor }: {
                 label={t("Icon and colour")}
                 aria-haspopup="dialog"
                 aria-expanded={open}
-                onClick={() => setOpen(o => !o)}
+                onClick={() => show(!open)}
                 icon={(
-                    <span className="flex h-7 w-7 items-center justify-center rounded-md text-white" style={tile}>
-                        <ProjectIcon icon={icon} className="h-4 w-4" />
+                    <span className="relative flex h-7 w-7 items-center justify-center rounded-md text-white transition-colors duration-500" style={tile}>
+                        {glow > 0 && <span key={`glow-${glow}`} className="look-glow" style={light} aria-hidden="true" />}
+                        <span key={glow} className={glow > 0 ? 'look-pop' : undefined}>
+                            <ProjectIcon icon={icon} className="h-4 w-4" />
+                        </span>
                     </span>
                 )}
             />
+            <span role="status" className="sr-only">
+                {glow > 0 && drawing && colourName ? `${t("Icon and colour")}: ${t(drawing.label)}, ${t(colourName)}` : ''}
+            </span>
             <PanelPopover
                 open={open}
-                onClose={() => setOpen(false)}
+                onClose={() => show(false)}
                 anchorRef={buttonRef}
                 label={t("Icon and colour")}
                 width="w-[19rem]"
