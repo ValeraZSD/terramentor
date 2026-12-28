@@ -53,10 +53,18 @@ export interface ReviewQueue {
     index: number;
     flipped: boolean;
     reviewedCount: number;
+    /** Which card of the run this is: those answered at least once, and the one on screen when it is new. */
+    place: number;
+    /** How far the run is, 0 to `total`: a card still coming back counts for half, so every answer moves it. */
+    progress: number;
+    /** Whether the card at this place is done with for the session. */
+    isReviewed: (index: number) => boolean;
     total: number;
     isComplete: boolean;
     /** How many cards are on a (re)learning ladder and will come round again. */
     pendingCount: number;
+    /** Every card was answered at least once: `place` stands at the end, and `pendingCount` is what is left. */
+    allMet: boolean;
     /**
      * Epoch ms at which the next card becomes servable, when every card has been
      * dealt with and the only ones left are further out than `LEARN_AHEAD_MS`.
@@ -79,6 +87,12 @@ export interface ReviewQueue {
     /** Move to the next unreviewed card without marking the current one reviewed.
      *  False when there is no other card to move to, and nothing was recorded. */
     skip: () => boolean;
+    /**
+     * Take out the cards `gone` names that are still to come. Not the one on
+     * screen, nor one on a ladder. Which those were: a card skipped before has
+     * lost its steps back too, and the caller takes out its own.
+     */
+    dropUnseen: (gone: (index: number) => boolean) => ReadonlySet<number>;
     /** Restart the session from the beginning. */
     reset: () => void;
     /**
@@ -96,13 +110,13 @@ export interface ReviewQueue {
      * Settle a card that no longer exists: off the ladder, never served again,
      * and every step that would return to it forgotten. The steps of the other
      * cards stay, so their ratings can still be taken back. Moves on when it is
-     * the card on screen.
+     * the card on screen. Several go in ONE call: each reads the queue as it
+     * was drawn, so a second call would forget the first.
      */
-    drop: (card: number) => void;
+    drop: (...cards: number[]) => void;
     /**
      * Forget the newest step without taking it back: its rating stands. For an
-     * undo the server refused because the card was rated since (another tab or
-     * device) — the step before it can still be undone.
+     * undo the server refused for good: the step before it can still be undone.
      */
     forgetLast: () => void;
 }
@@ -243,6 +257,15 @@ export function useReviewQueue(total: number): ReviewQueue {
         return true;
     }, [reviewed, pending, index, total]);
 
+    const dropUnseen = useCallback((gone: (index: number) => boolean) => {
+        const out = new Set<number>();
+        for (let i = 0; i < total; i++) if (i !== index && !reviewed.has(i) && !pending.has(i) && gone(i)) out.add(i);
+        if (out.size === 0) return out;
+        setReviewed(new Set([...reviewed, ...out]));
+        setHistory(h => h.filter(s => !out.has(s.index)));
+        return out;
+    }, [reviewed, pending, index, total]);
+
     const reset = useCallback(() => {
         setIndex(0);
         setFlipped(false);
@@ -282,14 +305,14 @@ export function useReviewQueue(total: number): ReviewQueue {
         return last.index;
     }, [history]);
 
-    const drop = useCallback((card: number) => {
-        const nextReviewed = new Set(reviewed).add(card);
+    const drop = useCallback((...cards: number[]) => {
+        const nextReviewed = new Set([...reviewed, ...cards]);
         const nextPending = new Map(pending);
-        nextPending.delete(card);
+        for (const card of cards) nextPending.delete(card);
         setReviewed(nextReviewed);
         setPending(nextPending);
-        setHistory(h => h.filter(s => s.index !== card));
-        if (card !== index) return;
+        setHistory(h => h.filter(s => !cards.includes(s.index)));
+        if (!cards.includes(index)) return;
         setFlipped(false);
         setWaitingOverride(false);
         const target = findNext(index, nextReviewed, nextPending, Date.now());
@@ -346,15 +369,20 @@ export function useReviewQueue(total: number): ReviewQueue {
         flipped,
         setFlipped,
         reviewedCount: reviewed.size,
+        place: Math.min(total, reviewed.size + pending.size + (reviewed.has(index) || pending.has(index) ? 0 : 1)),
+        progress: reviewed.size + pending.size / 2,
+        isReviewed: (i: number) => reviewed.has(i),
         total,
         // A card still on a ladder has not left the session, so a session with
         // one relearning card left is not complete however many have graduated.
         isComplete: total > 0 && reviewed.size >= total && pending.size === 0,
         pendingCount: pending.size,
+        allMet: unseen === 0,
         waitingUntil,
         serveNow,
         advance,
         skip,
+        dropUnseen,
         reset,
         back,
         canGoBack: history.length > 0,

@@ -3,12 +3,16 @@ import { api } from '../../api';
 import QuestionStem from '../QuestionStem';
 import AnswerInput from '../answer/AnswerInput';
 import { answerIsComplete } from '../answer/formats';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { TextArea } from '../ui/Field';
 import { cx } from '../ui/vocabulary';
 import ReportItem, { FLAG_IN_ROW, ReportLink, ReportScope, reportedLine } from '../ui/ReportItem';
+import { giveAnswer } from '../../offline/answerSender';
+import { topicName } from '../../offline/topicNames';
 import { gradeLocally } from '../../utils/grading';
+import { preQuestionsSubject } from '../../utils/keptAnswers';
 import { explainRegion } from '../../utils/lessonSelection';
 import { gotNoAnswer } from '../../utils/serverReach';
 import { useServerDown } from '../../hooks/useServerDown';
@@ -25,7 +29,7 @@ import { useTranslation } from 'react-i18next';
 type PreQuestion = NonNullable<FeedLessonCard['preQuestions']>[number];
 
 /** One question asked before the part: no verdict and no key, the part is the answer. */
-function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled, flagAbove }: {
+function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, flagAbove }: {
     item: PreQuestion;
     /** The flag is already on the "Before you read" line (the only question). */
     flagAbove: boolean;
@@ -33,7 +37,6 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled, f
     nodeTitle: string;
     value: string;
     onChange: (v: string) => void;
-    disabled: boolean;
 }) {
     const { t } = useTranslation();
     const ref = refOf(item);
@@ -60,7 +63,7 @@ function PreQuestionItem({ item, nodeId, nodeTitle, value, onChange, disabled, f
                 </div>
                 {reported
                     ? <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
-                    : <AnswerInput question={item.question} value={value} onChange={onChange} disabled={disabled} result={null} />}
+                    : <AnswerInput question={item.question} value={value} onChange={onChange} result={null} />}
             </div>
         </ReportScope>
     );
@@ -81,14 +84,13 @@ const answered = (q: QuizQuestion, draft: string) => !!draft.trim() && answerIsC
  * it counts. Recorded once and never evidence (`server/lessonPrompts.js`).
  *
  * One button: with nothing answered it skips, with answers it goes on. Either
- * way the part opens, a failed save included: these answers count for nothing,
- * so losing one never holds the learner back.
+ * way the part opens at once: these answers count for nothing, so saving them
+ * never holds the learner back.
  */
 export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: () => void }) {
     const { t } = useTranslation();
     const items = card.preQuestions ?? [];
     const [drafts, setDrafts] = useState<string[]>(() => items.map(() => ''));
-    const [busy, setBusy] = useState(false);
     // A question flagged as wrong is not an answer, whatever was typed into it.
     const flagged = useItemReports(s => s.byRef);
     const counts = (p: PreQuestion, i: number) => {
@@ -98,16 +100,17 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
     const given = items.filter(counts).length;
     const loneRef = items.length === 1 ? refOf(items[0]) : null;
 
-    const finish = async () => {
-        setBusy(true);
+    const finish = () => {
         const record = items.flatMap((p, i) => {
             const ref = refOf(p);
             if (!ref) return [];
             return [{ ref, correct: counts(p, i) ? gradeLocally(p.question, drafts[i]) : null }];
         });
-        try {
-            await api.recordPreQuestions(card.nodeId, { outcome: given > 0 ? 'answered' : 'skipped', items: record });
-        } catch { /* not evidence: the part opens regardless */ }
+        giveAnswer({
+            kind: 'pre-questions', method: 'POST', path: `/feed/nodes/${card.nodeId}/pre-questions`,
+            subject: preQuestionsSubject(card.nodeId), node: topicName(card.nodeId) ?? undefined,
+            body: { outcome: given > 0 ? 'answered' : 'skipped', items: record },
+        }).catch(() => { /* not evidence */ });
         onDone();
     };
 
@@ -135,15 +138,14 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
                     nodeTitle={card.nodeTitle}
                     value={drafts[i]}
                     onChange={v => setDrafts(d => d.map((x, j) => (j === i ? v : x)))}
-                    disabled={busy}
                     flagAbove={!!loneRef}
                 />
             ))}
-            <div className="mt-4 flex justify-end">
-                <Button variant="primary" busy={busy} onClick={() => void finish()} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+            <ActionLine end className="mt-4">
+                <Button variant="primary" onClick={finish} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                     {given > 0 ? t("Read the part") : t("Skip to the part")}
                 </Button>
-            </div>
+            </ActionLine>
         </section>
     );
 }
@@ -377,7 +379,7 @@ export function ExplainBack({ feedItemId, onVerdict }: {
                     disabled={busy}
                 />
                 {failure}
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <ActionLine end className="mt-3">
                     {phase === 'ask' ? (<>
                         <Button key="idk" size="md" disabled={busy || down} onClick={e => answer(true, e)}>
                             {t("I don't know")}
@@ -390,7 +392,7 @@ export function ExplainBack({ feedItemId, onVerdict }: {
                             {phase === 'again' ? t("Check again") : t("Check my explanation")}
                         </Button>
                     )}
-                </div>
+                </ActionLine>
             </>)}
             {/* Marked weak on what the learner wrote, the part itself may be
                 what is wrong: a rare side road, last. Not after "I don't know",

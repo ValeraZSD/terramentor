@@ -21,6 +21,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -106,8 +107,11 @@ await require('esbuild').build({
         setup(build) {
             build.onResolve({ filter: /\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
-                contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
+                contents: `${CHECK_SENDER}
+globalThis.__checkSender = checkSender;
+export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
 export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');
+export const EVIDENCE_CHANGED = 'evidence';
 export const goToSiteSignIn = () => {};`,
                 loader: 'js',
             }));
@@ -116,7 +120,12 @@ export const goToSiteSignIn = () => {};`,
 }).catch((e) => { console.log(`  FAIL  the components build — ${String(e.message).split('\n').slice(0, 3).join(' | ')}`); process.exit(1); });
 
 globalThis.__api = {
-    updateFlashcard: async (id, data) => ({ id, ...data, review_count: 1 }),
+    // A rating or an undo, taken at once; a finished check goes to the case's `submitMasteryCheck`.
+    sendAnswer: async (answer, header, said) => {
+        if (answer.kind === 'check') return globalThis.__checkSender(globalThis.__api.submitMasteryCheck)(answer, header, said);
+        said('recorded');
+        return { ...answer.body, review_count: 1 };
+    },
     getItemReports: async () => [],
 };
 try { require(outfile); } finally { rmSync(outfile, { force: true }); }
@@ -279,8 +288,12 @@ try {
     {
         blur();
         const writes = [];
-        const was = globalThis.__api.updateFlashcard;
-        globalThis.__api.updateFlashcard = async (id, data) => { writes.push(data); return { id, ...data }; };
+        const was = globalThis.__api.sendAnswer;
+        globalThis.__api.sendAnswer = async (answer, header, said) => {
+            writes.push({ name: JSON.parse(header).id, ...answer.body });
+            said('recorded');
+            return answer.body.undo_answer ? {} : { ...answer.body };
+        };
         const store = globalThis.__store;
         const feedCard = { key: 'u', kind: 'flashcard', card: card(4, 'Focal length of a flat mirror?', 'Infinite'), isNew: true };
         // The feed's own wiring: onDone marks the card done in the store, and the
@@ -308,7 +321,7 @@ try {
         await settle();
         const restore = writes[1] ?? {};
         ok('a double press of Undo writes back once', writes.length === 2, `${writes.length} writes`);
-        ok('Undo writes back the schedule from before the rating', writes.length >= 2 && restore.state === 0 && restore.review_count === 0 && restore.last_reviewed === null, JSON.stringify(restore).slice(0, 160));
+        ok('Undo takes that rating back, by its name', writes.length >= 2 && !!writes[0].name && restore.undo_answer === writes[0].name, JSON.stringify(restore).slice(0, 160));
         ok('…the card is open again, not done', !store.getState().feedDone.u);
         ok('…the header count steps back', stats() === JSON.stringify({ itemsDoneToday: 4, cardsReviewedToday: 3, newCardsIntroducedToday: 2 }), `${after} -> ${stats()}`);
         const group = m.host.querySelector('[role="group"]');
@@ -329,7 +342,7 @@ try {
         ok('a reported card offers no Undo of its rating', !!useItemReports.getState().byRef[reportRef] && !!nextLine && !ratingUndo, ratingUndo?.outerHTML.slice(0, 90) ?? 'no next-review line');
         await act(async () => { useItemReports.getState().setReport(reportRef, null); });
         m.unmount();
-        globalThis.__api.updateFlashcard = was;
+        globalThis.__api.sendAnswer = was;
         store.setState({ feedDone: {}, feedHeader: null });
     }
 

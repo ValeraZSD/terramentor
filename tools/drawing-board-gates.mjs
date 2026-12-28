@@ -268,7 +268,7 @@ console.log('\n2. the board, mounted from the "+" menu in jsdom');
     globalThis.Blob = window.Blob;
     globalThis.File = window.File;
 
-    const store = { theme: 'light', themeTint: 'slate' };
+    const store = { theme: 'light', themeTint: 'slate', pageTint: 'slate' };
     const clock = [];
     const stubs = {
         'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k), i18n: { language: "en" } });',

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Check, ImagePlus, Loader2, PenLine, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useStore } from '../../store';
+import { useStore, watchCardPictures, type Painted } from '../../store';
 import { api } from '../../api';
 import {
     PAGE_PATTERN_IDS, PAGE_PATTERNS, DEFAULT_PATTERN_STRENGTH, MIN_PATTERN_STRENGTH,
@@ -9,7 +9,7 @@ import {
     MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, PATTERN_SIZE_STEP, DEFAULT_PATTERN_SIZE,
     MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_SPACING_STEP, DEFAULT_PATTERN_SPACING,
     PHOTO_LOOKS, PHOTO_LOOK_NAMES, INK_LOOKS, pagePhotoUrl,
-    type PatternColour, type PatternColourMode, type PagePatternId, type PhotoLook,
+    type CustomDesign, type PatternColour, type PatternColourMode, type PagePatternId, type PhotoLook,
 } from '../../utils/pagePattern';
 import { isMovingPicture, prepareImage } from '../../utils/attachImage';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -62,6 +62,20 @@ function columnsFor(width: number, rootPx: number): number {
     const fits = (n: number) => width >= (n * CARD_MIN_REM + (n - 1) * GAP_REM) * rootPx;
     return fits(4) ? 4 : fits(3) ? 3 : 2;
 }
+
+/** Each pattern card's picture for a page. */
+const tileCards = ({ theme, tint, colour }: Painted, custom: CustomDesign, rootPx: number) =>
+    new Map(PAGE_PATTERN_IDS.map(id => [id, id === 'custom'
+        // Your design is the page made small: its shapes are drawn larger
+        // than to scale, or a margin's shapes would be specks on the card.
+        ? customCardImage(theme, tint, PREVIEW_STRENGTH, custom, CARD_MIN_H_REM * rootPx)
+        : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)]));
+
+/** Your photo's picture in a look for a page, a card's size; null with no photo. */
+const photoCard = ({ theme, tint, colour, photo }: Painted, look: PhotoLook) => {
+    const url = pagePhotoUrl({ ...photo, look }, theme, tint, colour, PHOTO_CARD_WIDTH);
+    return url ? `url("${url}")` : null;
+};
 
 /**
  * Settings → General → Background pattern or photo: which drawing fills the page
@@ -124,24 +138,27 @@ export function PageBackground() {
     const contrastMore = contrastPref === 'system' ? systemMore : resolveContrast(contrastPref) === 'more';
     const rootPx = useRootFontSize();
 
-    const images = useMemo(
-        () => new Map(PAGE_PATTERN_IDS.map(id => [id, id === 'custom'
-            // Your design is the page made small: its shapes are drawn larger
-            // than to scale, or a margin's shapes would be specks on the card.
-            ? customCardImage(theme, tint, PREVIEW_STRENGTH, custom, CARD_MIN_H_REM * rootPx)
-            : pagePatternImage(id, theme, tint, PREVIEW_STRENGTH, undefined, undefined, colour, rootPx * PREVIEW_SCALE)])),
-        [theme, tint, colour, rootPx, custom],
-    );
-    // A colour being dragged keeps the photo's cards in the colour the page
-    // is drawn in until it rests, as the page does (store.ts PHOTO_INK_REST_MS).
-    const photoInk = useStore(s => s.photoInkHeld) ?? colour;
+    // The cards show what the PAGE is painted in, not what was just pressed:
+    // the store loads their pictures with the page's and changes both at once.
+    const painted = useStore(s => s.painted);
+    const images = useMemo(() => tileCards(painted, custom, rootPx), [painted, custom, rootPx]);
+    useEffect(() => watchCardPictures(page => [
+        ...tileCards(page, custom, rootPx).values(),
+        photoCard(page, page.photo.look),
+        // The looks are on view only under Your photo, and come with it when it
+        // was just pressed.
+        ...(useStore.getState().pagePattern === 'photo' ? PHOTO_LOOKS.map(look => photoCard(page, look)) : []),
+    ].filter(image => image !== null)), [custom, rootPx]);
+    // The server works out this photo's looks ahead of the first colour.
+    const shownPhoto = chosen === 'photo' ? photo.id : '';
+    useEffect(() => { if (shownPhoto) void api.warmPagePhoto(shownPhoto, useStore.getState().theme === 'dark').catch(() => { /* drawn when asked */ }); }, [shownPhoto]);
     /** Your photo in a look, as a card's picture: drawn the way the page draws it. */
-    const photoPicture = (look = photo.look): CSSProperties | undefined => {
-        const url = pagePhotoUrl({ ...photo, look }, theme, tint, photoInk, PHOTO_CARD_WIDTH);
-        return url ? { backgroundImage: `url("${url}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined;
+    const photoPicture = (look = painted.photo.look): CSSProperties | undefined => {
+        const image = photoCard(painted, look);
+        return image ? { backgroundImage: image, backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' } : undefined;
     };
     // A gradient and your design are one picture the card's size, not a tile.
-    const whole = (id: PagePatternId) => id === 'custom' || colour.mode === 'gradient';
+    const whole = (id: PagePatternId) => id === 'custom' || painted.colour.mode === 'gradient';
     const cardSize = (id: PagePatternId) => (whole(id) ? '100% 100%' : `${20 * PREVIEW_SCALE}rem ${20 * PREVIEW_SCALE}rem`);
     const cardPicture = (id: PagePatternId): CSSProperties | undefined => {
         if (id === 'photo') return photoPicture();

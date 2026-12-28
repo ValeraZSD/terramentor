@@ -1,7 +1,8 @@
 // server/syncHttp.js — a desktop's line to its master over HTTP: the object
 // syncDevice.js `syncRound` and syncFiles.js `fileRound` call (`hello`,
 // `push`, `pull`, `files`, `put`, `get`), plus connecting, "anything new?",
-// the account's storage, the first connection's counts and disconnecting.
+// the account's storage and computers, the first connection's counts and
+// disconnecting.
 // The routes and their answers are the contract both a self-hosted copy of
 // this app (server/routes/sync.js) and the site's front desk serve.
 //
@@ -173,6 +174,7 @@ export function httpMaster({ url, key = null, fetch: fetchImpl = globalThis.fetc
         }),
         news: (device) => call('GET', '/api/sync/news', { query: { device } }),
         account: () => call('GET', '/api/sync/account'),
+        computers: () => call('GET', '/api/sync/computers'),
         summary: () => call('GET', '/api/sync/summary'),
         // `master`: the id the person's counts came with (summary), when the master gave one.
         replace: (device, master = null) => call('POST', '/api/sync/replace', {

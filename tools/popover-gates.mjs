@@ -28,7 +28,7 @@
 //      on a wide one, or in a flex row where it shares the line. At its own
 //      width on a phone it left a gap at the right that read as a layout that
 //      had not finished. Held by mounting it in narrow, wide, column and row
-//      parents, and by reading the Projects page's switch.
+//      parents.
 //   4. WHAT FLOATS STACKS ABOVE ITS HOST. Menus, panels, Select's list and
 //      the model picker share `FLOAT_LAYER`, above every dialog, sheet and
 //      viewer that can hold one (a menu at z-50 opened inside the z-[55]
@@ -123,7 +123,7 @@ try {
                     // as a project card does: a press inside the portalled menu
                     // must not be a press on the card too.
                     const card = { onClick: () => { log.card++; }, onPointerDown: () => { log.card++; } };
-                    function Host({ open }) {
+                    function Host({ open, clear }) {
                         const btn = React.useRef(null);
                         const close = () => { log.closes++; };
                         const trigger = h('button', { ref: btn, id: 'trigger' }, 'Open');
@@ -134,7 +134,7 @@ try {
                                 h(Pop.MenuItem, { onSelect: () => { }, tone: 'danger' }, 'Delete')));
                         if (kind === 'panel') return Pop.PanelPopover
                             ? h('div', card, trigger,
-                                h(Pop.PanelPopover, { open, onClose: close, anchorRef: btn, label: 'Icon and colour', width: 'w-72' },
+                                h(Pop.PanelPopover, { open, onClose: close, anchorRef: btn, label: 'Icon and colour', width: 'w-72', clear },
                                     h('button', { id: 'inside' }, 'A control')))
                             : h('div', null, 'no PanelPopover');
                         if (kind === 'dropdown') return h(DropdownMenu, {
@@ -145,7 +145,7 @@ try {
                                 h('option', { value: 'en' }, 'English'), h('option', { value: 'nl' }, 'Nederlands')));
                         return null;
                     }
-                    const render = (open) => React.act(() => r.render(h(Host, { open })));
+                    const render = (open, clear) => React.act(() => r.render(h(Host, { open, clear })));
                     return { render, log, unmount: () => React.act(() => r.unmount()) };
                 };`,
             resolveDir: ROOT,
@@ -266,14 +266,17 @@ if (typeof place === 'function') {
 } else {
     check('placePopover is exported', false);
 }
+{
+    // A wide window at 160%: the button stands at the margin, a part of a pixel past it.
+    const at = place({ left: 1200.4, right: 1272.4, top: 300, bottom: 344 }, { width: 460, height: 190 }, { left: 0, top: 0, right: 1280, bottom: 800 }, { align: 'end', span: true });
+    check('a panel at a button on the very edge keeps its own width', at.width === undefined && at.left === 812, JSON.stringify(at));
+    const room = { left: 0, top: 0, right: 400, bottom: 800 }, box = { width: 200, height: 150 }, above = { first: 'above' };
+    check('asked to open above it does where it fits there, and below where it does not', place({ left: 20, right: 60, top: 300, bottom: 344 }, box, room, above).side === 'above' && place({ left: 20, right: 60, top: 100, bottom: 144 }, box, room, above).side === 'below');
+}
 
 section('…and the app gives it that room');
 {
     const pop = read('src/components/ui/Popover.tsx');
-    const fn = /export function popoverBounds\(\)[\s\S]*?\n\}/.exec(pop)?.[0] ?? '';
-    check('popoverBounds() reads the visual viewport', /window\.visualViewport/.test(fn) && /offsetTop/.test(fn) && /offsetLeft/.test(fn));
-    check('…less the --safe-* insets from computed style, never env() in script',
-        /getComputedStyle\(document\.documentElement\)/.test(fn) && /--safe-\$\{side\}/.test(fn) && !/env\(/.test(fn));
     check('a floating surface follows the visual viewport (the keyboard opening moves it)',
         /visualViewport[\s\S]{0,80}addEventListener\('resize'/.test(pop) && /followVisualViewport\(measure\)/.test(pop));
     // Every caller hands it that room, not the window's size.
@@ -281,8 +284,7 @@ section('…and the app gives it that room');
     const bad = callers.filter(f => /placePopover\([\s\S]{0,300}?innerWidth/.test(read(f)));
     check('no caller places against innerWidth/innerHeight', bad.length === 0, bad.join(', '));
 
-    // What it returns, not only what it reads: the keyboard up and the page
-    // panned under it (the visual viewport 516 tall at offset 10, 220), with a
+    // What it returns with the keyboard up and the page panned under it (the visual viewport 516 tall at offset 10, 220), with a
     // phone's insets on the root.
     if (Pop.popoverBounds) {
         const root = document.documentElement.style;
@@ -328,8 +330,6 @@ section('2. under a finger too, what opens from a button opens at the button');
     const handles = files.filter(f => /data-sheet-handle/.test(read(f)) && f !== 'src/components/AtlasView.tsx');
     check('one sheet: only ui/Sheet.tsx draws a pull handle (the atlas\'s index is a page, not an opener)',
         handles.length === 1 && handles[0] === 'src/components/ui/Sheet.tsx', handles.join(', ') || 'none');
-    check('no opener turns into the sheet: Popover.tsx and Select.tsx draw no BottomSheet',
-        !/<BottomSheet\b/.test(read('src/components/ui/Popover.tsx')) && !/<BottomSheet\b/.test(read('src/components/ui/Select.tsx')));
     // The sheet is for a panel opened from the bottom edge: the mock exam's
     // list of questions, from the number row along the bottom. A new user is
     // a decision, named here.
@@ -367,6 +367,17 @@ const beside = () => {
 };
 
 if (bundled) {
+    // A dialog over the whole screen, written inside a small box that clips: the box does not hide its buttons.
+    const clip = document.createElement('div');
+    clip.innerHTML = '<div><button></button></div>';
+    clip.style.overflow = 'hidden';
+    clip.getBoundingClientRect = () => ({ top: 200, bottom: 300 });
+    document.body.appendChild(clip);
+    const over = clip.firstChild, inIt = over.firstChild, at = { top: 20, bottom: 50 };
+    check('a button past the edge of the box that clips it is out of sight', Pop.scrolledAway(inIt, at) === true);
+    over.style.position = 'fixed';
+    check('...but not one in a dialog over the screen that is only written inside that box', Pop.scrolledAway(inIt, at) === false);
+    clip.remove();
     for (const kind of ['menu', 'panel']) {
         const what = kind === 'menu' ? 'a MenuPopover' : 'a PanelPopover';
         if (kind === 'panel' && !Pop.PanelPopover) { check('a panel from a button has a shared primitive (PanelPopover)', false, 'none: each panel is placed by hand'); continue; }
@@ -375,6 +386,15 @@ if (bundled) {
         let m = globalThis.__mount(host, kind);
         await m.render(true); await settle();
         let surface = kind === 'menu' ? document.querySelector('[role="menu"]') : document.querySelector('[role="dialog"]');
+        if (kind === 'panel') {
+            // What floats over every dialog lies under a small panel: Tab does not go there.
+            const wrap = document.body.appendChild(document.createElement('div'));
+            wrap.setAttribute('data-over-dialogs', ''); wrap.append(document.createElement('button'));
+            const last = [...surface.querySelectorAll('button')].pop();
+            last.focus(); await pressKey('Tab');
+            check('Tab goes round inside a small panel, not to a control under it', surface.contains(document.activeElement), document.activeElement?.outerHTML);
+            wrap.remove();
+        }
         check(`${what} with a mouse floats beside its button (no sheet)`, !!surface && !document.querySelector('[data-bottom-sheet]'));
         check('…fixed, portalled to the body (no ancestor\'s transform or overflow traps it)',
             !!surface && surface.parentElement === document.body && /(^|\s)fixed(\s|$)/.test(surface.className), surface?.parentElement?.tagName);
@@ -415,6 +435,42 @@ if (bundled) {
             delete trig.getBoundingClientRect;
         }
         await press(inside(kind, surface));
+        if (kind === 'panel') {
+            // Open over its button near the foot of the window, and what it holds grows.
+            await m.render(false); await settle();
+            const trig = document.getElementById('trigger'), foot = window.innerHeight - 60;
+            const P = window.HTMLElement.prototype, had = globalThis.ResizeObserver;
+            let tall = 100, grew = null;
+            globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { if (el.parentElement?.getAttribute('role') === 'dialog') grew = this.f; } disconnect() { } };
+            Object.defineProperty(P, 'scrollHeight', { configurable: true, get() { return tall; } });
+            trig.getBoundingClientRect = () => ({ top: foot, bottom: foot + 40, left: 40, right: 120, width: 80, height: 40, x: 40, y: foot });
+            await m.render(true); await settle();
+            const end = () => parseFloat(document.querySelector('[role="dialog"]').style.top) + tall;
+            const before = end();
+            tall = 300;
+            await globalThis.__act(() => { grew?.(); });
+            check('…one that grows while it is open still ends above its button', before <= foot && end() <= foot && end() > foot - 20, `${before}, then ${end()}, for a button at ${foot}`);
+            // Told to keep clear of what is read: with room on both sides it takes the emptier one, and keeps it.
+            const mid = 340, words = document.body.appendChild(document.createElement('p'));
+            words.textContent = 'Something to read';
+            Object.defineProperty(P, 'offsetWidth', { configurable: true, get() { return 288; } });
+            trig.getBoundingClientRect = () => ({ top: mid, bottom: mid + 40, left: 40, right: 120, width: 80, height: 40, x: 40, y: mid });
+            const sideWith = async (clear, readAt) => {
+                document.elementsFromPoint = (x, y) => [readAt(y) ? words : document.body]; tall = 100;
+                await m.render(false); await m.render(true, clear); await settle();
+                const side = () => (parseFloat(document.querySelector('[role="dialog"]').style.top) < mid ? 'above' : 'below');
+                const opened = side();
+                document.elementsFromPoint = () => [document.body]; tall = 200;
+                await globalThis.__act(() => { grew?.(); });
+                return `${opened} ${side()}`;
+            };
+            const under = await sideWith(true, y => y > mid), over = await sideWith(true, y => y < mid), plain = await sideWith(false, y => y > mid);
+            check('…one told to keep clear opens on the side with less to read, and stays there as it grows', under === 'above above' && over === 'below below', `${under}, ${over}`);
+            check('…any other opens below, whatever is there', plain === 'below below', plain);
+            words.remove(); delete document.elementsFromPoint; delete P.offsetWidth;
+            delete P.scrollHeight; delete trig.getBoundingClientRect; globalThis.ResizeObserver = had;
+            surface = document.querySelector('[role="dialog"]');
+        }
         check('…a press inside it is not a press on the card it opened from', m.log.card === 0, `${m.log.card} event(s) reached the card`);
         {
             const b = beside();
@@ -542,10 +598,6 @@ if (bundled) {
     check('…in a narrow flex ROW, beside something else, it keeps its own width', !/(^|\s)w-full(\s|$)/.test(beside), beside);
     row.remove();
 }
-const projects = read('src/components/ProjectsGrid.tsx');
-const projectsSwitch = projects.match(/<SegmentedControl<Show>[\s\S]*?\/>/)?.[0] ?? '';
-check('the Projects page\'s Active / Finished / Archived switch fills a narrow row',
-    /\bblock="narrow"/.test(projectsSwitch), projectsSwitch ? 'no block="narrow" on it' : 'no SegmentedControl<Show> found');
 
 // ---------------------------------------------------------------------------
 section('4. what floats from a button stacks above every dialog that can hold it');
@@ -568,11 +620,13 @@ section('4. what floats from a button stacks above every dialog that can hold it
         const ABOVE = new Map([
             ['src/components/DesktopQuitScreen.tsx', 'the last thing the page shows: above everything'],
             ['src/components/SearchBar.tsx', 'the search palette holds no menu, list or picker'],
+            ['src/components/talk/TalkFloat.tsx', 'the running talk\'s panel, opened over the search too'],
         ]);
         const SAME = new Set(['src/components/ui/Sheet.tsx']); // the bottom sheet, at the same layer
         const files = globSync('src/**/*.tsx', { cwd: ROOT }).map(f => f.replace(/\\/g, '/'));
         const over = [];
         const notAbove = [];
+        let highest = 0;
         for (const f of files) {
             const src = read(f);
             const layers = [
@@ -582,11 +636,16 @@ section('4. what floats from a button stacks above every dialog that can hold it
             if (!layers.length) continue;
             const top = Math.max(...layers);
             if (ABOVE.has(f)) { if (top <= FLOAT) notAbove.push(`${f} z ${top}`); continue; }
+            if (!SAME.has(f)) highest = Math.max(highest, top);
             if (SAME.has(f) ? top > FLOAT : top >= FLOAT) over.push(`${f} z ${top}`);
         }
         check(`every dialog, sheet and viewer layer is under the floating layer (z ${FLOAT})`, over.length === 0, over.join(', '));
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
         const search = read('src/components/SearchBar.tsx');
+        const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
+        const panel = layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/), control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\] under-lists\b/), hint = layerIn(read('src/components/talk/TalkGuide.tsx'), /fixed z-\[\d+\] under-lists\b/), below = Number(/body:has\([^{]*\) \.under-lists \{\s*z-index: (\d+)/.exec(read('src/index.css'))?.[1]);
+        check('…the talk\'s control and its panel stand over every dialog and the search', control > highest && Math.min(control, panel) > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT && hint === control, `${control}, its hint ${hint}, its panel ${panel}`);
+        check('…and, with a list open, under the list but still over the dialogs (a bottom sheet lies over it)', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
         check('…the search palette still holds no menu, list or picker',
             !/<(MenuPopover|PanelPopover|Select|DropdownMenu|ModelPicker)\b/.test(search));
     }

@@ -18,7 +18,8 @@ import { Button, IconButton } from '../ui/Button';
 import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
-import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { announce } from '../../utils/a11y';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
@@ -102,49 +103,6 @@ const settleWidth = (w: number, prev: number): number => {
     if (w < prev) return w <= prev - 8 ? w : prev;
     return w >= prev + WIDTH_BUCKET ? w : prev;
 };
-
-/** Two labels in one cell: as wide as the wider, whichever is shown. */
-function widest(a: string, b: string) {
-    return (
-        <span className="grid">
-            <span className="col-start-1 row-start-1">{a}</span>
-            <span className="col-start-1 row-start-1">{b}</span>
-        </span>
-    );
-}
-
-/**
- * The width an element laid out but never shown takes at its natural size:
- * re-read after every render (a label or a button changed) and whenever its
- * own size changes (the interface scale or the language did).
- *
- * The block re-renders on every frame of a streaming reply, so the width is
- * compared with the last one BEFORE setState: under React 19 a setState that
- * changes nothing still schedules a render, and one per frame is error #185.
- *
- * Fractional, like the block's own width it is compared with (the observer's
- * `contentRect`): `offsetWidth` rounds, and a row 0.4px too wide wraps while
- * the rounded number says it fits.
- */
-function useNaturalWidth(ref: RefObject<HTMLElement | null>): number {
-    const [width, setWidth] = useState(0);
-    const last = useRef(0);
-    const read = useCallback(() => {
-        const w = ref.current?.getBoundingClientRect().width ?? 0;
-        if (w === last.current) return;
-        last.current = w;
-        setWidth(w);
-    }, [ref]);
-    useLayoutEffect(read);
-    useLayoutEffect(() => {
-        const el = ref.current;
-        if (!el || typeof ResizeObserver === 'undefined') return;
-        const ro = new ResizeObserver(read);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [ref, read]);
-    return width;
-}
 
 /**
  * One line of a scene brief to show while it is not yet drawn: the `Shows:`
@@ -250,18 +208,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const { t: tr, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
-    // The toolbar folds Save, Code and Copy under "…" when its whole row does
-    // not fit on one line (a phone), measured on the block's own width, never
-    // a breakpoint. Where it fits (a PC) it stays as it was.
-    const toolbarRowRef = useRef<HTMLDivElement>(null);
+    // Save, Code and Copy stand under "…", on a phone and on a wide card alike.
     const moreRef = useRef<HTMLButtonElement>(null);
     const [moreOpen, setMoreOpen] = useState(false);
-    const blockWidth = useElementWidth(wrapperRef);
-    const rowWidth = useNaturalWidth(toolbarRowRef);
-    const folded = blockWidth > 0 && rowWidth > blockWidth;
-    // A menu left open when the row unfolded (a phone turned sideways) must not
-    // spring open again, and take focus, when it folds back.
-    useEffect(() => { if (!folded) setMoreOpen(false); }, [folded]);
     // A row of the menu is gone the moment it is chosen: focus goes back to
     // "…" first, so it is not dropped on the page, and the Save dialog takes
     // "…" as the control to return to when it closes.
@@ -288,7 +237,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // `mode:tint`. The mode alone stopped being enough when a theme became a
     // colour: two lavenders and a cream are all `light`, and a cache keyed on
     // that keeps the palette it was first drawn with.
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
     // The ACCENT is part of the palette too, and it is a separate setting from
     // the theme. `palette.accent` reaches real ink — a mermaid node border, and
     // now a mindmap's root node — so leaving it out of the dependency meant
@@ -313,6 +262,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const [renderWidth, setRenderWidth] = useState(0);
     // The same for width: a widget lays itself out, so a resize never redraws it.
     const widthDep = WIDTH_FREE_KINDS.has(kind) ? null : renderWidth;
+    // A graph lays its axis numbers out in px for the interface's text size.
+    const rootPx = useRootFontSize();
+    const textDep = kind === 'plot' ? rootPx : null;
     const repairTriedRef = useRef(false);
     // Read live in the render effect's catch without making it an effect dep —
     // so a rendered visual doesn't re-run (flicker) when live flips false at
@@ -402,8 +354,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // Whether the model call running now is a rebuild from their note (true)
     // or a repair of a spec that failed to draw (false): the footer names it.
     const [feedbackSent, setFeedbackSent] = useState(false);
-    // The Fix this button in the toolbar row (not its copy in the hidden
-    // measure): focus goes back to it when the panel it opened closes.
+    // The Fix this button: focus goes back to it when the panel it opened closes.
     const fixButtonRef = useRef<HTMLButtonElement | null>(null);
     // What the block showed before a rebuild started, put back when the
     // rebuild is cancelled or brings nothing new: a drawing that was fine
@@ -1169,7 +1120,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             abort.abort();
             if (cleanup) cleanup();
         };
-    }, [kind, activeCode, themeDep, widthDep, renderNonce]);
+    }, [kind, activeCode, themeDep, widthDep, textDep, renderNonce]);
 
     // Resume a render the connection cut off (see isConnectionFailure) as soon
     // as the page is visible and online again. Big chat clients all do this —
@@ -1197,6 +1148,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const handleCopy = async () => {
         if (!await copyText(code)) return;
         setCopied(true);
+        announce(tr("Copied!"));
         setTimeout(() => setCopied(false), 2000);
     };
     const handleCopyDrawn = async () => {
@@ -1222,70 +1174,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const sourceVisible = showSource || status === 'error';
     const undrawnNoun = kind === 'p5' ? tr("simulation") : tr("animation");
 
-    // The toolbar's parts, drawn in the row and again in its hidden measure.
-    const kindLabel = (
-        <span className="flex items-center gap-1.5 min-w-0">
-            {label}
-            {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
-        </span>
-    );
-    // SAME BUTTON, SAME PLACE, EVERY VISUAL, folded or not.
-    //
-    // A drawing that renders and is wrong is the one failure nothing in this
-    // app can detect — so the report has to be one click from wherever the
-    // learner noticed it, and it has to be in a position they can learn. It
-    // leads the control group for that reason: Save, Code and Copy are about
-    // the spec, this is about the picture. Only the row's copy carries the
-    // ref; the hidden measure's copy is never focused.
-    const fixButton = (ref?: RefObject<HTMLButtonElement | null>) => (
-        <Button
-            ref={ref}
-            {...TOOL}
-            onClick={() => { setFeedbackOpen(v => !v); setReviseNote(null); }}
-            aria-expanded={feedbackOpen}
-            title={tr("Tell the AI what is wrong with this and rebuild it")}
-            icon={<MessageSquareWarning size={14} aria-hidden="true" />}
-        >
-            {tr("Fix this")}
-        </Button>
-    );
     // Save: a GIF of an animation, a PNG of anything still, bare or on a
     // captioned card. Only once something has rendered — there is nothing to
     // save before that, and nothing to save from an iframe (p5, widget), whose
     // pixels the parent cannot read.
     const canSave = status === 'ok' && !IFRAME_KINDS.has(kind);
-    const saveButton = canSave && (
-        <Button
-            {...TOOL}
-            onClick={() => setExportOpen(true)}
-            title={kind === 'animation' ? tr("Save as a GIF, with or without a caption") : tr("Save as an image, with or without a caption")}
-            icon={<Download size={14} aria-hidden="true" />}
-        >
-            {tr("Save")}
-        </Button>
-    );
-    const codeButton = (
-        <Button
-            {...TOOL}
-            onClick={() => setShowSource(v => !v)}
-            aria-expanded={showSource}
-            // "Code", not "Source": an answer's own Sources line (the
-            // documents it read) sits right under this block.
-            title={showSource ? tr("Hide code") : tr("Show the {{language}} code", { language })}
-            icon={<Code2 size={14} aria-hidden="true" />}
-        >
-            {showSource ? tr("Hide code") : tr("Code")}
-        </Button>
-    );
-    const copyButton = (
-        <Button
-            {...TOOL}
-            onClick={handleCopy}
-            icon={copied ? <Check size={14} className="text-green-500" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        >
-            {copied ? tr("Copied!") : tr("Copy")}
-        </Button>
-    );
 
     return (
         // `relative`: the text twin is `sr-only` (absolute) and must be placed
@@ -1294,54 +1187,68 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         <div ref={wrapperRef} className="visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale
-                on a phone even the folded row can be wider than the card. */}
-            <div className="relative flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-mono border-b border-slate-200 dark:border-slate-700">
-                {kindLabel}
+                on a phone even this row can be wider than the card. */}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs border-b border-slate-200 dark:border-slate-700">
+                <span className="flex items-center gap-1.5 min-w-0">
+                    {/* Copied from the menu, which has shut: said here for a
+                        moment, in the drawing's name's place, so nothing moves. */}
+                    {copied
+                        ? <><Check size={14} className="text-success" aria-hidden="true" />{tr("Copied!")}</>
+                        : label}
+                    {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
+                </span>
                 <div className="flex items-center shrink-0 -me-2.5">
-                    {fixButton(fixButtonRef)}
-                    {folded ? (
-                        // Copied from the menu: the tick shows where the finger is.
-                        <IconButton
-                            ref={moreRef}
-                            {...TOOL}
-                            onClick={() => setMoreOpen(o => !o)}
-                            onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
-                            aria-haspopup="menu"
-                            aria-expanded={moreOpen}
-                            label={tr("More")}
-                            icon={copied ? <Check size={14} className="text-green-500" aria-hidden="true" /> : <MoreHorizontal size={14} aria-hidden="true" />}
-                        />
-                    ) : (
-                        <>{saveButton}{codeButton}{copyButton}</>
-                    )}
-                </div>
-                {/* The whole row at its natural width, laid out and never
-                    shown: what `folded` is decided on. Code and Copy carry both
-                    of their labels laid over each other, so the measure is the
-                    wider one and pressing either cannot fold the row it is in. */}
-                <div className="absolute start-0 top-0 max-w-0 overflow-hidden invisible pointer-events-none" aria-hidden="true" inert>
-                    <div ref={toolbarRowRef} data-toolbar-measure className="flex w-max items-center gap-x-3 px-4">
-                        {kindLabel}
-                        <div className="flex items-center shrink-0 -me-2.5">
-                            {fixButton()}{saveButton}
-                            <Button {...TOOL} icon={<Code2 size={14} aria-hidden="true" />}>{widest(tr("Code"), tr("Hide code"))}</Button>
-                            <Button {...TOOL} icon={<Copy size={14} aria-hidden="true" />}>{widest(tr("Copy"), tr("Copied!"))}</Button>
-                        </div>
-                    </div>
+                    {/* SAME BUTTON, SAME PLACE, EVERY VISUAL.
+
+                        A drawing that renders and is wrong is the one failure
+                        nothing in this app can detect — so the report has to be
+                        one click from wherever the learner noticed it, and it
+                        has to be in a position they can learn. It alone stays
+                        in the row for that reason: Save, Code and Copy are
+                        about the spec, this is about the picture. */}
+                    <Button
+                        ref={fixButtonRef}
+                        {...TOOL}
+                        onClick={() => { setFeedbackOpen(v => !v); setReviseNote(null); }}
+                        aria-expanded={feedbackOpen}
+                        title={tr("Tell the AI what is wrong with this and rebuild it")}
+                        icon={<MessageSquareWarning size={14} aria-hidden="true" />}
+                        // The row is one button tall and the card clips: a ring outside it is cut.
+                        className="focus-visible:ring-inset"
+                    >
+                        {tr("Fix this")}
+                    </Button>
+                    <IconButton
+                        ref={moreRef}
+                        {...TOOL}
+                        onClick={() => setMoreOpen(o => !o)}
+                        onKeyDown={menuTriggerKeys(() => setMoreOpen(true))}
+                        aria-haspopup="menu"
+                        aria-expanded={moreOpen}
+                        label={tr("More")}
+                        icon={<MoreHorizontal size={14} aria-hidden="true" />}
+                        className="focus-visible:ring-inset"
+                    />
                 </div>
             </div>
 
-            <MenuPopover open={folded && moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
+            <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
                 {canSave && (
                     <MenuItem icon={<Download className="w-4 h-4" />} onSelect={fromMenu(() => setExportOpen(true))}>
-                        {tr("Save")}
+                        {kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
                     </MenuItem>
                 )}
-                <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
-                    {showSource ? tr("Hide code") : tr("Code")}
-                </MenuItem>
+                {/* "Code", not "Source": an answer's own Sources line (the
+                    documents it read) sits right under this block. An error
+                    shows the code itself, and there is no hiding it then. */}
+                {status !== 'error' && (
+                    <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
+                        {showSource ? tr("Hide code") : tr("Code")}
+                    </MenuItem>
+                )}
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
-                    {tr("Copy")}
+                    {/* A brief is words, and so may a widget's source be: that is no code. */}
+                    {sourceIsBrief || kind === 'widget' ? tr("Copy") : tr("Copy code")}
                 </MenuItem>
             </MenuPopover>
 

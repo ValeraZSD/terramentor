@@ -69,7 +69,7 @@ app.get('/api/schedule/overview', (req, res) => {
         `).all().map(r => [r.pid, r]));
 
         // Cards, and how many have been met: the same pair, by the same rule,
-        // as `PROJECT_SUMMARY_SQL` (server/projectSummary.js). A card
+        // as `projectSummarySql` (server/projectSummary.js). A card
         // collection has no topics to count. Grouped in one pass: nodes ×
         // flashcards fans out when joined.
         const cardCounts = new Map(db.prepare(`

@@ -58,7 +58,7 @@ const first = await listen((req, res) => {
         res.writeHead(302, { Location: '/same-origin-landing' });
         return res.end();
     }
-    landed.sameOrigin = { ...req.headers };
+    landed.sameOrigin ??= { ...req.headers };
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end('{}');
 });
@@ -91,6 +91,23 @@ try {
     } catch (err) {
         landed.followRefused = err.message;
     }
+
+    // `beforeConnect` is asked at every hop, after the name is resolved: leave
+    // taken back during the lookup, or between two hops, sends nothing more.
+    landed.askedHops = 0;
+    await safeFetch(`http://127.0.0.1:${first.port}/self`, { beforeConnect: () => { landed.askedHops += 1; } });
+    const hitsBefore = landed.trapHits;
+    let leave = true;
+    const holdsLeave = () => { if (!leave) throw new Error('leave taken back'); };
+    const looking = safeFetch(`http://127.0.0.1:${trap.port}/direct`, { beforeConnect: holdsLeave });
+    leave = false;
+    landed.offDuringLookup = await looking.then(() => 'sent', (err) => err.message);
+    leave = true;
+    landed.offBetweenHops = await safeFetch(`http://127.0.0.1:${first.port}/trap`, {
+        beforeConnect: holdsLeave,
+        allowRedirect: () => { leave = false; return true; },
+    }).then(() => 'sent', (err) => err.message);
+    landed.hitsWithoutLeave = landed.trapHits - hitsBefore;
 
     // Raced against a clock, because the failure this asserts is a HANG, not a
     // wrong answer: `fetchPageContent` clears its abort timer the moment the

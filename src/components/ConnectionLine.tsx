@@ -1,6 +1,7 @@
-import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Hourglass, MonitorUp, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { useMustStay } from '../offline/answerStore';
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -37,45 +38,54 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
 }
 
 /**
- * Said on a feed card whose save got no answer because the computer is gone:
- * the answer is kept on this device (`utils/keptAnswers.ts`) and sent by
- * itself once the computer answers again, when this goes.
+ * Said where an answer was given that the server does not have yet, on a feed
+ * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
+ * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
+ * can be reached, or at the next try of one that is there and slow or failing.
+ * It says where the answer is and what has to be so for it to be sent: the app
+ * open here, and the computer on. One that is on and does not save is not told
+ * to be switched on. That this page may be closed it does not say: beside
+ * "sent when the app is open" the two read as a contradiction. For as long as any answer of this page is in no storage of
+ * the device the page must stay open, and that is a warning: another colour
+ * and another icon, not the same line with other words. Its last word is that
+ * the answer was saved (`saved`), in the same place: whoever was told that it
+ * was not yet would otherwise have to guess it from a line that went. (A rating
+ * taken back has none: its card is asked again.)
+ * That the computer cannot be reached is the line above's to say.
+ * `many`: ratings of a review session, where it stands under the next card and
+ * speaks of those before it.
+ * `centred`: under centred lines. The icon is then part of the first line: a
+ * column of its own would leave the text, which fills the row on a phone,
+ * looking left-aligned.
  */
-export function KeptNote({ className = '' }: { className?: string }) {
+export function KeptNote({ saved = false, many = false, centred = false, className = '' }: { saved?: boolean; many?: boolean; centred?: boolean; className?: string }) {
     const { t } = useTranslation();
+    const mustStay = useMustStay() && !saved;
+    const down = useServerDown();
+    const Icon = saved ? CheckCircle2 : mustStay ? AlertTriangle : MonitorUp;
     return (
-        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
-            <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0">{t("Not saved yet. It will be saved when your computer can be reached again.")}</span>
-        </p>
-    );
-}
-
-/**
- * Said where a card's ratings are greyed out because the computer is gone: a
- * rating writes the card's next date there, so it waits for the computer.
- */
-export function RateLaterNote({ className = '' }: { className?: string }) {
-    const { t } = useTranslation();
-    return (
-        <p data-rate-later role="status" className={`flex items-start justify-center gap-1.5 text-amber-800 dark:text-amber-200 ${className}`}>
-            <WifiOff className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0">{t("Rate this card once your computer can be reached.")}</span>
+        <p data-kept-note={saved ? 'saved' : 'waits'} role="status" className={`text-sm ${centred ? 'text-center text-balance' : 'flex items-start gap-1.5 text-pretty'} ${mustStay ? 'font-medium text-warning' : 'text-secondary'} ${className}`}>
+            <Icon className={`w-4 h-4 ${saved ? 'text-success' : ''} ${centred ? 'inline-block me-1.5 -mt-0.5' : 'mt-0.5 shrink-0'}`} aria-hidden="true" />
+            <span className="min-w-0">
+                {saved ? (many ? t("Ratings saved on your computer.") : t("Saved on your computer."))
+                    : mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open until your computer saves them, or they will be lost.") : t("Not saved yet. Keep this page open until your computer saves it, or it will be lost."))
+                    : many ? (down ? t("Ratings saved on this device. They're sent when the app is open and your computer is on.") : t("Ratings saved on this device. They're sent when the app is open and your computer can save them."))
+                        : down ? t("Saved on this device. It's sent when the app is open and your computer is on.") : t("Saved on this device. It's sent when the app is open and your computer can save it.")}
+            </span>
         </p>
     );
 }
 
 /** Why an answer has no verdict: the computer is known gone (`down`), one
- *  check got no answer (`lost`), one check timed out with the computer there
- *  (`slow`), or every answer was checked but the save got no answer in time,
- *  so it may or may not be stored (`unsaved`). */
-export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
+ *  check got no answer (`lost`), or one timed out with the computer there (`slow`). */
+export type Unchecked = 'down' | 'lost' | 'slow';
 
 /**
  * Said where an answer would have been checked: under a question whose check
  * needs the computer. `down` greys the check out until the line above goes;
  * the others can be tried again at once. `many`: a whole set of answers waits
- * behind one button.
+ * behind one button, in the dialog that asked for them and nowhere else. That
+ * closing it would lose them is an alert, which is read out when it appears.
  */
 export function UncheckedNote({ why, many = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; brief?: boolean; className?: string }) {
     const { t } = useTranslation();
@@ -85,19 +95,17 @@ export function UncheckedNote({ why, many = false, brief = false, className = ''
         ? t("Not checked yet.")
         : why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
-        : why === 'unsaved'
-            ? t("Couldn't confirm that your answers were saved.")
-            : why === 'slow'
-                ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
-                : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
+        : why === 'slow'
+            ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
+            : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
     const Icon = why === 'slow' ? Hourglass : WifiOff;
     return (
-        <p data-unchecked-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
+        <p data-unchecked-note role={many && why === 'down' ? 'alert' : 'status'} className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {text}
-                {/* A whole set of answers waits behind one Submit: say it is safe. */}
-                {many && <> {t("Your answers are still here.")}</>}
+                {/* A whole set of answers waits behind one Submit: say what keeps it. */}
+                {many && <> {why === 'down' ? t("Keep this check open, or your answers are lost.") : t("Your answers are still here.")}</>}
             </span>
         </p>
     );

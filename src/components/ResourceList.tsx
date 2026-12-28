@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api';
 import {
   DndContext, DragEndEvent, closestCenter,
@@ -10,6 +10,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '../store';
+import { changedOf } from '../utils/changedOf';
 import { safeHref } from '../utils/url';
 import {
   Plus, ExternalLink, Trash2, Link2, Video, BookOpen, FileText,
@@ -22,6 +23,7 @@ import { MenuItem } from './ui/Popover';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { useDragA11y, useDragKeyboard, useMovedSay, resourceTitle } from '../hooks/useDragA11y';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton, IconLink } from './ui/Button';
 import { TextInput } from './ui/Field';
 import ProgressBar from './ui/ProgressBar';
@@ -281,7 +283,9 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
     setShowExpandedAdd(false);
   }, [addTitle, addUrl, addType, nodeId, createResource]);
 
+  const editFrom = useRef<typeof resources[0] | null>(null);
   const startEdit = useCallback((resource: typeof resources[0]) => {
+    editFrom.current = resource;
     setEditingId(resource.id);
     setEditTitle(resource.title);
     setEditUrl(resource.url);
@@ -292,7 +296,7 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
 
   const saveEdit = useCallback(async () => {
     if (!editingId) return;
-    await updateResource(editingId, { title: editTitle, url: editUrl, type: editType });
+    await updateResource(editingId, changedOf(editFrom.current!, { title: editTitle, url: editUrl, type: editType }));
     setEditingId(null);
   }, [editingId, editTitle, editUrl, editType, updateResource]);
 
@@ -451,12 +455,12 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
               })}
             </div>
           </div>
-          <div className="flex justify-end gap-2">
+          <ActionLine end>
             <Button variant="quiet" onClick={() => setShowExpandedAdd(false)}>{tr("Cancel")}</Button>
             <Button variant="primary" onClick={handleExpandedAdd} disabled={!addTitle.trim()}>
               {tr("Add Resource")}
             </Button>
-          </div>
+          </ActionLine>
         </div>
       )}
 
@@ -545,10 +549,10 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
                         );
                       })}
                     </div>
-                    <div className="flex justify-end gap-2">
+                    <ActionLine end>
                       <Button variant="quiet" onClick={cancelEdit}>{tr("Cancel")}</Button>
                       <Button variant="primary" onClick={saveEdit}>{tr("Save")}</Button>
-                    </div>
+                    </ActionLine>
                   </div>
                 ) : (
                   /* Delete confirmation */

@@ -1,13 +1,13 @@
 # Install, update and reach your library
 
-The first time Terramentor opens, a short welcome screen asks for your language and theme, a few
-lines about you, and a model. After that, [First steps](GETTING_STARTED.md) is the five-minute
-tour of the app.
+The first time Terramentor opens, a short welcome screen asks for your language and theme, a
+few lines about you, and a model, then opens New course. After that,
+[First steps](GETTING_STARTED.md) is the five-minute tour of the app.
 
 ## Desktop app
 
 Download the zip for your system from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads), and start
+[latest release](https://github.com/ValeraZSD/terramentor/releases/latest), unpack it into a folder where it can stay (not Downloads), and start
 `Terramentor.exe` (Windows), `Terramentor.app` (macOS, Apple Silicon) or `./terramentor.sh`
 (Linux). The zip carries its own runtime, so there is nothing else to install. Windows warns once
 that the launcher is unsigned (*More info → Run anyway*). On macOS, drag `Terramentor.app` into

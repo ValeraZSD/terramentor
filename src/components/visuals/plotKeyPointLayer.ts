@@ -29,6 +29,8 @@ const SNAP_TOUCH_PX = 28;
 /** A touch that moved further than this, or lasted longer, was a scroll or a press, not a tap. */
 const TAP_SLOP_PX = 10;
 const TAP_MS = 600;
+/** A value's dots wear their coordinates only while there are few enough to read. */
+const VALUE_TAGS = 4;
 /** Dots closer than this are one smudge: only the most telling of them is drawn. */
 const CROWD_PX = 12;
 /** How long a pan or zoom must rest before the points of the new window are looked for. */
@@ -76,6 +78,12 @@ export interface KeyPointLayer {
     detach(): void;
     /** The Values panel's dots: a hover, a tap and the arrow keys reach them as they reach the key points. */
     setValuePoints(points: ValuePoint[]): void;
+    /** The key points of the window now, which a dragged value is caught by. */
+    named(): { x: number; y: number }[];
+    /** Lets every pinned point go: a new question starts with a clear graph. */
+    unpin(): void;
+    /** Told where the empty graph was tapped or clicked; with the named point there, if any; says whether a line went there. */
+    onEmptyTap: (listener: ((clientX: number, clientY: number, on: { x: number; y: number } | null) => boolean) | null) => void;
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
@@ -99,7 +107,7 @@ const PINS_KEEP = 'plot-pins';
 export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, keep }: KeyPointLayerOptions): KeyPointLayer {
     const svg = stage.querySelector<SVGSVGElement>('svg.function-plot') ?? stage.querySelector('svg');
     const canvas = svg?.querySelector<SVGGElement>('g.canvas');
-    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {} };
+    if (!svg || !canvas) return { detach: () => {}, setValuePoints: () => {}, named: () => [], unpin: () => {}, onEmptyTap: () => {} };
 
     const layer = document.createElementNS(SVG_NS, 'g');
     layer.setAttribute('class', 'vb-keypoints');
@@ -156,6 +164,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     // Kept as found: a pinned point outside the window comes back with it.
     let pinned: Spot[] = Array.isArray(keep?.get(PINS_KEEP)) ? [...keep!.get(PINS_KEEP) as Spot[]] : [];
     const pinLabels = new Map<Spot, ReturnType<typeof makeLabel>>();
+    /** The Values dots in the window, and the coordinates written beside them. */
+    let onGraph: typeof shown = [];
+    const tags: ReturnType<typeof makeLabel>[] = [];
     // Each axis by its own measure: two minima two apart on 10⁹ + (x² − 1)²
     // are two points, however high they stand.
     const samePoint = (a: Spot, b: Spot) => {
@@ -224,7 +235,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // and "x at y = 3" on 2x + 1), is that point already: one stop for
         // the keys, under the key point's name.
         const keyed = onScreen(points), valued: typeof keyed = [];
-        for (const s of onScreen(values)) {
+        onGraph = onScreen(values);
+        for (const s of onGraph) {
             if (![...keyed, ...valued].some(o => Math.hypot(o.X - s.X, o.Y - s.Y) < 1)) valued.push(s);
         }
         // Left to right, as the keys step through them.
@@ -297,11 +309,29 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             if (placed) taken.push(placed);
         }
         const at = visible && active && !isPinned(active) ? shown.find(s => s.p === active) : undefined;
-        if (!at) { label.hidden = true; return; }
-        placeLabel({ box: label, kind: kindLine, xy: xyLine }, at, taken);
+        if (!at) label.hidden = true;
+        else {
+            const placed = placeLabel({ box: label, kind: kindLine, xy: xyLine }, at, taken);
+            if (placed) taken.push(placed);
+        }
+        // What the Values panel asked, answered on the graph too, where the
+        // eye is while the line is dragged: each dot's coordinates beside it,
+        // unless the point's own label already says them.
+        const asked: typeof shown = [];
+        for (const s of onGraph) {
+            const said = [...pinsShown, ...(at ? [at] : []), ...asked];
+            if (!said.some(o => Math.hypot(o.X - s.X, o.Y - s.Y) < 1)) asked.push(s);
+        }
+        const tagged = asked.length <= VALUE_TAGS ? asked : [];
+        while (tags.length < tagged.length) { const l = makeLabel(); l.box.classList.add('is-value'); stage.append(l.box); tags.push(l); }
+        tags.forEach((l, i) => {
+            if (!tagged[i]) { l.box.hidden = true; return; }
+            const placed = placeLabel(l, tagged[i], taken, tagged);
+            if (placed) taken.push(placed);
+        });
     };
 
-    const placeLabel = (l: ReturnType<typeof makeLabel>, at: { p: Spot; X: number; Y: number }, taken: Box[]): Box | null => {
+    const placeLabel = (l: ReturnType<typeof makeLabel>, at: { p: Spot; X: number; Y: number }, taken: Box[], beside: { p: Spot; X: number; Y: number }[] = []): Box | null => {
         const label = l.box;
         l.kind.textContent = nameOf(at.p);
         l.xy.textContent = coordinatesAt(chart, at.p.x, at.p.y, POINT_MIN_DECIMALS);
@@ -316,12 +346,18 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // Above the point, else below, else beside it: the first place that
         // stays inside the stage and covers none of the other dots, so naming
         // one point never hides the next one the learner is looking for.
-        const others = [...shown, ...pinned.map(p => ({ p, X: chart.meta.xScale(p.x), Y: chart.meta.yScale(p.y) }))]
+        const onStage = (spots: { p: Spot; X: number; Y: number }[]) => spots
             .filter(s => s.p !== at.p && Number.isFinite(s.X) && Number.isFinite(s.Y)).map(s => ({
                 x: ctm.a * s.X + ctm.c * s.Y + ctm.e - box.left,
                 y: ctm.b * s.X + ctm.d * s.Y + ctm.f - box.top,
             }));
-        const fit = (left: number, top: number) => ({ left: Math.max(0, Math.min(box.width - w, left)), top });
+        const labelled = onStage([...beside, ...pinned.map(p => ({ p, X: chart.meta.xScale(p.x), Y: chart.meta.yScale(p.y) }))]);
+        const others = [...onStage(shown), ...labelled];
+        // A value's coordinates stay off the axes' own numbers.
+        const ground = beside.length ? ctm.d * Math.max(...chart.meta.yScale.domain().map(v => chart.meta.yScale(v))) + ctm.f - box.top : Infinity;
+        // The plot's left edge, whichever end of the axis is there (`invert`).
+        const from = beside.length ? ctm.a * Math.min(...chart.meta.xScale.domain().map(v => chart.meta.xScale(v))) + ctm.e - box.left + 2 : 0;
+        const fit = (left: number, top: number) => ({ left: Math.max(from, Math.min(box.width - w, left)), top });
         const candidates = [
             fit(cx - w / 2, cy - h - gap),
             fit(cx - w / 2, cy + gap),
@@ -337,6 +373,19 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
             o.x < c.left - 6 || o.x > c.left + w + 6 || o.y < c.top - 6 || o.y > c.top + h + 6)
             // Nor over a label already placed: two pinned names never stack.
             && taken.every(t => t.left + t.w + 4 <= c.left || c.left + w + 4 <= t.left || t.top + t.h + 4 <= c.top || c.top + h + 4 <= t.top);
+        // Nor nearer another labelled point than its own, or it reads as that one's name.
+        const away = (c: { left: number; top: number }, x: number, y: number) =>
+            Math.hypot(Math.max(c.left - x, 0, x - c.left - w), Math.max(c.top - y, 0, y - c.top - h));
+        // As near to both is a lesser fault than nearer to the other. A dot on
+        // the very same spot (a root, asked for as y = 0) shares the name.
+        const astray = (c: { left: number; top: number }) => {
+            const lead = Math.min(...labelled.filter(o => Math.hypot(o.x - cx, o.y - cy) > 1).map(o => away(c, o.x, o.y))) - away(c, cx, cy);
+            return lead < -1 ? 500 : lead < 6 ? 5 : 0;
+        };
+        // Nor over the handle a value is dragged by, with its arrows.
+        const handles = beside.length ? [...canvas.querySelectorAll('.vb-readout-knob')].map(k => k.parentElement!.getBoundingClientRect()) : [];
+        const onHandle = (c: { left: number; top: number }) => handles.some(r =>
+            c.left < r.right - box.left && c.left + w > r.left - box.left && c.top < r.bottom - box.top && c.top + h > r.top - box.top);
         // How much of the curves the box would hide: samples across its width
         // that land in it, or a steep stretch that passes through between two.
         const xs = chart.meta.xScale, ys = chart.meta.yScale;
@@ -368,7 +417,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         let place = candidates[0], best = Infinity;
         for (const c of candidates) {
             if (!inside(c)) continue;
-            const score = (clear(c) ? 0 : 1000) + covered(c);
+            const score = (clear(c) ? 0 : 1000) + astray(c) + (c.top + h > ground ? 100 : 0) + (onHandle(c) ? 100 : 0) + covered(c);
             if (score < best) { best = score; place = c; }
             if (score === 0) break;
         }
@@ -386,6 +435,16 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const point = `${nameOf(p)} ${coordinatesAt(chart, p.x, p.y, POINT_MIN_DECIMALS)}`;
         announce(was ? i18n.t('Unpinned: {{point}}', { point }) : i18n.t('Pinned: {{point}}', { point }));
         return !was;
+    };
+
+    const unpin = () => {
+        if (!pinned.length) return;
+        for (const l of pinLabels.values()) l.box.remove();
+        pinLabels.clear();
+        pinned = [];
+        keep?.set(PINS_KEEP, pinned);
+        active = null;
+        draw();
     };
 
     const nearest = (clientX: number, clientY: number, radius: number, pins = false): Spot | null => {
@@ -414,6 +473,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
 
     const onMove = (e: PointerEvent) => {
         if (e.pointerType !== 'mouse') return;
+        // A pull pans the graph, so it is no click on it, back where it began or
+        // not; a hand's shake on the button is.
+        if (press && e.buttons && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) press.dragged = true;
         // A drag is a pan: the dots stay, nothing is named under a moving grid.
         const next = e.buttons ? null : nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
         // Most moves change nothing: no rebuild, no layout read.
@@ -430,13 +492,15 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     };
     // A tap is one finger, down and up again. A second finger makes it a pinch,
     // and a touch the browser took for a scroll is cancelled: neither is a tap.
-    let press: { id: number; x: number; y: number; t: number } | null = null;
+    let press: { id: number; x: number; y: number; t: number; dragged?: boolean } | null = null;
     const onDown = (e: PointerEvent) => {
         // The main button only: a right click opens the browser's menu, and
         // pins nothing on its way.
         press = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     };
     const onCancel = () => { press = null; };
+    let emptyTap: ((clientX: number, clientY: number, on: { x: number; y: number } | null) => boolean) | null = null;
+    const onHandle = (e: PointerEvent) => !!(e.target as Element).closest('.vb-readout-grips');
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
@@ -444,14 +508,24 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         if (e.pointerType === 'mouse') {
             // A click on the point the mouse names pins it; a drag was a pan.
             const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true);
-            if (at) { togglePin(at); draw(); }
+            if (at) { togglePin(at); draw(); } else if (!onHandle(e) && !p.dragged) emptyTap?.(e.clientX, e.clientY, null);
             return;
         }
         if (e.timeStamp - p.t > TAP_MS) return;
-        // A tap shows the points and pins the one tapped, or lets it go.
+        // A tap shows the points and pins the one tapped, or lets it go; on
+        // the empty graph it lets them all go. A value's handle is not empty graph.
         visible = true;
-        const at = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
+        // While a value is asked about, a tap is its line's, on a named point too:
+        // a name opening there would cover the answer. A pinned one is let go.
+        const asking = !!canvas.querySelector('.vb-readout-line');
+        const near = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
+        const at = asking && near && !isPinned(near) ? null : near;
+        const empty = !at && !onHandle(e);
+        if (empty) unpin();
         active = at && togglePin(at) ? at : null;
+        // The answer's own dots show where the line went: no others beside them.
+        const on = empty ? nearest(e.clientX, e.clientY, SNAP_MOUSE_PX) : null;
+        if (empty && emptyTap?.(e.clientX, e.clientY, on?.value ? null : on)) visible = false;
         draw();
     };
     // A tap anywhere else puts the graph back as the lesson drew it.
@@ -586,7 +660,7 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         // A re-render may draw into the same stage: leave nothing of this layer on it.
         live.remove();
         label.remove();
-        for (const l of pinLabels.values()) l.box.remove();
+        for (const l of [...pinLabels.values(), ...tags]) l.box.remove();
         stage.classList.remove('vb-kp-snapped');
         chart.removeListener?.('after:draw', onDraw);
         svg.removeEventListener('pointermove', onMove);
@@ -599,5 +673,5 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         document.removeEventListener('focusout', onFocusOut);
         keyHost?.removeEventListener('keydown', onKey);
     };
-    return { detach, setValuePoints };
+    return { detach, setValuePoints, named: () => points, unpin, onEmptyTap: listener => { emptyTap = listener; } };
 }

@@ -410,8 +410,8 @@ try {
     setSetting.run('ai_enabled', 'false');
 
     section('10. only the module that writes them reads them');
-    // The sync's list of tables and its wire declaration name every table that travels.
-    const allowed = new Set(['database.js', 'syncTables.js', 'syncWire.js', 'lessonPrompts.js']);
+    // The sync's list of tables, its wire declaration and the copy of a course name every table that travels.
+    const allowed = new Set(['database.js', 'syncTables.js', 'syncWire.js', 'offlineCopy.js', 'lessonPrompts.js']);
     const readers = [];
     const walk = (dir, rel = '') => {
         for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -421,12 +421,16 @@ try {
     };
     walk(join(ROOT, 'server'));
     const strays = readers.filter(f => !allowed.has(f));
-    check('no server module but the writer, the schema and the sync list and wire names the tables', readers.includes('lessonPrompts.js') && strays.length === 0, JSON.stringify(readers));
+    check('no server module but the writer, the schema, the sync list and wire and the copy of a course names the tables', readers.includes('lessonPrompts.js') && strays.length === 0, JSON.stringify(readers));
     // The client is the other way in: the pre-question screen may reach only
     // its own record and the marker, never an answer, a log or a consumed card.
     const client = (() => { try { return readFileSync(join(ROOT, 'src', 'components', 'feed', 'LessonPrompts.tsx'), 'utf8'); } catch { return ''; } })();
     const apiCalls = [...new Set([...client.matchAll(/\bapi\.(\w+)/g)].map(m => m[1]))].sort();
-    check('the client screen calls only its own two endpoints', JSON.stringify(apiCalls) === JSON.stringify(['explainBack', 'recordPreQuestions']), JSON.stringify(apiCalls));
+    // What it gives to the answer store, by the route each is sent to.
+    const given = [...client.matchAll(/giveAnswer\(\{\s*kind: '([\w-]+)', method: '(\w+)', path: `([^`]+)`/g)].map(m => m.slice(1).join(' '));
+    check('the client screen calls only its own two endpoints', JSON.stringify(apiCalls) === JSON.stringify(['explainBack'])
+        && JSON.stringify(given) === JSON.stringify(['pre-questions POST /feed/nodes/${card.nodeId}/pre-questions'])
+        && (client.match(/giveAnswer\(/g) ?? []).length === 1, JSON.stringify({ apiCalls, given }));
     check('…and never records an answer or consumes a card', !!client && !/consumeFeedCard|recordOnce|newAttemptId|useStore/.test(client));
 } finally {
     server.close(); stub.close();

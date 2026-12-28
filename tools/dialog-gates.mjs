@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -68,7 +69,7 @@ section('every overlay shares the counted scroll lock, and one Escape closes one
 {
     // A hand-rolled overlay writing `body.style.overflow = ''` on close gave
     // the page its scroll back under a Modal still open beneath it.
-    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/drills/DrillModal.tsx'];
+    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/completion/GlobeScreen.tsx', 'src/components/drills/DrillModal.tsx'];
     for (const p of overlays) {
         const src = read(p);
         // Directly, or through useDialogFocus, which takes the same counted lock.
@@ -150,7 +151,7 @@ const stubs = {
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
         const g = globalThis;
-        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true } }, subs: new Set() };
+        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, appIcon: { style: 'full' } }, subs: new Set() };
         g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
         export const useStore = (sel) => useSyncExternalStore(
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
@@ -165,7 +166,8 @@ const stubs = {
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
     // Every request stays pending unless a case answers it: a dialog is judged
     // on its first screen, never on what the server said.
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+    'api': `${CHECK_SENDER}
+        export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
         export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
         let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
 };
@@ -525,6 +527,27 @@ section('the opener is remembered even when a child focuses itself on mount');
         doc.activeElement?.id || doc.activeElement?.tagName);
 }
 
+// The New course form opens the screen of what it started and closes under it:
+// that screen was opened by a button gone with the form.
+section('a dialog that opened another and closed first hands its opener on');
+{
+    opener.focus();
+    renderModal(true);
+    doc.getElementById('create').focus();
+    renderModal(true, {}, true);
+    renderModal(false, {}, true);
+    check('the one above keeps the focus while it is open', /no fields here/.test(doc.activeElement?.textContent ?? ''), doc.activeElement?.outerHTML?.slice(0, 80));
+    renderModal(false);
+    check('closing it gives focus to what opened the first', doc.activeElement === opener, doc.activeElement?.id || doc.activeElement?.tagName);
+
+    opener.focus();
+    renderModal(false, {}, true);
+    renderModal(true, {}, true);
+    renderModal(true);
+    renderModal(false);
+    check('a dialog opened from elsewhere keeps its own', doc.activeElement === opener, doc.activeElement?.id || doc.activeElement?.tagName);
+}
+
 section('focus is not dragged back when it should not be');
 {
     opener.focus();
@@ -576,46 +599,6 @@ section('a dialog that is not ours, open above it, keeps its own Tab');
     renderModal(false);
 }
 
-// A creation run's screen had two ways to close while it ran: the head's ✕ and
-// the foot's "Close — creation carries on", which also says that closing stops
-// nothing. One goes: the foot's, since it carries the fact a learner needs.
-section('a dialog whose foot holds its Close draws no ✕, and still closes');
-{
-    opener.focus();
-    renderModal(true, { closeButton: false });
-    const dlg = doc.querySelector('[role="dialog"]');
-    check('no "Close dialog" button in its head', !!dlg && !dlg.querySelector('button[aria-label="Close dialog"]'));
-    // The ✕'s place is the head's last child (the title, and a ← when there is
-    // one, sit together before it).
-    const spacer = dlg?.querySelector('h2')?.parentElement?.nextElementSibling;
-    const spacerClasses = spacer ? spacer.className.split(/\s+/).filter(Boolean) : [];
-    const before = closes;
-    press('Escape');
-    check('Escape still closes it', closes === before + 1, `${closes - before} call(s)`);
-    renderModal(false);
-    renderModal(true);
-    const xButton = doc.querySelector('[role="dialog"] button[aria-label="Close dialog"]');
-    check('the ✕ is back by default', !!xButton);
-    // jsdom lays nothing out, so the box is compared by its classes: the head's
-    // height and the title's width stay put when the ✕ comes and goes.
-    const xClasses = new Set(xButton ? xButton.className.split(/\s+/) : []);
-    check('without the ✕ its place keeps the ✕\'s box (size classes and margin)',
-        spacer?.tagName === 'SPAN' && spacer.getAttribute('aria-hidden') === 'true'
-            && ['h-8', 'w-8', '-me-1.5'].every(c => spacerClasses.includes(c)) && spacerClasses.every(c => c === 'shrink-0' || xClasses.has(c)),
-        `spacer "${spacerClasses.join(' ')}"`);
-    renderModal(false);
-    const run = read('src/components/creation/CreationRunView.tsx');
-    // One value says what the foot holds; the foot's branches and the ✕ both
-    // read it, so a new kind of foot cannot leave the dialog with no way out.
-    const footBody = run.slice(run.indexOf('border-t border-slate-200 px-6 py-3'));
-    check('the creation run hides its ✕ exactly while its foot shows a Close',
-        /<Modal\b[^>]*\bcloseButton=\{!footCloses\}/.test(run)
-        && /const footCloses = foot === 'live' \|\| foot === 'close';/.test(run));
-    check('…and the foot picks its buttons from that same value',
-        /\{stacked => foot === 'live' \? \(/.test(footBody) && /: foot === 'continue' \? \(/.test(footBody)
-        && !/(\b(openable|needsSetup|live|finished)|canContinue\(run\)) \? \(/.test(footBody));
-}
-
 // A dialog of steps puts its way back in the head, before the title: a row of
 // its own in the body held one small button.
 section('a dialog of steps draws its ← before the title, and only when given one');
@@ -635,10 +618,6 @@ section('a dialog of steps draws its ← before the title, and only when given o
     const closesBefore = closes;
     if (b) act(() => { b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
     check('pressing it calls onBack, and not onClose', backs === 1 && closes === closesBefore && !!doc.querySelector('[role="dialog"]'), `${backs} onBack, ${closes - closesBefore} onClose call(s)`);
-    renderModal(false);
-    renderModal(true, { onBack: () => { }, closeButton: false });
-    const last = head()?.lastElementChild;
-    check('without the ✕, its aria-hidden box is still last', last?.tagName === 'SPAN' && last.getAttribute('aria-hidden') === 'true', last?.outerHTML?.slice(0, 80));
     renderModal(false);
 }
 
@@ -702,6 +681,54 @@ section('What\'s new: "Got it" takes the header\'s note away, closing keeps it')
     place.remove();
     if (laidOut) Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', laidOut);
     else delete window.HTMLElement.prototype.offsetParent;
+}
+
+// Restart to update from the header, and the old version comes back: the button
+// that opened the dialog is gone by then (the header does not offer a version
+// that just failed), and the dialog still has to say why.
+for (const { how, failed, says } of [
+    { how: 'was put back', failed: { ok: false, failed: '9.9.10', to: '9.9.9', step: 'start', at: 'now' }, says: /did not start, so Terramentor went back/ },
+    { how: 'left the old version running without a word', failed: null, says: /could not be installed. Nothing was changed/ },
+]) {
+    section(`an update that ${how} says so in the dialog it was started from`);
+    const status = (install) => ({
+        repoUrl: 'https://example.invalid/app', current: '9.9.9', available: true, latest: { version: '9.9.10', url: '' },
+        install: { supported: true, received: 0, total: 0, ...install },
+    });
+    globalThis.__setState({
+        updateStatus: status({ phase: 'ready', version: '9.9.10', result: null }), aiTasks: [], appVersion: { version: '9.9.9' },
+        addToast() { }, downloadUpdate() { },
+        refreshUpdates: async () => globalThis.__setState({ updateStatus: status(failed ? { phase: 'idle', result: failed } : { phase: 'ready', version: '9.9.10', result: null }) }),
+    });
+    const was = { fetch: globalThis.fetch, api: globalThis.__api, now: Date.now };
+    // Away once, then back; each later question a minute after the last, so the wait for a word is over at once.
+    let asked = 0;
+    const start = Date.UTC(2026, 0, 5, 9);
+    Date.now = () => start + (failed ? 0 : asked * 60_000);
+    let over = false;
+    window.terramentorMoment = { active: false, record: null, ready() { }, start() { this.active = true; }, say() { }, leave: async () => { over = true; }, carry() { }, finish() { }, drop() { } };
+    globalThis.__api = { ...was.api, restartToUpdate: async () => ({ before: null }) };
+    globalThis.fetch = async (path) => {
+        if (path === '/api/version' && ++asked === 1 && !failed) throw new TypeError('Failed to fetch');
+        return ({ ok: true, status: 200, json: async () => (path === '/api/version' ? { version: '9.9.9' } : { install: { result: failed } }) });
+    };
+    const place = doc.createElement('div'); doc.body.append(place);
+    const headerRoot = createRoot(place);
+    act(() => headerRoot.render(h(surfaces.UpdateControl)));
+    const click = (el) => act(() => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    const turn = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    const dialog = () => doc.querySelector('[role="dialog"]');
+    click(place.querySelector('button[aria-label="Restart to update"]'));
+    const opened = dialog();
+    click([...(opened?.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Restart now'));
+    for (let i = 0; i < 200 && !over; i++) await turn();
+    await turn();
+    check(failed ? 'the header\'s own button is gone, the dialog is not' : 'the dialog is still there', over && !place.querySelector('button') === !!failed && !!dialog(), `film left ${over}, ${place.querySelectorAll('button').length} button(s)`);
+    check('it is the same dialog, not a new one in its place', !!opened && dialog() === opened);
+    check('it says what happened', says.test(dialog()?.querySelector('[role="alert"]')?.textContent ?? ''), dialog()?.textContent);
+    act(() => headerRoot.unmount());
+    place.remove();
+    Date.now = was.now; globalThis.fetch = was.fetch; globalThis.__api = was.api; delete window.terramentorMoment;
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,7 +1076,9 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         // The attempt id by its POSITION (projectId, nodeId, score, total,
         // questions, asked, attemptId, review) — it stopped being the last
         // argument when the sitting's review was added after it.
-        submitMasteryCheck: async (...args) => { sent.push(args[6]); if (fail) throw new Error('Failed to fetch'); return { passed: true, pass_threshold: 0.8 }; },
+        // A send that fails is one the server refuses (`refused`, lib/checkSender.mjs): one with no
+        // reply waits on the device instead, its answers locked (connection-line-gates).
+        submitMasteryCheck: async (...args) => { sent.push(args[6]); if (fail) throw Object.assign(new Error('Not found'), { refused: true }); return { passed: true, pass_threshold: 0.8 }; },
     };
     const render = () => act(() => r.render(h(React.Fragment, null,
         h(surfaces.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Waves', projectId: 1, onPassed() { }, onClose: () => { n++; } }),
@@ -1067,7 +1096,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
     }
     await act(async () => { button('Submit mastery check')?.click(); });
     await settle();
-    check('a failed submit keeps the questions on screen with Submit', !!button('Submit mastery check'),
+    check('a refused submit keeps the questions on screen with Submit', !!button('Submit mastery check'),
         (dlg()?.textContent ?? '').slice(0, 120));
     check('...and says the answers were not saved', !!dlg()?.querySelector('[role="alert"]'));
     await act(async () => { button('Submit mastery check')?.click(); });
@@ -1439,8 +1468,8 @@ section('the review session and the phone assistant are the same kind of dialog'
     check('the import media row puts a space between its counts and the size',
         mediaRow !== '' && /\{' '\}/.test(mediaRow), mediaRow);
     const done = read('src/components/completion/CompletionSummary.tsx');
-    check('the finished-project screen takes the hook and keeps landing on its one action',
-        /useDialogFocus\(!!data, dialogRef, \{ initialFocus: primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
+    check('the finished-project summary takes the hook and lands on its one action, or on the dialog where it replaced the globe',
+        /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: able \? dialogRef : primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* swept later */ }

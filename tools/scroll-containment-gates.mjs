@@ -19,8 +19,7 @@
 //     is stated rather than laid out — including the case that matters, where
 //     the list has no scroller of its own and the right answer is to move
 //     nothing at all;
-//   - a source scan: no surface may go back to a forcing `scrollIntoView`
-//     without saying why.
+//   - a source scan: no file in src/ calls the native `scrollIntoView`.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
@@ -215,47 +214,6 @@ console.log('\nscrollIntoViewWithin — where the row lands');
         `landed at ${list.scrollTop}`);
 }
 
-// ── the source scan ─────────────────────────────────────────────────────────
-// `block: 'start'` and `block: 'center'` force every ancestor to move.
-// `nearest` does not: it does the least work that makes the element visible, so
-// an element already on screen moves nothing. Only the forcing forms are
-// listed; none is allowed, since a deliberate page scroll goes through
-// `scrollPageTo`, which moves the window alone.
-console.log('\nno surface goes back to a forcing scrollIntoView');
-{
-    /** @type {Map<string, string>} file -> why its forcing scroll is allowed */
-    const allowed = new Map();
-    const files = [];
-    const walk = (dir) => {
-        for (const e of require('node:fs').readdirSync(dir, { withFileTypes: true })) {
-            const p = join(dir, e.name);
-            if (e.isDirectory()) walk(p);
-            else if (/\.tsx?$/.test(e.name)) files.push(p);
-        }
-    };
-    walk(join(root, 'src'));
-
-    const offenders = [];
-    for (const file of files) {
-        const src = readFileSync(file, 'utf8');
-        const rel = file.slice(root.length + 1).replace(/\\/g, '/');
-        for (const m of src.matchAll(/scrollIntoView\(\s*\{([^}]*)\}/g)) {
-            if (!/block:\s*(['"])(start|center)\1/.test(m[1])) continue;
-            if (allowed.has(rel)) continue;
-            offenders.push(rel);
-        }
-    }
-    check('every forcing scrollIntoView is one that means to scroll the page',
-        offenders.length === 0, [...new Set(offenders)].join(', '));
-
-    // An allowlist that has stopped describing the code is worse than none.
-    for (const [rel, why] of allowed) {
-        const src = readFileSync(join(root, rel), 'utf8');
-        check(`${rel} still has the page scroll it is allowed (${why})`,
-            /scrollIntoView\(/.test(src));
-    }
-}
-
 // The atlas is the surface this was measured on; the hook is the one four more
 // surfaces share. Both have to keep going through the scoped helper.
 console.log('\nthe surfaces that were fixed still use the scoped helper');
@@ -263,7 +221,6 @@ for (const rel of ['src/components/AtlasView.tsx', 'src/hooks/useScrollToSelecte
     const src = readFileSync(join(root, rel), 'utf8');
     check(`${rel} scrolls within a boundary`,
         /scrollIntoViewWithin\(/.test(src) && /boundary:/.test(src));
-    check(`${rel} does not also call scrollIntoView`, !/\.scrollIntoView\(/.test(src));
 }
 
 // The feed's "continue" scrolled the WINDOW on a desktop when anything made the

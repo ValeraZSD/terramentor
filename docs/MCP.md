@@ -23,7 +23,7 @@ check as one form; see
 [The check and the review in the agent's window](#the-check-and-the-review-in-the-agents-window).
 
 The server is a separate program that talks to the running app over its HTTP API. It never
-opens the database. Security details: [SECURITY.md](../SECURITY.md#the-mcp-server-an-agent-in-another-app).
+opens the database. Security details: [SECURITY.md](SECURITY.md#the-mcp-server-an-agent-in-another-app).
 
 **What the agent reads goes to its model.** With a cloud model (Claude, GPT, Gemini), the
 topic text, mastery figures and outlines it reads go to that company, under its terms, the same
@@ -86,14 +86,14 @@ so the key stays out of the arguments. In Claude Desktop, for example:
 
 | tool | what it does | changes anything? |
 |---|---|---|
-| `project_state` | Every project, or one project's outline, with real ids, status, dates and progress | no |
-| `find_in_library` | Search projects, topics, saved links and documents for a word or two. Never your private notes | no |
+| `project_state` | Every course, or one course's outline, with real ids, status, dates and progress | no |
+| `find_in_library` | Search courses, topics, saved links and documents for a word or two. Never your private notes | no |
 | `get_due` | Today's work in your own day: overdue and planned topics, cards due, deadlines and pace | no |
 | `topic_material` | A topic's Overview, Material and the lesson written for it, in parts if it is long. Never your private notes | no |
 | `get_mastery` | A topic's estimated mastery, whether it passed the gate, the measured evidence, the claims, and the questions you missed in its last mastery check | no |
 | `record_claim` | Record that you answered the agent's question on a topic right or wrong | adds a claim |
 | `mastery_check` | Open a topic's mastery check: in the agent's window where it can show it, as one form where it can ask you to fill one in, otherwise a link to the topic in Terramentor | your answers, once you submit |
-| `review_cards` | Open a review of the cards due in one project, or in every active one: in the window, or a link | each rating you give |
+| `review_cards` | Open a review of the cards due in one course, or in every active one: in the window, or a link | each rating you give |
 
 What a claim does:
 
@@ -208,7 +208,7 @@ agent is told, are in English too.
 address of its own to load a script file from. Its Content-Security-Policy allows exactly the
 script and style inside it, by their SHA-256 hashes, and forbids every connection. The other
 app may put its own policy in front of the view's (the MCP Inspector does), and the view's
-code opens no connection either way. [SECURITY.md](../SECURITY.md#the-mastery-check-and-the-card-review-in-the-agents-window)
+code opens no connection either way. [SECURITY.md](SECURITY.md#the-mastery-check-and-the-card-review-in-the-agents-window)
 has the details.
 
 ## Claude Code
@@ -321,7 +321,7 @@ For other clients, use the `"url"` and `"headers"` of their server entry. The li
 only this computer. It ignores `TERRAMENTOR_API_KEY`, because a listener holding the key would
 hand the library to every program on the computer. For the same reason it does not vouch for
 its callers to the desktop app, so with the desktop app it needs a password and the key.
-[SECURITY.md](../SECURITY.md#the-mcp-server-an-agent-in-another-app)
+[SECURITY.md](SECURITY.md#the-mcp-server-an-agent-in-another-app)
 lists everything it refuses.
 
 ## Settings

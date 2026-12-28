@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { announce } from '../../utils/a11y';
 import Markdown from '../Markdown';
 import MathText from '../MathText';
 import {
     fileToImageData, scanToBlob, imageDataToCanvas, orderCorners,
     type Point, type Quad,
 } from '../../utils/scan/warp';
-import { FeedPracticeCard, PaperGrade } from '../../types';
+import { isUnreached } from '../../utils/serverReach';
+import { FeedPracticeCard, PaperGrade, PaperUnreadPoint } from '../../types';
 import {
     Camera, Check, Loader2, PenLine, RefreshCw, ScanLine, X, Eye, AlertTriangle,
 } from 'lucide-react';
@@ -50,12 +52,15 @@ type Phase = 'brief' | 'adjust' | 'grading' | 'result' | 'selfmark';
  *
  * 2. An unreadable photo does NOT consume the card or record a score. A bad
  *    shot is not a wrong answer, and charging the learner's mastery estimate for
- *    a lighting problem would teach them to distrust the whole system.
+ *    a lighting problem would teach them to distrust the whole system. The same
+ *    holds for a photo that shows only part of the work: nothing is marked yet,
+ *    and the card says which places it could not read (`unread`) and asks for a
+ *    clearer photo of them. The server keeps what it read.
  */
 export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
-    const addToast = useStore(s => s.addToast);
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
+    const keepUnread = useStore(s => s.keepUnread);
     // The exercise's time on screen, and its time to answer: up to the photo
     // of the work, or to opening the solution to mark it (`utils/answerClock.ts`).
     const clock = useAnswerClock(card.key);
@@ -66,6 +71,13 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     const [quad, setQuad] = useState<Quad | null>(null);
     const [grade, setGrade] = useState<PaperGrade | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
+    // Why the last photo was not marked. Apart from `problem`: a send that failed
+    // says nothing about the photo, so it is not shown over the unread points.
+    const [photoWhy, setPhotoWhy] = useState<string | null>(null);
+    const [unread, setUnread] = useState<PaperUnreadPoint[]>(card.unread ?? []);
+    // The corners this photo was sent with when it could not be read, or null for
+    // a photo not sent yet. While they stand, sending it again gets the same answer.
+    const [refused, setRefused] = useState<Quad | null>(null);
     const [solution, setSolution] = useState<string | null>(null);
     const [selfMarked, setSelfMarked] = useState<Set<string>>(new Set());
     const [busy, setBusy] = useState(false);
@@ -75,6 +87,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
+    const noticeRef = useRef<HTMLDivElement>(null);
+    const submitRef = useRef<HTMLButtonElement>(null);
     const dragging = useRef<number | null>(null);
 
     // Ask once whether marking by photo is even possible here, so the primary
@@ -87,6 +101,13 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             .catch(() => { if (alive) setVisionAvailable(false); });
         return () => { alive = false; };
     }, []);
+
+    // The notice stands above the photo and the buttons below it, so on a phone
+    // the answer to "Scan & submit" would be off screen.
+    useEffect(() => { if (refused || problem) noticeRef.current?.focus(); }, [refused, problem]);
+
+    // The button that opened the picker goes with the photo before it.
+    useEffect(() => { if (source) submitRef.current?.focus({ preventScroll: true }); }, [source]);
 
     const totalWeight = useMemo(
         () => card.rubric.reduce((sum, r) => sum + (r.weight || 1), 0),
@@ -104,10 +125,12 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
         setBusy(true);
         setProblem(null);
+        setPhotoWhy(null);
         try {
             const image = await fileToImageData(file);
             clock.input();
             setSource(image);
+            setRefused(null);
             const ix = image.width * DEFAULT_INSET;
             const iy = image.height * DEFAULT_INSET;
             setQuad([
@@ -196,6 +219,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         if (!source || !quad || busy) return;
         setBusy(true);
         setProblem(null);
+        setPhotoWhy(null);
+        setRefused(null);
         setPhase('grading');
         try {
             // Re-order before warping: nothing stops a learner dragging one
@@ -219,10 +244,22 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 return;
             }
             // 'unreadable' / 'error' — the exercise stays live and retakeable.
-            setProblem(result.status === 'unreadable' ? result.reason : serverText(result) ?? null);
+            if (result.status === 'unreadable') {
+                const why = serverText({ error: result.reason, messageKey: result.messageKey }) ?? result.reason;
+                setUnread(result.unread ?? []);
+                keepUnread(card.key, result.unread ?? []);
+                // The marker gave no reading of it: this same photo may be sent again.
+                if (result.again) setProblem(why);
+                else { setPhotoWhy(why); setRefused(quad); }
+                announce(why);
+            } else {
+                setProblem(serverText(result) ?? null);
+            }
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(err.message);
+            setProblem(isUnreached(err)
+                ? t("Couldn't reach your computer, so this answer wasn't checked. Your photo is still here. Check your connection, then send it again.")
+                : err.message);
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -256,9 +293,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 return;
             }
             setUnproven(result.unproven === true);
-            addToast('success', t("Marked {{size}} of {{length}} — recorded", { size: selfMarked.size, length: card.rubric.length }));
             onDone(card.key);
             setPhase('result');
+            announce(t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next."));
         } catch (err: any) {
             setProblem(err.message);
         } finally {
@@ -275,6 +312,24 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     };
 
     // --- Render -------------------------------------------------------------
+
+    // Where to point the camera. The rubric's own wording stands in only when no
+    // place was given: "the value of y is right" reads as a verdict.
+    const places = [...new Set(card.rubric.flatMap(({ id, point }) => unread.filter(u => u.id === id).map(u => u.comment || point)))];
+    const sentAsIs = refused !== null && refused === quad;
+    // What the last photo did not show is said until another one is chosen.
+    const aboutPhoto = !problem && !done && (phase === 'brief' || (phase === 'adjust' && refused !== null));
+    const askAgain = aboutPhoto && unread.length > 0 && visionAvailable !== false;
+    const placeList = (
+        <ul className="space-y-2 font-medium text-strong">
+            {places.map(place => <li key={place}><MathText content={place} /></li>)}
+        </ul>
+    );
+    const retake = (
+        <Button key="retake" variant={sentAsIs ? 'primary' : undefined} onClick={() => fileInputRef.current?.click()} disabled={busy}>
+            {t("Retake photo")}
+        </Button>
+    );
 
     const modeLabel = card.mode === 'document' ? t("Written work") : t("Drawing / construction");
 
@@ -315,7 +370,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                             surface="paper"
                             inStream
                             onReported={() => onDone(card.key)}
-                            className="-my-1.5 -me-1.5"
+                            className="-my-1.5"
                         />
                     </div>
                 </div>
@@ -369,12 +424,22 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                     </Explain>
                 )}
 
-                {problem && (
-                    <div className="mt-4 flex gap-2">
-                        <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
-                        <p className="text-sm text-warning">{problem}</p>
-                    </div>
-                )}
+                <div ref={noticeRef} tabIndex={-1} className="outline-none">
+                    {(problem || askAgain || (aboutPhoto && photoWhy)) && (
+                        <div className="mt-4 flex gap-2">
+                            <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
+                            <div className="min-w-0 text-sm">
+                                <p className="text-warning">{problem ?? photoWhy ?? t("Part of your work could not be read, so it is not marked yet.")}</p>
+                                {askAgain && (
+                                    <>
+                                        <div className="mt-2">{placeList}</div>
+                                        <p className="mt-2 text-secondary">{t("Take a clearer photo of that part. The rest is read and kept.")}</p>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
 
                 {/* --- Phase: brief ------------------------------------------------ */}
                 {/* Mounted in every phase: "Retake" in the adjust phase opens
@@ -417,9 +482,17 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 {/* --- Phase: adjust corners --------------------------------------- */}
                 {phase === 'adjust' && source && quad && (
                     <div className="mt-4">
-                        <p className="text-sm text-slate-600 dark:text-slate-300 mb-2">
-                            {t("Drag the four corners onto the corners of your page.")}
-                        </p>
+                        {!refused && (
+                            <div className="mb-2 space-y-2 text-sm text-secondary">
+                                {/* A close-up has no page corners, and must still say what it is of. */}
+                                {unread.length > 0 && <div><p>{t("Still to read:")}</p>{placeList}</div>}
+                                <p>
+                                    {unread.length > 0
+                                        ? t("Drag the four corners around that part. The rest is read and kept.")
+                                        : t("Drag the four corners onto the corners of your page.")}
+                                </p>
+                            </div>
+                        )}
                         {/* The photo is not mirrored in right to left: its corners are
                             placed, and moved by arrow keys, in its own left-to-right space. */}
                         <div
@@ -461,14 +534,14 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                                 />
                             ))}
                         </div>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                            <Button variant="primary" onClick={submitScan} disabled={busy}>
+                        {/* Clear of the lower corner handles, which hang below the photo. */}
+                        <div className="mt-6 flex flex-wrap gap-2">
+                            {refused && retake}
+                            <Button ref={submitRef} variant={sentAsIs ? undefined : 'primary'} onClick={submitScan} disabled={busy || sentAsIs}>
                                 {t("Scan & submit")}
                             </Button>
-                            <Button onClick={() => fileInputRef.current?.click()} disabled={busy}>
-                                {t("Retake")}
-                            </Button>
-                            <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); }}>
+                            {!refused && retake}
+                            <Button variant="quiet" onClick={() => { setPhase('brief'); setSource(null); setQuad(null); setProblem(null); }}>
                                 {t("Cancel")}
                             </Button>
                         </div>

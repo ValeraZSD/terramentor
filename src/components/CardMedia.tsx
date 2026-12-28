@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Play, Pause, Square, Volume2, ImageOff } from 'lucide-react';
 import { onActivateKey } from '../utils/a11y';
 import { currentSpeaker, localVoicesFor, speak, stopSpeaking, subscribeSpeaking, watchVoices } from '../utils/readAloud';
@@ -8,9 +8,11 @@ import { api } from '../api';
 import { storedInfo as keptInfo, forgetStoredInfo } from '../utils/mediaDescriptions';
 import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
-import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
+import type { PhotoCreditFields } from '../types';
+import { PhotoOpener, creditedPicture } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
-import { fitPictureHeight } from '../utils/fitPicture';
+import { fitPictureHeight, scrollToAnswer } from '../utils/fitPicture';
+import { heldFileUrl } from '../utils/unsavedFiles';
 
 /**
  * The pictures and audio attached to one side of a flashcard.
@@ -91,7 +93,7 @@ export function parseCardMedia(raw: unknown): CardMediaSides {
     return { front: parseMediaList(obj?.front), back: parseMediaList(obj?.back) };
 }
 
-const srcFor = (hash: string) => `/api/media/${hash}`;
+const srcFor = (hash: string) => heldFileUrl(hash) ?? `/api/media/${hash}`;
 
 // A file's stored description, looked up once per file per page load; what is
 // kept and what is asked again is `utils/mediaDescriptions.ts`.
@@ -112,6 +114,9 @@ interface AudioEngine {
     /** Silence every clip: the device's voice is about to speak a line. */
     stop: () => void;
 }
+
+/** The provider that is playing: several cards can be on one screen, and one sound plays at a time. */
+let sounding: { owner: object; stop: () => void } | null = null;
 
 const AudioCtx = createContext<AudioEngine | null>(null);
 
@@ -161,6 +166,7 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         refs.current.forEach(a => { if (a) { a.pause(); a.currentTime = 0; } });
         chaining.current = false;
         current.current = null;
+        if (sounding?.owner === refs) sounding = null;
         setPlaying(null);
     };
 
@@ -170,6 +176,8 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         if (!el) return;
         // One sound at a time: a clip silences a line the device was saying.
         stopSpeaking();
+        if (sounding && sounding.owner !== refs) sounding.stop();
+        sounding = { owner: refs, stop: stopAll };
         el.currentTime = 0;
         chaining.current = chain;
         current.current = i;
@@ -365,6 +373,7 @@ export function SpeakLineButton({ text, lang }: { text: string; lang: string }) 
     const press = () => {
         if (speaking) { stopSpeaking(); return; }
         engine?.stop();
+        sounding?.stop();
         speak(id, text, lang, rate);
     };
     return (
@@ -393,6 +402,8 @@ interface Props {
      * where a picture only shows that media came across.
      */
     size?: 'feed' | 'review' | 'preview';
+    /** What the card says its picture is (its answer): the name a credited photo opens under. */
+    title?: string;
     className?: string;
 }
 
@@ -408,7 +419,7 @@ export default function CardMedia(props: Props) {
     );
 }
 
-function MediaRegion({ media, size = 'feed', className = '' }: Props) {
+function MediaRegion({ media, size = 'feed', title, className = '' }: Props) {
     const images = useMemo(() => media.filter(m => m.kind === 'image'), [media]);
     const audio = useMemo(() => media.filter(m => m.kind === 'audio'), [media]);
     if (!media.length) return null;
@@ -425,7 +436,7 @@ function MediaRegion({ media, size = 'feed', className = '' }: Props) {
                     {audio.map((item, i) => <AudioClipButton key={`${item.hash}-${i}`} item={item} number={audio.length > 1 ? i + 1 : undefined} />)}
                 </div>
             )}
-            {images.map((m, i) => <CardImage key={`${m.hash}-${i}`} item={m} size={size} />)}
+            {images.map((m, i) => <CardImage key={`${m.hash}-${i}`} item={m} size={size} title={title} />)}
         </div>
     );
 }
@@ -472,7 +483,40 @@ function useFitInCard(img: HTMLImageElement | null, on: boolean) {
     }, [img, on]);
 }
 
-function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview' }) {
+/** Room kept around an answer that was scrolled to, in px. */
+const ANSWER_GAP = 16;
+
+/**
+ * An answer under the question's picture may be below the end of a short
+ * plate, even with the picture at its smallest: scroll the plate to it when the
+ * card turns, and back to the start when it leaves. `card` names the card, for
+ * a surface that keeps its face mounted from one to the next.
+ */
+export function useAnswerInView(answer: RefObject<HTMLElement | null>, on: boolean, card: string) {
+    useLayoutEffect(() => {
+        const line = answer.current;
+        const plate = line?.closest<HTMLElement>('[data-card-scroll]');
+        if (!on || !line || !plate) return;
+        let frame = 0;
+        const show = () => {
+            const box = line.getBoundingClientRect();
+            const start = plate.getBoundingClientRect().top - plate.scrollTop;
+            plate.scrollTop = scrollToAnswer(box.top - start - ANSWER_GAP, box.bottom - start + ANSWER_GAP, plate.clientHeight);
+        };
+        // After the picture was fitted (useFitInCard), which a load does a frame later.
+        const next = (then: () => void) => { cancelAnimationFrame(frame); frame = requestAnimationFrame(then); };
+        const loaded = () => next(() => next(show));
+        next(show);
+        plate.addEventListener('load', loaded, true);
+        return () => {
+            cancelAnimationFrame(frame);
+            plate.removeEventListener('load', loaded, true);
+            plate.scrollTop = 0;
+        };
+    }, [answer, on, card]);
+}
+
+function CardImage({ item, size, title }: { item: CardMediaRef; size: 'feed' | 'review' | 'preview'; title?: string }) {
     const { t } = useTranslation();
     const [failed, setFailed] = useState(false);
     const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
@@ -518,7 +562,7 @@ function CardImage({ item, size }: { item: CardMediaRef; size: 'feed' | 'review'
     // A topic photo on the side that names it opens full screen, its credit
     // there (TopicPhoto.tsx). The press is the button's own, so it does not
     // turn the card (useTapGuard), and nor does a press in the viewer.
-    const name = item.alt?.trim() || info?.description?.trim() || alt;
+    const name = item.alt?.trim() || title?.trim() || info?.description?.trim() || alt;
     return (
         <PhotoOpener picture={creditedPicture({ hash: item.hash, ...item.credit }, name)} className="rounded-xl">
             {img}

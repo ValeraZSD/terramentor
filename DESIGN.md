@@ -13,7 +13,7 @@ typography:
 spacing: { stack: 0.5rem, row: 0.75rem, gutter: 1rem, section: 1.5rem }
 rounded: { control: lg, card: xl, chip: full }
 components: src/components/ui/
-gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs
+gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs, tools/quiet-status-gates.mjs
 ---
 
 # Terramentor design system
@@ -87,7 +87,8 @@ of something floating, `border-strong` an unticked radio or check box (3:1),
 Status, any property: `text-danger`, `bg-danger-soft`, `border-danger-line`;
 `text-warning`, `bg-warning-soft`, `border-warning-line`; `text-success`,
 `bg-success-soft`, `border-success-line`; `text-info`. Status colours mean
-status and nothing else. Focus is always `ring-focus` (the accent), through
+status and nothing else. `bg-marked` is behind words something points at (the
+passage a source was cited for), under `text-strong`. Focus is always `ring-focus` (the accent), through
 `FOCUS_RING` in `ui/vocabulary.ts`.
 
 **The action colour is the accent** (`bg-accent`, `text-accent-fg`): the
@@ -100,6 +101,8 @@ is drawn, and a variable declared on `:root` would have kept the app's colour.
 Marks drawn on a photo are the one thing no theme changes: the photo is the
 same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
 (its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+A cover on a picture card is the same: the part asked for is `--photo-mark` with a
+"?" in the dark rim, the others are the pale `--cover` with a `--cover-edge` line.
 
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
@@ -156,7 +159,8 @@ Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
 `rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
 field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
 a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
-`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
+`Stepper` arrows (inside its 44px box), half-height colour swatches (36px) and
+the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 
 ## Components
 
@@ -165,11 +169,12 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
 | `ListSection tiles` + `TILE` (`ui/List.tsx`) | items that ARE a picture (the Visuals samples), two across where the section has room; under that width the same items are rows with a small picture | items made of words |
+| `SettingGroup apart` + `SettingRow icon` + `body` | items that are each a thing with its own text and presses (the versions kept by sync): a card each, the text at the card's full width | settings, which share one card |
 | `AddRow` (`ui/List.tsx`) | the last row of a list the reader can add to; it names what it adds ("Add a search link") and the form opens in its place | a separate button under the list, or "Add one" |
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
-| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem | a dialog's foot (`DialogFooter`) |
+| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem, at the start or (`end`) the end. A button that stops short of its column fails `tools/axe-gates.mjs` | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |
 | `Chip`, `ChipLink` | a small label or filter | a button's job |
 | `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
@@ -181,6 +186,27 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `ScrollShade`, `Reveal`, `OwnLine`, `ReadingLine`, `ReadAloudButton`, `PlayOverlay` | as named in each file's header | |
 
 Each file's header says why it looks the way it does.
+
+## When the app speaks
+
+Put one question to every status, count, badge and notice: **what would the
+reader do differently for knowing this, now?** Nothing: leave it out. Something,
+but only when it goes wrong: say it then, once. Only when they ask: one press away.
+
+- **A mark on every row marks none.** A row says what sets it apart: the file
+  that failed, the cards that are due. What is true of all of them is silent.
+- **A control is its own answer.** A switch that moved has saved; only a save
+  that was refused speaks, and the control goes back.
+- **A success toast needs a reason**: the result is on another screen, a wait of
+  minutes ended, a press asked a question (Test), or it carries Undo.
+  `tools/quiet-status-gates.mjs` holds the list, a reason per file.
+- **A failure is always said**, with what to do next. So is anything unsent,
+  left out or changed on the way in. Quiet is never hidden.
+- **Do it and offer Undo.** Ask first only when there is no way back, or when
+  more goes than the press named.
+- **Say it once, where the reader is looking.** A panel that shows the result
+  needs no toast. A screen reader hears it through `announce`
+  (`src/utils/a11y.ts`), and a label says what the eye reads from a colour.
 
 ## Do's and Don'ts
 

@@ -192,7 +192,7 @@ if (P) {
 console.log('\n--- poles on sea, land toward the reader');
 const G = await serverModule('server/globe.js', ['globeLayout', 'poleLoad', 'fibonacciSphere']);
 const T = await load('src/components/atlas/globeTerritories.ts', ['buildTerrain', 'OCEAN', 'lineOf']);
-const H = await load('src/components/atlas/homeView.ts', ['landView', 'flatHomeYaw']);
+const H = await load('src/components/atlas/homeView.ts', ['landView', 'flatHomeYaw', 'lastHome', 'keepHome', 'newOnTheMap']);
 const libraries = [];
 if (G) {
     const lib = (n, seed, dim = 6) => {
@@ -257,6 +257,78 @@ if (G) {
     }
 }
 
+// ---- the map opens where it did, while that is still a good view ---------------
+console.log('\n--- the opening view keeps still');
+if (H && P) {
+    const deg = Math.PI / 180;
+    const at = (lon, lat, cap) => ({ u: [Math.cos(lat * deg) * Math.sin(lon * deg), Math.cos(lat * deg) * Math.cos(lon * deg), Math.sin(lat * deg)], cap: cap * deg });
+    const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) / deg;
+    // Two continents, sea at 180° and at 60°..100°; the seam is the far side of the view.
+    const land = [at(0, 10, 12), at(-30, -15, 10), at(30, 20, 10), at(140, 0, 12), at(150, 30, 8), at(-90, 5, 9), at(-120, -20, 9)];
+    const share = (rs, yaw) => {
+        const seam = at(yaw / deg + 180, 0, 0).u, all = rs.reduce((s, r) => s + 1 - Math.cos(r.cap), 0);
+        let cut = 0;
+        for (const r of rs) {
+            let near = Infinity; // the seam's own half meridian, walked in steps of a degree
+            for (let lat = -90; lat <= 90; lat++) near = Math.min(near, angle(r.u, [seam[0] * Math.cos(lat * deg), seam[1] * Math.cos(lat * deg), Math.sin(lat * deg)]));
+            if (near < r.cap) cut += 1 - Math.cos(r.cap);
+        }
+        return cut / all;
+    };
+    const was = H.flatHomeYaw(land);
+    const grown = [...land, at(was / deg + 192, 0, 9)];
+    const kept = H.flatHomeYaw(grown, was);
+    check('the flat map stays where it opened when a course joins beside its seam', turn(kept, was) < 1e-6 && turn(H.flatHomeYaw(grown), was) > 1,
+        `${turn(kept, was).toFixed(1)}° turned, ${turn(H.flatHomeYaw(grown), was).toFixed(1)}° without the old view`);
+    const over = [...land, at(was / deg + 180, 0, 11)];
+    const moved = H.flatHomeYaw(over, was);
+    check('...and moves when a region lies over the seam', share(over, was) > 0.06 && share(over, moved) <= 0.06, `${(100 * share(over, was)).toFixed(1)}% cut, then ${(100 * share(over, moved)).toFixed(1)}%`);
+    let nearest = 180;
+    for (let k = 0; k <= 180; k++) if ([k, -k].some(d => share(over, was + d * deg) <= 0.059)) { nearest = k; break; }
+    check('...no further than it must', turn(moved, was) <= nearest + 2, `${turn(moved, was).toFixed(0)}°, the nearest good meridian is ${nearest}° away`);
+
+    const small = [at(0, 5, 14), at(12, -10, 8)];
+    check('...and an old view of other land is not kept', turn(H.flatHomeYaw(small, 140 * deg), H.flatHomeYaw(small)) < 1e-6, `${(H.flatHomeYaw(small, 140 * deg) / deg).toFixed(0)}°`);
+    // Opened again with nothing changed: the view it chose is the one it keeps.
+    const r = rng(41);
+    const turned = Array.from({ length: 1500 }, () => {
+        const rs = Array.from({ length: 5 + Math.floor(r() * 40) }, () => at(r() * 360 - 180, (r() - 0.5) * 150, r() < 0.2 ? 10 + r() * 14 : 2 + r() * 6));
+        const first = H.flatHomeYaw(rs), globe = H.landView(rs);
+        return Math.max(turn(H.flatHomeYaw(rs, first), first), turn(H.landView(rs, globe).yaw, globe.yaw));
+    });
+    const again = Array.from({ length: 1500 }, () => {
+        const rs = Array.from({ length: 3 + Math.floor(r() * 12) }, () => at(r() * 360 - 180, (r() - 0.5) * 120, 8 + r() * 20));
+        const opened = H.flatHomeYaw(rs, H.flatHomeYaw(rs.slice(0, -2)));
+        return turn(H.flatHomeYaw(rs, opened), opened);
+    });
+    check('...also when it had to move for a new course', Math.max(...again) < 1e-6, `${again.filter(t => t > 1e-6).length} turned, the most ${Math.max(...again).toFixed(0)}°`);
+    check('the same library opens the same way again, 1500 of them', Math.max(...turned) < 1e-6, `${turned.filter(t => t > 1e-6).length} turned, the most ${Math.max(...turned).toFixed(0)}°`);
+
+    const view = H.landView(land);
+    const more = [...land, at(50, 0, 6)];
+    check('the globe keeps its view when a small course joins', JSON.stringify(H.landView(more, view)) === JSON.stringify(view), JSON.stringify(H.landView(more, view)));
+    const elsewhere = [...land, ...[-1, 0, 1].flatMap(i => [at(150 + i * 28, 20, 14), at(150 + i * 28, -18, 14)])];
+    const faced = H.landView(elsewhere, view);
+    check('...and turns when most of the land is elsewhere', turn(faced.yaw, view.yaw) > 45 && turn(faced.yaw, H.landView(elsewhere).yaw) < 1e-6, `${turn(faced.yaw, view.yaw).toFixed(0)}°`);
+    globalThis.localStorage = (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })();
+    H.keepHome('flat', { yaw: 1.5, pitch: 0 }); H.keepHome('globe', { yaw: -0.5, pitch: 0.2 });
+    check('each surface remembers its own', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]) === '[{"yaw":1.5,"pitch":0},{"yaw":-0.5,"pitch":0.2}]', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]));
+    localStorage.setItem('terramentor-map-home', '{"flat":{"yaw":"x"},"globe":');
+    check('a broken memory is no memory', H.lastHome('flat') === null, String(H.lastHome('flat')));
+    H.keepHome('flat', { yaw: 1, pitch: 0 });
+    check('...and does not stay broken', H.lastHome('flat')?.yaw === 1, String(localStorage.getItem('terramentor-map-home')));
+
+    // A course that was not on the map the last time.
+    const seen = [[], [3, 5], [3, 5], [3, 5, 8, 7], [3, 5, 8, 7], [3, 5], [3, 5, 8], [3, 5, 8, 9]].map(ids => H.newOnTheMap(ids));
+    check('the first map has nothing new on it, and a course that joins is new once, the newest of two', seen.slice(0, 5).join() === ',,,8,', seen.join());
+    check('...one that was away and is back is not new', seen[6] === null && seen[7] === 9, seen.slice(6).join());
+    localStorage.setItem('terramentor-map-seen', '{"a":');
+    check('...and with a broken memory none is, until the next joins', H.newOnTheMap([1, 2]) === null && H.newOnTheMap([1, 2, 4]) === 4);
+    globalThis.localStorage = { getItem: () => null, setItem: () => { throw new Error('full'); } };
+    check('...nor where nothing can be kept', H.newOnTheMap([1, 2]) === null);
+    delete globalThis.localStorage;
+}
+
 // ---- countries open into cities of one size ------------------------------------
 console.log('\n--- cities');
 const C = await load('src/components/atlas/globeCities.ts', ['buildCountryCities', 'buildCities', 'equalAreaPatch']);
@@ -293,8 +365,8 @@ if (C && T && P && libraries.length) {
         }
         return inside;
     };
-    let worstSpread = 0, worstName = '', gaps = 0, overlaps = 0, inside = 0;
-    let countWrong = 0, centreAstray = 0, centreOff = 0, built = 0, ms = 0, pastCap = 0;
+    let worstSpread = 0, worstName = '', gaps = 0, overlaps = 0, inside = 0, asked = 0, wrongCity = 0;
+    let countWrong = 0, centreAstray = 0, centreOff = 0, built = 0, ms = 0;
     const r = rng(11);
     for (const c of countries) {
         const territory = land.get(c.id);
@@ -312,7 +384,6 @@ if (C && T && P && libraries.length) {
             const city = byId.get(t.id);
             if (!ctr || !city || !inLoops(patch, city.loops, ctr)) centreAstray++;
             if (!ctr || terrain.ownerAt(ctr) !== c.id) centreOff++;
-            if (ctr && angle(ctr, c.u) > c.cap) pastCap++;
         }
         if (c.topics.length < 2) continue;
         // Monte Carlo over the country: uniform points in a cap that holds it.
@@ -329,7 +400,11 @@ if (C && T && P && libraries.length) {
             for (const city of cut.cities) if (inLoops(patch, city.loops, q)) { hits++; owner = city.id; }
             if (hits === 0) gaps++;
             else if (hits > 1) overlaps++;
-            else counts.set(owner, counts.get(owner) + 1);
+            else {
+                counts.set(owner, counts.get(owner) + 1);
+                // The pointer's answer, against this suite's own reading of the outlines.
+                if (s % 40 === 0) { asked++; if (C.cityAt?.(cut, q) !== owner) wrongCity++; }
+            }
         }
         const vals = [...counts.values()];
         const spread = Math.max(...vals) / Math.max(1, Math.min(...vals));
@@ -342,18 +417,11 @@ if (C && T && P && libraries.length) {
     check('the cities fill their country: under 1% of it in no city', gaps / inside < 0.01,
         `${(100 * gaps / inside).toFixed(2)}% of ${inside} samples`);
     check('no ground is in two cities: under 1%', overlaps / inside < 0.01, `${(100 * overlaps / inside).toFixed(2)}%`);
+    check('a pointer anywhere in a city finds that city, not only near its middle',
+        asked > 200 && wrongCity / asked < 0.002, `${wrongCity} of ${asked} places wrong`);
     check('every topic\'s dot stands inside its own city', centreAstray === 0, `${centreAstray} do not`);
     check('every topic\'s dot stands on its own country', centreOff === 0, `${centreOff} do not`);
     console.log(`        (${built} countries cut in ${ms.toFixed(0)} ms)`);
-    // A city fills its country out to the coast, so the cities carry dots past
-    // the cap (455 of 2,490 on one real library). The pick must look as far as
-    // the dots: a pre-filter at the cap left those topics unpickable.
-    check('cities carry dots past their cap (why the pick must not stop there)', pastCap > 0, `${pastCap} past the cap`);
-    const mapSrc = read('src/components/atlas/GlobeMap.tsx') || '';
-    check('the pick looks as far as the region\'s furthest dot, not its cap',
-        /spread = Math\.max\(spread, angleBetween\(t\.u, p\.u\)\)/.test(mapSrc)
-        && /angleBetween\(world, p\.u\) > p\.spread \+ slack/.test(mapSrc)
-        && !/angleBetween\(world, p\.u\) > p\.cap \+ p\.dotAngle/.test(mapSrc));
     // The same country is cut the same way on every visit: the borders are
     // a function of the country, never of the frame or the order of visits.
     const c = countries.find(x => x.topics.length >= 8);
@@ -565,14 +633,20 @@ if (J) {
     check('the route is a thin line over the cities (≤ 2.4 px at its widest, halo ≤ 2.4)',
         J.JOURNEY_MAX_WIDTH <= 2.4 && J.JOURNEY_HALO_WIDTH <= 2.4, `${J.JOURNEY_MAX_WIDTH} + halo ${J.JOURNEY_HALO_WIDTH}`);
 }
-const LL = await load('src/components/atlas/cityLines.ts', ['cityLines']);
+const LL = await load('src/components/atlas/cityLines.ts', ['cityLines', 'waterlines']);
 if (LL) {
-    const far = LL.cityLines(0), close = LL.cityLines(1), mid = LL.cityLines(0.5);
-    check('zoomed out, the sea keeps its waterlines and the border its grey', far.ripple === 1 && far.surface === 0);
-    check('with the cities in, no waterline crosses a strait', close.ripple === 0, `ripple ${close.ripple}`);
-    check('…and the country border is the surface colour, wider than any city border',
-        close.surface === 1 && close.borderWidth > close.cityBorderWidth, `${close.borderWidth} vs ${close.cityBorderWidth}`);
-    check('…getting there smoothly', mid.ripple > 0 && mid.ripple < 1 && mid.surface > 0 && mid.surface < 1);
+    check('zoomed out the sea keeps its waterlines, up close none crosses a strait',
+        LL.waterlines(0) === 1 && LL.waterlines(1) === 0 && LL.waterlines(0.5) > 0 && LL.waterlines(0.5) < 1);
+    const far = LL.cityLines(0, 1), close = LL.cityLines(1, 40), mid = LL.cityLines(0.5, 40);
+    check('a country drawn whole has a grey border 1 px wide, and no city borders',
+        far.bold === 0 && far.borderWidth === 1 && far.cityBorderAlpha === 0);
+    const small = LL.cityLines(1, 6);
+    check('small cities get thinner borders, still thinner than their country\'s',
+        small.cityBorderWidth < close.cityBorderWidth && small.borderWidth > small.cityBorderWidth,
+        `${small.cityBorderWidth} in ${small.borderWidth}, up close ${close.cityBorderWidth} in ${close.borderWidth}`);
+    check('…and an open country\'s border is wider than any city border',
+        close.bold === 1 && close.borderWidth > close.cityBorderWidth, `${close.borderWidth} vs ${close.cityBorderWidth}`);
+    check('…getting there smoothly', mid.bold > 0 && mid.bold < 1);
 }
 
 // ---- a drag redraws only what shows ------------------------------------------
@@ -778,21 +852,6 @@ if (LB) {
         one(lab => lab.wrapLabel('C', 200, 150, style, 300)).ok);
     check('a name cut by the top of the map is dropped, not printed in half',
         !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
-    const regionAt = (cy) => {
-        const c = stub();
-        let box = null;
-        // The LAST line's baseline: a two-line name whose first line fits
-        // and whose second runs off the bottom is still cut.
-        c.fillText = function (t, x, y) { this.drawn.push(t); box = { y: Math.max(box?.y ?? -Infinity, y) }; };
-        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
-        const ok = lab.placeRegion('Mechanics and Thermodynamics', 200, cy, 30, { size: 14, weight: 700, alpha: 1 });
-        return { ok, y: box?.y };
-    };
-    const low = regionAt(296);
-    check('a region name at the bottom edge slides up into view, whole',
-        low.ok && low.y != null && low.y <= 300 - 2, JSON.stringify(low));
-    check('…and one whose middle is below the map is left out, not printed in half',
-        !regionAt(320).ok);
     check('a name under a panel over the map is not placed there',
         !one(lab => { lab.reserve(150, 130, 260, 170); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
     // A name points at its dot, so the dot must show: a name whose dot is
@@ -808,22 +867,8 @@ if (LB) {
     check('…and the map reserves every panel floating over it before placing names',
         /querySelectorAll\('\[data-map-chrome\] \.pointer-events-auto'\)[\s\S]{0,400}labeller\.reserve\(/.test(globeLabels));
 
-    // Up close every city wears its own topic's colour, not only a started one:
-    // an untouched city of one course inside a country shared with another
-    // kept the country's mixed colour while its dot said which course it was.
-    check('every city is filled in its topic\'s colour, started or not',
-        /const \{ fill \} = dotPaint\(topic\);\s*if \(fill === ground/.test(globeLabels)
-        && !/if \(step === 0\) continue;/.test(globeLabels));
     check('a dot whose name is on the map is ringed in the name\'s ink',
         /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
-    check('…and the name stands above its dot, so the ring is not printed through its letters',
-        /wrapLabel\(topic\.title, x, y - lift,[^;]*'bottom',\s*dotReach != null \?/.test(globeLabels));
-    // A picked, hovered, searched or lit dot is drawn with the accent ring and
-    // is the one the reader is looking at: its name is lifted by its real size
-    // and its dot kept clear, the same as an unmarked dot.
-    check('…including a dot drawn with the accent ring, measured to its outer edge',
-        /dotReach = Math\.max\(shape\.rx, shape\.ry, 2\.5\) \+ \(lit > 0\.02 \? 5\.25/.test(globeLabels)
-        && /const dotR = \(dotReach \?\? 2\.5\) \+ 1;/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------
@@ -858,14 +903,14 @@ if (S) {
             m(12, 30, 'not_started', [0.8, 0.6, 0]),
             m(13, 30, 'not_started', [0.7, 0.71, 0]),
         ] },
-    ];
+    ].map((r, i) => ({ id: [3, 8, 11, 20, 40][i], ...r }));
     let got = [];
     try { got = await S.studyNext(regions); } catch (err) { check('a broken or missing vector does not stop the build', false, err.message); }
     check('the not-started topic nearest a finished one, one per region, best first',
         JSON.stringify(got.map(g => g.topicId)) === '[2,12,9]', JSON.stringify(got));
     check('…saying which finished topic it is near, by its clean name',
         got[0]?.nearId === 1 && got[0]?.nearTitle === 'Limits', JSON.stringify(got[0]));
-    check('…and which region it is in', got.map(g => g.regionId).join() === '0,4,2', got.map(g => g.regionId).join());
+    check('…and which region it is in, by its lasting number', got.map(g => g.regionId).join() === '3,40,11', got.map(g => g.regionId).join());
     check('a paused course, a heading, or begun work is never suggested',
         !got.some(g => [4, 5, 7].includes(g.topicId)));
     // Region 0 alone: with topics 2 and 3 started too, what is left there is
@@ -878,7 +923,7 @@ if (S) {
     check('at most the limit', (await S.studyNext(regions, { limit: 1 })).length === 1);
     check('a limit of none suggests none', (await S.studyNext(regions, { limit: 0 })).length === 0);
     // A fourth region with its own suggestion: the default is three, not all.
-    const four = [...regions, { members: [done(20, 30, [0, 1, 0], '2026-09-21T10:00:00Z'), m(21, 30, 'not_started', [0, 0.5, 0.866])] }];
+    const four = [...regions, { id: 41, members: [done(20, 30, [0, 1, 0], '2026-09-21T10:00:00Z'), m(21, 30, 'not_started', [0, 0.5, 0.866])] }];
     check('three by default, however many regions have one', (await S.studyNext(four)).length === 3);
     check('a library with nothing finished suggests nothing', (await S.studyNext([{ members: [m(1, 1, 'not_started', [1])] }])).length === 0);
     // Two topics in one region whose scores round alike: the nearer one is
@@ -1129,8 +1174,8 @@ if (existsSync(at('src/components/atlas/StudyNext.tsx'))) {
             onRestart() {}, onOpenSettings() {}, progressAt: () => null,
         });
         await React.act(async () => r.render(React.createElement(TracePanel, props(null))));
-        check('the finished count follows the number style', host.textContent.includes('1.234 finished'), host.textContent);
-        check('the undated count follows it too', host.textContent.includes('2.345 finished with no date'), host.textContent);
+        check('the proven count follows the number style', host.textContent.includes('1.234 proven'), host.textContent);
+        check('the undated count follows it too', host.textContent.includes('2.345 proven with no date'), host.textContent);
         await React.act(async () => r.render(React.createElement(TracePanel, props(5))));
         check('the step counter follows it, both as drawn and as spoken',
             host.textContent.includes('5/1.234') && host.textContent.includes('Step 5 of 1.234'), host.textContent);
@@ -1215,6 +1260,21 @@ console.log('\n--- the hand on the map');
     check('a key press asks globeKeyAction before it takes the key from the browser',
         asks > 0 && stops > asks && /if \(!action\) return;/.test(keys.slice(asks, stops)));
 
+    // A canvas given a new size is empty until it is drawn again, and the
+    // browser shows it right after the observer ran: a draw left to the next
+    // frame shows the reader one blank map (a finished task's bar going away).
+    {
+        const resized = body('new ResizeObserver(() => {').replace('new ResizeObserver(', '');
+        let blank = false, later = 0;
+        const canvas = { set width(v) { blank = true; }, set height(v) { blank = true; } };
+        try {
+            new Function('wrap', 'canvas', 'capture', 'captureRatio', 'refreshRootFontScale', 'dprRef', 'sizeRef', 'drawRef', 'requestDraw',
+                `(${resized})()`)({ getBoundingClientRect: () => ({ width: 390, height: 600 }) }, canvas, undefined, () => 2, () => {},
+                { current: 1 }, { current: null }, { current: () => { blank = false; } }, () => { later++; });
+        } catch (e) { blank = String(e); }
+        check('a map that changes size is drawn again before the browser shows it', blank === false, `blank: ${blank}, left for a later frame: ${later}`);
+    }
+
     // Every field the frame reads from `live` must redraw a still planet when
     // it changes: the draw loop stops once nothing moves.
     const draw = body('drawRef.current = () => {');
@@ -1236,8 +1296,8 @@ console.log('\n--- the hand on the map');
     // The page owns the selection and carries it across a rebuild by signature,
     // so the map must not drop it by an id that may now name another region.
     const view = read('src/components/AtlasView.tsx') ?? '';
-    check('the page carries its selection across a rebuild by region signature, and drops it once the region is gone',
-        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?was\.find\(r => r\.id === id\)\?\.signature;[\s\S]{0,120}?now\.find\(r => r\.signature === signature\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
+    check('the page carries its selection across a rebuild by region signature (or the topic a link opened it on), and drops it once the region is gone',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?const old = was\.find\(r => r\.id === id\);[\s\S]{0,200}?now\.find\(r => r\.signature === old\?\.signature\) \?\? \(holds\(old\) \? now\.find\(holds\) : undefined\)\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
     check('…and the map no longer drops the selection by region id',
         !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }

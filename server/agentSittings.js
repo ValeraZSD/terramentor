@@ -485,9 +485,9 @@ function reviewScope(project) {
         if (!found) throw new SittingError(404, `There is no project matching "${ref.slice(0, 120)}". Use project_state for the learner's projects.`);
         scope = found;
     }
-    // Photo cards (server/photoCards.js) stay in the app: their only words are
-    // the answer, the topic. Left out before new cards are counted, so they
-    // never displace the course's own.
+    // Cards that ask with a picture stay in the app: the view draws none, and a
+    // photo card's only words are its answer (server/photoCards.js). Left out
+    // before new cards are counted, so they never displace the course's own.
     const { reviews, fresh } = scope ? studyQueue(scope.id, { photoCards: false }) : globalStudyQueue({ photoCards: false });
     const queue = [...reviews, ...fresh].slice(0, MAX_SESSION_CARDS).map(c => c.id);
     return { scope, queue, where: { projectId: scope?.id ?? null, projectName: scope?.name ?? null } };
@@ -606,8 +606,8 @@ export function reviewRate(token, presentationId, rating) {
 
 /**
  * Take back the session's last rating: the card's whole prior state is restored
- * (`srsSnapshot`) and it is on screen again. A card rated since elsewhere keeps
- * that rating.
+ * (`srsSnapshot`) and it is on screen again. A card rated since elsewhere, or
+ * deleted since, keeps that rating, and Undo moves on to the one before it.
  *
  * The request names the rating (`undoable`), so a retry gets the first answer
  * and never takes back a second rating.
@@ -622,11 +622,23 @@ export function reviewUndo(token, presentationId) {
     if (last.presentationId !== presentationId) throw new SittingError(409, 'That is not the last rating any more.');
     s.undo.pop();
     const written = writeCard(last.cardId, last.snapshot);
-    // Rated again since: that rating stays, for good. Any other refusal (a
-    // reported card) keeps the undo for when the refusal is lifted.
-    if (written.status === 409 && written.json?.conflict === 'reviewed_since') {
-        const kept = { undone: false, message: 'This card was reviewed again since, so that rating stays.' };
+    // Rated again or deleted since: that rating stays, for good, and must not
+    // block the ratings before it. Any other refusal (a reported card) keeps the
+    // undo for when the refusal is lifted.
+    const reason = written.json?.conflict;
+    if (written.status !== 200 && (reason === 'deleted' || reason === 'reviewed_since')) {
+        const kept = { undone: false, reason, message: reason === 'deleted'
+            ? 'This card has been deleted since, so that rating stays.'
+            : 'This card was reviewed again since, so that rating stays.' };
         s.undone.set(presentationId, kept);
+        if (reason === 'deleted') {
+            // Out of the session, as when it is met on the way: not owed, not
+            // counted as finished, and none of its ratings left to take back.
+            s.reviewed.add(last.idx);
+            s.gone.add(last.idx);
+            s.pending.delete(last.idx);
+            s.undo = s.undo.filter(u => u.idx !== last.idx);
+        }
         return { kind: 'review', ...kept, ...reviewCounts(s) };
     }
     if (written.status !== 200) {

@@ -43,6 +43,8 @@ import { cx } from './ui/vocabulary';
 import { RecordCard } from './projects/RecordCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
+import LivingWater from './welcome/LivingWater';
+import ArrivingCourses from './feed/ArrivingCourses';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
@@ -58,6 +60,7 @@ import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink, openedFil
 
 import { projectOrderAfterDrop, type ProjectStatusValue } from '../utils/dragOrder';
 import { taskStateKey } from '../utils/taskList';
+import { useReloadWithTasks } from '../hooks/useReloadWithTasks';
 import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash';
 
 /**
@@ -108,6 +111,7 @@ export default function ProjectsGrid() {
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const confirming = useStore(s => s.confirmDialog.isOpen);
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
@@ -156,11 +160,10 @@ export default function ProjectsGrid() {
     // A course made from a link or a file is written by a `short_course` task:
     // when that task moves (queued, running, done, failed), its card's state
     // and topics change, so the list is read again.
-    const shortTaskKey = useStore(s => taskStateKey(s.aiTasks, 'short_course'));
-    useEffect(() => {
-        if (!shortTaskKey) return;
-        void loadProjects({ silent: true });
-    }, [shortTaskKey, loadProjects]);
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'short_course')));
+    // A deck the assistant's word list makes goes away again when no word
+    // reaches it (server/wordListDeck.js), and has its cards when the task ends.
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'flashcards')));
     const recordChanged = useCallback(() => { void loadProjects({ silent: true }); }, [loadProjects]);
 
     const sensors = useSensors(
@@ -174,9 +177,9 @@ export default function ProjectsGrid() {
     const dragA11y = useDragA11y(projectName, { positions: true });
     const sayMoved = useMovedSay();
 
-    // "Create your first course" (the welcome's last step) and the Getting
-    // started card's "New course" arrive asking for the creation dialog, not
-    // the list it sits behind. The request is cleared as it is taken, so Back
+    // The Getting started card's "New course" and the assistant's and the
+    // Atlas's arrive asking for the creation dialog, not the list it sits
+    // behind. The request is cleared as it is taken, so Back
     // and a reload show the list.
     const location = useLocation();
     const navigate = useAppNavigate();
@@ -409,7 +412,11 @@ export default function ProjectsGrid() {
     const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
     const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
     const shared = phoneNav && 'grow basis-16 min-w-fit';
-    const actions = newCourse === 'words' && (
+    // Nothing here yet: New course stands under the line that says so, and the
+    // heading row holds none, so the page has one. Until the list has come it is
+    // not known which, and the button keeps its place unseen.
+    const empty = projects.length === 0 && projectsLoaded && !serverDown;
+    const actions = newCourse === 'words' && !empty && (
         <div className={cx('flex flex-wrap gap-2', phoneNav ? 'mb-4' : 'ms-auto justify-end')}>
             {canReorder && (
                 <Button
@@ -428,11 +435,12 @@ export default function ProjectsGrid() {
             )}
             {/* Not while the order is being changed: Done is the one way on.
                 One line at every width: a button is a fixed height, so a
-                wrapped label is two lines pressed into 40px. On a phone its
-                place waits empty until the list says which size it is, so it
-                never shrinks before the learner's eyes. */}
+                wrapped label is two lines pressed into 40px. Its place waits
+                unseen until the list says whether it stands here and, on a
+                phone, at which size: it never moves or shrinks before the
+                learner's eyes. */}
             {!inReorder && (
-                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, phoneNav && !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
                     {t("New course")}
                 </Button>
             )}
@@ -569,14 +577,18 @@ export default function ProjectsGrid() {
                     {/* With the computer unreachable the list is unknown, not empty: the
                         line under the header says so, and "No courses yet" would be false.
                         So it is before any load has brought the list back. */}
-                    {projects.length === 0 && projectsLoaded && !serverDown && (
+                    {empty && <div className="max-w-2xl mx-auto"><ArrivingCourses>
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
+                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                <LivingWater paused={showCreate || linkPage !== null || confirming} />
+                                {t("New course")}
+                            </Button>
                         </div>
-                    )}
+                    </ArrivingCourses></div>}
                 </div>
 
                 {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link. */}

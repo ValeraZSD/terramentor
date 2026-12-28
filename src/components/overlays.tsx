@@ -8,15 +8,16 @@ import { confirmUnreachable } from '../utils/serverReach';
 import { checkFreshness, reloadOntoNewBuild } from '../utils/freshness';
 import { onDemand, useOnDemand, type OnDemand } from './onDemand';
 import { IconButton } from './ui/Button';
-import { BrandMark } from './BrandMark';
+import AssistantHeader from './AssistantHeader';
 import { cardCode } from './feed/feedCards';
 
 /**
  * What the app frame opens over a page: the assistant, the mastery check,
- * placement, the Anki import, Explain on selected text, the day's activity.
+ * placement, the Anki import, Explain on selected text, the day's activity, the
+ * record of a task.
  *
- * Each draws course text, so each brings Markdown and KaTeX, and none is on
- * the first screen of a visit. Their code is fetched in the first idle moment
+ * None is on the first screen of a visit, and most draw course text, so they
+ * bring Markdown and KaTeX. Their code is fetched in the first idle moment
  * (`preloadOverlays`), and here each keeps its own name and props, so a place
  * that mounts one reads as it would with the component itself. The same reason
  * as `ScheduleModalHost`, for what the frame mounts directly.
@@ -56,8 +57,14 @@ type Assistant = typeof import('./AssistantDrawer')['default'];
 type Mastery = typeof import('./MasteryGateModal')['default'];
 type Placement = typeof import('./PlacementModal')['default'];
 type Anki = typeof import('./AnkiImportModal')['default'];
+/** A run through a topic's cards. */
+type CardsRun = typeof import('./feed/CardsOverPage')['default'];
+/** The preview of a course's update. */
+type CourseUpdate = ComponentType<{ open: boolean; onClose: () => void }>;
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
+type TaskDetail = typeof import('./TaskDetailModal')['default'];
+type TaskFailure = typeof import('./TaskFailureModal')['default'];
 
 /** The panel once KaTeX's faces are here too, so a formula in it does not change
  *  width a moment after it is drawn (`feed/feedCards.tsx` does the same). */
@@ -71,8 +78,12 @@ const assistant = onDemand<Assistant>(() => withFonts(import('./AssistantDrawer'
 const mastery = onDemand<Mastery>(() => withFonts(import('./MasteryGateModal')));
 const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')));
 const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
+const cardsRun = onDemand<CardsRun>(() => withFonts(import('./feed/CardsOverPage')));
+const courseUpdate = onDemand<CourseUpdate>(async () => (await import('./CourseUpdateModal')).default);
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
+const taskDetail = onDemand<TaskDetail>(() => import('./TaskDetailModal').then(m => m.default));
+const taskFailure = onDemand<TaskFailure>(() => import('./TaskFailureModal').then(m => m.default));
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
@@ -81,7 +92,6 @@ const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivity
  */
 function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>) {
     const { t } = useTranslation();
-    const iconDetailed = useStore(s => s.appIcon.style === 'full');
     // Over the page it is a dialog already: Escape and Back close it.
     const ref = useRef<HTMLDivElement>(null);
     useDialogFocus(!docked, ref, { onEscape: onClose });
@@ -92,19 +102,9 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
             className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-surface border-s border-line flex flex-col ${docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'}`}
             style={docked ? { width } : undefined}
         >
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-line shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="p-1 rounded-lg bg-accent/10 shrink-0">
-                        <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
-                    </span>
-                    <div className="min-w-0">
-                        <h2 className="font-semibold text-strong truncate leading-tight">{t("Assistant")}</h2>
-                        {/* The line the model is named on. */}
-                        <div className="text-xs" aria-hidden="true">&nbsp;</div>
-                    </div>
-                </div>
+            <AssistantHeader status={null} loading>
                 <IconButton size="sm" onClick={onClose} label={t("Close assistant")} tooltip={false} icon={<X className="w-5 h-5" />} />
-            </header>
+            </AssistantHeader>
             <div className="flex-1 flex items-center justify-center">
                 <Loader2 className="w-5 h-5 animate-spin text-normal" aria-hidden="true" />
             </div>
@@ -143,8 +143,18 @@ function DialogOnItsWay({ onClose }: { onClose: () => void }) {
 export const AssistantDrawer = overlay<ComponentProps<Assistant>>(assistant, p => ({ open: p.open, close: p.onClose }), p => <AssistantOnItsWay {...p} />);
 export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const CardsOverPage = overlay<ComponentProps<CardsRun>>(cardsRun, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+const CourseUpdateOverPage = overlay(courseUpdate, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+/** Opened by the import doors through the store, so it is asked for there too. */
+export function CourseUpdateModal() {
+    const open = useStore(s => s.courseUpdate != null);
+    const close = useStore(s => s.closeCourseUpdate);
+    return <CourseUpdateOverPage open={open} onClose={close} />;
+}
 export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskFailureModal = overlay<ComponentProps<TaskFailure>>(taskFailure, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 /** Waits for a selection, not a press: nobody is kept waiting, so nothing is
  *  said when it is late. A first selection made before its code asks for it. */
@@ -164,11 +174,16 @@ export function SelectionExplain() {
     return Loaded ? <Loaded /> : null;
 }
 
+/** What a course page opens, fetched after the rest: the page asks for it later. */
+export async function preloadCourseOverlays(): Promise<void> {
+    await Promise.all([cardsRun, courseUpdate].map(o => o.preload()));
+}
+
 /**
  * Fetch it all ahead of need, the stream's cards first: they are what a new
  * course shows. A failure is left to the opening that needs it.
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, anki, taskDetail, taskFailure].map(o => o.preload()));
 }

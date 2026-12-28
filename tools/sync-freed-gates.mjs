@@ -16,7 +16,8 @@
 //   * what stays: a file another course, topic, chat or staged source names; a
 //     file in Recently deleted (Restore brings the course back whole); a file
 //     the library saved before a sync replaced it names, until that copy is
-//     gone; a file an edit kept on this computer names; a file an import or a
+//     gone; a file an edit kept on this computer names, until it is dismissed, and
+//     after its Restore while its course is there; a file an import or a
 //     grading put there whose row comes later; a file still coming up or down;
 //   * a push that failed, or a round cut before its end, frees nothing; the
 //     next whole round does;
@@ -70,6 +71,18 @@ const check = (name, got, want) => {
     if (ok) pass++; else fail++;
     console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
 };
+/**
+ * Wait until `read` gives `want`, ten seconds at most. The site deletes files
+ * for 200 ms and goes on after a pause, so on a slow disk the rest are still
+ * there when a round ends.
+ */
+const soon = async (read, want) => {
+    const until = Date.now() + 10_000;
+    while (JSON.stringify(read()) !== JSON.stringify(want) && Date.now() < until) await new Promise(r => setTimeout(r, 10));
+};
+const unnamed = (copy) => (freed.unnamedFiles?.(copy.db) ?? []).length;
+/** Until the site has looked at every file written down, all but `left` that must wait: only then does "it stays" mean anything. */
+const siteDone = (left = 0) => soon(() => unnamed(site), left);
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 const jpeg = (n = 30_000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(n)]);
 const pdf = (n = 60_000) => Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from(randomBytes(n).toString('base64').slice(0, n))]);
@@ -210,6 +223,7 @@ console.log('--- removed on the computer, freed on the site ---');
     forGood(A, gone);
     await A.sync();
     const size = Object.values(gone.files).reduce((n, f) => n + f.bytes.length, 0);
+    await siteDone();
     check('removed for good: the site frees its three files', which(site, gone.files), []);
     check('...and nothing else', which(site, keep.files), ALL);
     check('...the bytes on the site drop by exactly those files', before - bytesOf(site), size);
@@ -237,7 +251,6 @@ console.log('--- removed on the site, freed on the computer ---');
     console.log(`        the computer: ${before} bytes before, ${bytesOf(A)} after`);
 }
 
-const unnamed = (copy) => (freed.unnamedFiles?.(copy.db) ?? []).length;
 const LIMIT_MS = 61 * 60_000;
 /** The site looks again at what waited, as it does at its start and every ten minutes. */
 const siteLooksAgain = async () => { await stopSync(); startSync({ port: null }); };
@@ -253,12 +266,16 @@ console.log('--- what another row still names stays ---');
     siteDb.prepare("INSERT INTO staged_documents (id, title, file_type, content, file_hash, created_at) VALUES ('s1', 'S', 'pdf', 'x', ?, ?)").run(staged.files.original.hash, new Date().toISOString());
     for (const c of [one, chat, staged]) forGood(A, c);
     await A.sync();
+    await siteDone();
     check('a document and a picture another course names stay', which(site, one.files), ['original', 'picture']);
     check('...and that course is whole', which(site, two.files), ALL);
+    await siteDone();
     check('an original a chat names stays', which(site, chat.files), ['original']);
+    await siteDone();
     check('an original waiting to be added to a course stays', which(site, staged.files), ['original']);
     forGood(A, two);
     await A.sync();
+    await siteDone();
     check('the last course that names them removed too: they go', which(site, two.files), []);
     siteDb.prepare('DELETE FROM chat_attachments').run();
     siteDb.prepare('DELETE FROM staged_documents').run();
@@ -276,6 +293,7 @@ console.log('--- a card picture a topic shows as its photo too ---');
     check('a card picture a topic still shows as its photo stays', which(site, c.files), ALL);
     A.db.prepare('DELETE FROM node_photos WHERE hash = ?').run(c.files.picture.hash);
     await A.sync();
+    await siteDone();
     check('...and goes with the photo', which(site, c.files), ['original', 'photo']);
 }
 
@@ -305,6 +323,7 @@ console.log('--- the library saved before a sync replaced it ---');
     check('...at every later look too', which(site, c.files), ALL);
     rmSync(file);
     await siteLooksAgain();
+    await siteDone();
     check('...and frees them once that copy is gone', which(site, c.files), []);
 
     const u = course(A, 'Unreadable');
@@ -316,6 +335,7 @@ console.log('--- the library saved before a sync replaced it ---');
     check('a saved library that cannot be read may name any of them: all stay', which(site, u.files), ALL);
     rmSync(broken);
     await siteLooksAgain();
+    await siteDone();
     check('...until it is gone', which(site, u.files), []);
 
     const d = course(site, 'Saved on the computer');
@@ -333,8 +353,14 @@ console.log('--- the library saved before a sync replaced it ---');
 console.log('--- saved libraries that take long to read ---');
 {
     const list = Array.from({ length: 5 }, () => ({ store: 'vault', hash: site.stores.vault.put(pdf()).hash }));
-    const slow = () => { const t = performance.now(); while (performance.now() - t < 60) { /* a large library */ } return { vault: new Set(), media: new Set(), unreadable: 0 }; };
-    const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow });
+    // A clock that only the reading moves: on a busy disk two files can take longer than the go.
+    let ms = 0;
+    const slow = () => { ms += 60; return { vault: new Set(), media: new Set(), unreadable: 0 }; };
+    const realNow = performance.now;
+    performance.now = () => ms;
+    let go;
+    try { go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow }); }
+    finally { performance.now = realNow; }
     check('the time it takes to read them is not taken from the go: more than one file goes', go.files > 1, true);
     for (const f of go.left) site.stores.vault.remove(f.hash);
 
@@ -413,6 +439,7 @@ console.log('--- a push that failed, a round cut short ---');
     await siteLooksAgain();
     check('a push undone on the site writes no file down and frees none', [cut, unnamed(site), which(site, c.files)], [true, 0, ALL]);
     await A.sync();
+    await siteDone();
     check('...sent again, it frees them', which(site, c.files), []);
 
     // A refused line: the row stays, so do its files.
@@ -447,6 +474,7 @@ console.log('--- a file on its way ---');
     await Z.sync();
     forGood(Z, other);
     await Z.sync();
+    await siteDone();
     check('another computer\'s removal leaves the part where it is', [which(site, other.files), siteMedia.partSize(up.files.picture.hash)], [[], FILE_PART_BYTES]);
     A.net.hook = null;
     const before = A.net.requests.length;
@@ -486,7 +514,7 @@ console.log('--- a course with many files ---');
     masterPush(siteDb, { protocol: WIRE_PROTOCOL, device: deviceId(A.db), lines: [{ t: 'projects', k: c.uuid, g: 'gone', base: null, at: new Date(clock + 1000).toISOString() }] });
     const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, forMs: 0 });
     check('a go that is out of time stops after a file and names the rest', [before, go.files, go.left.length, unnamed(site)], [40, 1, 42, 42]);
-    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left });
+    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left, forMs: 60_000 });
     check('...the next go takes them', [rest.files, rest.left.length, unnamed(site), many.filter(f => holds(site, f)).length], [42, 0, 0, 0]);
     await A.sync();
     check('...and the computer frees its own', [which(A, c.files), many.filter(f => holds(A, f)).length], [[], 0]);
@@ -500,14 +528,15 @@ console.log('--- a file put here for a row that comes later ---');
     siteMedia.put(c.files.picture.bytes, { rowLater: true });
     forGood(A, c);
     await A.sync();
+    await siteDone(1);
     check('the picture of an import still open stays; the rest goes', which(site, c.files), ['picture']);
     check('...and is still written down', unnamed(site), 1);
-    freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS });
+    freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS, forMs: 60_000 });
     check('...an hour later, with no row come for it, it goes', which(site, c.files), []);
 
     // Every caller that stores a file (keepFile, storageRoom.js) and writes its row after an await says so.
     const later = { 'ankiMedia.js': 1, 'paper.js': 1, 'routes/bundle.js': 1 };
-    const sameTick = { 'chatAttachments.js': 2, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
+    const sameTick = { 'chatAttachments.js': 2, 'chatPhotos.js': 1, 'coverCards.js': 1, 'newCard.js': 1, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
     const found = { later: {}, sameTick: {} };
     const files = (dir, at = '') => readdirSync(new URL(dir, B), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(`${dir}${e.name}/`, `${at}${e.name}/`) : e.name.endsWith('.js') ? [`${at}${e.name}`] : []));
     for (const f of files('./')) {
@@ -549,6 +578,73 @@ console.log('--- a version kept on this computer ---');
     check('...and goes once that version is dismissed', which(A, c.files), []);
 }
 
+// Restore waits while the computer's clock is wrong, and the rounds above ran it ahead of the site's.
+const ranTo = clock;
+clock = Date.now();
+console.log('--- a kept card with a picture is restored ---');
+{
+    const c = course(site, 'Restored card');
+    const { hash } = c.files.picture;
+    const at = new Date(clock).toISOString(), uuid = randomUUID();
+    const nid = siteDb.prepare('SELECT id FROM nodes WHERE project_id = ?').pluck().get(idOf(site, c.uuid));
+    siteDb.prepare('INSERT INTO flashcards (uuid, node_id, front, back, media, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(uuid, nid, 'What is this?', 'A cell', JSON.stringify({ front: [{ hash, kind: 'image' }] }), at);
+    await A.sync();
+    const card = () => A.db.prepare('SELECT front, media FROM flashcards WHERE uuid = ?').get(uuid);
+    const listed = () => A.driver.kept().filter(k => k.table === 'flashcards');
+    A.db.prepare("UPDATE flashcards SET front = 'My question' WHERE uuid = ?").run(uuid);
+    siteDb.prepare('DELETE FROM flashcards WHERE uuid = ?').run(uuid);
+    await A.sync();
+    await A.sync();
+    const [kept] = listed();
+    check('the removed card is kept, its picture stays', [listed().length, kept?.restore, card() ?? null, which(A, c.files)], [1, 'ready', null, ALL]);
+    check('Restore makes it again', A.driver.restoreKept(kept?.id, kept?.keptAt).ok, true);
+    await A.sync();
+    await A.sync();
+    const back = card();
+    check('...with its picture named, and no entry left', [back?.front, back?.media?.includes(hash), listed().length], ['My question', true, 0]);
+    check('...the picture is on both sides after the next rounds', [which(A, c.files), which(site, c.files)], [ALL, ALL]);
+    check('...and the site holds the card', siteDb.prepare('SELECT front FROM flashcards WHERE uuid = ?').pluck().get(uuid), 'My question');
+    forGood(site, c);
+    await A.sync();
+    check('its course removed for good: the computer frees its files', [listed().length, which(A, c.files)], [0, []]);
+}
+
+console.log('--- a kept text naming a file is restored over another ---');
+{
+    // Two rounds back, so both edits below lie in the past: the site cuts a time ahead of its own clock to now.
+    clock = Date.now() - 120_000;
+    const c = course(site, 'Replaced text');
+    const { hash } = c.files.picture;
+    await A.sync();
+    const nodeOf = (copy) => copy.db.prepare('SELECT uuid, notes FROM nodes WHERE project_id = ?').get(idOf(copy, c.uuid));
+    const { uuid } = nodeOf(site);
+    const write = (copy, notes, ms) => copy.db.prepare('UPDATE nodes SET notes = ?, updated_at = ? WHERE uuid = ?').run(notes, new Date(clock + ms).toISOString(), uuid);
+    write(A, `Mine: ![](/api/media/${hash})`, 1000);
+    // Sync judges by when each was written, to the millisecond: the second must not share the first one's.
+    for (const at = Date.now(); Date.now() <= at;) await new Promise(r => setTimeout(r, 2));
+    write(site, 'Theirs', 2000);
+    await A.sync();
+    const listed = () => A.driver.kept().filter(k => k.table === 'nodes');
+    const [mine] = listed();
+    check('(the older text is kept)', [mine?.restore, nodeOf(A).notes], ['ready', 'Theirs']);
+    A.driver.restoreKept(mine?.id, mine?.keptAt);
+    const [theirs] = listed();
+    check('Restore: the text is back, the one it replaced is listed', [nodeOf(A).notes.includes(hash), listed().length, theirs?.reason], [true, 1, 'replaced']);
+    A.driver.restoreKept(theirs?.id, theirs?.keptAt);
+    await A.sync();
+    check('taken back: the text with the picture is the listed one, and the file stays', [nodeOf(A).notes, listed().length, which(A, c.files)], ['Theirs', 1, ALL]);
+    forGood(site, c);
+    await A.sync();
+    const left = listed();
+    check('its course removed for good: only the file that text names waits', [left.length, which(A, c.files)], [1, ['picture']]);
+    A.driver.forgetKept(left[0]?.id, left[0]?.keptAt);
+    await A.sync();
+    check('...until it is dismissed', which(A, c.files), []);
+}
+
+clock = ranTo;
+
 console.log('--- a freed file named again by a computer that was away ---');
 {
     const c = course(A, 'Common');
@@ -559,6 +655,7 @@ console.log('--- a freed file named again by a computer that was away ---');
     const again = course(Z, 'Made offline', { original: c.files.original.bytes, picture: c.files.picture.bytes, photo: c.files.photo.bytes });
     forGood(A, c);
     await A.sync();
+    await siteDone();
     check('the site freed them', which(site, c.files), []);
     await Z.sync();
     check('the new course\'s files are sent up again', which(site, again.files), ALL);
@@ -588,6 +685,7 @@ console.log('--- the storage number ---');
     await A.sync();
     check('the removal\'s own round asks for the number', A.net.requests.filter(r => r.includes('/account')).length, 1);
     const atOnce = A.driver.status().storage.used;
+    await soon(() => which(site, c.files), []);
     clock += 71_000;
     A.driver._tick();
     await A.driver._idle();

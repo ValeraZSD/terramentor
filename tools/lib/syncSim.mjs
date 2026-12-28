@@ -24,6 +24,8 @@
 //     no topic under itself;
 //   - no row any copy made is gone unseen: it is on the master, or a copy kept
 //     it (`sync_kept`), or a delete for good removed it;
+//   - study time is what was measured: a row holds every stretch its copy added
+//     to it, once, and none is on a "kept" list;
 //   - every file a row names is on the master and on every copy, byte for byte
 //     under its name (a file round follows each round, server/syncFiles.js).
 //
@@ -55,10 +57,11 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF && process.argv[2] === 
 const { enableSync } = await import(B + 'syncChanges.js');
 const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound } = await import(B + 'syncDevice.js');
-const { fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
+const { FILE_HOLDERS, RECHECK_EVERY_MS, fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
 const { freeUnnamed, unnamedFiles } = await import(B + 'syncFreed.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
+const { derivedUuid } = await import(B + 'syncTables.js');
 const { claimStep, foldObservation, practiceCeiling, ratesOf, replayEvidence } = await import(B + 'masteryFold.js');
 
 // ---- a topic's estimate, as the app writes it (mastery.js, claims.js) ----------------------
@@ -446,7 +449,7 @@ export const MOVES = {
         return true;
     },
     rate(c) {
-        const f = c.pick('SELECT id, review_count FROM flashcards WHERE deleted_at IS NULL ORDER BY uuid');
+        const f = c.pick('SELECT id, uuid, review_count FROM flashcards WHERE deleted_at IS NULL ORDER BY uuid');
         if (!f) return false;
         const rating = 1 + c.sim.rng.int(4);
         const days = rating === 1 ? 0 : rating * 2;
@@ -454,6 +457,7 @@ export const MOVES = {
             VALUES (?, ?, ?, ?, 2, 1, ?, 1, 5, ?, 5)`, c.made('review_log', c.sim.rng.uuid()), f.id, c.iso(), rating, days, days + 1);
         c.run(`UPDATE flashcards SET state = 2, stability = ?, fsrs_difficulty = 5, review_count = review_count + 1, last_reviewed = ?, next_review = ?
             WHERE id = ?`, days + 1, c.iso(), isoOf(c.time() + days * 24 * HOUR), f.id);
+        if (c.offset > 24 * HOUR) c.sim.ratedAhead.set(f.uuid, (c.sim.ratedAhead.get(f.uuid) ?? 0) + 1);
         return true;
     },
     cards(c) {
@@ -523,20 +527,27 @@ export const MOVES = {
     },
     studyTime(c) {
         const n = c.pick('SELECT id FROM nodes WHERE deleted_at IS NULL ORDER BY uuid');
-        if (!n) return false;
-        const hour = c.iso().slice(0, 13);
-        const used = c.one('SELECT COALESCE(SUM(active_ms), 0) AS ms FROM study_time WHERE device = ? AND hour = ?', c.device, hour).ms;
-        const add = Math.min(HOUR - used, 1 + c.sim.rng.int(600_000));
-        if (add <= 0) return false;
-        const had = c.one("SELECT rowid AS id FROM study_time WHERE node_id = ? AND hour = ? AND activity = 'reading' AND device = ?", n.id, hour, c.device);
-        if (had) c.run('UPDATE study_time SET active_ms = active_ms + ? WHERE rowid = ?', add, had.id);
-        else {
-            c.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', ?, ?)",
-                c.made('study_time', c.sim.rng.uuid()), n.id, hour, add, c.device);
-        }
-        return true;
+        return !!n && !!studyHere(c, n.id);
     },
 };
+
+/** Up to ten minutes on topic `nodeId` on copy `c`, as studyTime.js writes them. Returns the row's uuid, or null in a full hour. */
+function studyHere(c, nodeId) {
+    const hour = c.iso().slice(0, 13);
+    const used = c.one('SELECT COALESCE(SUM(active_ms), 0) AS ms FROM study_time WHERE device = ? AND hour = ?', c.device, hour).ms;
+    const add = Math.min(HOUR - used, 1 + c.sim.rng.int(600_000));
+    if (add <= 0) return null;
+    const had = c.one("SELECT uuid FROM study_time WHERE node_id = ? AND hour = ? AND activity = 'reading' AND device = ?", nodeId, hour, c.device);
+    let uuid = had?.uuid;
+    if (had) c.run('UPDATE study_time SET active_ms = active_ms + ? WHERE uuid = ?', add, uuid);
+    else {
+        uuid = c.made('study_time', c.sim.rng.uuid());
+        c.run("INSERT INTO study_time (uuid, node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, 'reading', ?, ?)",
+            uuid, nodeId, hour, add, c.device);
+    }
+    c.sim.studied.set(uuid, (c.sim.studied.get(uuid) ?? 0) + add);
+    return uuid;
+}
 
 const WEIGHTS = [
     ['newCourse', 2], ['newTopic', 6], ['newCard', 6], ['newLink', 2], ['editCourse', 2], ['editTopic', 6], ['editCard', 5],
@@ -554,7 +565,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), ratedAhead: new Map(), behind: new Map(), recheck: false, studied: new Map(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -570,6 +581,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     const copies = [master, ...desktops];
     let snapshot = null;
     const problems = [];
+    const keyOfFile = (f) => `${f.store} ${f.hash}`;
+    const held = (f) => copies.some(c => c.stores[f.store].exists(f.hash));
 
     const noteGone = () => {
         for (const k of master.db.prepare("SELECT row_key FROM sync_log WHERE grp = 'gone'").pluck().iterate()) sim.goneEver.add(k);
@@ -578,7 +591,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // and on a desktop after a whole round.
     const free = (c, opts = {}) => { counts.freed = (counts.freed ?? 0) + freeUnnamed(c.db, c.stores, { now: c.time(), ...opts }).files; };
     const transport = (fault) => ({
-        hello: (req) => masterHello(master.db, req, { now: sim.now }),
+        hello: (req) => {
+            const out = masterHello(master.db, req, { now: sim.now });
+            // It forgets what it knew of the master's files, so it asks about each again by itself.
+            if (out.restored) for (const holders of sim.behind.values()) holders.delete(req.device);
+            return out;
+        },
         push: (req) => {
             const out = masterPush(master.db, req, {
                 now: sim.now, fault: fault === 'master' ? () => { throw new Fault('the master fell over before it committed'); } : null,
@@ -591,10 +609,10 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         put: (req, bytes) => masterFilePut(master.db, master.stores, req, bytes),
         get: (req) => masterFileGet(master.db, master.stores, req),
     });
-    const round = async (d, fault = null) => {
+    const round = async (d, fault = null, net = transport(fault)) => {
         counts.rounds++;
         try {
-            const r = await syncRound(d.db, transport(fault), {
+            const r = await syncRound(d.db, net, {
                 now: d.time(), pageRows,
                 fault: fault && fault !== 'master' ? (point) => { if (point === fault) throw new Fault(point); } : null,
             });
@@ -609,7 +627,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             }
             if (r.paused) return r;
             // Then the files the rows name, as a desktop's round goes on.
-            const f = await fileRound(d.db, d.stores, transport(null), { now: d.time() });
+            const f = await fileRound(d.db, d.stores, transport(null), { now: d.time(), recheck: sim.recheck && 'settled' });
             if (f.paused) problems.push(`${d.name} files paused: ${JSON.stringify(f.paused)}`);
             counts.files = (counts.files ?? 0) + f.sent + f.fetched;
             free(d);
@@ -637,6 +655,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             log('master backed up');
         } else if (roll < 0.25 && snapshot && sim.step > snapshot.step + 5) {
             log(`master restored from step ${snapshot.step}`);
+            // Named until now by a row nobody deleted for good: a copy must hold it, and a file none
+            // holds was lost. A copy that has not heard of the delete yet still shows the row.
+            noteGone();
+            const live = new Set(copies.flatMap(c => FILE_HOLDERS.flatMap(({ table, column, store }) =>
+                c.db.prepare(`SELECT uuid, ${column} AS hash FROM ${table} WHERE ${column} IS NOT NULL`).all()
+                    .filter(row => !sim.goneEver.has(row.uuid)).map(row => keyOfFile({ store, hash: row.hash })))));
             // The site restored last night's backup: everything after it is gone from the master.
             master.db.close();
             master.db = new Database(snapshot.buf);
@@ -645,6 +669,22 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             for (const [uuid, made] of sim.created) if (made.copy === 'master' && made.step >= snapshot.step) sim.exempt.add(uuid);
             snapshot = null;
             counts.restores++;
+            // A backup taken after a row came and before its file did brings back the row alone.
+            // Where every copy had deleted it for good since, none has the file any more.
+            for (const f of namedFiles(master.db).values()) {
+                if (!live.has(keyOfFile(f)) && !held(f)) sim.lostFiles.set(keyOfFile(f), f);
+                // A desktop that has it and finds no row number gone back does not know the master lost it.
+                else if (!master.stores[f.store].exists(f.hash)) {
+                    sim.behind.set(keyOfFile(f), new Set(desktops.filter(d => d.stores[f.store].exists(f.hash)).map(d => d.device)));
+                }
+            }
+            // The same for a stretch deleted for good since: the longest length a copy, this backup
+            // included, still holds is all there is to bring back.
+            for (const [uuid, ms] of sim.studied) {
+                if (!sim.goneEver.has(uuid)) continue;
+                const longest = Math.max(...copies.map(c => c.db.prepare('SELECT active_ms FROM study_time WHERE uuid = ?').pluck().get(uuid) ?? 0));
+                if (longest < ms) sim.studied.set(uuid, longest);
+            }
         } else if (roll < 0.28) {
             // A delete racing a new card: one copy deletes a topic another adds to.
             const [a, b] = [rng.pick(copies), rng.pick(copies)];
@@ -665,6 +705,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             sim.did = '';
             if (c.stamp(() => MOVES[name](c))) { tick(name); counts.moves++; log(`${c.name} ${name} ${sim.did}`); }
         }
+        // The same bytes added again: from here on they must not be lost.
+        for (const [key, f] of sim.lostFiles) if (held(f)) sim.lostFiles.delete(key);
         if (watch) {
             const broken = copies.flatMap(whole);
             if (broken.length) {
@@ -674,19 +716,122 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         }
     }
 
+    // Two races the random steps hardly ever meet, set up on purpose. They come
+    // after the steps, so a seed's steps stay the same whatever is added here.
+    const settle = async (passes) => {
+        for (let pass = 0; pass < passes; pass++) {
+            sim.now += 60_000;
+            let busy = false;
+            for (const d of desktops) { const r = await round(d); if (r?.sent || r?.applied || r?.files) busy = true; }
+            if (!busy) break;
+        }
+    };
+    const LIVE_TOPIC = 'SELECT n.uuid, p.uuid AS course FROM nodes n JOIN projects p ON p.id = n.project_id WHERE n.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY n.uuid';
+    const idOn = (c, table, uuid) => c.one(`SELECT id FROM ${table} WHERE uuid = ?`, uuid)?.id;
+    const holds = (c, table, uuid) => !!c.one(`SELECT 1 AS yes FROM ${table} WHERE uuid = ?`, uuid);
+    // Rows that must be on every copy at the end.
+    const mustStay = [];
+    // A section goes for good; while a round brings that to a desktop, a topic
+    // is dragged into the section there, studied and answered.
+    const dragRace = async (d) => {
+        await settle(4);
+        const x = master.pick(LIVE_TOPIC);
+        if (!x || idOn(d, 'nodes', x.uuid) == null) return;
+        const section = master.stamp(() => {
+            const uuid = master.made('nodes', rng.uuid());
+            master.run("INSERT INTO nodes (uuid, project_id, title, position, created_at, updated_at) VALUES (?, ?, 'Section', 99, ?, ?)",
+                uuid, idOn(master, 'projects', x.course), master.iso(), master.iso());
+            return uuid;
+        });
+        sim.now += 60_000;
+        await round(d);
+        sim.now += 60_000;
+        master.stamp(() => { softDeleteRow(master, 'nodes', idOn(master, 'nodes', section)); purgeRow(master, 'nodes', idOn(master, 'nodes', section)); });
+        let dragged = false;
+        const net = transport(null);
+        await round(d, null, { ...net, pull: (req) => {
+            const under = dragged ? null : idOn(d, 'nodes', section);
+            if (under != null) {
+                dragged = true;
+                d.stamp(() => {
+                    const id = idOn(d, 'nodes', x.uuid);
+                    d.run('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?', under, d.iso(), id);
+                    mustStay.push(['nodes', x.uuid], ['mastery_evidence', answerHere(d, id, 1, 1, d.made('mastery_evidence', rng.uuid()))]);
+                    const time = studyHere(d, id);
+                    if (time) mustStay.push(['study_time', time]);
+                });
+            }
+            return net.pull(req);
+        } });
+        if (dragged) tick('drags');
+        log(`${d.name}: topic ${x.uuid} dragged into section ${section} while its removal comes`);
+    };
+    // Copy `c` is studied on, syncs, goes back to its backup and is studied on again in the same hour.
+    const hourTwice = async (c) => {
+        // A master takes no row dated more than a day ahead of it.
+        if (c.offset > 24 * HOUR) return;
+        await settle(4);
+        sim.now = (Math.floor(sim.now / HOUR) + 1) * HOUR + 20 * 60_000;
+        const x = c.pick(LIVE_TOPIC);
+        const other = c === master ? rng.pick(desktops) : master;
+        if (!x || idOn(other, 'nodes', x.uuid) == null) return;
+        const backup = c.db.serialize();
+        const first = c.stamp(() => studyHere(c, idOn(c, 'nodes', x.uuid)));
+        sim.now += 60_000;
+        await round(c === master ? other : c);
+        if (!holds(other, 'study_time', first)) { problems.push(`${other.name} did not get ${c.name}'s study time ${first}\n    ${sim.log.slice(-12).join('\n    ')}`); return; }
+        c.db.close();
+        c.db = new Database(backup);
+        c.db.pragma('foreign_keys = ON');
+        sim.now += 60_000;
+        mustStay.push(['study_time', first], ['study_time', c.stamp(() => studyHere(c, idOn(c, 'nodes', x.uuid)))]);
+        tick('hoursTwice');
+        log(`${c.name}: topic ${x.uuid} studied twice in one hour, its backup put back between`);
+    };
+    if (!problems.length) {
+        for (const d of desktops) await dragRace(d);
+        for (const c of copies) await hourTwice(c);
+    }
+
     // Rows made while a copy's clock was more than a day ahead wait on that copy
     // until their date comes (syncDevice.js `refusedAbsent`): it comes.
     sim.now += Math.max(0, ...desktops.map(d => d.offset));
+    // Removed for good while one copy had only its row, and that row brought back by a restored
+    // master: every copy that held the file had freed it by then, and none has it to send.
+    const onlyRemoved = (f) => copies.every(c => FILE_HOLDERS.filter(h => h.store === f.store).every(({ table, column }) =>
+        c.db.prepare(`SELECT uuid FROM ${table} WHERE ${column} = ?`).pluck().all(f.hash).every(uuid => sim.goneEver.has(uuid))));
+    const neverBack = (f) => !held(f) && (sim.lostFiles.has(keyOfFile(f)) || (counts.restores > 0 && onlyRemoved(f)));
+    // Lost by a restore that a desktop holding it could not notice: found out by the daily recheck.
+    const waitsForDay = (f) => !sim.recheck && !!sim.behind.get(keyOfFile(f))?.size && !master.stores[f.store].exists(f.hash);
     // Everyone syncs until nothing moves.
-    let settled = false;
-    for (let pass = 0; pass < 12 && !settled; pass++) {
-        sim.now += 60_000;
-        let busy = false;
-        for (const d of desktops) {
-            const r = await round(d);
-            if (!r || r.sent || r.applied || r.waiting || r.files || r.filesWaiting) busy = true;
+    const settleAll = async () => {
+        let settled = false;
+        for (let pass = 0; pass < 12 && !settled; pass++) {
+            sim.now += 60_000;
+            let busy = false;
+            for (const d of desktops) {
+                const r = await round(d);
+                const notNow = [...namedFiles(d.db).values()].filter(f => neverBack(f) || (waitsForDay(f) && !d.stores[f.store].exists(f.hash))).length;
+                if (!r || r.sent || r.applied || r.waiting || r.files || r.filesWaiting > notNow) busy = true;
+            }
+            settled = !busy && pass > 0;
         }
-        settled = !busy && pass > 0;
+        return settled;
+    };
+    let settled = await settleAll();
+    // A day passes only for those: a file missing for any other reason must not need one,
+    // and the recheck that follows would send it too, so it is reported before.
+    if (settled) {
+        for (const d of desktops) {
+            const unsent = [...namedFiles(d.db).values()].filter(f => d.stores[f.store].exists(f.hash) && !master.stores[f.store].exists(f.hash) && !waitsForDay(f));
+            if (unsent.length) problems.push(`${d.name}: ${unsent.length} files it holds never went to the master (${unsent[0].store} ${unsent[0].hash.slice(0, 12)})`);
+        }
+    }
+    if (settled && [...namedFiles(master.db).values()].some(waitsForDay)) {
+        sim.now += RECHECK_EVERY_MS;
+        sim.recheck = true;
+        counts.dayWaits = 1;
+        settled = await settleAll();
     }
     if (!settled) problems.push('the copies did not settle in 12 passes');
 
@@ -699,7 +844,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         problems.push(...whole(c));
     }
     for (const c of copies) {
-        const missing = [...namedFiles(c.db).values()].filter(f => !c.stores[f.store].exists(f.hash) || !master.stores[f.store].exists(f.hash));
+        const missing = [...namedFiles(c.db).values()].filter(f => !neverBack(f) && (!c.stores[f.store].exists(f.hash) || !master.stores[f.store].exists(f.hash)));
         if (missing.length) problems.push(`${c.name}: ${missing.length} named files not on it and the master (${missing[0].store} ${missing[0].hash.slice(0, 12)})`);
         for (const s of ['vault', 'media']) {
             for (const [hash, buf] of c.stores[s].files) if (sha256(buf) !== hash) problems.push(`${c.name}: ${s} ${hash.slice(0, 12)} holds other bytes`);
@@ -716,10 +861,15 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Every count here comes from a rating (+1 and a review row) or an undo
     // (-1, the row gone), so on the master a card's review_count is its rows,
     // however the ratings and undos of two copies crossed. Not after a restored
-    // master: its compare takes each card whole from one copy (plan 5.5).
+    // master: its compare takes each card whole from one copy (plan 5.5). Nor a
+    // card rated on a clock more than a day ahead: the master's schedule stands,
+    // that computer lists the refused one as kept, and the review follows on its date,
+    // never counted: as many may be missing as were rated there.
     if (!counts.restores) {
+        const refusedAhead = new Set(desktops.flatMap(d => d.db.prepare("SELECT row_key FROM sync_kept WHERE tbl = 'flashcards' AND grp = 'schedule' AND reason = 'too_far_ahead'").pluck().all()));
         const off = master.db.prepare(`SELECT f.uuid, f.review_count AS n, (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id) AS rows
-            FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all();
+            FROM flashcards f /* with deleted */ WHERE f.review_count <> (SELECT COUNT(*) FROM review_log r WHERE r.card_id = f.id)`).all()
+            .filter(o => !(refusedAhead.has(o.uuid) && o.n < o.rows && o.rows - o.n <= (sim.ratedAhead.get(o.uuid) ?? 0)));
         if (off.length) {
             problems.push(`${off.length} cards count other than their reviews on the master: ${off.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.rows}`).join(', ')}`
                 + `\n    ${sim.log.filter(l => l.includes(off[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
@@ -734,6 +884,19 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     if (miscounted.length) {
         problems.push(`${miscounted.length} topics count other than their answers on the master: ${miscounted.slice(0, 3).map(o => `${o.uuid} ${o.n} for ${o.answers}`).join(', ')}`
             + `\n    ${sim.log.filter(l => l.includes(miscounted[0].uuid.slice(0, 8)) || /syncs|restored/.test(l)).slice(-30).join('\n    ')}`);
+    }
+    const gone = mustStay.filter(([t, uuid]) => !holds(master, t, uuid));
+    if (gone.length) problems.push(`rows the last races must leave are gone: ${gone.map(g => g.join(' ')).join(', ')}\n    ${sim.log.slice(-30).join('\n    ')}`);
+    counts.secondNames = master.all('SELECT uuid, device FROM study_time').filter(r => r.device === derivedUuid(['study_time', 'device', r.uuid])).length;
+    // A restored master may have forgotten part of a row it measured itself, so
+    // those are checked only without a restore.
+    const time = master.all('SELECT uuid, active_ms FROM study_time').filter(r => !counts.restores || sim.created.get(r.uuid)?.copy !== 'master');
+    counts.studyChecks = time.length;
+    const offTime = time.filter(r => r.active_ms !== sim.studied.get(r.uuid));
+    if (offTime.length) problems.push(`${offTime.length} study-time rows hold other than was measured: ${offTime.slice(0, 3).map(r => `${r.uuid} ${r.active_ms} for ${sim.studied.get(r.uuid)}`).join(', ')}`);
+    for (const c of copies) {
+        const listed = c.one("SELECT COUNT(*) AS n FROM sync_kept WHERE tbl = 'study_time' AND reason <> 'gone'").n;
+        if (listed) problems.push(`${c.name}: ${listed} study-time rows listed as kept`);
     }
     const kept = new Set();
     counts.reasons = {};
@@ -818,7 +981,7 @@ export function whole(c) {
 
 /** Run seeds from `first` until `seeds` are done or `untilMs` passes; returns the tally. */
 export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, untilMs = Infinity, log = () => {} } = {}) {
-    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, files: 0, freed: 0, copies: 0, failed: [] };
+    const total = { seeds: 0, moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0, rows: 0, estimateChecks: 0, studyChecks: 0, drags: 0, hoursTwice: 0, secondNames: 0, files: 0, freed: 0, copies: 0, failed: [] };
     const kinds = {}, reasons = {};
     for (let s = first; s < first + seeds && Date.now() < untilMs; s++) {
         let r;
@@ -832,7 +995,7 @@ export async function runSeeds(template, { first = 1, seeds = 20, steps = 150, u
             continue;
         }
         total.seeds++;
-        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'files', 'freed']) total[k] += r.counts[k] ?? 0;
+        for (const k of ['moves', 'rounds', 'faults', 'restores', 'merged', 'refused', 'kept', 'rows', 'estimateChecks', 'studyChecks', 'drags', 'hoursTwice', 'secondNames', 'files', 'freed']) total[k] += r.counts[k] ?? 0;
         total.copies += r.copies;
         for (const [k, v] of Object.entries(r.counts)) if (MOVES[k] || k === 'race') kinds[k] = (kinds[k] || 0) + v;
         for (const [k, v] of Object.entries(r.counts.reasons || {})) reasons[k] = (reasons[k] || 0) + v;

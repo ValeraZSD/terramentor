@@ -1,8 +1,9 @@
 Terramentor __VERSION__ for __SYSTEM__
 =====================================
 
-A local-first mastery engine for self-directed learners. Your library stays on
-this computer: a single SQLite file plus a folder of the files you upload.
+A local-first mastery engine for self-directed learners. Your library is on
+this computer: a single SQLite file plus a folder of the files you upload. If
+you turn on sync, the server you connect to keeps a copy it can read.
 
 STARTING IT
 @only windows

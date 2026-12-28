@@ -14,10 +14,22 @@ import db from './database.js';
 import { BY_APP, softDelete } from './softDelete.js';
 import { aiProvenance } from './ai.js';
 import { LEAF_NODE } from './today.js';
-import { KeyedError } from './clientError.js';
+import { KeyedError, statusError } from './clientError.js';
 
 /** A side longer than this is a paragraph, not a card. */
 export const CARD_SIDE_MAX = 2000;
+
+/** The live topic a card may be written to. Throws, with the reason, on anything else. */
+export function cardTopic(nodeId) {
+    const node = db.prepare(`SELECT n.id, n.project_id, n.is_note, (${LEAF_NODE}) AS leaf FROM live_nodes n WHERE n.id = ?`).get(Number(nodeId));
+    if (!node) throw statusError(400, 'That topic does not exist.');
+    // A note is a topic's reading material; its cards belong to the topic.
+    if (node.is_note) throw statusError(400, 'A card belongs to a topic, not to a note.');
+    // A section is structure: its cards would count towards no topic's
+    // progress and no topic's evidence. A deck's stage is a leaf and takes cards.
+    if (!node.leaf) throw statusError(400, 'A card belongs to a topic, not to a section.');
+    return node;
+}
 
 /**
  * Add one card to a topic. Returns the new id — or the existing one, with
@@ -38,15 +50,10 @@ export function addAssistantCard({ nodeId, front, back, extra = null, byLearner 
     if (f.length > CARD_SIDE_MAX || b.length > CARD_SIDE_MAX || (x && x.length > CARD_SIDE_MAX)) {
         throw new Error(`A card side is limited to ${CARD_SIDE_MAX} characters.`);
     }
-    const node = db.prepare(`SELECT n.id, n.is_note, (${LEAF_NODE}) AS leaf FROM live_nodes n WHERE n.id = ?`).get(Number(nodeId));
-    if (!node) throw new KeyedError('That topic does not exist.');
-    // A note is a topic's reading material; its cards belong to the topic.
-    if (node.is_note) throw new KeyedError('A card belongs to a topic, not to a note.');
-    // A section is structure: its cards would count towards no topic's
-    // progress and no topic's evidence. A deck's stage is a leaf and takes cards.
-    if (!node.leaf) throw new KeyedError('A card belongs to a topic, not to a section.');
+    const node = cardTopic(nodeId);
 
-    const same = db.prepare('SELECT id FROM live_flashcards flashcards WHERE node_id = ? AND lower(trim(front)) = lower(?)').get(node.id, f);
+    // A covered picture's heading is on every card of it: it is no card that asks this.
+    const same = db.prepare('SELECT id FROM live_flashcards flashcards WHERE node_id = ? AND cover_set IS NULL AND lower(trim(front)) = lower(?)').get(node.id, f);
     if (same) return { id: same.id, existed: true };
 
     // Every card starts NEW (next_review NULL): the scheduler decides when it

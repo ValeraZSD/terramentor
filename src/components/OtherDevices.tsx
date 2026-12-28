@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
+import { createElement, useCallback, useEffect, useRef, useState } from 'react';
+import { Monitor, Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../utils/settingTarget';
 import { api } from '../api';
@@ -30,6 +30,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const { t } = useTranslation();
     const showConfirm = useStore(s => s.showConfirm);
     const addToast = useStore(s => s.addToast);
+    const logout = useStore(s => s.logout);
     const [devices, setDevices] = useState<ConnectedDevice[] | null>(null);
     const [tailscale, setTailscale] = useState<{ login: string | null; on: boolean; served: boolean } | null>(null);
     const [offer, setOffer] = useState<PairingOffer | null>(null);
@@ -151,7 +152,8 @@ export default function OtherDevices({ active }: { active: boolean }) {
         if (!confirmed) return;
         try {
             await api.removeDevice(d.id);
-            await load();
+            // This page is locked out from now on, and the courses kept on this device go with it.
+            await (d.current ? logout() : load());
         } catch (e: any) { addToast('error', e?.message || t("Could not remove the device.")); }
     };
 
@@ -316,7 +318,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     <ul className="divide-y divide-hairline" aria-label={t("Connected devices")}>
                         {devices.map(d => (
                             <li key={d.id} className="p-4 flex items-center gap-3">
-                                <Smartphone className="w-5 h-5 shrink-0 text-faint" aria-hidden="true" />
+                                {createElement(d.via === 'sync' ? Monitor : Smartphone, { className: 'w-5 h-5 shrink-0 text-faint', 'aria-hidden': true })}
                                 <div className="min-w-0 flex-1">
                                     <p className="font-medium text-strong truncate">
                                         {d.name}

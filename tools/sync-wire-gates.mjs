@@ -190,8 +190,8 @@ function fillLibrary(conn, base) {
         const over = hasId(conn, t) ? { id: first(t, i + 1) } : {};
         ids[t] = [makeRow(conn, t, over)];
         if (t === 'nodes') ids[t].push(makeRow(conn, t, { parent_id: ids[t][0] }), makeRow(conn, t, { parent_id: ids[t][0] }));
-        // One row where a pair of pointers is the row's key, or its one pointer (a topic's estimate).
-        else if (!['topic_comparisons', 'sitting_reviews', 'mock_part_scores', 'node_mastery'].includes(t)) ids[t].push(makeRow(conn, t));
+        // One row where a pair of pointers is the row's key, or its one pointer (a topic's estimate, a lesson part's rating).
+        else if (!['topic_comparisons', 'sitting_reviews', 'mock_part_scores', 'node_mastery', 'lesson_ratings'].includes(t)) ids[t].push(makeRow(conn, t));
         if (t === 'nodes') {
             const fcols = Object.keys(fvals);
             const row = { ...fvals, node_id: ids.nodes[0] };
@@ -557,7 +557,7 @@ const fresh = boot(join(scratch, 'fresh.db'), join(scratch, 'vault-fresh'));
 console.log('--- the declaration: every column of a carried table, and nothing else ---');
 check('the carried tables and the later ones are the travelling tables',
     [...W.WIRE_TABLES, ...Object.keys(W.LATER_TABLES)].sort(), [...TRAVELLING_TABLES].sort());
-check('...37 travel, 32 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [37, 32]);
+check('...39 travel, 33 in this protocol', [TRAVELLING_TABLES.length, W.WIRE_TABLES.length], [39, 33]);
 check('no model set-up table is carried', W.WIRE_TABLES.filter(t => SYNC_TABLES[t].class === 'config'), []);
 check('every column of every carried table is declared (its id and its name aside)',
     W.WIRE_TABLES.flatMap(t => columnsOf(fresh, t).map(c => c.name)
@@ -738,6 +738,7 @@ console.log('--- every reason a row can earn ---');
     const otherCourse = sentA.rows.find(r => r.t === 'projects' && r.k !== base.v.project_id).k;
     const { device: _device, ...noDevice } = sentA.rows.find(r => r.t === 'study_time').v;
     void _device;
+    const rating = sentA.rows.find(r => r.t === 'lesson_ratings');
     const cases = {
         'a table that does not exist': [{ t: 'nope', k: randomUUID(), v: {} }, 'unknown_table'],
         'a table that stays home': [{ t: 'auth_sessions', k: randomUUID(), v: {} }, 'unknown_table'],
@@ -770,6 +771,10 @@ console.log('--- every reason a row can earn ---');
         '...or a sync table': [node({ deleted_by: `sync_changes:${randomUUID()}` }), 'bad_value deleted_by'],
         'a topic moved under itself': [{ t: 'nodes', k: base.k, v: { parent_id: base.k } }, 'bad_value parent_id'],
         'a topic moved under its own child': [{ t: 'nodes', k: base.v.parent_id, v: { parent_id: base.k } }, 'bad_value parent_id'],
+        'a rating named by no lesson part of its own': [{ ...rating, k: randomUUID() }, 'bad_value lesson_id'],
+        '...or put in another topic': [{ ...rating, v: { ...rating.v, node_id: base.k } }, 'bad_value node_id'],
+        '...or with a word that is no rating': [{ ...rating, v: { ...rating.v, rating: 'great' } }, 'bad_value rating'],
+        'a rating whose lesson part is no longer kept': [{ ...rating, k: randomUUID(), v: { ...rating.v, lesson_id: null } }, 'written'],
         'a table name nested 100,000 deep': [{ t: deepArray(100_000), k: randomUUID(), v: {} }, 'unknown_table'],
     };
     // A row number where JSON names a row: the lesson part's source by number.

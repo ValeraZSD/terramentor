@@ -119,7 +119,7 @@ function cardStatsLines(projectId) {
         WHERE n.project_id = ? AND strftime('%Y-%m-%dT%H:%M:%SZ', rl.reviewed_at) >= ?
     `).get(projectId, since);
     const hard = db.prepare(`
-        SELECT f.id, f.front, f.back, f.lapses, n.id AS nodeId
+        SELECT f.id, f.front, f.back, f.covers, f.lapses, n.id AS nodeId
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id = ? AND f.lapses >= ${HARD_CARD_LAPSES}
         ORDER BY f.lapses DESC, f.id LIMIT ${HARD_CARDS_LISTED}
@@ -131,7 +131,9 @@ function cardStatsLines(projectId) {
     if (hard.length) {
         out.push(`Cards forgotten most often after being learned (cardId · front · times forgotten · topic nodeId):`);
         for (const c of hard) {
-            const face = String(c.front || '').trim() || String(c.back || '').trim();
+            const front = String(c.front || '').trim();
+            // One that asks for a part of a picture says so: with no heading, its answer would stand here as the question.
+            const face = c.covers ? `${front ? `${front}: ` : ''}one covered part of a picture` : front || String(c.back || '').trim();
             // An imported deck's side is often HTML: the words, not the markup.
             const text = face.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
             out.push(`- ${c.id} · ${text.length > CARD_FRONT_CHARS ? `${text.slice(0, CARD_FRONT_CHARS - 1)}…` : text} · ${c.lapses} · ${c.nodeId}`);
@@ -145,10 +147,11 @@ const dateOf = (s) => String(s || '').slice(0, 10);
 
 /**
  * The whole state as plain text for the model. Null when there is no such project.
+ * `spoken`: for an answer said aloud, which writes no markers and still needs the ids.
  * `markers: false` drops the closing line about the assistant's markers, for a
  * reader that has none (an outside agent over MCP, server/agentReads.js).
  */
-export function projectStateText(projectId, { markers = true } = {}) {
+export function projectStateText(projectId, { markers = true, spoken = false } = {}) {
     const p = db.prepare('SELECT id, name, status, start_date, deadline, study_days, icon, color, description FROM live_projects projects WHERE id = ?').get(projectId);
     if (!p) return null;
     const today = studyToday();
@@ -296,7 +299,8 @@ export function projectStateText(projectId, { markers = true } = {}) {
         lines.push('', 'Most recent tests:');
         for (const t of tests) lines.push(`- ${dateOf(t.created_at)} ${name[t.type] || t.type} on "${t.title}" (nodeId ${t.nodeId}): ${Math.round(t.score)}/${t.total}`);
     }
-    if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
+    if (spoken) lines.push('', 'Every id above is real. Use one only in a tool call, never aloud.');
+    else if (markers) lines.push('', 'Every id above is real. Use one only inside a marker ([[open:…]], [[check:…]], a card\'s topic line, an outline step), never in a sentence the learner reads.');
     return lines.join('\n');
 }
 

@@ -22,6 +22,8 @@
 //     goes on where it stopped; the app restarted while connected asks nothing;
 //   * disconnect during a round ends it, forgets the key on the master and
 //     keeps the library whole;
+//   * the computers that sync: a key lists its own library's, never ends one,
+//     and a server without the list leaves the screen calm;
 //   * who gets in: a computer's key only for its own device, never a phone's
 //     token, never no key; a library connected as a computer is no master.
 //
@@ -125,6 +127,8 @@ function desktop(name) {
         now: () => clock,
         backupDir: dir,
         computerName: name,
+        // The app puts right there what rows arriving one by one leave; it failing must not fail the round.
+        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; if (d.appFails) throw new Error('of the app'); return d.putRight ?? 0; },
     });
     const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -433,13 +437,15 @@ console.log('--- "anything new?" ---');
     Bd.driver.syncNow();
     await Bd.idle();
     const before = A.net.requests.length;
-    const changesBefore = A.status().changes;
+    const changesBefore = A.status().changes, arrivedBefore = A.arrived ?? 0;
     clock += NEWS_EVERY_MS + 1000;
+    A.appFails = true;
     // A slow answer: idle() waits for the question too, not only for a round.
     A.net.hook = async (url) => { if (url.includes('/api/sync/news')) await new Promise(r => setTimeout(r, 100)); return null; };
     A.driver._tick();
     await A.idle();
     A.net.hook = null;
+    A.appFails = false;
     const asked = A.net.requests.slice(before);
     check('a minute on, the computer asks the mark, sees it moved, and runs a round', [asked[0], asked.includes('POST /api/sync/pull')], ['GET /api/sync/news', true]);
     check('the change arrived', A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, 'changed on B');
@@ -448,6 +454,51 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('…an empty round does not', A.status().changes - changesBefore, 1);
+    A.driver.syncNow();
+    await A.idle();
+    check('the app is told that rows arrived, again after its own failure, which stops nothing, and then no more', A.arrived - arrivedBefore, 2);
+    // The rows arrive, and then the round cannot be written down: what they leave is still owed, and the screens hear of it when it is done.
+    Bd.run("UPDATE flashcards SET back = 'changed on B once more' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const owedBefore = A.arrived, toldBefore = A.status().changes;
+    A.run("CREATE TRIGGER full_disk BEFORE UPDATE ON sync_meta WHEN NEW.name = 'last_round_at' BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    A.driver.syncNow();
+    await A.idle();
+    const cameIn = [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.arrived - owedBefore];
+    A.run('DROP TRIGGER full_disk');
+    A.putRight = 1;
+    A.driver.syncNow();
+    await A.idle();
+    A.putRight = 0;
+    check('rows of a round that failed after them are put right by the next one, and the screens reload', [...cameIn, A.arrived - owedBefore, A.status().changes - toldBefore], ['changed on B once more', 0, 1, 1]);
+    // What the rows leave cannot be put right just now, and nothing new comes: it is tried again on its own clock, then no more.
+    Bd.run("UPDATE flashcards SET back = 'changed on B, not put right' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const triesBefore = A.arrived, tries = [];
+    A.appFails = true;
+    A.driver.syncNow();
+    await A.idle();
+    const failed = A.status();
+    // A round the master stops brought no rows: putting right what is here would send it up over what they hold.
+    A.net.hook = (url) => (url.includes('/api/sync/hello')
+        ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender' }), { headers: { 'content-type': 'application/json' } }) : null);
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('a round the master stops puts nothing right', [A.status().phase, A.arrived - triesBefore], ['paused', 1]);
+    for (const fails of [true, false, false]) {
+        A.appFails = fails;
+        tries.push(A.arrived - triesBefore);
+        clock += 61_000;
+        A.driver._tick();
+        await A.idle();
+    }
+    tries.push(A.arrived - triesBefore);
+    check('a repair that failed is tried again with no news, and the round it was in is no failure', [failed.error, failed.retryAt, ...tries], [null, null, 1, 2, 3, 3]);
+    check('…and one that failed on its own moves the change count: part of it may be written', A.status().changes - failed.changes, 1);
+    const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
     Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");
@@ -463,7 +514,7 @@ console.log('--- "anything new?" ---');
     A.net.hook = null;
     check('…(the file step did fail)', fileAsks > 0, true);
     check('rows applied before the file step failed still move the change count',
-        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesBefore], ['changed on B again', 2]);
+        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesNow], ['changed on B again', 2]);
     A.driver.syncNow();
     await A.idle();
     const quiet = A.net.requests.length;
@@ -677,6 +728,8 @@ console.log('--- an edit made while a round runs survives it ---');
 // ============================================================================
 console.log('--- the clock, and a master that needs an update ---');
 {
+    // The three minutes the repair above waited for: turned back there, the next question for news would be as far away.
+    clock -= 3 * 61_000;
     clock += 10 * 60_000;
     A.driver.syncNow();
     await A.idle();
@@ -701,10 +754,85 @@ console.log('--- the app restarted while connected ---');
 {
     const logBefore = masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
     A.restart();
+    const arrivedBefore = A.arrived;
     check('a new start reads its connection', A.status().phase, 'idle');
     A.driver.syncNow();
     await A.idle();
     check('…and its first round asks nothing and sends nothing again', [A.status().choice, masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get()], [null, logBefore]);
+    A.driver.syncNow();
+    await A.idle();
+    check('…and the app puts right once what the last run may have left', A.arrived - arrivedBefore, 1);
+}
+
+// ============================================================================
+console.log('--- a file the other side lost, or has not got yet ---');
+{
+    const { mediaStorage } = await import(B + 'vaultStorage.js');
+    const HOUR = 3_600_000, DAY = 24 * HOUR;
+    const before = clock;
+    const picture = (seed) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 300 }, (_, i) => (i * seed) % 256)]);
+    const add = (d, buf, name) => {
+        const { hash, size } = d.stores.media.put(buf);
+        const pid = d.one('SELECT id FROM projects WHERE deleted_at IS NULL ORDER BY id').id;
+        d.run("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/jpeg', 'image', ?)", pid, hash, name, size);
+        return hash;
+    };
+    const round = async (d) => { d.driver.syncNow(); await d.idle(); };
+    const tickAt = async (d, ms) => { clock += ms; d.driver._tick(); await d.idle(); };
+    const fileAsks = (d) => d.net.requests.filter(r => r.endsWith('/api/sync/files')).length;
+
+    const kept = add(A, picture(3), 'kept.jpg');
+    await round(A);
+    check('a picture goes up', mediaStorage.exists(kept), true);
+    // The master goes back to files older than its rows: no number moved.
+    mediaStorage.remove(kept);
+    await round(A);
+    const asked = fileAsks(A);
+    A.restart();
+    await round(A);
+    check('an ordinary round, and a start the same day, ask about no settled file', [mediaStorage.exists(kept), fileAsks(A)], [false, asked]);
+    await tickAt(A, DAY);
+    check('a day later, with no edit and no news, the computer that has it sends it again', mediaStorage.exists(kept), true);
+    mediaStorage.remove(kept);
+    clock += DAY;
+    A.restart();
+    await round(A);
+    check('...and so does the first round of an app started a day later', mediaStorage.exists(kept), true);
+
+    // A row travels before its file: B takes the row while the upload still runs.
+    globalThis.__room = () => 'over_plan';
+    const late = add(A, picture(5), 'late.jpg');
+    await round(A);
+    globalThis.__room = null;
+    // Rounds for other reasons meanwhile do not put the next try off.
+    for (let i = 0; i < 6; i++) await round(Bd);
+    check('a row here before its file is counted as waiting', [Bd.stores.media.exists(late), Bd.status().files.waiting], [false, 1]);
+    await round(A);
+    check('...then the file is on the master', mediaStorage.exists(late), true);
+    await tickAt(Bd, 61_000);
+    check('...and the clock alone fetches it, a minute later', [Bd.stores.media.exists(late), Bd.status().files.waiting], [true, 0]);
+    Bd.stores.media.remove(late);
+    Bd.run('DELETE FROM sync_files WHERE hash = ?', late);
+    mediaStorage.remove(late);
+    await round(Bd);
+    mediaStorage.put(picture(5));
+    await tickAt(Bd, -2 * HOUR);
+    check('a clock set back two hours does not put the next try two hours off', Bd.stores.media.exists(late), true);
+
+    // One nobody has any more is asked for ever more rarely.
+    const lost = add(A, picture(7), 'lost.jpg');
+    await round(A);
+    mediaStorage.remove(lost);
+    A.stores.media.remove(lost);
+    await round(Bd);
+    const gets = () => Bd.net.requests.filter(r => r.endsWith('/api/sync/file')).length;
+    const first = gets();
+    for (let i = 0; i < 24 * 6; i++) await tickAt(Bd, 10 * 60_000);
+    check('a file nobody has: a few tries in a day, not one a minute', gets() - first > 3 && gets() - first < 12, true);
+    for (const d of [A, Bd]) d.run('DELETE FROM media_files WHERE hash = ?', lost);
+    await round(A);
+    await round(Bd);
+    clock = before;
 }
 
 // ============================================================================
@@ -1074,6 +1202,94 @@ console.log('--- old backups go, nothing else in the folder ---');
     // This library holds no course, so the older copy, which may, stays too.
     check('only a half-written copy goes: the library, other files and the older backup stay',
         readdirSync(dir).sort(), [old, 'before-sync-2026-12-21T12-00-00-000Z.db', 'before-sync-library.db', 'before-sync-notes.db']);
+}
+
+// ============================================================================
+console.log('--- the computers that sync with this library ---');
+{
+    const raw = () => masterDb.prepare("SELECT id, name, via, last_seen_at FROM auth_devices WHERE via LIKE 'sync:%' ORDER BY id").all();
+    const list = async (key) => (await req('GET', '/api/sync/computers', { key })).body;
+    const key = keyOf(A);
+    const phone = addDevice({ name: 'A phone', via: 'qr' });
+    const twin = desktop('Study PC'), other = desktop('Study PC');
+    await browserConnect(twin);
+    await browserConnect(other);
+    const old = raw().at(-1);
+    masterDb.prepare("UPDATE auth_devices SET created_at = '2026-01-05T09:00:00.000Z', last_seen_at = '2026-05-01T09:00:00.000Z' WHERE id = ?").run(old.id);
+
+    const answer = await req('GET', '/api/sync/computers', { key });
+    const all = answer.body.computers;
+    check('a computer\'s key lists every computer of this library, and no phone', [answer.status, all.map(c => c.id).sort((a, b) => a - b)], [200, raw().map(r => r.id)]);
+    check('…with no device id or key in the answer', [[...new Set(all.map(c => Object.keys(c).join()))], raw().some(r => JSON.stringify(answer.body).includes(r.via.slice(5)))], [['id,name,current,connectedAt,lastSeenAt'], false]);
+    check('…with the master\'s own time, to count ages from', Math.abs(Date.parse(answer.body.at) - Date.now()) < 60_000, true);
+    check('…and the asking computer marked, for each key its own', [all, (await list(keyOf(twin))).computers].map(l => l.filter(c => c.current).map(c => c.id)), [[raw().find(r => r.name === 'A').id], [raw().at(-2).id]]);
+    check('the longest unused comes last', [all.at(-1).id, all.at(-1).lastSeenAt], [old.id, '2026-05-01T09:00:00.000Z']);
+    // "Active now" is only true while the last use is known to about a minute.
+    const stamped = raw().at(-2).last_seen_at, realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try { await new Promise(r => setTimeout(r, 5)); await list(keyOf(twin)); } finally { Date.now = realNow; }
+    check('a computer in use is stamped again after a minute', raw().at(-2).last_seen_at > stamped, true);
+
+    check('no key, a made-up key, a phone\'s token: nothing is listed', await Promise.all([undefined, 'k'.repeat(43), phone.token]
+        .map(async k => (await req('GET', '/api/sync/computers', { key: k })).status)), [401, 401, 401]);
+    // One computer's key, taken with a stolen laptop, must not cut the others off (its use on the owner's own route: sync-access-gates).
+    const held = raw().map(r => r.id);
+    await req('DELETE', `/api/sync/computers/${old.id}`, { key });
+    await req('POST', '/api/sync/disconnect', { body: { id: held[0], computer: held[0] }, key: keyOf(other) });
+    check('a key that disconnects ends itself, whatever computer it names', raw().map(r => r.id), held.filter(id => id !== old.id));
+
+    // ---- the desktop's side: what the screen is given
+    const seenBy = (d) => d.driver.computers();
+    const mine = await seenBy(A);
+    check('the desktop hands the screen that list', [mine.failed, mine.computers.map(c => c.id), typeof mine.at], [false, (await list(key)).computers.map(c => c.id), 'string']);
+    const hook = (fn) => { A.net.hook = async (url) => (url.includes('/api/sync/computers') ? fn() : null); };
+    const reply = (status, body, type = 'application/json') => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': type } });
+    const NONE = { at: null, computers: null, failed: false }, FAILED = { at: null, computers: null, failed: true };
+    for (const [why, fn, want] of [
+        ['an older server that has no such route', () => reply(404, { refused: 'not_here' }), NONE],
+        ['…or answers it with a page', () => reply(200, '<!doctype html><title>Terramentor</title>', 'text/html'), NONE],
+        // An older server's word for a route it does not know: "anything new?" says whether this computer was removed.
+        ['…or refuses the key there only', () => reply(401, { refused: 'not_connected' }), NONE],
+        ['a server that is busy', () => reply(503, { error: 'busy' }), FAILED],
+        ['no answer at all', () => { throw new TypeError('fetch failed'); }, FAILED],
+    ]) {
+        hook(fn);
+        const got = await seenBy(A);
+        await A.idle();
+        check(`${why}: ${want.failed ? 'the list did not load' : 'no list, and no error'}, and sync is as it was`, [got, A.status().phase], [want, 'idle']);
+    }
+    hook(() => reply(200, { at: 'soon', computers: [
+        { id: 1, name: '  Lab\u0000\n PC  ', current: 'yes', connectedAt: 'never', lastSeenAt: '2026-12-02T10:00:00Z', device: 'x' }, { id: 'three', name: 'No number' }, null,
+        ...Array.from({ length: 500 }, (_, i) => ({ id: 10 + i, name: 'n'.repeat(500) }))] }));
+    const odd = await seenBy(A);
+    check('an answer is read, not trusted', [odd.at, odd.computers[0], odd.computers[1].id, odd.computers.length, odd.computers[1].name.length],
+        [null, { id: 1, name: 'Lab PC', current: false, connectedAt: null, lastSeenAt: '2026-12-02T10:00:00.000Z' }, 10, 200, 80]);
+    A.net.hook = null;
+
+    // Removed in the account while the screen is open.
+    removeDevice(raw().find(r => r.name === 'Study PC').id);
+    check('a computer that was removed gets no list', await seenBy(twin), NONE);
+    await twin.idle();
+    check('…and learns at once that it was removed', twin.status().phase, 'removed');
+
+    // Turned off and on again while the server's answer is on its way: that list belongs to a key that is gone.
+    const leaving = desktop('Leaving');
+    await browserConnect(leaving);
+    let letGo = null;
+    leaving.net.hook = async (url, o) => {
+        if (letGo || !url.includes('/api/sync/computers')) return null;
+        const r = await fetch(url, o);
+        await new Promise(go => { letGo = go; });
+        return r;
+    };
+    const late = seenBy(leaving);
+    while (!letGo) await new Promise(r => setTimeout(r, 5));
+    await leaving.driver.disconnect();
+    await browserConnect(leaving);
+    const second = await seenBy(leaving);
+    letGo();
+    check('connected again meanwhile: the new connection gets its own list, the old one none', [second.computers?.some(c => c.current && c.name === 'Leaving'), await late], [true, NONE]);
+    removeDevice(phone.id);
 }
 
 // ============================================================================

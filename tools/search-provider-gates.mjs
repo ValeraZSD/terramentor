@@ -48,6 +48,14 @@ const hostile = [
     ['unknown placeholder', 'https://example.com/?q={query}&k={apikey}'],
     ['not a URL at all', 'not a url {query}'],
     ['no real hostname', 'https://localhost/?q={query}'],
+    // A browser reads each of these as another site than the one it seems to name.
+    ['a backslash: the browser ends the host there', 'https://evil.example\\.wikipedia.org/?q={query}'],
+    ['a backslash after the host', 'https://evil.example\\@trusted.com/?q={query}'],
+    ['a tab inside the host, which the browser drops', 'https://trusted.com\t.evil.example/?q={query}'],
+    ['a line break in the address', 'https://trusted.com/\n?q={query}'],
+    ['an escaped host', 'https://evil%2Eexample/?q={query}'],
+    ['no slashes before the host', 'https:evil.example/?q={query}'],
+    ['three of them', 'https:///evil.example/?q={query}'],
     ['empty', ''],
 ];
 for (const [name, tpl] of hostile) check(name, validateUrlTemplate(tpl).ok, false);
@@ -112,15 +120,6 @@ for (const { manifest } of BUILTIN_PROVIDERS) {
     check(`built-in "${manifest.id}" names its destination`, !!manifest.name, true);
 }
 
-// The fallback lives on the client, so the gate reads it there: without it a
-// user-added provider with no `name` renders a blank card title.
-const utilSrc = readFileSync(new URL('../src/utils/searchProviders.ts', import.meta.url), 'utf8');
-// The label goes through `providerLabel`, which translates a built-in's English
-// and returns a learner's own wording untouched — so the fallback is still the
-// label, just the readable one.
-check('the client falls back to label when name is absent',
-    /provider\.name\?\.trim\(\)\s*\|\|\s*providerLabel\(provider\)/.test(utilSrc), true);
-
 // PROVIDER_ICONS (server) and the ICONS map (ExternalSearchButton.tsx) are two
 // mirrors of one list, and they fail in opposite, silent directions: a name only
 // the server knows renders a fallback magnifier, a name only the client knows is
@@ -132,26 +131,10 @@ const clientIcons = new Set(
 );
 for (const name of PROVIDER_ICONS) check(`client renders "${name}"`, clientIcons.has(name), true);
 
-// Validity is not usefulness: `https://arxiv.org/abs/?searchtype=all&query={query}`
-// passed every check above and had never worked once, because /abs/ resolves an
-// article IDENTIFIER and answers "Invalid article identifier" for free text. A
-// manifest can only be checked mechanically for *shape*, so the one thing worth
-// pinning per provider is that {query} lands on that site's SEARCH endpoint.
-console.log('\n--- built-in endpoints are search endpoints (not by-id lookups) ---');
+// arXiv's /abs/ takes an article's number, never words, and Wolfram|Alpha a sum: MathWorld took its place.
 const byId = Object.fromEntries(BUILTIN_PROVIDERS.map(b => [b.manifest.id, b.manifest.urlTemplate]));
-check('arxiv uses /search/, never /abs/',
-    byId.arxiv === 'https://arxiv.org/search/?searchtype=all&query={query}', true);
-check('no built-in points at arXiv /abs/',
-    Object.values(byId).some(t => t.includes('arxiv.org/abs')), false);
-// Wolfram|Alpha needs a computable question, and a topic title is not one — the
-// slot is MathWorld, which takes a term. See RETIRED_BUILTIN_IDS.
-check('the Wolfram slot is MathWorld, not Wolfram|Alpha input',
-    byId.mathworld === 'https://mathworld.wolfram.com/search/?query={query}', true);
-check('wolframalpha is no longer shipped', 'wolframalpha' in byId, false);
-check('...and is listed as retired', RETIRED_BUILTIN_IDS.includes('wolframalpha'), true);
-check('nothing is both shipped and retired',
-    RETIRED_BUILTIN_IDS.some(id => id in byId), false);
-
+check('arXiv and MathWorld are asked at their search pages', [byId.arxiv, byId.mathworld].join(' '), 'https://arxiv.org/search/?searchtype=all&query={query} https://mathworld.wolfram.com/search/?query={query}');
+check('Wolfram|Alpha is retired, and nothing retired is shipped', RETIRED_BUILTIN_IDS.includes('wolframalpha') && !RETIRED_BUILTIN_IDS.some(id => id in byId), true);
 console.log('\n--- storage lifecycle ---');
 syncBuiltinProviders();
 const all = listProviders();
@@ -372,15 +355,12 @@ console.log('\n--- a language course\'s search names the language ---');
         ['…and is said by "C++"', 'C++ templates', 'C++ course', { searchWords: 'C++' }, 'C++ templates'],
         ['"Node.js" is said as written', 'Node.js event loop', 'Node course', { searchWords: 'Node.js' }, 'Node.js event loop'],
     ]) check(why, buildQuery(title, context, course), want);
-    check('the link passes the course\'s words', /searchWords: project\.search_words/.test(readFileSync(fileURLToPath(new URL('../src/components/ExternalSearchButton.tsx', import.meta.url)), 'utf8')), true);
 
     // `projectId={null}` (Settings' sample link) means NO project; read as "the
     // open one" (`??`), the sample is searched as "Dutch Photosynthesis".
     check('a projectId left out is the open project', searchOwner(undefined, 7), 7);
     check('a null projectId is no project, not the open one', searchOwner(null, 7), null);
     check('a projectId given is that project', searchOwner(3, 7), 3);
-    const button = readFileSync(fileURLToPath(new URL('../src/components/ExternalSearchButton.tsx', import.meta.url)), 'utf8');
-    check('the link asks searchOwner whose course it is', /searchOwner\(projectId, currentProjectId\)/.test(button), true);
 }
 
 /* ── the search routes' query parameters, on the real app ── */

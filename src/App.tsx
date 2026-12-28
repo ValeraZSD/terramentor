@@ -12,7 +12,7 @@ import PasswordAgainDialog from './components/PasswordAgainDialog';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import { preloadScheduleModal } from './components/ScheduleModalHost';
-import { preloadOverlays } from './components/overlays';
+import { preloadCourseOverlays, preloadOverlays } from './components/overlays';
 import FeedScreen from './components/feed/FeedScreen';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
@@ -130,13 +130,16 @@ export default function App() {
     // Not before: the first screen's own code goes first.
     const inApp = authChecked && (!authEnabled || authenticated)
         && (welcome === 'done' || (welcome === 'needed' && arrivedByCourseLink()));
+    // The welcome ends on Courses, so that one is fetched while it is read.
+    const inWelcome = !inApp && authChecked && (!authEnabled || authenticated) && welcome === 'needed';
     useEffect(() => {
-        if (!inApp) return;
+        if (!inApp && !inWelcome) return;
         const preload = () => {
-            // Markdown, KaTeX and the cards: a first lesson finds them here.
-            void preloadOverlays();
-            void preloadRouteChunk(k("Workspace"), importWorkspace);
             void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
+            if (!inApp) return;
+            // Markdown, KaTeX and the cards: a first lesson finds them here.
+            void preloadOverlays().then(preloadCourseOverlays);
+            void preloadRouteChunk(k("Workspace"), importWorkspace);
             void preloadRouteChunk(k("Settings"), importSettings);
             void preloadRouteChunk(k("Atlas"), importAtlas);
             // The plan dialog, opened from Today's checklist as well.
@@ -148,7 +151,7 @@ export default function App() {
         }
         const id = window.setTimeout(preload, 1000);
         return () => window.clearTimeout(id);
-    }, [inApp]);
+    }, [inApp, inWelcome]);
     // Someone who opened a course link came for that course: the welcome, which
     // is about making courses with a model, waits for their next visit.
     const welcomeWaits = welcome === 'needed' && arrivedByCourseLink();
@@ -156,7 +159,7 @@ export default function App() {
     // New course dialog lives; it waits through a lock screen.
     const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn() && !isSyncConnectPage();
     // On the entry's key, not the path: the welcome's last step navigates
-    // right after this one, and the two can land in one render with the path
+    // as it ends, and the two can land in one render with the path
     // back where it was, which would not run this again. A link opened in this
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();

@@ -3,20 +3,20 @@ import ReadAloudButton from '../ui/ReadAloudButton';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { explainRegion } from '../../utils/lessonSelection';
-import { api } from '../../api';
-import { useStore } from '../../store';
+import { ratingOfFeedCard, useStore } from '../../store';
 import { focusIsLost } from '../../utils/a11y';
 import { Button } from '../ui/Button';
 import { Undo2 } from 'lucide-react';
 import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
-import { FeedFlashcardCard } from '../../types';
-import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, retryOrNew, isStaleUndo, ReviewRating, UnsentRating } from '../../utils/srs';
+import type { FeedCard, FeedFlashcardCard } from '../../types';
+import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
-import { useServerDown } from '../../hooks/useServerDown';
-import { RateLaterNote } from '../ConnectionLine';
-import { lostWithServer, serverDown } from '../../utils/serverReach';
+import { onAnswerSettled } from '../../offline/answerSender';
+import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
+import { KeptNote } from '../ConnectionLine';
 import { useProjectRetention } from '../../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { RATING_ORDER, RATING_STYLES } from '../flashcards/ratingStyles';
@@ -34,9 +34,9 @@ interface Props {
 }
 
 /**
- * One SRS flashcard inline in the feed — flip, rate, move on. Persists through
- * `computeSrsUpdate` → `PUT /api/ai/flashcards/:id`; the feed's daily caps count
- * it via last_reviewed/review_count, no consume call.
+ * One SRS flashcard inline in the feed — flip, rate, move on. Rated through
+ * `offline/ratings.ts`, with or without the computer; the feed's daily caps
+ * count it via last_reviewed/review_count, no consume call.
  *
  * **"Again" puts the card back into the stream** (`requeueFeedCard`), because a
  * (re)learning step schedules it minutes out and a stream that only re-serves on
@@ -46,37 +46,33 @@ interface Props {
 export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
-    const feedHeader = useStore(s => s.feedHeader);
-    const updateFeedStats = useStore(s => s.updateFeedStats);
     const requeueFeedCard = useStore(s => s.requeueFeedCard);
-    const [flipped, setFlipped] = useState(false);
+    const feedCardRated = useStore(s => s.feedCardRated);
+    const feedRatingGone = useStore(s => s.feedRatingGone);
+    const [turned, setTurned] = useState(false);
     const faceRef = useRef<HTMLDivElement>(null);
     // A click turns the card only when it was a tap: the end of a selection
     // drag on the answer (to Explain a word of it, or copy it) is a click too,
     // and so is a press that only lets such a selection go.
-    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), []), false, true);
-    const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${flipped}`);
+    const plateTap = useTapGuard(useCallback(() => setTurned(f => !f), []), false, true);
+    const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${turned}`);
     const [saving, setSaving] = useState(false);
     const [ratedWith, setRatedWith] = useState<ReviewRating | null>(null);
     const [editing, setEditing] = useState(false);
-    const [edited, setEdited] = useState<Flashcard | null>(null);
+    const [edited, setEdited] = useState<{ of: Flashcard; card: Flashcard } | null>(null);
     const [deleted, setDeleted] = useState(false);
-    // A rating needs the computer: greyed out while it cannot be reached (the
-    // line under the header says why). Not kept for later: the rating carries
-    // the card's next state, and sent later it could write over a review done
-    // on the computer meanwhile. Flipping and reading still work.
-    const down = useServerDown();
-    /** The rating write that failed, resent as-is if the same rating is pressed again (`retryOrNew`). */
-    const unsent = useRef<UnsentRating | null>(null);
-    /** The card's schedule before the rating that landed: what Undo writes back. */
-    const beforeRating = useRef<{ snapshot: Record<string, unknown>; isNew: boolean } | null>(null);
+    /** The rating given here: what Undo takes back. */
+    const [given, setGiven] = useState<GivenRating | null>(null);
     const [undoing, setUndoing] = useState(false);
     const [refocus, setRefocus] = useState(false);
     /** A rating or an Undo on its way: a second press before the first re-renders sends nothing. */
     const writing = useRef(false);
 
-    // The text the learner corrected is the text shown, without a reload.
-    const fc = edited ? { ...card.card, ...edited } : card.card;
+    // The text the learner corrected is the text shown, without a reload. Not over a newer one in the stream:
+    // another card of the same picture may have been edited since.
+    const fc = edited?.of === card.card ? { ...card.card, ...edited.card } : card.card;
+    // Of this copy's own rating, also when the stream has mounted it again; by the card for one given before the page was loaded.
+    const waits = useCardWaits(fc.id, given?.name ?? ratingOfFeedCard(card.key));
     const retention = useProjectRetention(fc.project_id);
     const media = parseCardMedia(fc.media);
 
@@ -93,6 +89,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const release = useCallback(() => unmarkFeedCardDone(card.key), [unmarkFeedCardDone, card.key]);
     const { aside, setAside } = useSetAside(ref, card.key, holds, release);
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
+    // A rated card the feed mounts again shows its answer: there is no turning it any more.
+    const flipped = turned || (locked && !holds && !deleted);
 
     // The flip takes away the Reveal button that held focus, so focus moves to
     // the ratings, and back to Reveal answer when the card is turned back from
@@ -110,44 +108,34 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     }, [flipped]);
 
     const handleSaved = (saved: Flashcard) => {
-        setEdited(saved);
+        // Every other place in the stream with this card shows it as saved too: the cards of one picture are saved
+        // together, and a card answered Again stands in it twice. Each keeps the schedule it has there.
+        const { front, back, extra, extra_front, say, media: files, covers, cover_set } = saved;
+        const shown = { front, back, extra, extra_front, say, media: files, covers, cover_set };
+        const stale = (c: FeedCard): c is FeedFlashcardCard => c.kind === 'flashcard' && c.card.id === saved.id && c.key !== card.key;
+        useStore.setState(s => (s.feedCards.some(stale) ? { feedCards: s.feedCards.map(c => (stale(c) ? { ...c, card: { ...c.card, ...shown } } : c)) } : {}));
+        if (saved.id !== fc.id) return;
+        setEdited({ of: card.card, card: saved });
         // An edit settles the report on the server: ask, so the card opens again.
         if (ref && useItemReports.getState().byRef[ref]) void useItemReports.getState().refresh([ref]);
     };
 
     const handleRate = async (rating: ReviewRating) => {
-        if (locked || saving || writing.current || serverDown()) return;
+        if (locked || saving || writing.current) return;
         writing.current = true;
         setSaving(true);
         try {
-            // The write that failed, again, when the same rating is pressed
-            // again: recomputed, it would carry a new review stamp and count a
-            // review that did land (and only lost its reply) twice.
-            const { update, snapshot } = retryOrNew(unsent, fc, rating, retention);
-            const saved = await api.updateFlashcard(fc.id, update);
-            unsent.current = null;
-            beforeRating.current = { snapshot, isNew: !!card.isNew };
+            const rated = await rateCard(fc, rating, retention);
+            setGiven(rated.given);
             setRatedWith(rating);
             // A rating that leaves the card on a (re)learning ladder schedules it
             // minutes away, so it belongs later in THIS scroll rather than in
-            // whenever-the-feed-next-loads. The saved row travels with it, or the
+            // whenever-the-feed-next-loads. The rated card travels with it, or the
             // next rating would be computed from the state before this one.
-            const back = requeueAt(update);
-            if (back !== null) requeueFeedCard(card.key, { ...fc, ...saved }, back);
-            // Optimistic header tick — the server recounts on the next consume.
-            if (feedHeader) {
-                updateFeedStats({
-                    ...feedHeader.stats,
-                    itemsDoneToday: feedHeader.stats.itemsDoneToday + 1,
-                    cardsReviewedToday: feedHeader.stats.cardsReviewedToday + 1,
-                    newCardsIntroducedToday: feedHeader.stats.newCardsIntroducedToday + (card.isNew ? 1 : 0),
-                });
-            }
+            if (rated.backAt !== null) requeueFeedCard(card.key, rated.card, rated.backAt);
+            feedCardRated(card.key, rated.given.name, rating);
             onDone(card.key);
         } catch (e: any) {
-            // The computer is gone: the line under the header says so, and the
-            // ratings are greyed out until it answers again. No toast per press.
-            if (await lostWithServer(e)) return;
             addToast('error', t("Failed to save review"), e.message);
         } finally {
             writing.current = false;
@@ -155,46 +143,38 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         }
     };
 
+    // A rating that waited and that the server then refuses (its card was
+    // deleted on the computer, say): `store.ts` says so and opens the card
+    // again, and here nothing may look saved.
+    useEffect(() => (given ? onAnswerSettled((s) => {
+        if (s.outcome !== 'refused' || s.watched || s.answer.id !== given.name) return;
+        setGiven(null);
+        setRatedWith(null);
+    }) : undefined), [given]);
+
     /**
      * Take the rating back, as Undo does in a review session: a tap on the
-     * wrong tile (a phone, a thumb) is otherwise final. The card's schedule
-     * before the rating is written back, a copy the rating put further down
-     * the stream goes, the header's count steps back, and the ratings are
-     * offered again with focus on them.
+     * wrong tile (a phone, a thumb) is otherwise final. This rating goes and no
+     * other (a copy further down may have been rated since), the copy it put
+     * down the stream goes with it, the header's count steps back, and the
+     * ratings are offered again with focus on them.
      */
     const handleUndo = async () => {
-        const before = beforeRating.current;
-        if (!before || writing.current || serverDown()) return;
+        if (!given || writing.current) return;
         writing.current = true;
         setUndoing(true);
         try {
-            const restored = await api.updateFlashcard(fc.id, before.snapshot as Partial<Flashcard>);
-            beforeRating.current = null;
-            setEdited({ ...fc, ...restored });
-            useStore.getState().dropRequeuedFeedCards(card.key);
-            const header = useStore.getState().feedHeader;
-            if (header) {
-                const s = header.stats;
-                updateFeedStats({
-                    ...s,
-                    itemsDoneToday: Math.max(0, s.itemsDoneToday - 1),
-                    cardsReviewedToday: Math.max(0, s.cardsReviewedToday - 1),
-                    newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday - (before.isNew ? 1 : 0)),
-                });
-            }
+            const restored = await unrateCard(given);
+            setEdited({ of: card.card, card: { ...fc, ...restored } });
+            setGiven(null);
             setRatedWith(null);
-            unmarkFeedCardDone(card.key);
+            feedRatingGone(given.name);
             setRefocus(true);
         } catch (e: any) {
-            if (await lostWithServer(e)) return;
-            if (isStaleUndo(e)) {
-                // Rated again since, here further down or on another device:
-                // that rating stands.
-                beforeRating.current = null;
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
-            } else {
-                addToast('error', t("Couldn't undo that"), e?.message);
-            }
+            const stays = whyRatingStays(e);
+            // Deleted since, on another device: this rating stands, and Undo goes.
+            if (stays) setGiven(null);
+            addToast('error', t("Couldn't undo that"), stays ? t(stays) : e?.message);
         } finally {
             writing.current = false;
             setUndoing(false);
@@ -221,26 +201,31 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // other controls stay outside the face it is about.
             subtitle={(
                 <>
-                    <span className={`${FLAG_FLOAT_XS} -me-1.5 flex items-center gap-2`}>
+                    <span className={`${FLAG_FLOAT_XS} flex items-center gap-2`}>
                         <ReadAloudButton key={String(flipped)} target={faceRef} />
                         <ReportItem itemRef={ref} surface="review" onReported={() => { if (!done) setAside(); onDone(card.key); }}
                             onEdit={() => setEditing(true)} hideKey={!flipped} inStream />
                     </span>
                     {card.requeuedAt
-                        ? t("Again — second look")
+                        ? t("Back for another look")
                         : card.isNew ? t("New card — first look") : t("Review")}
                 </>
             )}
             badge={card.requeuedAt ? (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">
-                    {t("Relearning")}
-                </span>
+                // A new card on its first steps comes back after Good too: only a card that was forgotten is relearned.
+                fc.state === 3 ? (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">{t("Relearning")}</span>
+                ) : (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("In learning")}</span>
+                )
             ) : card.isNew ? (
                 <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("New")}</span>
             ) : undefined}
             // The tick says "rated, done"; a card set aside by its report
-            // already says "Reported", and a tick beside it read as "fixed".
-            done={done && !holds}
+            // already says "Reported", and a tick beside it read as "fixed". It
+            // comes once the rating no longer waits, as on a question card, and
+            // not while one is being taken back.
+            done={done && !holds && waits !== 'rating' && !undoing}
         >
             {/* The face is CONTENT, not a button: a button's children are read
                 as one name, the face's own audio button sat inside it, and the
@@ -276,9 +261,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             extra={fc.extra}
                             extraFront={fc.extra_front}
                             say={fc.say}
+                            covers={fc.covers}
                             flipped={flipped}
                             media={media}
-                            autoPlay={flipped}
+                            autoPlay={turned}
                             sayQuestion
                             size="feed"
                         />
@@ -292,7 +278,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             {!locked && (
                 <div data-rating-row className="relative mt-3">
                 {!flipped && (
-                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)}
+                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setTurned(true)}
                         className="absolute inset-0 z-10 h-full">
                         {t("Reveal answer")}
                     </Button>
@@ -322,7 +308,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                                 when={next.learning ? t("soon") : gapInWords(next.intervalDays)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                disabled={!flipped || saving || down}
+                                disabled={!flipped || saving}
                                 tabIndex={flipped ? 0 : -1}
                                 title={next.learning
                                     ? t("{{label}} — comes back further down this feed (scheduled {{exact}})", { label: t(label), exact: words })
@@ -333,8 +319,6 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 </div>
                 </div>
             )}
-            {/* Greyed ratings say why under them. */}
-            {flipped && !locked && down && <RateLaterNote className="mt-2 text-sm" />}
             {holds && standing && (
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 text-center">{reportedLine(t, standing)}</p>
             )}
@@ -354,22 +338,27 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             : t("Next review {{when}}", { when: comesBackIn(computeNextInterval(fc, ratedWith, new Date(), retention).intervalDays) })}
                     </p>
                     {/* A report or a delete since takes the card out of reach: nothing to write back to. */}
-                    {beforeRating.current && !holds && !deleted && (
-                        <Button size="sm" variant="quiet" onClick={() => void handleUndo()} busy={undoing} disabled={down}
+                    {given && !holds && !deleted && (
+                        <Button size="sm" variant="quiet" onClick={() => void handleUndo()} busy={undoing}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}>
                             {t("Undo")}
                         </Button>
                     )}
                 </div>
             )}
+            {done && !holds && waits && <KeptNote saved={waits === 'saved'} centred className="mt-2" />}
             {editing && (
                 <FlashcardEditor
                     card={fc}
                     onClose={() => setEditing(false)}
                     onSaved={handleSaved}
-                    onDeleted={() => {
+                    onDeleted={ids => {
+                        // The other cards of the picture that went with it: nothing is left there to answer.
+                        const gone = ids.filter(id => id !== fc.id);
+                        if (gone.length) useStore.setState(s => ({ feedCards: s.feedCards.filter(c => !(c.kind === 'flashcard' && gone.includes(c.card.id) && !s.feedDone[c.key])) }));
+                        if (!ids.includes(fc.id)) return;
                         setDeleted(true);
-                        beforeRating.current = null;
+                        setGiven(null);
                         if (ref) void useItemReports.getState().refresh([ref]);
                     }}
                 />

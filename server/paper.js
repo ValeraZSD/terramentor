@@ -32,7 +32,7 @@ import {
 import { nodeContext } from './promptContext.js';
 import { firstChoice } from './aiJobs.js';
 import { parseObjectResponse, LATEX_NR_COMMANDS } from './agentic.js';
-import { keyed, publicMessage } from './clientError.js';
+import { k, keyed, publicMessage } from './clientError.js';
 import { recordOnce, updateMasteryFromAttempt } from './mastery.js';
 import { logAnswers, readTiming, verdictOf } from './answerLog.js';
 import { getNodeLanguage } from './language.js';
@@ -40,6 +40,7 @@ import { verifyQuestion } from './feedQuality.js';
 import { isUnverified, markUnverified, feedRowIsProof } from './questionTrust.js';
 import vaultStorage from './vaultStorage.js';
 import { readSetting } from './statements.js';
+import { holdReading, isMet, isUnread, joinReadings, mergeReading, noteLook, openPart, readingOf, totals, unreadOf } from './paperReading.js';
 
 // Mirrors pdf_recovery_vision (decideVision in pdfRecovery.js): 'auto' trusts
 // vision only where it can be VERIFIED.
@@ -208,7 +209,7 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
             const resp = await generateResponse(user, system, [], { temperature: 0.5, signal, operation: 'questions', callId: 'paper.write', manifest });
             const exercise = validatePaperExercise(parseObjectResponse(resp));
             if (!exercise) continue;
-            const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source });
+            const audit = await verifyQuestion(nodeTitle, paperAuditQuestion(exercise), { signal, source, locale: lang?.code });
             if (!audit.ok) {
                 console.warn(`[Paper] Discarded an exercise on "${nodeTitle}": its reference solution failed the audit (${audit.reason})`);
                 continue;
@@ -233,7 +234,7 @@ export async function generatePaperExercise(nodeId, nodeTitle, { signal, priorFa
 const READ_PAGE_PROMPT =
     'You are the marker\'s eyes. You are looking at a photograph of a learner\'s handwritten work — writing, drawings, or both — and your report is the ONLY thing the marker will ever see of this page. Whatever you leave out cannot be credited to them.\n' +
     'Report the page in reading order as GitHub-flavoured Markdown, keeping every question or part label (1, 2, a, b, i, ii, ①) exactly where it sits on the page, so the marker can tell which working answers which part.\n' +
-    'WRITING — transcribe it exactly, mathematics in LaTeX (inline $...$, displayed $$...$$). Copy mistakes faithfully: a wrong sign, a dropped term or a slip in arithmetic must survive exactly as written — you are not correcting the work, and silently fixing an error hides the very thing being marked. Mark what you genuinely cannot read as [illegible] rather than guessing. Note crossed-out working as ~~struck through~~ if it is still readable, otherwise ignore it.\n' +
+    'WRITING — transcribe it exactly, mathematics in LaTeX (inline $...$, displayed $$...$$). Copy mistakes faithfully: a wrong sign, a dropped term or a slip in arithmetic must survive exactly as written — you are not correcting the work, and silently fixing an error hides the very thing being marked. Mark what you genuinely cannot read, or what runs out of the frame, as [illegible] rather than guessing or skipping it (a grey smear or a washed-out patch where lines of writing should be IS writing). Note crossed-out working as ~~struck through~~ if it is still readable, otherwise ignore it.\n' +
     'DRAWINGS — never write "[diagram]" or a one-line summary. Describe the drawing completely enough that someone who cannot see it could redraw it: what is drawn, how many of each feature, where each sits relative to the others, which lines are straight, parallel or closed, what is shaded and how heavily, and EVERY letter, number and mark written on or beside it together with the thing each one labels ("four dots sit on the axis, one at each end and two evenly between them, each with N written under it; the three arcs between them each have A written above"). Be exhaustive about labels above all — the marker cannot tell an unmentioned label from a missing one.\n' +
     'Say plainly what is ABSENT where the absence is meaningful ("the right-hand end carries no label", "no axes are drawn").\n' +
     'Never judge, grade, score, correct or praise. Report what is there; the marking is not yours.\n' +
@@ -310,29 +311,40 @@ function normalizeGrade(raw, exercise) {
     if (!raw || typeof raw !== 'object') return null;
 
     const rubric = exercise.rubric || [];
-    const byId = new Map(
-        (Array.isArray(raw.rubric_results) ? raw.rubric_results : [])
-            .filter(r => r && r.id != null)
-            .map(r => [String(r.id), r])
-    );
+    const entries = (Array.isArray(raw.rubric_results) ? raw.rubric_results : []).filter(r => r && r.id != null);
+    // An entry with no ruling in it leaves its point out, whatever it says.
+    const byId = new Map(entries.filter(r => String(r.met ?? '').trim()).map(r => [String(r.id), r]));
+    // Rulings that name none of the points are not a mark: ask again.
+    if (raw.readable !== false && !rubric.some(p => byId.has(p.id))) return null;
+    // Points listed as hidden count only with the place that hides them named.
+    const place = [raw.unclear].flat().filter(p => typeof p === 'string' && p.trim()).map(p => restoreProseNewlines(p).trim()).join('; ');
+    const hidden = new Set(place && Array.isArray(raw.hidden) ? raw.hidden.map(String) : []);
+    // Asked about the open points only (paperReading.js openPart), an answer that
+    // names any other numbered them its own way: which is which is a guess.
+    if (rubric.some(p => p.of) && [...entries.map(r => String(r.id)), ...hidden].some(id => !rubric.some(p => p.id === id))) return null;
 
     // Build results from the AUTHORED rubric, not the model's list: a model that
     // returns five results for a four-point rubric, or renames an id, must not be
-    // able to change what the learner is being marked on.
+    // able to change what the learner is being marked on. A point it passed over
+    // was not ruled on, which is not the same as missed.
+    // A small model names the blurred place and still says "nothing is drawn": a
+    // miss it also lists as `hidden` in such a place is a point it could not read.
     const results = rubric.map(point => {
         const hit = byId.get(point.id);
+        const own = restoreProseNewlines(hit?.comment).trim();
+        const covered = !isMet(hit) && hidden.has(point.id);
+        const unread = covered || !hit || isUnread(hit);
         return {
-            id: point.id,
+            id: point.of ?? point.id,
             point: point.point,
             weight: point.weight,
-            met: hit?.met === true,
-            comment: restoreProseNewlines(hit?.comment).trim().slice(0, 400),
+            met: isMet(hit),
+            // Its own words about a point it calls a miss may be a verdict: the place stands in.
+            comment: (covered && !(own && isUnread(hit)) ? place : own).slice(0, 400),
+            ...(unread ? { unread } : {}),
+            ...(!hit && !covered ? { skipped: true } : {}),
         };
     });
-
-    // The score is counted here, never taken from the model's own arithmetic.
-    const total = results.reduce((sum, r) => sum + r.weight, 0);
-    const score = results.reduce((sum, r) => sum + (r.met ? r.weight : 0), 0);
 
     return {
         readable: raw.readable !== false,
@@ -341,11 +353,25 @@ function normalizeGrade(raw, exercise) {
         // restoration as the prose fields.
         transcription: restoreProseNewlines(raw.transcription).trim(),
         results,
-        score,
-        total,
+        // Counted here, never taken from the model's own arithmetic.
+        ...totals(results),
         feedback: restoreProseNewlines(raw.feedback).trim(),
         nextAction: restoreProseNewlines(raw.next_action).trim().slice(0, 300),
     };
+}
+
+/** A point the marker said nothing about is worth one more ask before the learner is sent for another photo; one it called unreadable is not. */
+const passedOver = (grade) => grade.readable && grade.results.some(r => r.skipped);
+
+/** That second ask fills in only what the first left out: a point already ruled on keeps its ruling. */
+function fillIn(first, second) {
+    if (!second.readable) return first;
+    const results = first.results.map((r, i) => (r.skipped ? second.results[i] : r));
+    // The words that go with the rulings, and what was read of the page, are the
+    // second answer's only when it agrees with every ruling.
+    const agrees = results.every((r, i) => r.met === second.results[i].met && !r.unread === !second.results[i].unread);
+    const { feedback, nextAction } = agrees ? second : first;
+    return { ...first, transcription: first.transcription || (agrees ? second.transcription : ''), results, ...totals(results), feedback, nextAction };
 }
 
 /**
@@ -354,51 +380,52 @@ function normalizeGrade(raw, exercise) {
  * the caller can tell a refusal from a malformed grade. Throws only on
  * transport/model failure.
  */
-export async function gradePage(exercise, imageBuffer, { signal, model, mime = 'image/jpeg', lang = null } = {}) {
-    const prompt = AI_PROMPTS.paper_grade_visual(exercise, exercise.mode === 'photo', { lang });
+export async function gradePage(exercise, imageBuffer, { signal, model, mime = 'image/jpeg', lang = null, earlier = null } = {}) {
+    const prompt = AI_PROMPTS.paper_grade_visual(exercise, exercise.mode === 'photo', { lang, earlier });
     let raw = '';
     let lastErr = null;
+    let part = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             raw = String(await transcribeImageToText(imageBuffer, { signal, model, prompt, mime, timeout: 180000, callId: 'paper.grade_page' }) || '').trim();
             const grade = normalizeGrade(parseObjectResponse(raw), exercise);
-            if (grade) return { grade, raw };
+            if (grade && part) return { grade: fillIn(part, grade), raw };
+            if (grade && !passedOver(grade)) return { grade, raw };
+            part ??= grade;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
             lastErr = err;
         }
     }
     if (lastErr && !raw) throw lastErr;
-    return { grade: null, raw };
+    return { grade: part, raw };
 }
 
 /**
  * Mark a transcription against the exercise. Returns a normalized grade, or null
  * if the model produced nothing usable after two attempts.
  */
-export async function gradeTranscription(exercise, transcription, { signal, lang = null } = {}) {
+export async function gradeTranscription(exercise, transcription, { signal, lang = null, earlier = null } = {}) {
     const isDrawing = exercise.mode === 'photo';
+    let part = null;
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            const { system, user } = AI_PROMPTS.paper_grade(exercise, transcription, isDrawing, { lang });
+            const { system, user } = AI_PROMPTS.paper_grade(exercise, transcription, isDrawing, { lang, earlier });
             const resp = await generateResponse(user, system, [], { temperature: 0.2, signal, job: 'checks', callId: 'paper.grade_text' });
             const grade = normalizeGrade(parseObjectResponse(resp), exercise);
-            if (grade) return grade;
+            if (grade && part) return fillIn(part, grade);
+            if (grade && !passedOver(grade)) return grade;
+            part ??= grade;
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
         }
     }
-    return null;
+    return part;
 }
 
-/**
- * Full submit path: store the processed image, read it, mark it, record the
- * evidence. Returns { status, ... }:
- *   'graded'     a real grade; evidence written under evidence_type 'paper'
- *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
- *   wrong answer, and recording it would poison the mastery estimate
- *   'no_vision'  no trustworthy vision model; the card self-marks
- */
+/** Why a photo was not marked: `reason` in English, its key for the learner's language. */
+const unreadable = (key) => ({ reason: key, messageKey: key });
+
 /** A mark's verdict: right with every point met, partly with some, wrong with none. */
 const paperVerdict = (score, total) => verdictOf({ correct: total > 0 && score >= total ? true : score > 0 ? null : false, partial: score > 0 && score < total });
 
@@ -428,6 +455,17 @@ function rememberMark(attemptRowId, feedItemId) {
  */
 export const paperSubject = (feedItemId) => `practice|fi-${feedItemId}|`;
 
+/**
+ * Full submit path: store the processed image, read it, mark it, record the
+ * evidence. Returns { status, ... }:
+ *   'graded'     a real grade; evidence written under evidence_type 'paper'
+ *   'unreadable' nothing is recorded and the learner retakes: a bad photo is not a
+ *   wrong answer, and recording it would poison the mastery estimate. With
+ *   `unread`, only those points could not be read: the rest is kept for the
+ *   next photo (paperReading.js). With `again`, the model gave no reading of
+ *   the photo, so the same one may be sent again
+ *   'no_vision'  no trustworthy vision model; the card self-marks
+ */
 export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, imageBuffer, signal, claim = null, timing = null }) {
     const mode = exercise.mode === 'photo' ? 'photo' : 'document';
 
@@ -444,22 +482,41 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // The transcription follows the page; the feedback is read by the learner, so
     // it follows the PROJECT's language.
     const lang = getNodeLanguage(nodeId);
+    // An earlier photo settled some points (paperReading.js): this one is asked
+    // about the rest. The same photo to the same model is not looked at twice.
+    const held = readingOf(feedItemId);
+    const seen = (reading) => !!reading?.photos.some(p => p.hash === hash && p.model === model);
+    const partly = (reading) => ({
+        status: 'unreadable', imageHash: hash, unread: reading.open,
+        ...unreadable(k('Part of your work could not be read, so it is not marked yet.')),
+    });
+    if (seen(held)) return partly(held);
+    // Read again: another photo may have settled points while this one was with the model.
+    const nothing = (text, feedback = '') => {
+        // No answer, or a model that saw no image, is not a look: the photo may be sent again.
+        const again = !text.trim() || looksLikeNoImage(text);
+        if (!again) noteLook(feedItemId, { hash, model });
+        const now = readingOf(feedItemId);
+        // With points settled a close-up will do, and the marker's feedback may say how those were marked.
+        if (now) return { ...partly(now), transcription: text, again };
+        return {
+            status: 'unreadable', imageHash: hash, transcription: text, again,
+            ...(feedback ? { reason: feedback } : unreadable(k('Nothing in that photo could be read. Check the light, and that the whole page is in the frame.'))),
+        };
+    };
+    const asked = openPart(exercise, held);
     let transcription = '';
     let grade = null;
     try {
-        const pass = await gradePage(exercise, imageBuffer, { signal, model, lang });
+        const pass = await gradePage(asked, imageBuffer, { signal, model, lang, earlier: held });
         grade = pass.grade;
         transcription = grade ? grade.transcription : pass.raw;
         // A model that cannot actually see the image refuses in prose rather than
         // JSON, so the refusal lands in `raw` and never parses. Catch it here or
         // the fallback below spends a second call re-asking a blind model.
         if (!grade && isUnreadable(pass.raw)) {
-            return {
-                status: 'unreadable',
-                imageHash: hash,
-                transcription: pass.raw,
-                reason: 'Nothing readable in that photo — check the lighting and that the whole page is inside the frame.',
-            };
+            // Too short to be a mark, and not the word for a blank page: no reading of the photo.
+            return nothing(isBlankOrRefusal(pass.raw) ? pass.raw : '');
         }
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
@@ -476,15 +533,11 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
             if (err?.name === 'AbortError') throw err;
             return { status: 'error', imageHash: hash, ...keyed('Could not read the photo: {{why}}', { why: publicMessage(err) }) };
         }
-        if (isUnreadable(transcription)) {
-            return {
-                status: 'unreadable',
-                imageHash: hash,
-                transcription,
-                reason: 'Nothing readable in that photo — check the lighting and that the whole page is inside the frame.',
-            };
+        // A close-up of one line can be a few characters: no length rule there.
+        if (held ? !transcription || isBlankOrRefusal(transcription) : isUnreadable(transcription)) {
+            return nothing(transcription);
         }
-        grade = await gradeTranscription(exercise, transcription, { signal, lang });
+        grade = await gradeTranscription(asked, transcription, { signal, lang, earlier: held });
     }
 
     if (!grade) {
@@ -495,38 +548,43 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
     // read the page leaves it out), blank or a refusal, and the marker's own
     // `readable` veto below speaks for the rest. A transcription the reader wrote
     // on the fallback path was length-checked above.
-    if (!transcription.trim() || isBlankOrRefusal(transcription.trim())) {
-        return {
-            status: 'unreadable',
-            imageHash: hash,
-            transcription,
-            reason: 'Nothing readable in that photo — check the lighting and that the whole page is inside the frame.',
-        };
-    }
+    const blank = !transcription.trim() || isBlankOrRefusal(transcription.trim());
+    if (blank) return nothing(transcription);
     // The grader gets its own veto: it read the transcription and concluded there
     // was no attempt on the page. Trust it over the length heuristic above.
     if (!grade.readable || grade.total === 0) {
-        return {
-            status: 'unreadable',
-            imageHash: hash,
-            transcription,
-            reason: grade.feedback || 'No attempt at this exercise could be found on the page.',
-        };
+        return nothing(transcription, grade.feedback);
     }
+    if (grade.results.every(r => r.unread)) return nothing(transcription);
 
     // One grade per exercise: the caller's `claim` (consuming the feed card)
     // runs in the same transaction as the attempt and its evidence, so a
     // second grade of the same card that finished while this one was with
     // the model writes nothing, and a failed write leaves the card to retake.
+    const look = grade;
     const written = db.transaction(() => {
+        // What another photo settled while this one was with the model stands.
+        const now = readingOf(feedItemId);
+        if (seen(now)) return { partly: now };
+        grade = mergeReading(exercise, now, look);
+        // Not marked until every point is read: a mark over the readable points
+        // alone would score a page higher the worse its photo is.
+        if (unreadOf(grade).length) {
+            const reading = holdReading(feedItemId, now, { grade, transcription, photo: hash, model });
+            return reading ? { partly: reading } : null;
+        }
         if (claim && !claim(grade)) return null;
+        transcription = joinReadings(now, transcription);
+        grade.transcription = transcription;
+        // The first photo is the page; a later one may be a close-up of a part.
+        const page = now?.photos.map(p => p.hash).find(h => vaultStorage.exists(h)) ?? hash;
         // `graded_by` says HOW it was marked ('vision' vs 'self'); `generated_by`
         // says WHICH model did it. The self-grade path below deliberately leaves the
         // latter NULL — a person marked that one.
         const attempt = db.prepare(`
             INSERT INTO paper_attempts (node_id, feed_item_id, mode, image_hash, transcription, grade, score, total, graded_by, generated_by, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'vision', ?, ?)
-        `).run(nodeId, feedItemId, mode, hash, transcription, JSON.stringify(grade), grade.score, grade.total, aiProvenance({ job: 'checks' }), answerSql());
+        `).run(nodeId, feedItemId, mode, page, transcription, JSON.stringify(grade), grade.score, grade.total, aiProvenance({ job: 'checks' }), answerSql());
         rememberMark(attempt.lastInsertRowid, feedItemId);
 
         // Evidence is recorded in rubric-weight units, so a 6-weight exercise carries
@@ -535,25 +593,26 @@ export async function gradePaperAttempt({ nodeId, feedItemId = null, exercise, i
         // the attempt is kept as history and writes no evidence.
         const answer = (evidenceId) => logPaperAnswer({
             attemptRowId: attempt.lastInsertRowid, nodeId, feedItemId,
-            response: { transcription, imageHash: hash }, score: grade.score, total: grade.total,
+            response: { transcription, imageHash: page }, score: grade.score, total: grade.total,
             partsRight: grade.results.filter(r => r.met).length, parts: grade.results.length, timing, evidenceId,
         });
-        if (!exerciseIsProof(exercise, feedItemId)) { answer(null); return { attempt, mastery: null, unproven: true }; }
+        if (!exerciseIsProof(exercise, feedItemId)) { answer(null); return { attempt, page, mastery: null, unproven: true }; }
         const mastery = updateMasteryFromAttempt(nodeId, grade.score, grade.total, 'paper', {
             source: 'paper',
             mode,
             attemptId: attempt.lastInsertRowid,
         });
         answer(mastery?.evidence_id);
-        return { attempt, mastery };
+        return { attempt, page, mastery };
     })();
     if (!written) return { status: 'duplicate' };
-    const { attempt, mastery, unproven } = written;
+    if (written.partly) return partly(written.partly);
+    const { attempt, page, mastery, unproven } = written;
 
     return {
         status: 'graded',
         attemptId: attempt.lastInsertRowid,
-        imageHash: hash,
+        imageHash: page,
         transcription,
         grade,
         mastery,

@@ -11,10 +11,25 @@ import { holdBackEntry } from './dialogHistory';
  * Deliberately NOT here: making the rest of the page `inert`. Toasts and the
  * task dock are portals that live beside a dialog and must stay reachable, so
  * the trap is a wrap at the two ends of the dialog, not a wall around it.
+ *
+ * What floats over every dialog and belongs to none (the running talk's
+ * control) carries `data-over-dialogs`: Tab goes through it between the
+ * dialog's last control and its first.
  */
 
 // Open dialogs, oldest first. Only the last one answers Tab and Escape.
-const stack: symbol[] = [];
+interface OpenDialog { container: HTMLElement | null; opener: HTMLElement | null }
+const stack: OpenDialog[] = [];
+
+const watchers = new Set<() => void>();
+const changed = () => { for (const tell of [...watchers]) tell(); };
+/** Calls `tell` when a dialog opens or closes. Returns the way to stop. */
+export function onDialogs(tell: () => void): () => void {
+    watchers.add(tell);
+    return () => { watchers.delete(tell); };
+}
+/** The open dialogs, oldest first. */
+export const openDialogs = (): HTMLElement[] => stack.flatMap(d => d.container ?? []);
 
 // The page-scroll lock is counted: closing a ConfirmDialog over a Modal must not
 // give the page its scroll back while the Modal is still open. Exported for an
@@ -75,7 +90,7 @@ export function firstField(container: HTMLElement): HTMLElement | null {
 }
 
 /**
- * Tab at the dialog's ends wraps; Tab from outside it (focus escaped, or was
+ * Tab at the dialog's ends wraps, by way of what floats over every dialog; Tab from outside it (focus escaped, or was
  * never in) is pulled in. Another modal that is not ours, open above this one,
  * keeps its own Tab. Returns true when it moved focus.
  */
@@ -84,6 +99,15 @@ export function trapTab(e: Pick<KeyboardEvent, 'shiftKey' | 'preventDefault'>, c
     const inside = !!active && container.contains(active);
     if (!inside && active && active !== document.body && active.closest('[aria-modal="true"]')) return false;
     const items = focusableIn(container);
+    // A small panel lies over the talk's control, unless it is the control's own.
+    const over = container.matches('[data-panel-popover]:not(#talk-float-panel)') ? [] : Array.from(document.querySelectorAll<HTMLElement>('[data-over-dialogs]')).flatMap(focusableIn);
+    const floats = active ? over.indexOf(active) : -1;
+    if (over.length && (floats >= 0 || (inside && active === (e.shiftKey ? items[0] ?? container : items[items.length - 1] ?? container)) || (e.shiftKey && active === container))) {
+        e.preventDefault();
+        const next = floats < 0 ? (e.shiftKey ? over.length - 1 : 0) : floats + (e.shiftKey ? -1 : 1);
+        (over[next] ?? items[e.shiftKey ? items.length - 1 : 0] ?? container).focus({ preventScroll: !!over[next] || !items.length });
+        return true;
+    }
     if (items.length === 0) {
         e.preventDefault();
         container.focus({ preventScroll: true });
@@ -130,13 +154,13 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
     useEffect(() => {
         if (!open) return;
         const container = containerRef.current;
-        const token = Symbol('dialog');
         // Drawn in place of another dialog (a panel whose code has just arrived,
         // over its placeholder), the opener read while rendering went with that
         // one, which has given focus back by now: its opener is ours too.
         const seen = openerRef.current;
-        const opener = seen?.isConnected ? seen : document.activeElement as HTMLElement | null;
+        const token: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null };
         stack.push(token);
+        changed();
         lockScroll();
 
         // A child that focused itself (autoFocus, its own effect) already chose.
@@ -175,6 +199,14 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
             document.removeEventListener('keydown', onKey);
             const i = stack.indexOf(token);
             if (i >= 0) stack.splice(i, 1);
+            changed();
+            const { opener } = token;
+            // Closed under a dialog it opened (a form that hands over to the
+            // screen of what it started): what opened this one is where that
+            // one gives focus back, its own opener being gone with this one.
+            for (const above of stack.slice(Math.max(0, i))) {
+                if (above.opener && container?.contains(above.opener)) above.opener = opener;
+            }
             unlockScroll();
             // Give focus back only if the dialog still held it (its own node is
             // gone by now, so that reads as the body): a close that moved focus

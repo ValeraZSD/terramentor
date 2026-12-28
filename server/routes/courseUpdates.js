@@ -16,7 +16,7 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { invalidateProjectLanguage } from '../language.js';
 import { assertZipSafe } from '../extract.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
-import { ImportError, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
+import { ImportError, dropBlankCards, normalizeImportProject, normalizeImportTree } from '../curriculumSchema.js';
 import { IMPORT_QUESTION_DEPS } from '../courseFiles.js';
 import { BUNDLE_ZIP_LIMITS, BundleRefusal, readBundleCourse, restoreCardMedia, underlying } from '../bundleCourse.js';
 import { answerRoomError, importsInTurn, keepWhole } from '../storageRoom.js';
@@ -56,7 +56,7 @@ async function readUpload(file, { withMedia = false } = {}) {
         } catch (e) {
             throw new BundleRefusal(`Invalid bundle: ${underlying(e)}`);
         }
-        const { manifest, project, nodes, warnings } = await readBundleCourse(zip);
+        const { manifest, project, nodes, warnings, blankCards } = await readBundleCourse(zip);
         // The import door reads a bundle with no tree as an empty course; here it
         // would read as every topic removed.
         if (!Array.isArray(manifest.nodes)) throw new UpdateRefusal('Invalid bundle: manifest.json has no course tree ("nodes").');
@@ -70,7 +70,8 @@ async function readUpload(file, { withMedia = false } = {}) {
             };
             mediaByName = await keepWhole(() => restoreCardMedia(zip, nodes, charge, warnings));
         }
-        return { project, nodes, exportedAt: manifest.exported_at, bundle: true, mediaByName, warnings };
+        const dropped = dropBlankCards(nodes, mediaByName ?? { has: (name) => !!zip.file(`media/${name}`) }, warnings);
+        return { project, nodes, exportedAt: manifest.exported_at, bundle: true, mediaByName, warnings, uncarried: uncarried(blankCards, dropped) };
     }
     let body;
     try {
@@ -81,12 +82,17 @@ async function readUpload(file, { withMedia = false } = {}) {
     try {
         const header = normalizeImportProject(body?.project, { isSupportedLanguage });
         const tree = normalizeImportTree(body?.nodes, { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
-        return { project: header.project, nodes: tree.nodes, exportedAt: body?.exported_at, bundle: false, mediaByName: null, warnings: [...header.warnings, ...tree.warnings] };
+        const warnings = [...header.warnings, ...tree.warnings];
+        const dropped = dropBlankCards(tree.nodes, null, warnings);
+        return { project: header.project, nodes: tree.nodes, exportedAt: body?.exported_at, bundle: false, mediaByName: null, warnings, uncarried: uncarried(tree.blankCards, dropped) };
     } catch (err) {
         if (err instanceof ImportError) throw new UpdateRefusal(err.message);
         throw err;
     }
 }
+
+/** The cards the file names but could not bring whole: still in the course, so not removed from it. */
+const uncarried = (blank, dropped) => new Set([...blank, ...dropped.map(c => c.uuid)]);
 
 const twinOf = (project) => (project.uuid ? db.prepare('SELECT id, name, version FROM live_projects projects WHERE uuid = ?').get(project.uuid) : null) || null;
 
@@ -94,7 +100,7 @@ function plan(twin, read, choices = {}) {
     const local = readInstalledCourse(twin.id);
     const upstream = readFileCourse(read.project, read.nodes, { exportedAt: read.exportedAt, withMedia: read.bundle });
     const base = readBase(twin.id);
-    return { local, upstream, base, plan: planCourseUpdate({ upstream, local, base, choices }) };
+    return { local, upstream, base, plan: planCourseUpdate({ upstream, local, base, choices, uncarried: read.uncarried }) };
 }
 
 const SHOWN_FIRST = ['question', 'options', 'items', 'tokens', 'correct_answer', 'explanation'];

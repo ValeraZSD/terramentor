@@ -8,9 +8,11 @@ today. Below is what comes next.
 ## Where it is going
 
 **Your library on every device.** Today it lives on one computer, and a phone reaches it over
-your own network. Next, the app runs on each of your devices, and they keep each other up to date
-through a server that stores only encrypted copies it has no key to. Reviews will then work on a
-phone with no connection, and after that the app can go into the app stores.
+your own network. Next, first as early access, every computer you connect from the desktop app
+keeps the same courses, cards and progress, through your account online or a Terramentor server
+you run yourself, and you can open them in any browser. That server runs the app itself, so it has
+to read what you sync: sync is not end-to-end encrypted. A library you never connect is never sent
+to it. After that come reviews on a phone with no connection, and then versions in the app stores.
 
 **Catching the model's mistakes.** The lessons and questions a model writes are checked before
 you see them. A question whose answer the check disputes is thrown away. One that is correct but
@@ -19,8 +21,10 @@ fails is rewritten, and if every rewrite fails, the last one is shown with the f
 against it. Anything the check could not read is marked unchecked, and an unchecked question
 never counts as proof that you know a topic. Anything wrong that gets through can be flagged
 where it appears, and each kind of mistake that gets through can become a new check.
-Recall questions will get better at picking the topics most worth a review. A tutor you can
-talk to is planned too, one that follows your accent and pronunciation and hears how you are
+Recall questions will get better at picking the topics most worth a review.
+
+**A tutor you can talk to.** Talking out loud with the tutor about a topic and its files is in
+Labs. Next, it follows your accent and pronunciation and hears how you are
 doing from your voice.
 
 **More languages.** The interface comes in twenty languages, and so do the server's own refusals,
@@ -35,10 +39,10 @@ corrections and new editions when you ask it to.
 
 - **Requiring an account to learn.** The app runs on your computer and your library is a file on
   your disk. Syncing between devices will be optional.
-- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](SECURITY.md)
+- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](docs/SECURITY.md)
   shows how to check this yourself with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you
-  know the material ([CoreIdea.md](CoreIdea.md)).
+  know the material ([CoreIdea.md](docs/CoreIdea.md)).
 - **Rationing learning.** No daily lesson limit, no locked topics, no feature held back to sell
   an upgrade.
 - **Lock-in.** Courses export as files, decks as Anki packages, and the database opens in any

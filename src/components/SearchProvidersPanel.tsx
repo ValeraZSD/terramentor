@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useStore } from '../store';
+import { api } from '../api';
 import { SearchProvider, providerName, providerDescription, providerHost } from '../utils/searchProviders';
 import { useTranslation } from 'react-i18next';
+import { providerIdFor } from '../../server/providerId.js';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton } from './ui/Button';
 import { AddRow, ListRow, ListSection } from './ui/List';
 import { SettingRow } from './ui/SettingRow';
@@ -61,7 +64,7 @@ export default function SearchProvidersPanel() {
     const setSearchProviderEnabled = useStore(s => s.setSearchProviderEnabled);
     const addSearchProvider = useStore(s => s.addSearchProvider);
     const removeSearchProvider = useStore(s => s.removeSearchProvider);
-    const showConfirm = useStore(s => s.showConfirm);
+    const addToast = useStore(s => s.addToast);
 
     const [showAdd, setShowAdd] = useState(false);
     const [advanced, setAdvanced] = useState(false);
@@ -90,24 +93,10 @@ export default function SearchProvidersPanel() {
         setDraft(''); setName(''); setUrl(''); setIcon('search');
     };
 
-    /**
-     * A provider's id is machine-readable and the form never asks for one: it
-     * is the name, slugged, with a number if that id is taken. An id that
-     * collides with a built-in is refused by the server (a third-party manifest
-     * must not be able to repoint "youtube"), so it is avoided here too.
-     */
-    const idFor = (label: string): string => {
-        const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'provider';
-        const taken = new Set(providers.map(p => p.id));
-        if (!taken.has(base)) return base;
-        for (let n = 2; n < 100; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
-        return `${base}-${Date.now()}`;
-    };
-
     const handleAddForm = async () => {
         setBusy(true);
         const ok = await addSearchProvider({
-            id: idFor(name),
+            id: providerIdFor(name, providers.map(p => p.id)),
             kind: 'search_provider',
             // `label` is what the link says, `name` what the place is called.
             // A person typing "PubChem" means both, and inventing an English
@@ -137,14 +126,40 @@ export default function SearchProvidersPanel() {
         if (ok) closeAdd();
     };
 
+    // Removed at once: Undo puts back everything that was typed, and the switch
+    // as it stood.
     const handleRemove = async (provider: SearchProvider) => {
-        const confirmed = await showConfirm({
-            title: t("Remove search provider"),
-            message: t("Remove \"{{label}}\"? You can add it again later.", { label: providerName(provider) }),
-            confirmLabel: t("Remove"),
-            variant: 'danger',
+        // Still there: the store has said why.
+        if (!await removeSearchProvider(provider.id)) return;
+        const { enabled, builtin: _, ...manifest } = provider;
+        addToast('info', t("Removed \"{{name}}\"", { name: providerName(provider) }), undefined, {
+            label: t("Undo"),
+            run: async () => {
+                const show = (link: SearchProvider) => useStore.setState(s => ({ searchProviders: [...s.searchProviders.filter(p => p.id !== link.id), link] }));
+                try {
+                    // A link added since under the same name has its id now, and
+                    // adding that id again would overwrite it. The server's list
+                    // says so: the one on screen may not have been read since.
+                    const ids = (await api.getSearchProviders()).providers.map(p => p.id);
+                    const id = ids.includes(manifest.id) ? providerIdFor(provider.name ?? provider.label, ids) : manifest.id;
+                    const back = await api.addSearchProvider({ ...manifest, id });
+                    // Shown from the answer: the list below may fail to load.
+                    show(back);
+                    if (!enabled) {
+                        try {
+                            await api.setSearchProviderEnabled(id, false);
+                            show({ ...back, enabled: false });
+                        } catch (e: any) {
+                            // The link is back; only its switch did not follow.
+                            addToast('error', t("Could not change that search provider"), e?.message);
+                        }
+                    }
+                } catch (e: any) {
+                    addToast('error', t("Couldn't undo that"), e?.message);
+                }
+                await useStore.getState().loadSearchProviders();
+            },
         });
-        if (confirmed) await removeSearchProvider(provider.id);
     };
 
     // "built in" only tells the reader something once one of these is NOT built
@@ -259,12 +274,12 @@ export default function SearchProvidersPanel() {
                                     {t("Fill in an example")}
                                 </Button>
                             </div>
-                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                            <ActionLine end className="mt-2">
                                 <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
                                 <Button variant="primary" onClick={handleAddJson} busy={busy} disabled={!draft.trim()}>
                                     {t("Add")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </>
                     ) : (
                         <>
@@ -355,12 +370,12 @@ export default function SearchProvidersPanel() {
                                     {t("Paste a manifest instead")}
                                 </Button>
                             </div>
-                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                            <ActionLine end className="mt-2">
                                 <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
                                 <Button variant="primary" onClick={handleAddForm} busy={busy} disabled={!canAddForm}>
                                     {t("Add")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </>
                     )}
                 </div>

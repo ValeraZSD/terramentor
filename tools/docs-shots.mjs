@@ -127,6 +127,9 @@ async function serveChild({ mode, dir, port }) {
         put.run('update_check', 'off');
         // Answered, or the app asks about it in a strip over every screen.
         put.run('update_check_asked', '1');
+        // The pictures show the app as it arrives, whatever icon the copied library was given.
+        put.run('app_icon_style', 'full');
+        db.prepare(`DELETE FROM settings WHERE key IN ('app_icon_bg', 'app_icon_radius')`).run();
         cast = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8'));
         cast.ids = resolveCast(db, cast);
         if (cast.prove?.seed !== undefined) {
@@ -505,6 +508,18 @@ export const STATES = {
         await sleep(3000);
     },
 
+    // The clip's second half: a colour per course, and one course's path with its player.
+    async 'atlas-course'(page, ctx) {
+        const inIndex = (re) => byText('aside[aria-label="Atlas index"] button', re);
+        await STATES['atlas-terra'](page, ctx);
+        await page.press(inIndex('/^Course colour$/'), 'Course colour');
+        await page.press(inIndex('/^Courses$/'), 'the Courses list');
+        await page.waitFor(`document.querySelector('aside [role="option"]')`, 'the courses');
+        await page.press(`document.querySelector('aside [role="option"]')`, 'the first course');
+        await page.waitFor(`document.querySelector('[aria-label="Course player"]')`, "the course's player");
+        await sleep(2500);
+    },
+
     async projects(page) {
         await page.go('/projects', 'New');
     },
@@ -533,7 +548,8 @@ export const STATES = {
 
     async 'topic-assistant'(page, { ids }) {
         await page.go(`/project/${ids.project}/tree/${ids.study}`, 'Details');
-        await page.press(`document.querySelector('[aria-label="Ask the assistant"]')`, 'the assistant');
+        // The topic's own button; on a phone, the assistant's place in the bottom bar.
+        await page.press(`document.querySelector('[aria-label="Ask the assistant"], [data-place="assistant"]')`, 'the assistant');
         await page.waitFor(`document.querySelector('aside[aria-label="Assistant"]')`, 'the assistant drawer');
         await sleep(1000);
     },

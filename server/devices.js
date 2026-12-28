@@ -119,6 +119,9 @@ export function listDevices() {
 // key that should go is removed here, or by a new password (removeDevicesExcept).
 
 const COMPUTER = 'sync:';
+// Finer than a phone's: the list says "Active now" of a computer, which asks
+// for news once a minute while its app runs.
+const COMPUTER_TOUCH_MS = 60 * 1000;
 const isComputer = (row) => typeof row?.via === 'string' && row.via.startsWith(COMPUTER);
 
 /** Record a computer's key, replacing any key the same computer had. Returns the key (never stored). */
@@ -139,11 +142,18 @@ export function computerForKey(key) {
     const row = q().byHash.get(sha256(key));
     if (!isComputer(row)) return null;
     const now = Date.now();
-    if (now - (lastTouched.get(row.id) || 0) > TOUCH_EVERY_MS) {
+    if (now - (lastTouched.get(row.id) || 0) > COMPUTER_TOUCH_MS) {
         lastTouched.set(row.id, now);
         try { q().touch.run(nowIso(), row.id); } catch { /* "last used" is a courtesy */ }
     }
     return { id: row.id, name: row.name, device: row.via.slice(COMPUTER.length) };
+}
+
+/** The computers that sync with this library, the latest active first; `currentId` is the one asking. */
+export function listComputers(currentId = null) {
+    return q().list.all().filter(isComputer)
+        .map(r => ({ id: r.id, name: r.name, current: r.id === currentId, connectedAt: r.created_at, lastSeenAt: r.last_seen_at }))
+        .sort((a, b) => String(b.lastSeenAt ?? '').localeCompare(String(a.lastSeenAt ?? '')) || b.id - a.id);
 }
 
 export function removeDevice(id) {

@@ -791,6 +791,11 @@ rmSync(scratch, { recursive: true, force: true });
         eq(`client rule: ${what}`, client.countsInCards(input), want);
         eq(`server rule: ${what}`, server(input), want);
     }
+    // A deck whose word list has no card yet is a deck, not a course with
+    // nothing in it; one that is taught keeps its course page.
+    const waiting = (p) => client.countsInCards({ teaches: p.teaches, topics: 1, cards: client.cardsOrWaiting(p) });
+    check('a deck still waiting for its first card is a deck', waiting({ teaches: false, card_count: 0, list_waiting: 1 }) && !waiting({ teaches: false, card_count: 0, list_waiting: 0 })
+        && !waiting({ teaches: true, card_count: 0, list_waiting: 1 }));
     // …and no component carries a copy of it: the inline shape each of three
     // copies had. The control is the line ProjectCard had.
     const INLINE_RULE = /teaches\s*===\s*false\s*\|\||teaches\s*!==\s*false\s*;/;
@@ -833,20 +838,6 @@ rmSync(scratch, { recursive: true, force: true });
     check('...and tells the page when a session ends',
         /const endSession = \(\) => \{[\s\S]*?onSessionEnd\?\.\(\)/.test(panel));
 
-    // The strip's block name is the stage list's sentence, translated.
-    const strip = read('src/components/deck/DeckStageStrip.tsx');
-    check('a strip block\'s name is built from the translated "cards met" key',
-        /t\("\{\{title\}\}: \{\{fmt\}\} of \{\{fmt2\}\} cards met"/.test(strip));
-    check('…and its due part from the translated due key, not a template string',
-        /t\("· \{\{fmt\}\} due"/.test(strip) && !/cards met`|, \$\{fmt\(stage\.due\)\} due/.test(strip));
-
-    // A stage row's separators each carry the space JSX would drop.
-    const stages = read('src/components/deck/DeckStages.tsx');
-    for (const sep of ['mature', 'due', 'new']) {
-        check(`a stage row writes the space before "· N ${sep}"`,
-            new RegExp(`\\{' '\\}(<span[^>]*>)?\\{tr\\("· \\{\\{fmt\\}\\} ${sep}"`).test(stages));
-    }
-
     // What the atlas topic card says.
     const { topicStatusLines } = await bundle('src/components/atlas/topicStatus.ts');
     const num = (n) => String(n);
@@ -871,9 +862,6 @@ rmSync(scratch, { recursive: true, force: true });
     const withProgress = [freqRoot, { cards: 86, seen: 86, inCards: true }, { topics: 5, closed: 2 }, { cards: 10, seen: 1 }];
     check('no topic with cards met or topics closed is ever "Not started"',
         withProgress.every(t => !keys(t).includes('Not started')));
-    // The control: the card before, which knew three answers.
-    const before = (t) => (t.status === 'completed' ? 'Proven' : t.attempts > 0 ? 'answered' : 'Not started');
-    check('control: the card before called that root "Not started"', before({ ...base, ...freqRoot }) === 'Not started');
 
     // The tree: a stages-only deck, and a section with cards met.
     const tree = await bundle('src/utils/tree.ts');

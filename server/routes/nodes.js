@@ -19,11 +19,13 @@ import { getGateConfig } from '../settingsStore.js';
 import { BY_APP, restore, softDelete } from '../softDelete.js';
 import { emptiedAbove, lineOf, nestRefusal } from '../topicWork.js';
 import { findResourcesForSubElement } from '../resourceSearch.js';
+import { learnerGoal } from '../creationStages.js';
 import { routeTable } from './routeTable.js';
 import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
+import { clearCelebrated } from '../completion.js';
 import { markLearnerEdit } from '../courseUpdate.js';
 import { lazyStatement, statementCache } from '../statements.js';
 
@@ -40,8 +42,9 @@ const NODES_SHAPES = ['titles'];
 // Material and notes stay on the server until the topic is opened
 // (`GET /api/nodes/:id/text`); `has_text` says whether there is any. The text
 // was most of a written course's payload, and the creation screen asked for
-// the whole list again each time its front moved.
-const OUTLINE_COLUMNS = `n.id, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
+// the whole list again each time its front moved. `uuid`: which topic a row is,
+// for an answer the page sends later (src/offline/topicNames.ts).
+const OUTLINE_COLUMNS = `n.id, n.uuid, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
     n.scheduled_start, n.scheduled_end, n.estimated_weight,
     (IFNULL(LENGTH(n.description), 0) + IFNULL(LENGTH(n.notes), 0) > 0) AS has_text`;
 const TITLE_COLUMNS = 'n.id, n.parent_id, n.title, n.is_note, n.position';
@@ -364,6 +367,9 @@ app.post('/api/nodes', (req, res) => {
             if (refusal) throw new GateRefused(refusal);
         }
         if (first_topic !== undefined) insertTopic(project_id, id, first_topic.trim(), 0);
+        // New work in a finished course: its next ending is a new one. Said here as
+        // well as in the list, since this topic can be done before a list is read.
+        if (!note && status !== 'completed' && status !== 'skipped') clearCelebrated(project_id);
         return id;
     });
     let id;
@@ -664,7 +670,11 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         group.map(s => (s.id === node.id ? { id, position: -1 } : s))
             .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
         let removed = [];
-        if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
+        if (add !== undefined) {
+            insertTopic(node.project_id, id, add.trim(), 1);
+            // In here, so a wrap that fails leaves a finished course finished.
+            clearCelebrated(node.project_id);
+        }
         if (moving) {
             placeNode(moving, id, 1);
             // Renumber the group it left; moving leaves a gap there.
@@ -829,7 +839,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     const node = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(nodeId);
     if (!node) return res.status(404).json(keyed('Node not found'));
 
-    const project = db.prepare('SELECT name, summary FROM live_projects projects WHERE id = ?').get(node.project_id);
+    const project = db.prepare('SELECT name, description, summary, generated_by FROM live_projects projects WHERE id = ?').get(node.project_id);
 
     // Ancestor titles disambiguate a generic leaf title for the curator.
     const ancestors = [];
@@ -844,7 +854,7 @@ app.post('/api/ai/nodes/:id/find-resources', async (req, res) => {
     try {
         const found = await findResourcesForSubElement(
             project?.name || '', ancestors[0] || '', ancestors[ancestors.length - 1] || '',
-            node.title, node.description || '', undefined, project?.summary || '',
+            node.title, node.description || '', undefined, learnerGoal(project || {}),
             getProjectLanguage(node.project_id)
         );
         const existing = new Set(

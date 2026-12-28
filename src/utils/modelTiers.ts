@@ -78,6 +78,18 @@ export function modelParamsB(name: string): number | null {
     return m ? parseFloat(m[1]) : null;
 }
 
+/** From this size a model draws simulations, 3D models and widgets well (`P5_MIN_PARAMS_B` in `server/ai.js`). */
+const HARD_VISUALS_MIN_B = 14;
+
+/** Is this model large enough for the hard visuals? The server's size gate
+ *  (`p5Allowed`), except that a name without a size answers null: the gate
+ *  leaves such a model out, but it is not known to be small. */
+export function drawsHardVisuals(name: string): boolean | null {
+    if (/:cloud\b/i.test(String(name || ''))) return true;
+    const b = modelParamsB(name);
+    return b === null ? null : b >= HARD_VISUALS_MIN_B;
+}
+
 /** The tier a model falls in, or null when its size cannot be read from its name. */
 export function tierForModel(name: string): ModelTier | null {
     const b = modelParamsB(name);

@@ -84,7 +84,8 @@ function call(method, path, { from, cookie, host, body, type = 'application/json
     if (cookie) headers.Cookie = cookie;
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     return new Promise((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port, path, method, headers, ...(onSocket ? { agent: false } : {}) }, (res) => {
+        // A connection of its own: a kept one may be closed by the server while a slow step runs.
+        const req = request({ host: '127.0.0.1', port, path, method, headers, agent: false }, (res) => {
             let text = '';
             res.setEncoding('utf8');
             res.on('data', c => { text += c; });
@@ -170,7 +171,8 @@ try {
         check('the connect page tells it Connect is the owner\'s', [info.status, info.body?.owner], [200, false]);
         const r = await call('POST', '/api/sync/connect/offer', { ...stranger, body: offer });
         check('…and an offer is refused', [r.status, r.body?.refused], [403, 'owner_only']);
-        for (const [name, path, body] of [['connect this library', 'connect', { address: STUB }], ['choose', 'choose', { keep: 'account' }], ['disconnect', 'disconnect', {}]]) {
+        for (const [name, path, body] of [['connect this library', 'connect', { address: STUB }], ['choose', 'choose', { keep: 'account' }], ['disconnect', 'disconnect', {}],
+            ['restore a kept version', 'kept/1/restore', { keptAt: '2026-12-20T09:00:00.000Z' }]]) {
             check(`…nor may it ${name}`, (await call('POST', `/api/sync-client/${path}`, { ...stranger, body })).status, 403);
         }
         const read = (await call('GET', STATE, stranger)).body;
@@ -220,6 +222,9 @@ try {
         const code = new URL(made.body?.redirect ?? 'http://none/').searchParams.get('code');
         const bearer = (await call('POST', '/api/sync/connect/claim', { body: { code, verifier, device } })).body?.key;
         check('(a computer has its key)', typeof bearer, 'string');
+        // A key taken with a stolen laptop must not cut the owner's other devices off.
+        const { id } = listDevices().find(d => d.via === 'sync');
+        check('its key ends no device where the owner does', [(await call('DELETE', `/api/devices/${id}`, { bearer, from: PHONE })).status, listDevices().some(d => d.id === id)], [401, true]);
         const push = async () => { const r = await call('POST', '/api/sync/push', { bearer, body: { protocol: PROTOCOL, device, lines: [] } }); return [r.status, r.body?.refused ?? null]; };
         const part = async () => { const r = await call('PUT', `/api/sync/file?${new URLSearchParams({ protocol: PROTOCOL, device, store: 'media', hash: 'a'.repeat(64), size: 3, offset: 0 })}`, { bearer, body: 'abc', type: 'application/octet-stream' }); return [r.status, r.body?.refused ?? null]; };
         check('with room, a push is taken', await push(), [200, null]);

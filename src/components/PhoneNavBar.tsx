@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { House, BookOpen, Map as MapIcon, MessageSquare, Settings } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useStore } from '../store';
-import { useTopicOverPage } from '../hooks/usePhoneNav';
 import { FOCUS_RING } from './ui/vocabulary';
 import { useCanHover } from '../utils/platform';
 import { updateView } from './update/updateView';
@@ -99,7 +98,8 @@ export function useTyping(): boolean {
  * In normal flow under the page, never `fixed`: the page's last row ends above
  * it and nothing scrolls under it. It publishes its height as `--phone-nav-h`
  * so the few things that float at the bottom edge (a sheet menu) stand on it;
- * the task bar sits in the same flow, right above it.
+ * the task bar sits in the same flow, right above it, and a topic opened
+ * over the page ends above both.
  */
 export default function PhoneNavBar() {
     const { t } = useTranslation();
@@ -110,21 +110,19 @@ export default function PhoneNavBar() {
     const assistantOpen = useStore(s => s.assistantOpen);
     const openAssistant = useStore(s => s.openAssistant);
     const typing = useTyping();
-    const overTopic = useTopicOverPage();
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const ref = useRef<HTMLElement | null>(null);
 
     useEffect(() => {
         const root = document.documentElement;
         const el = ref.current;
-        // Under an open topic there is nothing of it to keep clear of.
-        if (!el || typing || overTopic) { root.style.setProperty('--phone-nav-h', '0px'); return; }
+        if (!el || typing) { root.style.setProperty('--phone-nav-h', '0px'); return; }
         const publish = () => root.style.setProperty('--phone-nav-h', `${el.offsetHeight}px`);
         publish();
         const ro = new ResizeObserver(publish);
         ro.observe(el);
         return () => { ro.disconnect(); root.style.setProperty('--phone-nav-h', '0px'); };
-    }, [typing, overTopic]);
+    }, [typing]);
 
     // Something to do about an update: the Settings place carries the mark,
     // and Settings → Library & about holds the button.
@@ -189,6 +187,7 @@ export default function PhoneNavBar() {
                         type="button"
                         data-tab=""
                         data-place={key}
+                        data-assistant={key === 'assistant' ? '' : undefined}
                         aria-haspopup={key === 'assistant' ? 'dialog' : undefined}
                         aria-expanded={key === 'assistant' ? assistantOpen : undefined}
                         // In a course, Courses is the place it belongs to, not this page.

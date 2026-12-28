@@ -406,13 +406,13 @@ function liveTarget(p) {
         return { ref: `q:${p.uuid}`, kind: 'question', nodeId: home.nodeId, projectId: projectOf(home.nodeId), item: questionView(home.question), modelWritten: true, parsed: p };
     }
     if (p.type === 'card') {
-        const card = stmt('SELECT id, node_id, front, back, generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId);
+        const card = stmt('SELECT id, node_id, front, back, covers, generated_by FROM live_flashcards flashcards WHERE id = ?').get(p.cardId);
         if (!card) return null;
         return {
             ref: `card:${card.id}`, kind: 'card', nodeId: card.node_id, projectId: projectOf(card.node_id),
             // An imported card is parked like the learner's own, never deleted
             // as the app's: the deck or course file they chose is its source.
-            item: { front: card.front, back: card.back }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
+            item: { front: card.front, back: card.back, ...(card.covers ? { covered: true } : {}) }, modelWritten: card.generated_by != null && !importedStamp(card.generated_by), parsed: p,
         };
     }
     if (p.type === 'probe') {
@@ -1196,6 +1196,18 @@ export function rewriteAskedFor(row) {
 export function parkedByReport(card) {
     if (!card || card.next_review !== PARKED_UNTIL) return false;
     return !!safeParse(activeFor(`card:${card.id}`)?.undo, {})?.parked;
+}
+
+/**
+ * Is this card gone because of a report that stands (one a model wrote, or its
+ * photo's)? The report's Undo brings the same row back, so it is not deleted
+ * for good. A report that only parked the card did not take it: a card its
+ * owner deletes after that stays deleted, whatever becomes of the report.
+ */
+export function takenByReport(cardId) {
+    const photo = stmt('SELECT photo_uuid FROM flashcards WHERE id = ? /* with deleted */').pluck().get(cardId);
+    const took = (ref) => !!safeParse(activeFor(ref)?.undo, {})?.card;
+    return took(`card:${cardId}`) || (!!photo && took(`photo:${photo}`));
 }
 
 /**

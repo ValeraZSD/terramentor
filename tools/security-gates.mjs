@@ -84,8 +84,9 @@ const outboundProbe = (() => {
 // to a temporary .mjs rather than copied: a copy would drift from the very file
 // it is meant to be guarding. The gate once rendered its OWN chain, and the
 // component's could lose the sanitizer with every check here still green.
-const { transformSync } = await import('esbuild');
-const schemaSrc = transformSync(fs.readFileSync(path.join(root, 'src/utils/markdownSanitize.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code;
+const { buildSync } = await import('esbuild');
+// Bundled with its own imports; the packages stay the installed ones.
+const schemaSrc = buildSync({ entryPoints: [path.join(root, 'src/utils/markdownSanitize.ts')], bundle: true, packages: 'external', format: 'esm', platform: 'node', write: false }).outputFiles[0].text;
 const probeFile = path.join(root, 'tools', '.markdownSchema.probe.mjs');
 fs.writeFileSync(probeFile, schemaSrc);
 let markdownRehypePlugins;
@@ -453,6 +454,9 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
     ok('a same-origin redirect keeps the search-backend token', same['x-subscription-token'] === 'secret-brave-token');
     ok('a caller asking for redirect:"follow" still has every hop vetted',
         /refused a redirect/.test(landed?.followRefused || '') && landed?.trapHits === 0, `${landed?.followRefused} · trap hit ${landed?.trapHits}`);
+    ok('beforeConnect is asked before each hop, and a refusal during the lookup or between hops sends nothing',
+        landed?.askedHops === 2 && landed?.offDuringLookup === 'leave taken back' && landed?.offBetweenHops === 'leave taken back' && landed?.hitsWithoutLeave === 0,
+        JSON.stringify({ asked: landed?.askedHops, lookup: landed?.offDuringLookup, hops: landed?.offBetweenHops, hits: landed?.hitsWithoutLeave }));
 
     // --- 5c. and a page that never ends does not hold the process ----------
     // `response.text()` waits for the body to finish, and the body here was
@@ -498,7 +502,15 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
     const dumpGet = indexSrc.slice(indexSrc.indexOf("app.get('/api/settings'"), indexSrc.indexOf('\napp.', indexSrc.indexOf("app.get('/api/settings'")));
     ok('GET /api/settings filters through isSecretSettingKey', dumpGet.includes('isSecretSettingKey'));
     const dumpPut = indexSrc.slice(indexSrc.indexOf("app.put('/api/settings/:key'"), indexSrc.indexOf('\napp.', indexSrc.indexOf("app.put('/api/settings/:key'")));
-    ok('PUT /api/settings/:key refuses secrets too', dumpPut.includes('isSecretSettingKey'));
+    // The route stores nothing itself: it hands the write to the one writer, whose judge
+    // refuses a secret before it looks at anything else.
+    const writerSrc = fs.readFileSync(path.join(root, 'server/settingsWriter.js'), 'utf8');
+    const judge = writerSrc.slice(writerSrc.indexOf('export function checkSetting('), writerSrc.indexOf('\n}', writerSrc.indexOf('export function checkSetting(')));
+    const writer = writerSrc.slice(writerSrc.indexOf('export function writeSettingChecked('), writerSrc.indexOf('\n}', writerSrc.indexOf('export function writeSettingChecked(')));
+    ok('PUT /api/settings/:key refuses secrets too',
+        dumpPut.includes('writeSettingChecked(req.params.key,') && !/INTO settings|UPDATE settings/i.test(dumpPut)
+        && /^[^\n]*\{\r?\n(?:\s*\/\/[^\n]*\n)*\s*if \(isSecretSettingKey\(key\)\) throw statusError\(403/.test(judge)
+        && /^[^\n]*\{\r?\n\s*const stored = checkSetting\(key, value, who\);/.test(writer));
     ok('the provider key has its own write route', indexSrc.includes("app.put('/api/ai/key'") && indexSrc.includes("app.delete('/api/ai/key'"));
     ok('/api/ai/status answers hasApiKey, not the key', /\napp\.get\('\/api\/ai\/status'[\s\S]*?hasApiKey/.test(indexSrc));
     // The Settings screen is a shell over one file per tab (src/components/settings/),
@@ -847,9 +859,13 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
     delete process.env.AI_API_KEY; delete process.env.AI_BASE_URL;
 
     const route = indexSrc.slice(indexSrc.indexOf("app.put('/api/ai/key'"), indexSrc.indexOf("app.delete('/api/ai/key'"));
-    ok('PUT /api/ai/key saves the key with the origin it was entered for', route.includes('saveActiveKey(apiKey, origin)') && route.includes('apiKeyOriginOf('));
-    ok('clearing the key clears its origin', route.includes('clearActiveKey()')
-        && (ai.clearActiveKey(), !authDb().prepare('SELECT 1 FROM settings WHERE key = ?').get(ai.API_KEY_ORIGIN_SETTING)));
+    const { saveKeyFor } = await import('../server/aiConnections.js');
+    setRow('ai_provider', 'openai');
+    setRow('ai_openai_base_url', 'https://api.example.com/v1');
+    ok('PUT /api/ai/key saves the key with the origin it was entered for', route.includes('saveKeyFor(apiKey, baseUrl)')
+        && saveKeyFor('sk-typed', 'https://typed.example/v1') === 'https://typed.example' && ai.activeKey().origin === 'https://typed.example' && ai.getAISettings().apiKey === '');
+    ok('clearing the key clears its origin', (saveKeyFor('', 'https://typed.example/v1'), saveKeyFor(''), !ai.activeKey().stored)
+        && !authDb().prepare('SELECT 1 FROM settings WHERE key = ?').get(ai.API_KEY_ORIGIN_SETTING));
 
     // Upgrade: a library with a key and no origin row gets one on boot, bound
     // to the base URL it was using. Its own process, its own file.

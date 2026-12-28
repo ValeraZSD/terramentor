@@ -93,7 +93,10 @@ that you know the topic. The stream
 does mix reviews of older topics in with new material. That is spacing. Interleaving in the
 research sense means alternating similar kinds of problem so that you learn to tell them apart,
 and its record is mixed: g = 0.42 on average, 0.34 for maths, and worse than blocked practice for
-learning words (−0.39) (Brunmair & Richter, 2019).
+learning words (−0.39) (Brunmair & Richter, 2019). A look back, a mock exam drawn from your course
+and a photo round do mix their topics on purpose. In 54 seventh-grade maths classes, mostly mixed
+practice led to 61% on a surprise test a month later, against 38% after mostly blocked practice
+(Rohrer et al., 2020).
 
 ## Students given a chatbot
 
@@ -206,7 +209,7 @@ flashcards, scored quizzes, and matching and fill-in-the-blank exercises.
 | A pass mark before a topic counts | Not described | Not described | Not described | By default, a passed mastery check or quiz; a skipped topic is marked as skipped, not known |
 | A plan with dates | In the chat, when you ask | A lesson plan in study notebooks; exam and due dates from a syllabus to Google Calendar, announced on 19 August 2026 for the following weeks | Not described | Start date, deadline and study days, planned again when they change |
 | Published result for this product | OpenAI's own randomised study of over 300 students, early results, not peer-reviewed: about 15% higher exam scores in microeconomics than students without AI, no clear difference in neuroscience | LearnLM drafting messages that human tutors checked: 165 UK pupils did at least as well as with human tutors alone | None found for learning mode | None |
-| Where your work is kept | Your OpenAI account; personal chats can be used for training unless you turn it off | Your Google account; for adults, Keep Activity is on by default and that activity is used for training | Your university's account; Anthropic's consumer rules on training do not apply to it | On your own disk: the library is one file, and your keys are in a second file beside it. What the model has to read (course material, chat messages, answers it grades) goes to the model provider you connect, under that provider's terms; with a model on your own computer it stays there. Search queries made from topic titles go to DuckDuckGo, Wikipedia, GitHub and any search service you add, while a course is drafted (one switch turns that off) and when you press Find resources. For a topic learned by sight, the names of its examples go to Wikimedia Commons to find photos, while a course is drafted (a second switch) and when you press Look again. [SECURITY.md](../SECURITY.md) lists every connection |
+| Where your work is kept | Your OpenAI account; personal chats can be used for training unless you turn it off | Your Google account; for adults, Keep Activity is on by default and that activity is used for training | Your university's account; Anthropic's consumer rules on training do not apply to it | On your own disk: the library is one file, and your keys are in a second file beside it. If you turn on sync, the server you connect to keeps a copy it can read. What the model has to read (course material, chat messages, answers it grades) goes to the model provider you connect, under that provider's terms; with a model on your own computer it stays there. A talk with the tutor out loud, off until you turn it on, goes to Google with your own Gemini key. Search queries made from topic titles and the course's goal go to DuckDuckGo, Wikipedia, GitHub and any search service you add, while a course is drafted (one switch turns that off) and when you press Find resources. When an assistant answer looks something up, words from your question go to the same search services (a switch turns that off too). For a topic learned by sight, the names of its examples go to Wikimedia Commons to find photos, while a course is drafted (a second switch) and when you press Look again. [SECURITY.md](SECURITY.md) lists every connection |
 | To start | Sign in on the web or the phone app | Sign in with a Google account, on the web or the phone app | Your university must have Claude for Education; you sign in with its email | Install it on your computer and connect a model |
 | What it costs | Study mode, quizzes and flashcards are on every plan, the free one included | Free to start; paid plans allow more study notebooks. Students aged 18 or over in the countries Google lists who claim the offer by 31 December 2026 get a paid plan free for a year | Paid by the university | The app is free. A hosted model is paid per use under your own key, or runs on a ChatGPT plan you already have; a model run on your own computer costs nothing more |
 
@@ -291,6 +294,9 @@ Cited in the text only:
 - Rawson, K. A. & Dunlosky, J. (2011). Optimizing schedules of retrieval practice for durable and
   efficient learning: how much is enough? *Journal of Experimental Psychology: General* 140(3).
   <https://doi.org/10.1037/a0023956>
+- Rohrer, D., Dedrick, R. F., Hartwig, M. K. & Cheung, C.-N. (2020). A randomized controlled trial
+  of interleaved mathematics practice. *Journal of Educational Psychology* 112(1), 40-52.
+  <https://doi.org/10.1037/edu0000367>
 - Slavin, R. E. (1987). Mastery learning reconsidered. *Review of Educational Research* 57(2).
   <https://doi.org/10.3102/00346543057002175>
 - St Hilaire, K. J., Chan, J. C. K. & Ahn, D. (2023). Guessing as a learning intervention: a

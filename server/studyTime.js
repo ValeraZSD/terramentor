@@ -18,7 +18,9 @@
 // **Bounded, never trusted.** An entry is refused (and counted) unless its topic
 // exists, its activity is in STUDY_ACTIVITIES, its hour is real, no later than
 // the next one and no older than OLDEST_MS, and its milliseconds are whole and
-// fit in an hour. A row is capped at the hour it is in.
+// fit in an hour. An entry that carries its topic's `uuid` (a page keeps what it
+// could not send) is refused when the number is another topic's by now. A row is
+// capped at the hour it is in.
 
 import db from './database.js';
 import { answerClockShift, answerIs } from './answerTime.js';
@@ -84,7 +86,7 @@ function statements() {
         rememberFlush: db.prepare('INSERT OR IGNORE INTO study_time_flushes (id, at) VALUES (?, ?)'),
         forgetFlush: db.prepare('DELETE FROM study_time_flushes WHERE id = ?'),
         forgetFlushes: db.prepare('DELETE FROM study_time_flushes WHERE at < ?'),
-        nodeExists: db.prepare('SELECT 1 FROM live_nodes nodes WHERE id = ?'),
+        nodeUuid: db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck(),
         deviceHour: db.prepare('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ?').pluck(),
         add: db.prepare(`
             INSERT INTO study_time (node_id, hour, activity, active_ms, device) VALUES (?, ?, ?, ?, ?)
@@ -170,7 +172,7 @@ function validEntry(e, now, shift) {
     const start = named + shift;
     if (start > now + HOUR_MS || start < now - OLDEST_MS) return null;
     if (!Number.isInteger(ms) || ms <= 0 || ms > HOUR_MS) return null;
-    return { nodeId, activity, hour: hourKeyOf(start), ms };
+    return { nodeId, activity, hour: hourKeyOf(start), ms, uuid: e.uuid };
 }
 
 /**
@@ -204,7 +206,8 @@ export function recordStudyTime(body, { now = Date.now() } = {}) {
         const device = studyTimeDevice(db);
         for (const raw of entries) {
             const e = validEntry(raw, now, shift);
-            if (!e || !s.nodeExists.get(e.nodeId)) { dropped++; continue; }
+            const uuid = e && s.nodeUuid.get(e.nodeId);
+            if (!uuid || (e.uuid !== undefined && e.uuid !== uuid)) { dropped++; continue; }
             // One device studies at most an hour in an hour, over every topic
             // and activity (two pages open at once count once); a synced copy
             // holds every device to the same (syncWire.js).

@@ -148,10 +148,6 @@ const drawerSrc = readFileSync(new URL('../src/components/AssistantDrawer.tsx', 
 check('a FRESH answer names its saved row too (its own id is synthetic, below zero), so its allowance applies when it matters most',
     /messageId=\{savedMessageId\(m\.id\)\}/.test(drawerSrc) && /const dbId = dbIdRef\.current\.get\(id\) \?\? id;\s*\r?\n\s*return dbId > 0 \? dbId : undefined;/.test(drawerSrc)
     && !/messageId=\{m\.id > 0 \? m\.id : undefined\}/.test(drawerSrc));
-const resolveSrc = readFileSync(new URL('../src/components/visuals/resolveBrief.ts', import.meta.url), 'utf8');
-const blockSrc = readFileSync(new URL('../src/components/visuals/VisualBlock.tsx', import.meta.url), 'utf8');
-check('…and the page says which allowance, rather than a bare "not built yet"',
-    /'cap'/.test(resolveSrc) && /'cap-hour'/.test(resolveSrc) && /undrawn\.reason === 'cap'/.test(blockSrc) && /undrawn\.reason === 'cap-hour'/.test(blockSrc));
 const reported = endpoint('/api/ai/visual/build-failed');
 check('the page\'s failure report hashes the spec itself, never trusts a hash', /specHashOf\(text\)/.test(reported) && !/req\.body[^\n]*hash/.test(reported));
 

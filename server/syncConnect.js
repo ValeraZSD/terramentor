@@ -60,10 +60,10 @@ export function returnAddressOk(url) {
 }
 
 /** The computer name a page may show: printable, one line, at most 80 characters. */
-export function cleanName(name) {
+export function cleanName(name, unnamed = 'Computer') {
     // eslint-disable-next-line no-control-regex
     const s = String(name ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
-    return s.slice(0, 80) || 'Computer';
+    return s.slice(0, 80) || unnamed;
 }
 
 /**

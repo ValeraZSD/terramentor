@@ -179,8 +179,8 @@ is enforced **in the host**, never inside the sandbox.
 |---|---|---|
 | `read:card` | the flashcard being drawn (front, back, extra, media refs, FSRS state) | a card face; the media arrives as blob URLs the host mints, never as paths |
 | `read:node` | the topic in view (title, overview, material, resources, mastery summary) | a panel or practice format |
-| `read:mastery` | the mastery record of the topics in scope | never the whole library; scope = the current project unless `read:library` |
-| `read:library` | project list, topic tree, deck counters | the atlas-shaped read; heavy, shown as a separate grant |
+| `read:mastery` | the mastery record of the topics in scope | never the whole library; scope = the current course unless `read:library` |
+| `read:library` | course list, topic tree, deck counters | the atlas-shaped read; heavy, shown as a separate grant |
 | `read:settings:<key>` | one named setting | key must be on a public list; auth and AI-endpoint keys are not on it |
 | `write:evidence` | record a mastery observation for a node in scope | goes through `updateMasteryFromAttempt` with its validation; evidence carries `source: addon:<id>`, so it can be withdrawn on uninstall |
 | `write:review` | rate a flashcard | goes through the same `PUT` the review screen uses; `review_log.source = addon:<id>` |
@@ -192,7 +192,7 @@ is enforced **in the host**, never inside the sandbox.
 Deliberately absent, and each absence is a decision: **no `fetch` and no `open:url`** (a link an
 add-on wants the learner to follow is data in its manifest, rendered by the host as a normal
 external link with the destination printed, exactly like a search provider); **no `write:node`**
-(an add-on does not edit the learner's curriculum or notes; a content pack *adds* a project the
+(an add-on does not edit the learner's curriculum or notes; a content pack *adds* a course the
 learner can delete, it never edits one); **no `write:settings`** for the AI endpoint, the auth
 gate, the mastery gate mode, FSRS/BKT parameters or the daily limits; **no clipboard, no
 notifications, no fullscreen**; **no access to another add-on**.
@@ -245,7 +245,7 @@ All four are formats the app already reads. A course template is the plain-JSON 
 importer takes (`normalizeImportProject` / `normalizeImportTree`, with the same repairs and the
 same `warnings[]`), a deck is a `.studyvault` or `.apkg`, a drill bank is a list of `DrillSpec`
 item banks keyed by topic title, a question bank is the quiz shape `finalizeQuiz` writes. A part
-of these kinds **creates a project** (or attaches drills/questions to topics matched by title,
+of these kinds **creates a course** (or attaches drills/questions to topics matched by title,
 the way the material merge matches) and is otherwise inert: no code, no capability, and undo is
 the delete the learner already has. Progress never ships; the export contract is unchanged.
 
@@ -264,7 +264,7 @@ rendered markdown goes through the sanitizer.
 One HTML file, run in the widget sandbox, with the same contract a compiled widget has plus a
 message API scoped by its capabilities:
 
-- **`card_face`** replaces the front/back rendering of flashcards on a project (or on cards
+- **`card_face`** replaces the front/back rendering of flashcards in a course (or on cards
   carrying a tag). Receives the card through `read:card`; reports "flip" and nothing else. The
   rating buttons, the undo, the audio chain and the keyboard remain the host's, since a face that
   could rate cards could rate them wrong. Use: a pitch-accent renderer, a chess-position face, a
@@ -275,7 +275,7 @@ message API scoped by its capabilities:
   weighs it as a **drill** (practice: it tunes the estimate and the gate never counts it), because a sandbox's
   word about what the learner knows is a claim, not proof. Use: a typing tutor, a dictation, a
   map quiz, a listening exercise over the card's own audio.
-- **`panel`** is a tab in the workspace rail or a card on the project dashboard. Receives what its
+- **`panel`** is a tab in the workspace rail or a card on the course dashboard. Receives what its
   capabilities allow and draws whatever it likes inside its frame. Use: a kanji stroke-order
   panel, a "what did I do this week" chart, a subject-specific reference sheet.
 - **`visual`** is a renderer for a new fence language, so the tutor can be told about it and
@@ -325,7 +325,7 @@ hostile bundle:
 
 - reach the network, in any form (fetch, image, font, form, link the host does not render);
 - read or write anything it was not granted, including another add-on's storage;
-- edit the learner's notes, overviews or curriculum (content packs *add* a project; they never
+- edit the learner's notes, overviews or curriculum (content packs *add* a course; they never
   edit one);
 - rate a card, record evidence or change a setting except through a host-validated message under
   a granted capability, stamped with its id;
@@ -399,21 +399,21 @@ effort.
 
 ---
 
-## The marketplace of finished projects
+## The marketplace of finished courses
 
-Separate from add-ons and needing none of the security machinery, because a finished project is
+Separate from add-ons and needing none of the security machinery, because a finished course is
 data the importer already normalises: a completed curriculum or deck someone else built. The
 export formats exist (`.studyvault`, the plain JSON course, `.apkg`), the private/public split is
 a settled contract (curriculum ships, personal notes are opt-in), and `projects.uuid` +
 `projects.version` already answer "is this the same course, and is it newer than mine?".
 
-What projects need that add-ons do not:
+What courses need that add-ons do not:
 
 - **A rating**: the same percentage-with-count rule as above.
 - **Versioning with an upgrade path.** This is the hard part and a real feature: merging a new
   edition into a course the learner holds progress against means deciding what happens to a
   renamed topic, a deleted one, and the mastery evidence attached to it. `POST /api/import`
-  deliberately always creates a *new* project today and says when a twin exists.
+  deliberately always creates a *new* course today and says when a twin exists.
 - **Upload and download**, which is the part that stops being local-first. Publishing is an
   outbound action the learner takes deliberately, on an artifact they can inspect first; nothing
   about it may become automatic, and nothing about it may run at startup.

@@ -13,6 +13,7 @@ import { StatusDot } from './SettingsParts';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
+import { announce } from '../../utils/a11y';
 
 // The hosted search backends. Their keys are write-only — Settings types a
 // replacement and never reads the stored value back.
@@ -87,6 +88,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     // in one an older build made (server/database.js); the model decides per
     // question whether to search, and each answer shows what it searched for.
     const [webSearch, setWebSearch] = useState(false);
+    const snapshotTaken = useRef(false);
     const searxngInputRef = useRef<HTMLInputElement>(null);
     const searxngSkipBlurRef = useRef(false);
     // The settings read tells what the server holds only if no address write
@@ -125,6 +127,11 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
     useEffect(() => {
         if (!snapshot?.ok) return;
         const settings = snapshot.values;
+        setWebSearch(settings.ai_web_search === 'on');
+        // A table read again brings only the switch: the address and the keys
+        // are this section's own, and a key found to work stays so.
+        if (snapshotTaken.current) return;
+        snapshotTaken.current = true;
         api.getSearchKeys().then(status => {
             setSearchKeySaved({
                 tavily: !!status.tavily, brave: !!status.brave, jina: !!status.jina,
@@ -166,7 +173,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // write that was out when Settings opened has come back since.
             setSearxngUrl((current) => current || (searxngEditedRef.current ? '' : searxngAhead));
         }
-        setWebSearch(settings.ai_web_search === 'on');
     }, [snapshot]);
 
     // Hosted search backends: save on blur (an empty field blurring out does
@@ -179,7 +185,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await api.setSearchKey(p, value);
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: value };
             setSearchKeySaved(s => ({ ...s, [p]: true }));
-            addToast('success', tr("Search key saved"));
+            announce(tr("Search key saved"));
             // Saving is the moment the answer is wanted, and a key is typed
             // once — so the one request a test costs is spent here rather than
             // leaving a green-looking row that has never been asked anything.
@@ -212,8 +218,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: '' };
             setSearchKeyInputs(s => ({ ...s, [p]: '' }));
             setSearchKeySaved(s => ({ ...s, [p]: false }));
+            announce(tr("Search key removed"));
             setSearchKeyStatus(s => ({ ...s, [p]: { state: 'none' } }));
-            addToast('success', tr("Search key removed"));
         } catch (e: any) {
             addToast('error', tr("Failed to remove search key"), e?.message);
         }
@@ -232,7 +238,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         const sent = searxngUrl;
         try {
             await writeSearxng(sent);
-            addToast('success', tr("SearXNG URL saved"));
         } catch (e) {
             console.error('Autosave searxng_url failed:', e);
             addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
@@ -271,7 +276,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         setSearxngUrl(SEARXNG_DEFAULT_URL);
         try {
             await writeSearxng(SEARXNG_DEFAULT_URL);
-            addToast('success', tr("SearXNG URL set to default"));
         } catch (e) {
             console.error('Failed to set default searxng_url:', e);
             addToast('error', tr("Failed to set default SearXNG URL"), e instanceof Error ? e.message : undefined);
@@ -290,9 +294,6 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
         try {
             await api.setSetting('ai_web_search', enabled ? 'on' : 'off');
             useStore.setState({ aiWebSearch: enabled });
-            addToast('success', tr("Saved"), enabled
-                ? tr("The assistant will look things up when it judges it is needed. Each answer says what it searched for.")
-                : tr("Answers stay local. Nothing is sent to a search engine."));
         } catch (e: any) {
             setWebSearch(previous);
             addToast('error', tr("Failed to save"), e.message);
@@ -328,7 +329,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         // Under the switch it is about, folded: read once.
                         more={
                             <Explain summary={tr("What is sent")}>
-                                {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine.")}
+                                {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine. Photos for answers are looked up on Wikimedia Commons under the same switch.")}
                             </Explain>
                         }
                     />
@@ -405,7 +406,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                     it: that one, opened inside this opened row, was
                                     a block inside a block. */}
                                 <p className="mb-4 max-w-prose text-sm text-muted">
-                                    {tr("A key joins that engine to every search, on top of the built-in ones — stored in your database, sent only to its own service.")}
+                                    {tr("A key joins that engine to every search, on top of the built-in ones. It is stored on this computer, outside your library, and sent only to its own service.")}
                                 </p>
                                 {/* THREE CARDS ACROSS, not three stacked rows. They
                                     are the same control three times over — one

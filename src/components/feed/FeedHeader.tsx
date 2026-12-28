@@ -15,6 +15,8 @@ import { LABEL, MISSES } from '../plan/verdict';
 
 interface Props {
     header: FeedHeaderData;
+    /** A day off: only the date. What was done and what is due are for other days. */
+    resting?: boolean;
 }
 
 
@@ -40,7 +42,7 @@ function shortProjectName(name: string): string {
  * chip opens the plan that holds the date it names. The course itself opens from
  * its heading below (`CourseBlock`).
  */
-export default function FeedHeader({ header }: Props) {
+export default function FeedHeader({ header, resting = false }: Props) {
     const { t } = useTranslation();
     const openPlan = useStore(s => s.setShowScheduleModal);
     const [showActivity, setShowActivity] = useState(false);
@@ -54,7 +56,7 @@ export default function FeedHeader({ header }: Props) {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
     });
     const { stats, deadline } = header;
-    const done = stats.itemsDoneToday;
+    const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
     const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.
@@ -75,13 +77,13 @@ export default function FeedHeader({ header }: Props) {
         // hid a band of the page pattern until it scrolled off. Its rule is
         // the column's width, like the course header's under it.
         <>
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="max-w-2xl mx-auto px-4">
             <div className="pt-3 pb-2 border-b border-line">
                 {/* The date, then the chips on their own line. */}
                 <div className="flex flex-col gap-y-1">
                     <h2 className="text-sm sm:text-lg font-bold text-strong truncate max-w-full">{dateLabel}</h2>
 
-                    <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                    {!resting && <div className="min-w-0 flex flex-wrap items-center gap-1.5">
                         {/* One chip for the day: what was done and how long it took,
                             live as the study clock counts. How many were right and
                             how many cards are in the panel it opens. Nothing done yet
@@ -127,7 +129,7 @@ export default function FeedHeader({ header }: Props) {
                             </Chip>
                             );
                         })()}
-                    </div>
+                    </div>}
                 </div>
             </div>
         </div>
