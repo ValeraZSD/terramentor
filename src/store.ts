@@ -39,6 +39,7 @@ import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
+import { coursesListed } from './offline/keepAll';
 import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
@@ -2822,7 +2823,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
-            if (!here) noteLibrary(projects);
+            if (!here) { noteLibrary(projects); coursesListed(projects); }
             // The computer does not count the answers that still wait; the rows shown from this device do, so their counts stay until those are sent.
             const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
