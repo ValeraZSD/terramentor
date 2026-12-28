@@ -456,7 +456,7 @@ section('the feed retries a busy endpoint, never a refusal');
     const at = (status, text) => Object.assign(new Error(`Chat request to http://127.0.0.1:35030/v1 failed (${status}): ${text}`), { status });
     const ollama = (status, text) => Object.assign(new Error(text), { name: 'ResponseError', status_code: status });
     for (const [want, err] of [
-        [false, at(400, 'no such model')], [false, at(401, 'invalid key')], [false, at(400, 'upstream said 502 once, but this request is malformed')],
+        [false, at(400, 'no such model')], [false, at(401, 'invalid key')], [false, at(400, 'malformed request, upstream returned 502 before')],
         [true, at(503, 'overloaded')], [true, at(502, 'bad gateway')], [true, at(400, 'rate limit reached for this key')],
         [true, new Error('fetch failed')], [true, new Error('Chat request failed (504)')],
         [true, new Error('stream ended: upstream answered 503 Service Unavailable')], [true, new Error('stream ended: upstream returned 503.')],
