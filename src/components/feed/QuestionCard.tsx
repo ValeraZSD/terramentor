@@ -8,6 +8,8 @@ import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
+import { Explain } from '../ui/Disclosure';
+import Markdown from '../Markdown';
 import ReportItem, { FLAG_FLOAT_XS, FLAG_IN_ROW, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { isolate } from '../../utils/direction';
@@ -139,6 +141,16 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     const openTopic = () => openProjectNode(card.projectId, card.nodeId);
 
+    // Practice from weak topics: a miss may need the topic again, not only the key.
+    const overview = card.kind === 'question' ? card.overview : undefined;
+    const reading = overview && (
+        <Explain summary={t("Topic overview")} className="mt-3">
+            <div data-ai-written={overview.writtenBy ? (overview.writtenBy.model ?? '') : undefined}>
+                <Markdown content={overview.markdown} nodeId={card.nodeId} autoBuild={false} className="text-sm leading-6" />
+            </div>
+        </Explain>
+    );
+
     // A kept answer is already on its way: no Continue to send it a second time.
     const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
         <ActionLine end className="mt-4">
@@ -217,7 +229,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             onOpenNode={place && !graded ? undefined : openTopic}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
+                surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} reading={reading} onDraft={clock.input}
                 onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
             {continueButton}
         </FeedCardShell>

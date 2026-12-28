@@ -313,6 +313,10 @@ console.log('\n--- practising the weakest topics of a course ---');
         [from(one).Friction, from(one).Torque, one.items.every(i => i.kind === 'question' && i.practice && i.mixed)], [5, 5, true]);
     check('...the page is told what it practises and how many questions are left',
         [one.weakest?.title, one.weakest?.left, one.exhausted], ['Forces', 6, true]);
+    db.prepare('UPDATE nodes SET description = ?, generated_by = ? WHERE id = ?').run(' Friction opposes sliding. ', '{"model":"m1"}', friction);
+    const overviews = new Map(round().items.map(i => [i.nodeId, i.overview]));
+    check('a question brings its topic\'s Overview and who wrote it, or nothing', [overviews.get(friction), overviews.get(torque)],
+        [{ markdown: 'Friction opposes sliding.', writtenBy: { model: 'm1' } }, undefined]);
     const held = one.items.map(i => i.key);
     check('a pull in the middle of a round adds nothing', round({}, held).items.length, 0);
     const two = round({ rounds: 2 }, held);

@@ -1376,6 +1376,8 @@ export interface FeedQuestionCard extends FeedCardCommon {
     practice?: boolean;
     /** One of a set that mixes topics: a card of its own, which names its topic once it is answered. */
     mixed?: boolean;
+    /** Its topic's Overview, offered under a miss; `writtenBy` when a model wrote it. */
+    overview?: { markdown: string; writtenBy?: { model: string | null } };
 }
 
 export interface FeedFlashcardCard {

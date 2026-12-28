@@ -824,12 +824,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // Who wrote that reading, for its 'Written by AI' mark: `{ model }` when a
     // model wrote the Overview or a Material note (`generated_by` covers a row's
     // description; the `notes` column is the learner's), else null. A blank
-    // stamp is none; a stamp is `aiProvenance()` JSON or a bare id.
-    const stampedModel = (s) => {
-        let v = s.trim();
-        if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
-        return typeof v === 'string' && v.trim() ? v.trim() : null;
-    };
+    // stamp is none.
     const overviewWriterOf = (f) => {
         const stamps = [];
         if (f.description?.trim()) stamps.push(nodeStampStmt.get(f.nodeId)?.generated_by);
@@ -1718,10 +1713,18 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
 }
 
+/** The model named by a row's `generated_by`: `aiProvenance()` JSON or a bare id. */
+function stampedModel(s) {
+    let v = s.trim();
+    if (v.startsWith('{')) { try { v = JSON.parse(v)?.model; } catch { v = null; } }
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+}
+
 /**
  * A page of practice from a course's weakest topics: saved questions only, in
  * one mixed set. A whole round fits any page, so the page is always the last
- * one until the learner asks for another round.
+ * one until the learner asks for another round. Each question brings its topic's
+ * Overview, offered under a miss: no model is needed to read it.
  */
 function weakestPage(projectId, { section = null, rounds = 1 }, excludeKeys, gate) {
     const held = new Set();
@@ -1731,6 +1734,12 @@ function weakestPage(projectId, { section = null, rounds = 1 }, excludeKeys, gat
     }
     const course = db.prepare('SELECT id, name, color FROM live_projects WHERE id = ?').get(projectId);
     const { questions, left, title, topics } = weakestRound(projectId, { section, rounds, held, gate });
+    const topicRow = db.prepare('SELECT description, generated_by FROM live_nodes nodes WHERE id = ?');
+    const overviewOf = (nodeId) => {
+        const { description, generated_by: stamp } = topicRow.get(nodeId) ?? {};
+        if (!description?.trim()) return {};
+        return { overview: { markdown: description.trim(), ...(stamp?.trim() ? { writtenBy: { model: stampedModel(stamp) } } : {}) } };
+    };
     const items = questions.map(({ quizId, index, question, nodeId, nodeTitle }) => ({
         key: `savedq-${quizId}-${index}`, kind: 'question', feedItemId: null,
         nodeId, projectId, projectName: course?.name, projectColor: course?.color, nodeTitle,
@@ -1738,6 +1747,7 @@ function weakestPage(projectId, { section = null, rounds = 1 }, excludeKeys, gat
         source: 'saved',
         practice: true,
         mixed: true,
+        ...overviewOf(nodeId),
     }));
     return {
         items, exhausted: true, topics: topicUuids(items), transfers: {}, placements: {},
