@@ -885,10 +885,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                         <div className="text-center py-6 space-y-3">
                             {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedMarks[c.key]).length, total: marked.length })}</p>}
                             {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}
-                            <div className="flex flex-wrap justify-center gap-2">
+                            <ActionLine className="justify-center">
                                 {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={practiseMore}>{tr("More practice")}</Button>}
                                 <Button variant={weakest?.left ? 'neutral' : 'primary'} onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
-                            </div>
+                            </ActionLine>
                         </div>
                     ) : generating && !revisitWriting ? (
                         // Reaching the end while the generator is mid-burst is not
@@ -956,7 +956,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
 function PracticeHeader({ section }: { section?: string | null }) {
     const { t } = useTranslation();
     return (
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="max-w-2xl mx-auto px-4">
             <div className="pt-gutter pb-2">
                 <h1 className="text-heading font-semibold text-strong">{t("Practise your weakest topics")}</h1>
                 {section && <p className="text-help text-secondary"><OwnLine>{section}</OwnLine></p>}
