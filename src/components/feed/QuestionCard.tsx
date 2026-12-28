@@ -185,7 +185,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             wideSubtitle={!!label}
             subtitle={(
                 <>
-                    {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
+                    {report && <span className={`${FLAG_FLOAT_XS} flex`}>{report}</span>}
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))
