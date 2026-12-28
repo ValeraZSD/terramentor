@@ -19,10 +19,13 @@
 //   6. SCALE-DRIFT        arbitrary spacing/radius values (p-[7px], rounded-[5px])
 //                         that sidestep the 4px scale. Font sizes and min-/max-/
 //                         w-/h- layout constraints are excluded (usually intentional).
+//   7. STOCK AI ICON      a sparkle, star-cluster or wand icon from lucide, or a
+//                         sparkle emoji outside the picker's table: every AI
+//                         product draws them, so they say nothing about the action.
 //
 //     node tools/style-lint.mjs                 # human report
 //     node tools/style-lint.mjs --json          # machine-readable
-//     node tools/style-lint.mjs --only conflict # one check (hardcoded|accent|dark|conflict|convention)
+//     node tools/style-lint.mjs --only conflict # one check (hardcoded|accent|dark|conflict|convention|scale|icon)
 //     node tools/style-lint.mjs --fail-on error # exit 1 if any error-level finding
 //
 // Static & heuristic: it reads resting classes only, and the documented rainbow
@@ -158,6 +161,7 @@ const opt = {
 const findings = [];
 const push = (f) => { if (!opt.only || opt.only === f.check) findings.push(f); };
 
+const STOCK_ICON = /sparkl|^(?:Lucide)?Stars(?:Icon)?$|^(?:Lucide)?Wand(?:2)?(?:Icon)?$/i;
 const HEX_RE = /#[0-9a-fA-F]{3,8}\b/;
 const files = walk(SRC);
 
@@ -169,6 +173,16 @@ for (const file of files) {
   const text = blankComments(readFileSync(file, 'utf8'));
   const rel = relative(ROOT, file).split(sep).join('/');
   const allowed = isAllowed(rel);
+
+  // --- 7: a stock AI icon, imported by name or written as the emoji ---
+  for (const m of text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]lucide-react['"]/g)) {
+    for (const name of m[1].split(',').map((n) => n.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]).filter((n) => STOCK_ICON.test(n))) {
+      push({ check: 'icon', level: 'error', file: rel, line: lineAt(text, m.index), token: name, msg: `${name} is the stock AI mark: draw the action itself` });
+    }
+  }
+  if (rel !== 'src/components/emojiData.ts' && text.includes('\u2728')) {
+    push({ check: 'icon', level: 'error', file: rel, line: lineAt(text, text.indexOf('\u2728')), token: '\u2728', msg: 'a sparkle emoji is the stock AI mark: draw the action itself' });
+  }
 
   for (const scope of extractScopes(text)) {
     const { line, tokens, raw } = scope;
@@ -269,14 +283,14 @@ for (const file of files) {
 // ---------------------------------------------------------------------------
 // Report.
 // ---------------------------------------------------------------------------
-const CHECK_LABEL = { hardcoded: 'HARDCODED', accent: 'ACCENT', dark: 'DARK-GAP', conflict: 'CONFLICT', convention: 'CONVENTION', scale: 'SCALE-DRIFT' };
+const CHECK_LABEL = { hardcoded: 'HARDCODED', accent: 'ACCENT', dark: 'DARK-GAP', conflict: 'CONFLICT', convention: 'CONVENTION', scale: 'SCALE-DRIFT', icon: 'AI ICON' };
 const byCheck = (c) => findings.filter((f) => f.check === c);
 const summary = {
   files: files.length,
   total: findings.length,
   errors: findings.filter((f) => f.level === 'error').length,
   warns: findings.filter((f) => f.level === 'warn').length,
-  hardcoded: byCheck('hardcoded').length, accent: byCheck('accent').length, dark: byCheck('dark').length, conflict: byCheck('conflict').length, convention: byCheck('convention').length, scale: byCheck('scale').length,
+  hardcoded: byCheck('hardcoded').length, accent: byCheck('accent').length, dark: byCheck('dark').length, conflict: byCheck('conflict').length, convention: byCheck('convention').length, scale: byCheck('scale').length, icon: byCheck('icon').length,
 };
 
 if (opt.json) {
@@ -285,7 +299,7 @@ if (opt.json) {
   const C = { r: '\x1b[31m', y: '\x1b[33m', g: '\x1b[32m', c: '\x1b[36m', d: '\x1b[2m', b: '\x1b[1m', x: '\x1b[0m' };
   console.log(`\n${C.b}Style consistency lint${C.x} ${C.d}(${summary.files} files scanned)${C.x}\n`);
   console.log(`${C.b}Summary${C.x}`);
-  console.log(`  ${summary.errors ? C.r : C.g}${summary.errors} error${C.x}   ${summary.warns ? C.y : C.g}${summary.warns} warn${C.x}   ${C.d}·${C.x}   hardcoded ${summary.hardcoded}  accent ${summary.accent}  dark-gap ${summary.dark}  conflict ${summary.conflict}  convention ${summary.convention}  scale ${summary.scale}\n`);
+  console.log(`  ${summary.errors ? C.r : C.g}${summary.errors} error${C.x}   ${summary.warns ? C.y : C.g}${summary.warns} warn${C.x}   ${C.d}·${C.x}   hardcoded ${summary.hardcoded}  accent ${summary.accent}  dark-gap ${summary.dark}  conflict ${summary.conflict}  convention ${summary.convention}  scale ${summary.scale}  icon ${summary.icon}\n`);
   if (!findings.length) {
     console.log(`${C.g}✓ No style inconsistencies found.${C.x}\n`);
   } else {

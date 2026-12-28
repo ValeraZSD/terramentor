@@ -263,6 +263,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;
@@ -1383,8 +1385,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -2023,6 +2025,14 @@ export const api = {
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
+
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
 
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {

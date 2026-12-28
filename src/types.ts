@@ -50,8 +50,9 @@ export interface DeckData {
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
     /** A deck made from a word list, while words still wait for a meaning
-     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
+     *  while its words are still to be chosen (`choosing`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -145,6 +146,9 @@ export interface Project {
      *  complete, so the leaf-status counters read 0% forever. */
     card_count?: number;
     seen_card_count?: number;
+    /** 1 while a word list of it waits for words or meanings: with no card yet
+     *  it is a deck all the same (`cardsOrWaiting`). */
+    list_waiting?: number;
     schedule?: ScheduleSummary;
     due_flashcard_count?: number;
     insights?: string | null;
@@ -590,7 +594,32 @@ interface OutlineEditRecord extends AssistantEditRecordBase {
     after: { steps?: OutlineStep[] };
 }
 
-export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
+/** What became of the deck a word list was made into (server/assistantEdits.js). */
+export interface AssistantWordListState {
+    /** The deck is still there. */
+    live: boolean;
+    cards: number;
+    /** Words with no card yet; while `choosing`, how many were asked for. */
+    words: number;
+    running: boolean;
+    /** It waits for the learner: stopped by them, or asked for too often. */
+    held: boolean;
+    /** Its words are not chosen yet; neither running nor held, choosing them failed. */
+    choosing: boolean;
+    /** Why the app took the empty deck away again: the learner has every word,
+     *  no word could be used, or they stopped it. */
+    ended?: 'owned' | 'none' | 'stopped';
+}
+
+/** A word list made into a deck: `targetId` is the deck. */
+interface WordListEditRecord extends AssistantEditRecordBase {
+    kind: 'word_list';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+    list: AssistantWordListState;
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord | WordListEditRecord;
 
 /** A place in a course's outline as a step names it; `new` = a section the same block makes. */
 export interface OutlinePlace { id: number | null; title: string; new?: boolean }
@@ -1606,11 +1635,16 @@ export interface AnkiSample {
     /** The real pictures and clips, already in the blob store — a sample card
      *  renders exactly what the imported card will. */
     media: { front: CardMediaRef[]; back: CardMediaRef[] };
+    /** The card asks for a covered part of its picture (server/pictureCovers.js). */
+    covers?: import('./utils/covers').CardCovers;
 }
 
 export interface AnkiStats {
     notes: number;
     cards: number;
+    /** Cards that ask for a covered part of a picture: without the pictures they stay out. */
+    coverCards?: number;
+    coverPictures?: number;
     skipped: number;
     withImages: number;
     withSounds: number;
@@ -1638,6 +1672,8 @@ export interface AnkiStats {
      *  server with the same function that will do the cutting — the client must
      *  never carry a second copy of that rule. 0 or 1 = the deck stays whole. */
     decks: { name: string; count: number; stages?: number }[];
+    /** What comes when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
+    withoutPictures?: Pick<AnkiStats, 'cards' | 'decks' | 'links' | 'skipped' | 'skipReasons'>;
     noteTypes: { name: string; count: number }[];
     /** reason -> how many notes were dropped for it. Never hidden. */
     skipReasons: Record<string, number>;
@@ -2638,6 +2674,8 @@ export interface AIStatus {
      *  that answers (`available` is the main model's alone), or an extension
      *  holds every model back for now (a spent allowance). */
     coursesNow?: boolean;
+    /** The same for a word list the assistant offers (the `questions` job writes it). */
+    wordsNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;

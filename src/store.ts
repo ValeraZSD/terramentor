@@ -890,7 +890,7 @@ let projectLoadSeq = 0;
  *  loadProjectData once the outline arrives). Each call takes a number; an
  *  answer older than the one on screen is not drawn over it, and the hub stays
  *  "loading" while any call for that course is still out, so one call failing
- *  while another is on its way does not flash "No Data Available". */
+ *  while another is on its way does not flash the failure page. */
 let dashboardSeq = 0;
 let dashboardShownSeq = 0;
 const dashboardPending = new Map<number, number>(); // seq -> projectId
@@ -970,6 +970,13 @@ export function setFeedReaderFront(read: (() => string | null) | null) {
  *  again, so a cold open sends one list request. loadProjects never reuses it:
  *  a refresh after a write must not be answered by a request sent before it. */
 let projectsRequest: Promise<Project[]> | null = null;
+/** Waits for the loads of the list that replaced `mine`, until none has replaced the last. */
+const newerProjects = async (mine: Promise<Project[]>) => {
+    for (let last = mine; projectsRequest && projectsRequest !== last;) {
+        last = projectsRequest;
+        await last.catch(() => undefined);
+    }
+};
 /** The words of a caught value: an error's message (from any realm), else the value itself. */
 const messageOf = (e: unknown): string => {
     const message = (e as { message?: unknown } | null)?.message;
@@ -2803,7 +2810,7 @@ export const useStore = create<AppState>((set, get) => ({
             // own; this caller waits for it, so it still reads a list at least
             // as new as the one it asked for.
             if (projectsRequest !== request) {
-                if (projectsRequest) await projectsRequest.catch(() => undefined);
+                await newerProjects(request);
                 return;
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
@@ -2826,6 +2833,12 @@ export const useStore = create<AppState>((set, get) => ({
             }
         } catch (e: any) {
             set({ loading: false });
+            // As above: a newer load owns the list, and this caller waits for it.
+            if (projectsRequest !== request) {
+                await newerProjects(request);
+                return;
+            }
+            set({ projectsLoadError: e ?? new Error('') });
             // A backgrounded phone (PWA switched away, screen off) drops in-flight
             // fetches; the 3s poll then piles up failures that all surface at once
             // on resume. Nothing is wrong and nothing is actionable — the next tick
@@ -2833,7 +2846,6 @@ export const useStore = create<AppState>((set, get) => ({
             // actually triggered (app start, manual refresh) reports.
             // A newer load (one started while this one's probe was out) owns
             // the list and says its own failure.
-            if (projectsRequest === request) set({ projectsLoadError: e ?? new Error('') });
             if (silent || await lostWithServer(e) || projectsRequest !== request) return;
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.
@@ -3433,7 +3445,7 @@ export const useStore = create<AppState>((set, get) => ({
         // this load painted over that selection with nobody left to redo it.
         // The study hub goes with it, and is marked as coming: the dashboard's first
         // render lands before its effect asks for it, and without the mark it read
-        // "nothing loading, nothing loaded" as "No Data Available" for a frame.
+        // "nothing loading, nothing loaded" as an empty page for a frame.
         set(get().currentProjectId === id
             ? { loading: true }
             : { loading: true, currentProjectId: id, nodes: [], tree: [], dashboardData: null, dashboardLoading: true, paceData: null });
@@ -4182,6 +4194,8 @@ export const useStore = create<AppState>((set, get) => ({
             console.error('Failed to load dashboard:', e);
             dashboardPending.delete(seq);
             if (get().currentProjectId === projectId) set({ dashboardLoading: dashboardStillLoading(projectId) });
+            // A newer answer is on screen: this older failure says nothing of it.
+            if (seq < dashboardShownSeq) return { success: true };
             return { success: false, error: e?.message, cause: e ?? new Error('') };
         }
     },
