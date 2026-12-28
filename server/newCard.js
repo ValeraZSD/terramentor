@@ -73,7 +73,8 @@ export function addNewCard({ nodeId, front, back, again = false }, files = {}) {
 
     /** @param {Side} side */
     const hashes = (side) => kept.filter(f => f.side === side).map(f => f.hash).sort().join();
-    const same = /** @type {CardRow[]} */ (db.prepare('SELECT * FROM live_flashcards flashcards WHERE node_id = ? ORDER BY id').all(topic.id))
+    // A card of a covered picture asks for a part of it (server/coverCards.js), not this question.
+    const same = /** @type {CardRow[]} */ (db.prepare('SELECT * FROM live_flashcards flashcards WHERE node_id = ? AND cover_set IS NULL ORDER BY id').all(topic.id))
         .filter(c => plain(c.front) === plain(words.front) && storedFiles(c.media, 'front') === hashes('front'));
     const twin = same.find(c => c.front.trim() === words.front && c.back.trim() === words.back && storedFiles(c.media, 'back') === hashes('back'));
     if (twin) return { card: twin, existed: true };

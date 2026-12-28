@@ -101,7 +101,7 @@ function failureOf(err) {
 export function createSyncDriver(deps) {
     const {
         db, stores, appBase, readSecret, writeSecret, openBrowser = null, fetch: fetchImpl = globalThis.fetch,
-        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {},
+        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {}, afterRows = () => {},
     } = deps;
 
     const s = {
@@ -132,6 +132,8 @@ export function createSyncDriver(deps) {
         // Lines or files the account had no room for: tried again on this
         // clock, since no edit or news may come to start a round when room is made.
         heldRetryAt: null,
+        // What the rows left could not be put right: a round tries again then.
+        repairAt: null,
         // The next round that only the files ask for: one still to come, else the
         // daily recheck. `filesTries` counts those rounds since a new file was waited for.
         filesAt: null,
@@ -243,6 +245,11 @@ export function createSyncDriver(deps) {
         return round(master);
     }
 
+    /** From the start, and while a round is on its way: the app may close, or the round fail, between the last rows and what follows them. */
+    let owesAfterRows = true;
+    // How often in a row that failed. No edit or news may come to start the round that tries it again.
+    let repairFailures = 0;
+
     async function round(master) {
         let mark = null;
         try { mark = (await master.news(deviceId(db)))?.mark ?? null; } catch (err) {
@@ -251,13 +258,36 @@ export function createSyncDriver(deps) {
         s.notices.delete('library_full');
         // The backup is taken once the whole of the account's library is
         // here, just before the two change places.
+        const owed = owesAfterRows;
+        owesAfterRows = true;
         const rows = firstCopyOf(db) === 'replace'
             ? await replaceRound(db, master, { now: now(), beforeSwap: backupHere })
             : await syncRound(db, master, { now: now(), askOnNewMaster: true });
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
         // A replace changes this library also when the account's is empty.
-        if (rows.applied > 0 || rows.swapped) s.changes++;
+        const came = rows.applied > 0 || rows.swapped;
+        if (came) s.changes++;
+        // A round the master stopped wrote no rows. What is owed waits for one that does:
+        // put right on the rows of before, it would go up over what the account holds by now.
+        if (rows.paused) owesAfterRows = owed;
+        // What rows that came one by one leave to put right here. Never what fails a round.
+        else if (!came && !owed) owesAfterRows = false;
+        else {
+            try {
+                // Put right after the round that brought them: the screens hear of it now.
+                if (afterRows() > 0 && !came) s.changes++;
+                owesAfterRows = false;
+                repairFailures = 0;
+                s.repairAt = null;
+            } catch (err) {
+                // Some of it may be written: the screens hear of that now.
+                if (!came) s.changes++;
+                repairFailures++;
+                s.repairAt = now() + BACKOFF_MS[Math.min(repairFailures, BACKOFF_MS.length) - 1];
+                log(`after the rows: ${err?.message ?? err}`);
+            }
+        }
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
             s.paused = rows.paused;
@@ -727,7 +757,7 @@ export function createSyncDriver(deps) {
         }
         Object.assign(s, {
             connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, heldRetryAt: null, filesAt: null, filesWaited: new Set(), filesTries: 0, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, repairAt: null, filesAt: null, filesWaited: new Set(), filesTries: 0, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
@@ -759,6 +789,7 @@ export function createSyncDriver(deps) {
             return;
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
+        if (s.repairAt && t >= s.repairAt) { s.repairAt = null; kick('repair'); return; }
         // Further off than the wait that was set: the clock was set back since.
         if (s.filesAt && (t >= s.filesAt || s.filesAt - t > s.filesWait)) { s.filesAt = null; s.filesTries++; kick('files'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {

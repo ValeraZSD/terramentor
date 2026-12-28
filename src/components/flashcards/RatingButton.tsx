@@ -43,6 +43,8 @@ export function RatingButton({ rating, when, keycap, armed, label, className, ty
             aria-pressed={armed}
             className={cx(
                 'flex flex-col items-center justify-center gap-0.5 min-h-11 px-1 py-2 rounded-lg border',
+                // A phone on its side: one line, so the card gets the height.
+                '[@media(max-height:30rem)]:flex-row [@media(max-height:30rem)]:flex-wrap [@media(max-height:30rem)]:gap-x-1.5 [@media(max-height:30rem)]:gap-y-0 [@media(max-height:30rem)]:py-1',
                 'transition-colors [touch-action:manipulation] disabled:opacity-50 disabled:cursor-default',
                 style.bg, style.border, style.color, FOCUS_RING,
                 // Selected and waiting for the second press (Confirm before
