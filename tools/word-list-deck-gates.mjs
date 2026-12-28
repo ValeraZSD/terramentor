@@ -28,9 +28,10 @@
 //   7. a deck on any subject, with photos from a stand-in archive on the
 //      question or the answer: which photo is taken, what no photo or no
 //      archive leaves, and its credit through a course file and Anki;
-//   8. the ```words and ```deck blocks, read by the page and the server.
+//   8. the ```words and ```deck blocks, read by the page and the server;
+//   9. the ways into the word-list dialog.
 
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -60,8 +61,8 @@ const TRUTH = {
 };
 // Decks on a subject. Peru's capital is written wrong, and so is the magpie's look.
 const CAPITALS = { France: 'Paris', Spain: 'Madrid', Italy: 'Rome', Peru: 'Cusco', Chad: 'Ndjamena', Cuba: 'Havana' };
-// Told apart by a sign alone, and one whose question holds its answer with no space round it.
-Object.assign(CAPITALS, { C: 'Dennis', 'C++': 'Bjarne', 北京市: '北京' }, Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`Land ${i}`, `City ${i}`])));
+// Told apart by a sign or a letter alone, and five whose question holds the answer, in four scripts.
+Object.assign(CAPITALS, { C: 'Dennis', 'C++': 'Bjarne', Мой: 'my', Мои: 'mine', 北京市: '北京', 分子DNA携带: 'DNA', 中国有23个省: '23', 서울은: '서울', हिन्दी: 'हिन्दी' }, Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`Land ${i}`, `City ${i}`])));
 const LOOKS = { Blackbird: 'Black, with a yellow bill', Magpie: 'Small and wholly green' };
 for (const [land, city] of Object.entries(CAPITALS)) TRUTH[`Capital of ${land}?`] = land === 'Peru' ? 'Lima' : city;
 Object.assign(TRUTH, { [LOOKS.Blackbird]: 'Blackbird', [LOOKS.Magpie]: 'Siskin' });
@@ -86,6 +87,7 @@ let chooses = [[]];
 let onChoose = null; // called on every choosing call
 // A model that is away: a status the app does not ask again on, so no run sits out the pauses between retries.
 const DOWN = 403;
+let garbledPicks = 0; // how many of the next photo picks come back as no JSON
 let chooseFrom = 0;
 const prompts = { write: [], check: [], arbiter: [], choose: [], pick: [] };
 const stub = createServer((req, res) => {
@@ -110,7 +112,7 @@ const stub = createServer((req, res) => {
             content = JSON.stringify({ things: chooses[0] });
         } else if (/pick photos for a lesson/.test(system)) {
             prompts.pick.push(user);
-            content = JSON.stringify({ picks: [...user.matchAll(/^EXAMPLE (\d+)/gm)].map(m => ({ example: Number(m[1]), candidates: [1] })) });
+            content = garbledPicks-- > 0 ? 'I cannot help with that.' : JSON.stringify({ picks: [...user.matchAll(/^EXAMPLE (\d+)/gm)].map(m => ({ example: Number(m[1]), candidates: [1] })) });
         } else if (/one flashcard for each numbered|the answer side of each flashcard/.test(system)) {
             // A photo's card gets the line on how to tell the thing, any other a question.
             prompts.write.push({ system, user });
@@ -762,8 +764,8 @@ check('...is a deck in the language of its cards that teaches no language', same
 const more = await askDeck(named('Chad', 'Cuba'), { besides: capitals });
 check('...and another beside it is told what the first one asks', /Capital of France\? = Paris/.test(prompts.choose.at(-1).user) && cardsIn(more).length === 2, prompts.choose.at(-1).user);
 
-const signs = await askDeck(named('C', 'C++', '北京市'));
-check('...names that differ by a sign are two cards, and a question that holds its answer is none, in a script with no spaces too', same(cardsIn(signs).map(c => c.back), ['Dennis', 'Bjarne']), JSON.stringify(cardsIn(signs)));
+const signs = await askDeck(named('C', 'C++', 'Мой', 'Мои', '北京市', '分子DNA携带', '中国有23个省', '서울은', 'हिन्दी'));
+check('...names that differ by a sign or a letter are two cards, and a question that holds its answer is none, in a script with no spaces too', same(cardsIn(signs).map(c => c.back), ['Dennis', 'Bjarne', 'my', 'mine']), JSON.stringify(cardsIn(signs)));
 
 const BIRDS = [{ name: 'Blackbird', search: 'Turdus merula' }, { name: 'Magpie', search: 'Pica pica' }, { name: 'Wren', search: 'Troglodytes troglodytes' }];
 const birds = await askDeck(BIRDS, { name: 'Birds', pictures: 'front' });
@@ -780,6 +782,9 @@ check('a photo on the answer: the checked question with the photo behind it, and
     && italy?.back === 'Rome' && italy.media === null && deck.wordListStatus(beside) === null, JSON.stringify([france, italy]));
 const many = await askDeck(named('France', ...Array.from({ length: 24 }, (_, i) => `Land ${i}`)), { count: 20, pictures: 'back' });
 check('...also when the first batch makes every card that was asked for', cardsIn(many).length === 20 && !!cardsIn(many)[0].media && deck.wordListStatus(many) === null, JSON.stringify(deck.wordListStatus(many)));
+garbledPicks = 2;
+const unread = await askDeck(BIRDS.slice(0, 2), { name: 'Birds', pictures: 'front' });
+check('a photo pick that cannot be read is asked again, and is not taken for no photo', cardsIn(unread).length === 2, JSON.stringify([cardsIn(unread), garbledPicks]));
 archive = 'refuses';
 const unasked = await askDeck(named('Spain'), { pictures: 'back' });
 check('a search the archive refuses is not the archive being away', !/did not answer/.test(listTasks().find(t => t.projectId === unasked)?.errorKey ?? ''), JSON.stringify(listTasks()[0]));
@@ -841,6 +846,16 @@ check('a deck block is one proposal: the side of its photos, what it goes beside
     [{ subject: true, name: 'Birds', about: 'of Europe', translateTo: 'nl', pictures: 'front', besides: 12, count: reader.DECK_PHOTO_MAX }])
     && same(readDeck('name: Dates', 'photos: none', 'count: 90').map(d => [d.pictures, d.count]), [[null, 90]]) && readDeck('name: A', 'photos: answer')[0]?.pictures === 'back', JSON.stringify(readDeck('name: Birds')));
 check('...and the server draws the same ones', [['name: A'], ['about: b'], []].every(l => pageDraws('deck', l.join('\n')) === (readDeck(...l).length === 1)) && boxesIn(deckBlock(['name: A'])).length === 1);
+
+console.log('\n--- 9. the doors into the dialog ---');
+const src = (p) => readFileSync(fileURLToPath(new URL(p, root)), 'utf8');
+const zone = src('src/components/ProjectImportZone.tsx');
+check('the import zone takes .csv, .tsv and .txt files',
+    /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
+check('...and hands them to the word-list dialog, not the course importer',
+    /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
+check('the dialog is mounted once, at the root, and the New course import view opens it',
+    (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1 && /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
 
 stub.close();
 done();

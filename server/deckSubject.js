@@ -50,14 +50,26 @@ const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : 
 /**
  * Text as two of them are compared: letters, digits and signs ("C" is not
  * "C++"), without case or the accents of European scripts. A mark of another
- * script is part of its letter.
+ * script is part of its letter, and so are the ones that make й, ў and ї.
  * @param {unknown} s
  */
-const plainKey = (s) => (String(s ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .match(/[\p{L}\p{M}\p{N}]+|[\p{S}#*/%]|(?<=\d ?)-(?= ?\d)/gu) ?? []).join(' ');
+const plainKey = (s) => (String(s ?? '').normalize('NFKD').replace(/([иу]\u0306|і\u0308)|[\u0300-\u036f]/giu, '$1').normalize('NFC').toLowerCase()
+    .match(/[\p{L}\p{M}\p{N}]+|[\p{S}#*/%]|(?<=\d ?)-(?= ?\d)|(?<![^\s(])-(?=\d)/gu) ?? []).join(' ');
 const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-/** @param {string} text @param {string} part */
-const holds = (text, part) => (NO_SPACES.test(part) ? plainKey(text).includes(plainKey(part)) : ` ${plainKey(text)} `.includes(` ${plainKey(part)} `));
+const UNSPACED_RUN = new RegExp(`(?:${NO_SPACES.source}\\p{M}*)+`, 'gu');
+const HANGUL_END = /\p{Script=Hangul}{2}$/u;
+/**
+ * Does the text say the part? As whole words, where a Latin word or a number
+ * among letters written without spaces is a word of its own, and a Korean
+ * word may carry a particle.
+ * @param {string} text @param {string} part
+ */
+function holds(text, part) {
+    const said = plainKey(text), key = plainKey(part);
+    if (NO_SPACES.test(part)) return said.includes(key);
+    const words = ` ${said.replace(UNSPACED_RUN, ' $& ')} `;
+    return words.includes(HANGUL_END.test(key) ? ` ${key}` : ` ${key} `);
+}
 
 /** The writer's stamp, naming the fields it wrote. @param {string[]} fields */
 export const stampWith = (fields) => {

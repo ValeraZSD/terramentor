@@ -497,15 +497,16 @@ export async function planPhotos(project, topics, { signal, answered, known = []
     return out.map(t => ({ ...t, examples: t.examples.filter(e => e.answer) })).filter(t => t.examples.length);
 }
 
-/** For each example, the candidates the model picked, best first, by number. */
+/** For each example, the candidates the model picked, best first, by number; null when its answer cannot be read. */
 export async function choosePhotos(topicTitle, examples, { signal, answered } = {}) {
     const prompt = AI_PROMPTS.photo_choice(topicTitle, examples.map(e => ({
         subject: e.subject, shows: e.shows, candidates: e.candidates.map(c => ({ label: candidateLabel(c) })),
     })));
     const raw = await structureCall(prompt, { signal, label: 'photo choice', answered, callId: 'photos.choose' });
     const parsed = parseCreationJson(raw);
+    if (!Array.isArray(parsed?.picks)) return null;
     const picks = examples.map(() => []);
-    for (const p of Array.isArray(parsed?.picks) ? parsed.picks : []) {
+    for (const p of parsed.picks) {
         const e = Number(p?.example);
         if (!Number.isInteger(e) || e < 1 || e > examples.length) continue;
         for (const c of Array.isArray(p.candidates) ? p.candidates : []) {
@@ -758,7 +759,8 @@ async function pickFor(title, examples, run) {
     const withCandidates = examples.filter(e => e.candidates.length);
     if (!withCandidates.length) return;
     const chosen = await choosePhotos(title, withCandidates, { signal: run.signal });
-    withCandidates.forEach((e, i) => { e.picks = chosen[i]; });
+    // An answer nobody can read picked nothing: a deck asks again, a course goes on without.
+    withCandidates.forEach((e, i) => { e.picks = chosen?.[i] ?? []; if (!chosen && run.eachAlone) e.failed = true; });
 }
 
 /** Search, pick, look and keep, for one topic's pending examples. */
