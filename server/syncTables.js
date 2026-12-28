@@ -231,6 +231,8 @@ export const CHANGE_GROUPS = Object.freeze({
     resources: { place: ['node_id', 'position'], progress: ['completed'] },
     flashcards: {
         place: ['node_id'],
+        // The drawing with the picture it is true of. An edit of one part writes it to every card of the picture.
+        drawing: ['media', 'covers', 'cover_set'],
         schedule: ['difficulty', 'last_reviewed', 'next_review', 'review_count', 'ease_factor', 'last_interval',
             'stability', 'stability_fast', 'fsrs_difficulty', 'state', 'lapses', 'learning_steps'],
     },
