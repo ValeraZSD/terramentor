@@ -379,7 +379,7 @@ console.log('\n--- the row on a card too narrow for its words ---');
     for (const [copies, want, what] of [
         [[0, 0], 'Graph Fix Save', 'room for all of it: the name and both words'],
         [[99, 0], 'Fix Save', 'too narrow for all: the buttons keep their words, the name goes'],
-        [[99, 99], 'Graph', 'too narrow for the words: icons, and the name is back'],
+        [[99, 99], '', 'too narrow for the words: the icons alone'],
     ]) {
         globalThis.__widths = { block: 0, copies };
         const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'assistant' });

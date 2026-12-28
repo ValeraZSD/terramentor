@@ -1184,13 +1184,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const showSave = canSave || (status === 'pending' && !IFRAME_KINDS.has(kind));
 
     // What a narrow card draws of the row: all of it; else the buttons with
-    // their words, without the drawing's name; else the name and the icons.
+    // their words, without the drawing's name; else the icons alone.
     const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
     const rowGhostRef = useRef<HTMLDivElement>(null);
     const toolsGhostRef = useRef<HTMLDivElement>(null);
     const rowFits = useWordsFit(rowGhostRef, `${label}|${toolWords.join('|')}`);
     const toolsFit = useWordsFit(toolsGhostRef, toolWords.join('|'));
-    const nameShown = rowFits || !toolsFit;
+    const nameShown = rowFits;
     const ghost = (ref: RefObject<HTMLDivElement | null>, name: string) => (
         <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 px-4 text-xs overflow-hidden invisible pointer-events-none">
             <div data-word="" className="flex whitespace-nowrap">
