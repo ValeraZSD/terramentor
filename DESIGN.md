@@ -174,7 +174,7 @@ the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
-| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem | a dialog's foot (`DialogFooter`) |
+| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem, at the start or (`end`) the end. A button that stops short of its column fails `tools/axe-gates.mjs` | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |
 | `Chip`, `ChipLink` | a small label or filter | a button's job |
 | `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
@@ -216,6 +216,15 @@ but only when it goes wrong: say it then, once. Only when they ask: one press aw
   the pairs it is drawn on to `tools/design-system-gates.mjs` (or a
   `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
   then measures its pairs in every theme.
+- Do say a failure in three parts: what did not happen ("Your course isn't
+  finished yet"), why in one plain sentence, and the one button that helps,
+  with "Try again" beside a fix made elsewhere
+  (`failureReason` and `failureFix` in `src/utils/failureCause.ts`). A failure
+  is amber; red is for deleting, and for the small dot of a connection that
+  does not answer. Paused, closed or offline is not a failure
+  and raises no alarm.
+- Don't put a status code, an address, a model's raw reply or `e.message` on a
+  screen (`failureText`): they wait under a closed "Technical details".
 - Don't use a status colour for decoration, or the accent for anything that is
   not the action, the choice or a link.
 - Don't hide a theme decision in a component: if it needs `dark:`, it needs a

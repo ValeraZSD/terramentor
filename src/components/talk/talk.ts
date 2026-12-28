@@ -1,7 +1,7 @@
 // The running talk, page side: the microphone, the tutor's voice, and what the
 // screens show of it. A store of its own rather than a hook, because the talk
 // outlives the panel it was started in: with the assistant closed it goes on,
-// and the assistant's own button shows it (TalkOrb).
+// and one small control floats over every screen (TalkFloat).
 //
 // The engine, the key, the clock and the cost are the server's
 // (server/routes/talk.js). The page captures, plays and shows.
@@ -19,6 +19,7 @@ import type { LearnerPage } from '../../utils/learnerPage';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
 import type { PreparedBox, TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
+import { failureText } from '../../utils/failureText';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
 export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string; /** How many prepared changes stand with it. */ changes?: number }
@@ -44,6 +45,9 @@ interface Talk {
     conversationId: number | null;
     why: string;
     usd: number;
+    /** How long it had run at `liveAt`; read it with `talkMs`. */
+    liveMs: number;
+    liveAt: number;
     limitUsd: number;
     /** What going on past the limit allows. */
     moreUsd: number;
@@ -93,11 +97,19 @@ function preparedBefore(): PreparedBox[] {
 const RUNNING = { speaking: false, thinking: false, half: false, looking: null, heard: '', said: '', next: '' };
 
 export const useTalk = create<Talk>(() => ({
-    status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, feedItemId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
+    status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, feedItemId: null, conversationId: null, why: '', usd: 0, liveMs: 0, liveAt: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
     mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: preparedBefore(), showPrepared: false, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
+
+/** Its time runs, as the server counts it: while the link to the engine is up. */
+export const talkRuns = (s: Pick<Talk, 'phase' | 'linkUp'>): boolean => s.phase === 'live' && s.linkUp;
+/** How long the talk has run by now, pauses left out. */
+export const talkMs = (s: Pick<Talk, 'phase' | 'linkUp' | 'liveMs' | 'liveAt'>): number => s.liveMs + (talkRuns(s) ? Date.now() - s.liveAt : 0);
+// Paused or cut off here before the server has said so: the clock stands still at once.
+// A state from the server brings its own time, and may come in the same millisecond as the one before.
+useTalk.subscribe((s, was) => { if (s.liveAt === was.liveAt && s.liveMs === was.liveMs && talkRuns(s) !== talkRuns(was)) set({ liveMs: talkMs(was), liveAt: Date.now() }); });
 
 /** The tutor speaks 24 kHz. */
 const VOICE_RATE = 24000;
@@ -180,7 +192,7 @@ interface Run {
 let run: Run | null = null;
 /** The talk `turns` came from: it stays the last one after its end. */
 let lastTalk: string | null = null;
-/** How to read the page the learner is on, set by TalkLine: this store does not import the app's. */
+/** How to read the page the learner is on, set by TalkFloat: this store does not import the app's. */
 let readPage: () => LearnerPage | null = () => null;
 export const tellTalkPage = (read: () => LearnerPage | null) => { readPage = read; };
 let level = 0;
@@ -407,7 +419,8 @@ async function micPermission(): Promise<PermissionState | null> {
 
 /** Opens the microphone. The problem when it could not be. */
 async function openMic(r: Run): Promise<TalkProblem | null> {
-    if (r.mic) return null;
+    // Not after End either: the talk is still shown until the server has answered.
+    if (r.mic || r.held === 'end') return null;
     if (!navigator.mediaDevices?.getUserMedia) return { kind: 'mic-address' };
     const gen = ++r.micGen;
     let stream: MediaStream;
@@ -482,7 +495,7 @@ function takeState(r: Run, s: TalkSessionState & { conversationId?: number | nul
     if (!takesOver(r.lastState, s)) return false;
     r.lastState = { id: s.id, seq: s.seq };
     r.epoch = s.epoch;
-    set({ usd: s.usd, limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
+    set({ usd: s.usd, liveMs: s.liveMs, liveAt: Date.now(), limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
     // Made while this page heard nothing.
     if (s.conversationId != null && s.conversationId !== get().conversationId) set(p => ({ conversationId: s.conversationId, kept: p.kept + 1 }));
     takePrepared(s.prepared);
@@ -713,7 +726,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
     run = r;
-    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, feedItemId: 'feedItemId' in about ? about.feedItemId : null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
+    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, feedItemId: 'feedItemId' in about ? about.feedItemId : null, conversationId, why: '', usd: 0, liveMs: 0, liveAt: Date.now(), limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
     r.letGo.push(holdReload('talk'), () => screenOn(r, false));
     screenOn(r, true);
     // The conversation is kept as it was said, so leaving the page ends the talk and loses nothing.
@@ -768,7 +781,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         // The conversation was deleted meanwhile: trying again begins a new one.
         if ((err as { status?: number } | null)?.status === 404 && lastStart) { lastStart.conversationId = null; set({ conversationId: null }); }
         const data = (err as { data?: { reason?: string; talk?: number | null } } | null)?.data;
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '', reason: data?.reason, talk: data?.talk } });
+        set({ problem: { kind: 'server', text: failureText(err, ''), reason: data?.reason, talk: data?.talk } });
     }
 }
 
@@ -793,7 +806,7 @@ function pauseIfAway(): void {
 
 export async function pauseTalk(): Promise<void> {
     const r = run;
-    if (!r?.id || get().phase !== 'live') return;
+    if (!r?.id || get().phase !== 'live' || r.held === 'end') return;
     // Held from the press on, whether or not the server hears it at once.
     r.held = 'pause';
     r.pausedAt = playedMs(r);
@@ -849,7 +862,7 @@ export async function resumeTalk(): Promise<void> {
         if (get().phase !== 'paused') return pauseIfAway();
         // Still paused as shown: a server that did go on is told so, and the microphone stays off.
         r.held = 'pause';
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
+        set({ problem: { kind: 'server', text: failureText(err, '') } });
     }
 }
 
@@ -963,7 +976,7 @@ export async function sayInTalk(text: string): Promise<boolean> {
         void mine.said.then(() => onTheWay.delete(mine));
     }
     try { await sending; }
-    catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
+    catch (err) { if (run === r) set({ problem: { kind: 'server', text: failureText(err, '') } }); return false; }
     r.lastWords = Date.now();
     r.lastLoud = 0;
     // Anything changed in the field meanwhile stays, down to a space.

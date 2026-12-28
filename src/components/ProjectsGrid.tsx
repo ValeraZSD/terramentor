@@ -183,17 +183,21 @@ export default function ProjectsGrid() {
     // and a reload show the list.
     const location = useLocation();
     const navigate = useAppNavigate();
+    // The form with what a creation that made no project still holds, if one does.
+    const openCreate = useCallback(() => {
+        const taken = takeDraft();
+        if (taken) setDraft(taken);
+        setShowCreate(true);
+    }, []);
     // The same request carries a run's "Back": a creation that failed before it
     // made a project hands the form back with what was typed in it.
     useEffect(() => {
         const request = location.state as { create?: boolean; form?: boolean } | null;
         if (request?.create !== true) return;
         setToForm(request.form === true);
-        const taken = takeDraft();
-        if (taken) setDraft(taken);
-        setShowCreate(true);
+        openCreate();
         navigate(location.pathname, { replace: true, state: null });
-    }, [location.state, location.pathname, navigate]);
+    }, [location.state, location.pathname, navigate, openCreate]);
 
     // A file opened while the list shows is offered with this render's words and
     // import, not those of the render that subscribed.
@@ -323,7 +327,7 @@ export default function ProjectsGrid() {
             // This drop's flash only: the card may have been dropped again since.
             endDropFlashIf(`project:${draggedId}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 
@@ -345,7 +349,7 @@ export default function ProjectsGrid() {
         } catch (e: any) {
             endDropFlashIf(`project:${id}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 
@@ -440,7 +444,7 @@ export default function ProjectsGrid() {
                 phone, at which size: it never moves or shrinks before the
                 learner's eyes. */}
             {!inReorder && (
-                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                     {t("New course")}
                 </Button>
             )}
@@ -515,11 +519,11 @@ export default function ProjectsGrid() {
                                 />
                             </div>
                             {newCourse === 'new' ? (
-                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                                     {newWord}
                                 </Button>
                             ) : newCourse === 'plus' && (
-                                <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
+                                <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={openCreate} />
                             )}
                         </div>
                     )}
@@ -583,7 +587,7 @@ export default function ProjectsGrid() {
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
-                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                                 <LivingWater paused={showCreate || linkPage !== null || confirming} />
                                 {t("New course")}
                             </Button>

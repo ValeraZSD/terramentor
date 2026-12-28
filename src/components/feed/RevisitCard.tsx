@@ -5,6 +5,8 @@ import { Button } from '../ui/Button';
 import ActionLine from '../ui/ActionLine';
 import { useServerDown } from '../../hooks/useServerDown';
 import type { FeedRevisitCard } from '../../types';
+import { failureReason, lessonFailureFacts } from '../../utils/failureCause';
+import { LessonFailureActions } from './LessonPending';
 
 /**
  * Under a finished or skipped topic's kept lesson: practise from the topic's
@@ -63,9 +65,13 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                         : t("Writing the lesson")}
                 </p>
             ) : card.failed ? (
-                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
-                    {t("Could not write it")}
-                </p>
+                <>
+                    <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
+                        {t("This topic's lesson couldn't be written.")}{card.write?.reason ? ` ${failureReason(lessonFailureFacts(card.write), t)}` : ''}
+                    </p>
+                    {/* The press to try again is the one above. */}
+                    {card.write && <div className="flex flex-wrap gap-2 empty:hidden"><LessonFailureActions write={card.write} filled={false} /></div>}
+                </>
             ) : away ? (
                 <p className="text-sm text-secondary">
                     {t("A lesson can be written once your computer can be reached.")}

@@ -156,6 +156,8 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * it centred on that line. `FLAG_FLOAT` sits beside a 24px
  * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside
  * it must be plain blocks: a flex or overflow box is narrowed for its whole height.
+ * In a chapter its box ends where the text and the buttons do, so the flags, the
+ * header's icons and a lesson's thumbs stand in one column: no negative end margin.
  * Once reported it holds Undo, a button with an edge: it keeps its full height
  * there, or its edge crosses the words of the second line.
  */
@@ -165,7 +167,7 @@ export const FLAG_FLOAT_SM = 'float-end ms-2 -my-1.5 touch:-my-3 larger-ui:-my-3
 export const FLAG_FLOAT_XS = 'float-end ms-2 -my-2 touch:-my-3.5 larger-ui:-my-3';
 /** At the end of a flex label row (an eyebrow, a counter): the row keeps its
  *  text's height (about 20px) whatever the button's size, as `FLAG_FLOAT_SM`. */
-export const FLAG_IN_ROW = 'flex shrink-0 -my-1.5 touch:-my-3 larger-ui:-my-3 -me-1';
+export const FLAG_IN_ROW = 'flex shrink-0 -my-1.5 touch:-my-3 larger-ui:-my-3';
 
 /**
  * A model wrote this: said once where a whole course or set is shown (the
