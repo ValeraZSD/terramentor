@@ -164,6 +164,7 @@ const DUTCH = Buffer.from([
 // ---- the stub model -------------------------------------------------------------
 const bodies = [];
 let identityMode = 'keep';
+const AI_GOAL = 'Learn only how to prepare the soil and how to harvest.';
 /** What the plan names in "left_out", by the start of its title; null: no such field. */
 let leaves = null;
 const stage = (system) =>
@@ -187,6 +188,7 @@ function answer(st, system, user) {
         if (identityMode === 'name_from_files' && user.includes('"""(empty)"""')) {
             return JSON.stringify({ keep_name: false, name: 'Kitchen Gardening', keep_description: true, description: '', reason: 'named after the book' });
         }
+        if (identityMode === 'writes_goal') return JSON.stringify({ keep_name: true, name: '', keep_description: false, description: AI_GOAL, reason: 'none typed' });
         return JSON.stringify({ keep_name: true, name: '', keep_description: true, description: '', reason: 'both are good' });
     }
     if (st === 'thinking') return 'Plan: soil, then sowing, then harvest.';
@@ -336,6 +338,7 @@ if (NO_FILE_ONLY) {
 const { buildSourceMap, printedContents } = await import(`${B}sourceMap.js`);
 const { extractText } = await import(`${B}extract.js`);
 const material = await import(`${B}sourceMaterial.js`);
+const { topicsFrom } = await import(`${B}shortCourses.js`);
 const staged = await import(`${B}stagedDocuments.js`);
 const { retrieveLessonPassages } = await import(`${B}lessonSources.js`);
 
@@ -573,18 +576,21 @@ const leave = (claims, out, skip = [1, 5]) => material.coverTopLevel(four, claim
 ok('a part the goal leaves out is placed in no phase, and is named', JSON.stringify(leave([[2]], [3, 4])) === '{"claims":[[2]],"placed":[],"leftOut":[3,4]}', JSON.stringify(leave([[2]], [3, 4])));
 ok('...one the model forgot to name is still taught', JSON.stringify(leave([[2]], [4]).claims) === '[[2,3]]');
 ok('...one a phase claimed is taught, and not called left out', JSON.stringify(leave([[2], [4]], [3, 4])) === '{"claims":[[2],[4]],"placed":[],"leftOut":[3]}');
-ok('...and with no phase claiming anything, the parts left out stay out', JSON.stringify(leave([[], []], [3, 4])) === '{"claims":[[2],[]],"placed":[2],"leftOut":[3,4]}');
+ok('...and with no phase claiming anything, the parts left out stay out', JSON.stringify(leave([[], []], [3, 4])) === '{"claims":[[2],[2]],"placed":[2],"leftOut":[3,4]}');
 ok('leaving out everything leaves out nothing', JSON.stringify(leave([[], []], [2, 3, 4])) === '{"claims":[[2,3,4],[]],"placed":[2,3,4],"leftOut":[]}');
 const two = material.creationSources([{ id: 't', title: 'T.md', file_type: 'text', content: 'x', page_count: null,
     map: { title: 'T', method: 'headings', pages: null, sections: [0, 1, 1, 0, 1, 1].map((depth, i) => ({ depth, title: `S${i + 1}`, from: null, to: null, start: i, end: i + 1 })) } }]);
 const inTwo = (claims, out) => { const f = material.coverTopLevel(two, claims, [], out); return JSON.stringify([f.claims, f.leftOut]); };
 ok('a chapter left out of a claimed part: the phase keeps the rest of it', inTwo([[1], [4]], [3]) === '[[[2],[4]],[3]]', inTwo([[1], [4]], [3]));
-ok('a chapter claimed out of a part left out is taught', inTwo([[5]], [1, 4, 6]) === '[[[5]],[1,6]]', inTwo([[5]], [1, 4, 6]));
+ok('a chapter claimed out of a part left out is taught, and its sibling named', ['[1,4,6]', '[1,4]'].every(o => inTwo([[5]], JSON.parse(o)) === '[[[5]],[1,6]]'), inTwo([[5]], [1, 4]));
+ok('a claimed part with every chapter left out is taught whole', inTwo([[1], [4]], [2, 3]) === '[[[1],[4]],[]]', inTwo([[1], [4]], [2, 3]));
+const short = topicsFrom({ topics: [{ title: 'A', sections: [1] }, { title: 'B', sections: [] }], left_out: [3, 4] }, { src: two, proposed: [], narrowed: true });
+ok('a short course teaches no chapter it names as left out', JSON.stringify([short.map(t => t.sections), short.leftOut]) === '[[[2],[2]],[3,4]]', JSON.stringify([short, short.leftOut]));
 ok('a part and a chapter in it, both left out, are named once', inTwo([[4]], [1, 2]) === '[[[4]],[1]]', inTwo([[4]], [1, 2]));
 ok('a part with every chapter left out is named by its own title', inTwo([[4]], [2, 3]) === '[[[4]],[1]]', inTwo([[4]], [2, 3]));
 ok('the plan is told how a goal narrows the files only when there is a goal',
-    !/left_out/.test(material.planBlock(four).system) && /left_out/.test(material.planBlock(four, { goal: 'Only chapter 1' }).system)
-    && material.thinkBlock(four) !== material.thinkBlock(four, { goal: 'Only chapter 1' }));
+    !/left_out/.test(material.planBlock(four).system) && /left_out/.test(material.planBlock(four, { asked: 'Only chapter 1' }).system)
+    && material.thinkBlock(four) !== material.thinkBlock(four, { asked: 'Only chapter 1' }));
 const strip = (t, src = four) => material.withoutSourceRefs(t, src);
 ok('a § mark of the block comes out of a title, with the word that led to it',
     strip("Reading the book's conventions and structure of §1") === "Reading the book's conventions and structure"
@@ -650,9 +656,9 @@ ok('with no name or description, a Dutch file under an English interface is expl
 // ---- a goal that asks for part of the book --------------------------------------
 console.log('\n=== a goal that asks for part of the book ===');
 leaves = ['Part II '];
-const made = async (description) => {
+const made = async (description, name = 'Garden') => {
     s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);
-    r = await create({ name: 'Garden', description, content_language: 'en', documentIds: [s.json.documents[0].id] });
+    r = await create({ name, description, content_language: 'en', documentIds: [s.json.documents[0].id] });
     const pages = db.prepare('SELECT s.page_from AS a, s.page_to AS b FROM node_sources s JOIN nodes n ON n.id = s.node_id WHERE n.project_id = ?').all(r.row.id);
     return { sowing: pages.some(x => x.a <= 8 && x.b >= 6), stored: r.row.left_out, frame: r.frames.find(f => f.phase === 'categories_generated')?.leftOut };
 };
@@ -663,6 +669,12 @@ ok('...and the notes and the plan were both told a goal may narrow the book',
     ['thinking', 'categories'].every(st => r.bodies.filter(b => b.stage === st).some(b => /only a part of the subject/.test(b.system + b.user))));
 part2 = await made('');
 ok('with no goal to narrow it the whole book is taught, whatever the plan says', part2.sowing && part2.stored === null && !part2.frame?.length, JSON.stringify(part2));
+identityMode = 'writes_goal';
+part2 = await made('');
+ok('...nor does a goal the model wrote for the learner narrow it', r.row.description === AI_GOAL && part2.sowing && part2.stored === null, JSON.stringify([r.row.description, part2]));
+part2 = await made('', 'I want to learn only the soil and the harvest');
+ok('...but a wish typed as the name does', !part2.sowing && part2.stored === '["Part II Sowing"]', JSON.stringify(part2));
+identityMode = 'keep';
 leaves = null;
 
 await new Promise(r2 => server.close(r2));

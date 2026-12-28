@@ -436,7 +436,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.startCall('phases');
     const answered = {};
     let categories = await generateStructure(
-        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src, { goal: ctx.description }), sizeChoice: ctx.sizeChoice, time: ctx.time }),
+        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src, { asked: ctx.asked }), sizeChoice: ctx.sizeChoice, time: ctx.time }),
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
@@ -463,7 +463,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     if (hasSources(src)) {
         const skip = sectionRefs(skipped, src).filter(id => src.byId.get(id).depth === 0);
         const { claims, leftOut: out } = coverTopLevel(src, categories.map(c => sectionRefs(c.sections, src)), skip,
-            ctx.description ? sectionRefs(leftOut, src) : []);
+            ctx.asked ? sectionRefs(leftOut, src) : []);
         categories.forEach((c, i) => { c.sections = claims[i]; });
         ctx.leftOut = leftOutTitles(src, out);
     }

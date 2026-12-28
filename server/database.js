@@ -2509,6 +2509,8 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// `asked`: what the learner typed themselves, `goal` with none of the app's words.
+addColumnIfMissing('creation_context', 'asked', 'TEXT');
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');

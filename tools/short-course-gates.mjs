@@ -957,8 +957,10 @@ ok('(its first call fails, leaving a course with no topics)', Number.isInteger(f
 ok('…which is not marked finished', db.prepare('SELECT creation_finished FROM projects WHERE id = ?').pluck().get(failedId) == null);
 shortAnswer = 'four';
 bodies.length = 0;
+db.prepare("UPDATE projects SET left_out = '[\"x\"]' WHERE id = ?").run(failedId);
 const retried = await api('POST', `/api/short-courses/${failedId}/retry`);
-ok('Retry writes it again', retried.status === 200 && await waitBuilt(failedId), retried);
+ok('Retry writes it again, with nothing left out', retried.status === 200 && await waitBuilt(failedId)
+    && db.prepare('SELECT left_out FROM projects WHERE id = ?').get(failedId).left_out === null, retried);
 ok('…and marks it finished', db.prepare('SELECT creation_finished FROM projects WHERE id = ?').pluck().get(failedId) === 1);
 const retryPrompt = bodies[0]?.user || '';
 ok('…from the chapter picked, not the whole book', retryPrompt.includes('CHAPTER_TWO_MARK') && !/CHAPTER_(ONE|THREE)_MARK/.test(retryPrompt),

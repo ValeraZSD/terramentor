@@ -615,12 +615,12 @@ const announceThinking = (send) => send({
  * The planning notes the phase plan reads, streamed to the creation screen. A
  * failed call loses the notes, not the run, unless it was a final refusal.
  */
-async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, lang, src, time }) {
+async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, asked, lang, src, time }) {
     try {
         startCall('thinking');
         // The panel shows the notes, never a trace in another language.
         const notes = await readPlanningNotes(
-            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { goal: description }), time }),
+            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { asked }), time }),
             chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
         );
         endCall('thinking');
@@ -930,7 +930,10 @@ app.post('/api/ai/create-project', (req, res) => {
 
         announceThinking(send);
         await settleIdentity();
-        const thinkingText = await writePlanningNotes(run, { name, description, lang: creationLang, src, time });
+        // Only the learner's own words can ask for part of the files: the
+        // description may be one the identity step wrote.
+        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
+        const thinkingText = await writePlanningNotes(run, { name, description, asked, lang: creationLang, src, time });
 
         await checkModel(send);
 
@@ -961,6 +964,7 @@ app.post('/api/ai/create-project', (req, res) => {
             saveCreationContext(id, {
                 name: name.substring(0, 500),
                 goal: learnerGoal({ name, description }),
+                asked,
                 notes: thinkingText,
                 files: asSourceRows(stagedRows).map(row => ({
                     documentId: claimedDocs.get(row.id), kind: row.file_type, mark: hasText(row) ? textMark(row.content) : null, map: row.map,
@@ -990,7 +994,7 @@ app.post('/api/ai/create-project', (req, res) => {
         // the progress bar.
         const ctx = {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
-            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
+            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, asked, projectSummary, lang: creationLang, src,
             recordSources: sourceRecorder(src, documentIdOf, projectId),
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
@@ -1289,10 +1293,13 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
+        // A goal edited since is the learner's; without a record of what they
+        // typed, nothing is left out.
+        const asked = !kept ? '' : kept.goal === goal ? kept.asked || '' : goal;
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
-            projectId, name: project.name, description: goal,
+            projectId, name: project.name, description: goal, asked,
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
             // The Size row the course was made with (NULL = Auto).
             sizeChoice: readSizeChoice(project.size_choice),
@@ -1343,7 +1350,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         ctx.work = { done, total: Math.max(1, total) };
 
         if (!phases.length) {
-            const about = { name: project.name, description: goal, lang: ctx.lang, src, time: ctx.time };
+            const about = { name: project.name, description: goal, asked, lang: ctx.lang, src, time: ctx.time };
             // Notes and summary were written for the name and goal of then.
             const changed = !!kept && (kept.name !== project.name || kept.goal !== goal);
             let thinkingText = changed ? '' : kept?.notes || '';
@@ -1351,7 +1358,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 announceThinking(send);
                 thinkingText = await writePlanningNotes(run, about);
                 if (changed) dropSummary(project, goal);
-                saveNotes(projectId, { name: project.name, goal, notes: thinkingText });
+                saveNotes(projectId, { name: project.name, goal, asked, notes: thinkingText });
             }
             if (!project.summary) {
                 ctx.projectSummary = await writeSummary(run, projectId, { ...about, stored: project.description });

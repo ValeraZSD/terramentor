@@ -34,7 +34,7 @@ import { addProvenanceFields } from './projectIdentity.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { getSetting } from './settingsStore.js';
 import { askFirstLessons } from './feedGen.js';
-import { coverTopLevel, creationSources, hasSources, leftOutTitles, sectionRefs, shortBlock, sourceRanges, subtree, withoutSourceRefs } from './sourceMaterial.js';
+import { creationSources, hasSources, leaveOut, leftOutTitles, sectionRefs, shortBlock, sourceRanges, subtree, withoutSourceRefs } from './sourceMaterial.js';
 import { buildSourceMap, pageSpans, withoutPageMarks } from './sourceMap.js';
 import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, stageFile } from './stagedDocuments.js';
 import * as tasks from './tasks.js';
@@ -564,10 +564,10 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const afterCommit = [];
     db.transaction(() => {
         projectId = Number(db.prepare(`INSERT INTO projects
-            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, left_out, start_date, deadline, study_days)
-            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?, ?)`)
+            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, start_date, deadline, study_days)
+            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?)`)
             .run(startName, String(goal || '').trim().slice(0, 5000), projectColour(color) || '#3B82F6', projectIconName(icon) || 'book',
-                language.code, language.learning, JSON.stringify(madeFrom), leftOut.length ? JSON.stringify(leftOut) : null, ...windowOf(time)).lastInsertRowid);
+                language.code, language.learning, JSON.stringify(madeFrom), ...windowOf(time)).lastInsertRowid);
         // Every staged row goes into the course, a scan with no text included,
         // as a course in phases keeps them. One another creation claimed while
         // this one waited on the model throws, and the course is not written.
@@ -726,8 +726,13 @@ export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopic
             return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
+    let leftOut = [];
+    if (narrowed && hasSources(src)) {
+        const asked = leaveOut(src, items.map(t => t.sections), sectionRefs(parsed?.left_out, src));
+        leftOut = asked.leftOut;
+        items.forEach((t, i) => { t.sections = asked.claims[i]; });
+    }
     const cited = new Set(items.flatMap(t => t.sections));
-    const leftOut = narrowed ? coverTopLevel(src, items.map(t => t.sections), [], sectionRefs(parsed?.left_out, src)).leftOut : [];
     items = placeComparison(items, most);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
@@ -792,7 +797,8 @@ function writeCourse({ projectId, items, parsed, keepName, startName, src, docum
         // Written whole, so finished (server/creationState.js): no run in
         // phases is waiting to fill these topics in. Every door comes here,
         // a Retry included.
-        db.prepare('UPDATE projects SET creation_finished = 1 WHERE id = ?').run(projectId);
+        const leftOut = leftOutTitles(src, items.leftOut);
+        db.prepare('UPDATE projects SET creation_finished = 1, left_out = ? WHERE id = ?').run(leftOut.length ? JSON.stringify(leftOut) : null, projectId);
     })();
     scheduleNodeSync();
     scheduleSearchWords();

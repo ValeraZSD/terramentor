@@ -37,7 +37,7 @@ import { BASE_ROOT_PX, useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
-import { isRtl } from '../../utils/direction';
+import { isolate, isRtl } from '../../utils/direction';
 import { plainCause, retryMayHelp } from '../../utils/failureCause';
 import { storedError } from '../../utils/serverText';
 import { Button, IconButton } from '../ui/Button';
@@ -500,7 +500,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
                                     {run.status === 'complete' && !landing && leftOut.length > 0 && (
                                         // Named here, since the way on goes past the Outline, which lists them all.
-                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut) })}</p>
+                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
                                     )}
                                 </>
                             )}
