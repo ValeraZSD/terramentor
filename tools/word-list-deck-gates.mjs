@@ -500,8 +500,8 @@ const badLanguages = [await ask({ wordLanguage: 'klingon' }), await ask({ wordLa
 check('...and so is a language the app does not know, or none', badLanguages.every(r => r.status === 400) && projects() === projectsBefore, JSON.stringify(badLanguages));
 
 const { ownedWords, wordKey } = await import(new URL('server/wordChoice.js', root).href);
-db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?)').run(mine.projectId, 'de ui、het ei，de kaas؛ de melk، de thee', 'food');
-check('a card that lists its words with the commas of another script holds each of them', ['ui', 'ei', 'kaas', 'melk', 'thee'].every(w => ownedWords('nl').has(w)), [...ownedWords('nl')].join('|'));
+for (const card of [['de ui、het ei，de kaas؛ de melk، de thee', 'food', null], ['de tandem', 'de bagagedrager', '{}']]) db.prepare('INSERT INTO flashcards (node_id, front, back, covers) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?, ?)').run(mine.projectId, ...card);
+check('a card that lists its words with the commas of another script holds each of them, and a covered picture its part, not its heading', ['ui', 'ei', 'kaas', 'melk', 'thee', 'bagagedrager'].every(w => ownedWords('nl').has(w)) && !ownedWords('nl').has('tandem'), [...ownedWords('nl')].join('|'));
 check('a Hebrew word is one word whichever hyphen it is written with, and with its vowel signs', wordKey('\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8', 'he') === wordKey('\u05D1\u05D9\u05EA-\u05E1\u05E4\u05E8', 'he') && wordKey('\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD', 'he') === wordKey('\u05E9\u05DC\u05D5\u05DD', 'he'));
 setWords(['het mes', 'Lepel', 'de vork', 'de pan', 'de pan', 'pan', '**het bord**', 'het glas (glazen)', '', 7, 'de kom', 'zout', 'peper', 'olie']);
 const src1 = '9500:words:0';

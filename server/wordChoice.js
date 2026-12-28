@@ -73,6 +73,7 @@ function keysOf(side, language) {
 
 /**
  * Every word of `language` the learner has, as `wordKey`s; `except` is a deck not to read.
+ * The heading over a covered picture is no word: only the name of its part counts.
  * @param {string} language
  * @param {{ except?: number | null }} [opts]
  * @returns {Set<string>}
@@ -80,7 +81,7 @@ function keysOf(side, language) {
 export function ownedWords(language, { except = null } = {}) {
     /** @type {Set<string>} */
     const owned = new Set();
-    const cards = db.prepare(`SELECT f.front, CASE WHEN p.learning_language = ? THEN f.back END AS back
+    const cards = db.prepare(`SELECT CASE WHEN f.covers IS NULL THEN f.front END AS front, CASE WHEN p.learning_language = ? THEN f.back END AS back
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id JOIN live_projects p ON p.id = n.project_id
         WHERE p.learning_language = ? OR p.learning_language IS NULL OR length(trim(p.learning_language)) = 0`);
     for (const c of /** @type {Iterable<{ front: string | null, back: string | null }>} */ (cards.iterate(language, language))) {
