@@ -109,10 +109,6 @@
       "jsx-a11y/click-events-have-key-events": 1,
       "jsx-a11y/no-noninteractive-element-interactions": 1
     },
-    "src/components/TaskFailureModal.tsx": {
-      "jsx-a11y/click-events-have-key-events": 1,
-      "jsx-a11y/no-noninteractive-element-interactions": 1
-    },
     "src/components/TreeItemRow.tsx": {
       "jsx-a11y/click-events-have-key-events": 1,
       "jsx-a11y/no-autofocus": 1,

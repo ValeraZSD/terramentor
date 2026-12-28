@@ -75,10 +75,11 @@ await esbuild.build({
     entryPoints: [join(srcDir, 'entry.ts')],
     bundle: true, format: 'esm', platform: 'node', outfile: bundle, logLevel: 'silent',
     plugins: [{ name: 'client-stubs', setup(b) {
-        b.onResolve({ filter: /^\.\.\/\.\.\/(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
+        b.onResolve({ filter: /^\.\.\/(\.\.\/)?(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
         // The real reader of a kept line (it imports i18next bare, which
         // resolves from the repo's node_modules).
         b.onResolve({ filter: /^\.\.\/\.\.\/utils\/serverText$/ }, () => ({ path: join(root, 'src', 'utils', 'serverText.ts') }));
+        b.onResolve({ filter: /^\.\.\/\.\.\/utils\/failureCause$/ }, () => ({ path: join(root, 'src', 'utils', 'failureCause.ts') }));
     } }],
 });
 const client = await import(pathToFileURL(bundle).href);
@@ -226,7 +227,7 @@ section('a page reloaded mid-fallback keeps no success for the short write it ga
     await c2.reattachCreationRuns();
     const run = c2.useCreationRuns.getState().runs.srv2;
     const row = (id) => run?.log.find(e => e.id === id);
-    check('the short write it gave up is a warning, not a success', row('short-topics')?.status === 'warning', JSON.stringify(row('short-topics')));
+    check('the short write it gave up says what happens instead, and no longer spins', row('short-topics')?.status === 'success' && row('short-topics').message === 'Writing it in phases instead', JSON.stringify(row('short-topics')));
     check('the size row says what the run became', !!row('size') && row('size').message !== 'A short course', JSON.stringify(row('size')));
     globalThis.__saved = null;
 }
@@ -524,7 +525,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, creationView: 'islands', setCreationView(v) { s.creationView = v; globalThis.__picked.push(v); }, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
         CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
@@ -576,7 +577,7 @@ if (!HEAD) {
     };
     const patchRun = (run) => act(async () => screen.useCreationRuns.setState(s => ({ runs: { k: { ...s.runs.k, ...run } }, order: ['k'] })));
     const dialog = () => doc.querySelector('[data-creation-screen]');
-    const names = () => [...dialog().querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.textContent);
+    const names = () => [...dialog().querySelectorAll('button, a[href]')].map(b => b.getAttribute('aria-label') || b.textContent);
     const button = (name) => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
     const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const has = (text) => dialog().textContent.includes(text);
@@ -602,8 +603,12 @@ if (!HEAD) {
         ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Go to Course', 'Start Studying']],
         ['stopped with a course', { status: 'cancelled', tree: course(2, 'cancelled') }, true, ['Outline', 'Close', 'Open Partial Course', 'Continue creating']],
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
-        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Try again', 'Set up AI']],
+        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
         ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+        ['a refused key, nothing made', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Try again', 'Open AI settings']],
+        ['more material than the model can read', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'maximum context length is 8192', httpStatus: 400 } }, false, ['Outline', 'Close', 'Back', 'Open AI settings']],
+        ['a refused key, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Continue creating', 'Open AI settings']],
+        ['no credit left, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } }, false, ['Outline', 'Close', 'Continue creating', 'Add credits']],
     ];
     for (const [label, run, lesson, want] of feet) {
         await show(run, { lesson, landed: 4 });
@@ -640,6 +645,24 @@ if (!HEAD) {
     await elapse(400);
     check('a globe that is lost leaves the islands, a word about it, and the keyboard on the screen', !!sea() && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.' && doc.activeElement === dialog());
     globalThis.__maps = false; store.creationView = 'islands';
+
+    section('leaving to set the AI up loses nothing that was typed');
+    const typed = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
+    const refused = { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, input: typed, taskId: 't9', failure: { message: 'x', httpStatus: 401 } };
+    await show(refused);
+    await click(button('Open AI settings'));
+    await elapse(400);
+    const heldTask = { id: 't9', kind: 'create_project', label: 'Volcanoes', projectId: null };
+    check('nothing made: the screen closes, and Try again in the task bar still has the course', !dialog() && typeof screen.retryForTask(heldTask) === 'function' && !globalThis.__dismissed?.includes('t9'));
+    check('...and the New course form gets the text and the files, once', JSON.stringify(screen.takeDraft()) === JSON.stringify(typed) && screen.takeDraft() === null);
+    check('...and from then on the form alone: a second course from the task bar is not on offer', screen.retryForTask(heldTask) === undefined);
+    check('...and its failed row leaves the task bar', globalThis.__dismissed?.includes('t9'));
+    globalThis.__dismissed = [];
+    await show({ ...refused, projectId: 1, tree: course(2, 'cancelled') });
+    await click(button('Open AI settings'));
+    await elapse(400);
+    check('half a course: it is kept as a course, so the form stays empty', !dialog() && screen.takeDraft() === null);
+    check('...and its row stays in the task bar, to continue from', !globalThis.__dismissed.length && typeof screen.retryForTask({ ...heldTask, projectId: 1 }) === 'function');
 
     section('the page counts what the islands show');
     await show({ tree: course(3) }, { landed: 1 });

@@ -1805,7 +1805,7 @@ scenario('a mastery check passed in the app that the computer does not pass, wit
 for (const [what, name, change, says] of [
     ['does not pass', 'after', fewerLeft(3), 'after all: its questions or the pass mark have changed'],
     ['cannot take for a check', 'less', fewerLeft(2), 'Too few of this topic\'s questions have been checked yet'],
-    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), 'Failed to save your progress'],
+    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), "Your progress wasn't saved"],
 ]) scenario(`a mastery check passed and closed in the app that the computer ${what}`, async (c) => {
     const { mine, p } = await passedAway(c, name, change);
     await closeDialog(p, 'Continue');
@@ -2011,7 +2011,7 @@ scenario('a mastery check the computer refuses', async (c) => {
     const [a, b] = [checksOf(mine.node), checksOf(kept.node)];
     given++; heldOnce += b.evidence === 1 && b.attempts === 1;
     c.check('the computer holds the one, once, and nothing of the other', b.evidence === 1 && b.attempts === 1 && a.evidence === 0 && a.attempts === 0 && a.status === 'not_started', [a, b]);
-    c.check('the learner is told', await tab.run(() => said.includes('error: Failed to save your progress')), await tab.run(() => said));
+    c.check('the learner is told', await tab.run(() => said.includes("error: Your progress wasn't saved")), await tab.run(() => said));
     const opened = await Promise.race([tab.run(inPage.read, 'getSittingReview', sitting), new Promise((ok) => setTimeout(ok, 40_000, { got: null, said: 'no reply in 40 s' }))]);
     c.check('opened by the number it has here, it is this phone\'s to show: the computer has it under another', sitting > 1_000_000_000 && opened.got?.items?.length === 5 && !g.log.some((r) => r.path.endsWith(`/sittings/${sitting}`)), [sitting, opened, sitting == null && [kept.node, day]]);
     g.rule = UP;
