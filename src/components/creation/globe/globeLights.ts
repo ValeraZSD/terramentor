@@ -121,7 +121,7 @@ export function landedAt(moment: SceneMoment): number {
  */
 export function lightTones({ h, s }: CourseHue, dark: boolean): Record<'body' | 'line' | 'core', number[]> {
     const tone = (lum: number, sat = s) => (fillAtLuminance(h, sat, lum).match(/\d+/g) ?? []).map(v => Number(v) / 255);
-    return dark ? { body: tone(0.36), line: tone(0.6), core: tone(0.86) } : { body: tone(0.13), line: tone(0.09), core: tone(0.07) };
+    return dark ? { body: tone(0.36), line: tone(0.6), core: tone(0.86) } : { body: tone(0.2), line: tone(0.09), core: tone(0.07) };
 }
 
 function glow(size: number, stops: [number, string][]): HTMLCanvasElement {

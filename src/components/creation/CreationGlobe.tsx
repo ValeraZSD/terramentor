@@ -388,10 +388,11 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     // ---- colours
     // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
     // It is counted among them from the start, before it has land, so that no course changes its colour when it comes.
-    const hues = useMemo(() => new Map([...courseHues([...(regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))), ...(projectId === null ? [] : [{ id: projectId, color }])])]
-        .map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [regions, projectId, color, env?.dark]);
-    // The lights have the colour of its land, whatever land one of them stands on.
-    const { h: hue, s: sat } = hues.get(projectId ?? -1) ?? accentHue(color ?? accentColor);
+    const stored = useMemo(() => courseHues([...(regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))), ...(projectId === null ? [] : [{ id: projectId, color }])]), [regions, projectId, color]);
+    const hues = useMemo(() => new Map([...stored].map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [stored, projectId, env?.dark]);
+    // The lights have the colour of its land, whatever land one of them stands on, without what pale land is
+    // strengthened by: at a light's own depth that made a grey course's lights a vivid blue.
+    const { h: hue, s: sat } = stored.get(projectId ?? -1) ?? accentHue(color ?? accentColor);
 
     // ---- frames
     const lights = useMemo(() => env && box && createLights({
