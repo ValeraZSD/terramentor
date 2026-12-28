@@ -870,16 +870,23 @@ the gate.
   derived values are forbidden in a rubric point *and* the card keeps the rubric
   collapsed.
 - **Scanning is client-side** (`src/utils/scan/warp.ts`): corner ordering →
-  homography → per-mode finishing (adaptive threshold for documents; tone
-  preserved for drawings, because thresholding destroys what is being marked).
+  homography → per-mode finishing (ink on white paper for documents, in tones,
+  so a blurred line stays visible as a blur; only levels for drawings, where
+  tone is part of what is being marked).
 - **Grading is ONE pass**: the model that sees the page marks it. A
   vision→text→grade split loses exactly what a rubric marks (which working sits
   under which question, whether a diagram is labelled). A two-stage fallback
   survives for models that fumble the combined ask.
+- **Could not be read is not wrong** (`server/paperReading.js`): a rubric point
+  the photo does not show legibly is neither met nor missed, and nothing is
+  marked until every point has been read. The answer is
+  `status:'unreadable'` with the open points in `unread`; the card names the part,
+  the learner sends a clearer photo of it, and what was already read stands.
 - **The score is counted from rubric verdicts server-side**, never taken from the
   model.
-- An unreadable page returns `status:'unreadable'`, records nothing and does not
-  consume the card. A bad photo is not a wrong answer.
+- A page on which nothing can be read returns `status:'unreadable'` and marks
+  nothing; the card is not consumed, and points an earlier photo left open stay
+  in `unread`. A bad photo is not a wrong answer.
 - **An exercise whose reference solution no audit confirmed is practice, never
   proof.** It is still served, and a vision mark or a self-mark on it is kept in
   `paper_attempts`, but neither writes `paper` evidence (the response says
@@ -1392,7 +1399,7 @@ and a route an earlier one answers first.
 | Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
 | Nodes | `/projects/:projectId/nodes` (the outline: no topic's Overview or notes, a `has_text` flag instead; `?shape=titles` for id, parent, title, kind and position only), `/nodes/:id/text` (one topic's Overview and notes, read when it opens), `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
-| Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
+| Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`, `/n-term`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
 | Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |
 | Mastery | `/nodes/:nodeId/mastery`, `/nodes/:nodeId/mastery/drill`, `/nodes/:nodeId/drill-scores`, `/nodes/:nodeId/mastery-check/draw`, `/projects/:projectId/mastery`, `/projects/:projectId/mastery/mastery-check`, `/mastery/model`, `/mastery/optimize`, `/mastery/params` (a card's evidence has no route; it is written on the rating path, `server/cardEvidence.js`) |
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
