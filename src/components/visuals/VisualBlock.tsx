@@ -1188,17 +1188,20 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
     const rowGhostRef = useRef<HTMLDivElement>(null);
     const toolsGhostRef = useRef<HTMLDivElement>(null);
-    const rowFits = useWordsFit(rowGhostRef, `${label}|${toolWords.join('|')}`);
+    const rowFits = useWordsFit(rowGhostRef, `${label}|${tr("Copied!")}|${toolWords.join('|')}`);
     const toolsFit = useWordsFit(toolsGhostRef, toolWords.join('|'));
     const nameShown = rowFits;
     const ghost = (ref: RefObject<HTMLDivElement | null>, name: string) => (
         <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 px-4 text-xs overflow-hidden invisible pointer-events-none">
             <div data-word="" className="flex whitespace-nowrap">
-                {name && <span className="shrink-0 pe-3">{name}</span>}
-                {/* The spinner's room, taken or not: the row keeps its form when a picture is ready. */}
-                <span className="w-4 shrink-0" />
-                {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="w-3.5" />{word}</span>)}
-                <span className="w-8 shrink-0" />
+                {/* The gap before the buttons stays when the name is not drawn;
+                    a copied code is said in the name's place, so both have room. */}
+                <span className="shrink-0 pe-3">{name && <><span className="block">{name}</span><span className="block ps-5">{tr("Copied!")}</span></>}</span>
+                {/* Room for the spinner or the "Copied!" tick, taken or not: the row keeps its form when either goes. */}
+                <span className={cx('shrink-0', name && 'ms-1.5')} style={{ width: 16 }} />
+                {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
+                {/* "…", less the end margin the row takes back. */}
+                <span className="-ms-2.5 w-8 touch:min-w-11 shrink-0" />
             </div>
         </div>
     );

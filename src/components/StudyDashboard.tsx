@@ -492,8 +492,8 @@ export default function StudyDashboard() {
                 />
             )}
 
-            {/* Pass two of the chat-model authoring route, reachable from the
-                project it belongs to rather than only from the grid's ⋮ menu. */}
+            {/* Pass two of the chat-model authoring route, reached from the
+                project it belongs to. */}
             {currentProjectId && (
                 <Modal
                     isOpen={showMaterial}
