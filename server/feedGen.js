@@ -2495,6 +2495,7 @@ async function runBurst() {
             attempts: err?.attempts ?? null,
             looped: err?.looped === true ? true : null,
             emptyReply: err?.emptyReply === true ? true : null,
+            finishReason: err?.finishReason || null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
             ...tasks.finalSentence(err),

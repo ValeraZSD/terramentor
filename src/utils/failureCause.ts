@@ -72,6 +72,8 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
     // A refusal that says it is final: sending it again changes nothing.
     if (f.final) return false;
     const msg = (f.message || '').toLowerCase();
+    // The model declined it: the same words get the same answer.
+    if (f.finishReason === 'content_filter') return false;
     if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
     if (TOO_LONG.test(msg)) return false;
     if (spentLimit(f) || outOfCredit(f)) return false;
@@ -116,6 +118,9 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
+    }
+    if (f.finishReason === 'content_filter') {
+        return { messageKey: k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.') };
     }
     if (f.emptyReply) {
         // The message already carries the numbers (emptyReplyReason in
@@ -187,6 +192,7 @@ export function lessonFailureFacts(write: LessonWrite): FailureFacts {
         attempts: write.attempts ?? null,
         looped: write.looped ?? null,
         emptyReply: write.emptyReply ?? null,
+        finishReason: write.finishReason ?? null,
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
         messageKey: write.messageKey ?? null,

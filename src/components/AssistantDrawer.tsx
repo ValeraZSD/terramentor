@@ -1964,6 +1964,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
             // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
+            // A declined one is dropped whatever it wrote: its fragment is no answer.
+            if (e?.failure?.finishReason === 'content_filter') { full = ''; reasoned = false; }
             if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not

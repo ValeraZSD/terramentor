@@ -2236,6 +2236,7 @@ export interface LessonWrite {
     attempts?: number | null;
     looped?: boolean | null;
     emptyReply?: boolean | null;
+    finishReason?: string | null;
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
     final?: boolean | null;

@@ -26,12 +26,23 @@
  *     thinking blocks verbatim (signature included), or the next round is
  *     refused. The blocks are held here, keyed by the reply's first tool-call
  *     id, and restored when that assistant message returns.
+ *   - REFUSALS. A model may decline a request, also halfway through its reply
+ *     (`stop_reason: refusal`, said on as `content_filter`; ai.js keeps nothing
+ *     of that reply). Where the catalogue lists fallback models the request asks
+ *     for them (`fallbacks`), and the API lets one finish the reply. A
+ *     `fallback` block marks the handover: text on both sides is one answer, a
+ *     tool call before it is dropped, and the model that answered is named in
+ *     `answered_model`.
  */
 
 import { NOW_BLOCK_HEADING } from './chatContext.js';
 import { jsonResponse } from './httpBody.js';
 
 const ANTHROPIC_VERSION = '2023-06-01';
+const OFFICIAL_ORIGIN = 'https://api.anthropic.com';
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+/** Refusals billed even before any output; every other category is free there. */
+const BILLED_REFUSALS = new Set(['bio', 'frontier_llm', 'reasoning_extraction']);
 /*
  * `max_tokens` caps the thinking AND the answer together, so a level that
  * thinks longer needs a larger cap or the whole budget goes to thinking. The
@@ -52,8 +63,19 @@ const statusForApp = (status) => (status === 529 ? 503 : status);
 
 const capsCache = new Map();          // `${origin}|${model}` → { caps, at }
 const roundBlocks = new Map();        // first tool_use id → content blocks, insertion-ordered
+const fallbackRefused = new Map();    // `${origin}|${model}` → when the API turned the field down
 
-function rememberRound(blocks) {
+const handoverAt = (blocks) => blocks.findLastIndex(b => b.type === 'fallback');
+
+/** A reply as the next request must carry it: of what came before the last
+ *  handover only the text, and no empty text block (the API refuses one). */
+function replayable(blocks) {
+    const at = handoverAt(blocks);
+    return blocks.filter((b, i) => (b.type === 'text' ? !!b.text : i >= at || b.type === 'fallback'));
+}
+
+function rememberRound(reply) {
+    const blocks = replayable(reply);
     const first = blocks.find(b => b.type === 'tool_use');
     if (!first) return;
     roundBlocks.set(first.id, blocks);
@@ -61,7 +83,7 @@ function rememberRound(blocks) {
 }
 
 /** For the gate: forget every remembered round and model entry. */
-export function resetAnthropicWireState() { capsCache.clear(); roundBlocks.clear(); }
+export function resetAnthropicWireState() { capsCache.clear(); roundBlocks.clear(); fallbackRefused.clear(); }
 
 /** A system text cut where the per-turn tail begins (chatContext.js), so the
  *  breakpoint can sit on the part that is the same every turn. */
@@ -115,9 +137,10 @@ function assistantBlocks(m) {
 
 /**
  * The OpenAI-shaped body as an Anthropic Messages body. Pure apart from the
- * remembered tool rounds; `caps` is the model's catalogue entry or null.
+ * remembered tool rounds; `caps` is the model's catalogue entry or null, and
+ * `fallbacks` asks the API to let another model finish what this one declines.
  */
-export function toAnthropicRequest(body, { caps = null } = {}) {
+export function toAnthropicRequest(body, { caps = null, fallbacks = false } = {}) {
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const system = [];
     let stableSystemEnd = -1;     // index of the block that carries the breakpoint
@@ -185,7 +208,21 @@ export function toAnthropicRequest(body, { caps = null } = {}) {
         req.thinking = { type: 'adaptive', display: 'summarized' };
     }
     if (effort) req.output_config = { effort };
+    if (fallbacks) req.fallbacks = 'default';
     return req;
+}
+
+/** Whether to ask for fallback models: the catalogue lists some, or it could not
+ *  be read and this is Anthropic's own address (a model without any runs alone). */
+function offersFallbacks(caps, origin) {
+    return caps ? !!caps.allowed_fallback_models?.length : origin === OFFICIAL_ORIGIN;
+}
+
+/** A handover sent back in the history needs the header too. */
+const carriesFallback = (req) => !!req.fallbacks || req.messages.some(m => m.content.some(b => b.type === 'fallback'));
+
+function withoutFallback({ fallbacks: _asked, ...req }) {
+    return { ...req, messages: req.messages.map(m => ({ ...m, content: m.content.filter(b => b.type !== 'fallback') })) };
 }
 
 /** The levels this model's catalogue entry lists, weakest first; `[]` when it
@@ -216,15 +253,31 @@ export async function anthropicModelEfforts(baseUrl, key, model, { fetchImpl = f
 const FINISH = { end_turn: 'stop', stop_sequence: 'stop', pause_turn: 'stop', max_tokens: 'length', tool_use: 'tool_calls', refusal: 'content_filter' };
 export const finishReasonOf = (stop) => FINISH[stop] || (stop ? 'stop' : null);
 
-/** Anthropic usage → the OpenAI usage block, plus the raw figures kept beside. */
-export function usageOf(u = {}) {
-    const read = Number(u.cache_read_input_tokens) || 0;
-    const wrote = Number(u.cache_creation_input_tokens) || 0;
-    const fresh = Number(u.input_tokens) || 0;
+/** The attempts of a reply more than one model worked on; the plain figures
+ *  cover only the last. */
+function attemptsOf(u) {
+    const tries = Array.isArray(u?.iterations) ? u.iterations.filter(t => t?.type === 'message' || t?.type === 'fallback_message') : [];
+    return tries.some(t => t.type === 'fallback_message') ? tries : [];
+}
+
+/** Anthropic usage → the OpenAI usage block, plus the raw figures kept beside.
+ *  Every billed attempt counts; `declined` is why each one before the last was
+ *  handed over, in order, and `last` why the last declined too (undefined when
+ *  it answered). */
+export function usageOf(u = {}, declined = [], last = undefined) {
+    const attempts = attemptsOf(u);
+    const tries = attempts.length ? attempts : [u];
+    const isBilled = (t, category) => Number(t.output_tokens) > 0 || BILLED_REFUSALS.has(category);
+    const billed = tries.filter((t, i) => (i < tries.length - 1 ? isBilled(t, declined[i]) : last === undefined || isBilled(t, last)));
+    const sum = (field) => billed.reduce((total, t) => total + (Number(t[field]) || 0), 0);
+    const read = sum('cache_read_input_tokens');
+    const wrote = sum('cache_creation_input_tokens');
+    const fresh = sum('input_tokens');
+    const written = sum('output_tokens');
     return {
         prompt_tokens: fresh + read + wrote,
-        completion_tokens: Number(u.output_tokens) || 0,
-        total_tokens: fresh + read + wrote + (Number(u.output_tokens) || 0),
+        completion_tokens: written,
+        total_tokens: fresh + read + wrote + written,
         prompt_tokens_details: { cached_tokens: read },
         cache_read_input_tokens: read,
         cache_creation_input_tokens: wrote,
@@ -232,13 +285,28 @@ export function usageOf(u = {}) {
     };
 }
 
+/** Why each attempt of a reply declined, as `usageOf` takes it. */
+const declinesIn = (msg, blocks) => [
+    blocks.filter(b => b.type === 'fallback').map(b => b.trigger?.category),
+    msg?.stop_reason === 'refusal' ? msg.stop_details?.category ?? null : undefined,
+];
+
+/** The fallback model that finished the reply, or '' when the asked one did. A
+ *  conversation the API keeps on it says so only in the usage. */
+function answeredModel(blocks, usage) {
+    return blocks.findLast(b => b.type === 'fallback')?.to?.model
+        || attemptsOf(usage).findLast(t => t.type === 'fallback_message')?.model || '';
+}
+
 /** A whole Messages reply as a chat.completion. */
 export function fromAnthropicMessage(msg) {
     const blocks = Array.isArray(msg?.content) ? msg.content : [];
-    rememberRound(blocks);
+    const refused = msg?.stop_reason === 'refusal';
+    if (!refused) rememberRound(blocks);
+    const by = answeredModel(blocks, msg?.usage);
     const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('');
     const reasoning = blocks.filter(b => b.type === 'thinking').map(b => b.thinking || '').join('');
-    const calls = blocks.filter(b => b.type === 'tool_use').map(b => ({
+    const calls = blocks.slice(handoverAt(blocks) + 1).filter(b => b.type === 'tool_use' && !refused).map(b => ({
         id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) },
     }));
     const message = { role: 'assistant', content: text };
@@ -249,7 +317,8 @@ export function fromAnthropicMessage(msg) {
         object: 'chat.completion',
         model: msg?.model || '',
         choices: [{ index: 0, message, finish_reason: finishReasonOf(msg?.stop_reason) }],
-        usage: usageOf(msg?.usage),
+        usage: usageOf(msg?.usage, ...declinesIn(msg, blocks)),
+        ...(by ? { answered_model: by } : {}),
     };
 }
 
@@ -259,12 +328,15 @@ export function fromAnthropicMessage(msg) {
  */
 export function createStreamTranslator() {
     const blocks = [];           // the reply as it is assembled, for tool rounds
-    const toolOrdinal = new Map(); // content index → tool_calls index
+    let calls = [];              // tool calls, held to the end: a refusal or a handover drops them
     let usage = {};
     let stop = null;
+    let why = null;              // stop_details: the category of a refusal
+    let ended = false;           // message_stop was read
     let head = {};               // id + model from message_start
     let failure = null;          // { status, message } from an error event
-    const chunk = (delta, finish = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const chunk = (delta, more = {}) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }], ...more })}\n\n`;
+    const counted = () => usageOf(usage, ...declinesIn({ stop_reason: stop, stop_details: why }, blocks.filter(Boolean)));
     return {
         push(ev) {
             const out = [];
@@ -277,12 +349,12 @@ export function createStreamTranslator() {
                     const b = ev.content_block || {};
                     blocks[ev.index] = b.type === 'tool_use' ? { ...b, input: undefined, _json: '' }
                         : b.type === 'thinking' ? { type: 'thinking', thinking: b.thinking || '', signature: b.signature || '' }
-                        : b.type === 'redacted_thinking' ? { ...b }
+                        : b.type === 'redacted_thinking' || b.type === 'fallback' ? { ...b }
                         : { type: 'text', text: b.text || '' };
-                    if (b.type === 'tool_use') {
-                        const k = toolOrdinal.size;
-                        toolOrdinal.set(ev.index, k);
-                        out.push(chunk({ tool_calls: [{ index: k, id: b.id, type: 'function', function: { name: b.name, arguments: '' } }] }));
+                    if (b.type === 'tool_use') calls.push(blocks[ev.index]);
+                    if (b.type === 'fallback') {
+                        calls = [];
+                        if (b.to?.model) out.push(chunk({}, { answered_model: b.to.model }));
                     }
                     break;
                 }
@@ -294,25 +366,24 @@ export function createStreamTranslator() {
                     else if (d.type === 'signature_delta') { if (b) b.signature = (b.signature || '') + (d.signature || ''); }
                     else if (d.type === 'input_json_delta' && typeof d.partial_json === 'string') {
                         if (b) b._json += d.partial_json;
-                        if (d.partial_json) out.push(chunk({ tool_calls: [{ index: toolOrdinal.get(ev.index) ?? 0, function: { arguments: d.partial_json } }] }));
-                    }
-                    break;
-                }
-                case 'content_block_stop': {
-                    const b = blocks[ev.index];
-                    if (b?.type === 'tool_use') {
-                        try { b.input = JSON.parse(b._json || '{}'); } catch { b.input = {}; }
-                        delete b._json;
                     }
                     break;
                 }
                 case 'message_delta':
                     if (ev.delta?.stop_reason) stop = ev.delta.stop_reason;
+                    if (ev.delta?.stop_details) why = ev.delta.stop_details;
                     usage = { ...usage, ...(ev.usage || {}) };
                     break;
                 case 'message_stop': {
-                    rememberRound(blocks.filter(Boolean));
-                    out.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finishReasonOf(stop) || 'stop' }], usage: usageOf(usage) })}\n\n`);
+                    ended = true;
+                    const reply = this.message().content;
+                    const by = answeredModel(reply, usage);
+                    if (stop !== 'refusal') {
+                        rememberRound(reply);
+                        calls.forEach((c, index) => out.push(chunk({ tool_calls: [{ index, id: c.id, type: 'function', function: { name: c.name, arguments: c._json } }] })));
+                    }
+                    if (by) out.push(chunk({}, { answered_model: by }));
+                    out.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finishReasonOf(stop) || 'stop' }], usage: counted() })}\n\n`);
                     out.push('data: [DONE]\n\n');
                     break;
                 }
@@ -328,11 +399,18 @@ export function createStreamTranslator() {
             }
             return out;
         },
-        get usage() { return usageOf(usage); },
+        get usage() { return counted(); },
         get failure() { return failure; },
+        /** A refusal was said, and the stream has not given its end event. */
+        get refusedUnended() { return stop === 'refusal' && !ended; },
         /** The whole reply, as a non-streamed Messages response would have carried it. */
         message() {
-            return { ...head, content: blocks.filter(Boolean), stop_reason: stop, usage };
+            const content = blocks.filter(Boolean).map((b) => {
+                if (b.type !== 'tool_use') return b;
+                const { _json, ...call } = b;
+                try { return { ...call, input: JSON.parse(_json || '{}') }; } catch { return { ...call, input: {} }; }
+            });
+            return { ...head, content, stop_reason: stop, stop_details: why, usage };
         },
     };
 }
@@ -340,19 +418,26 @@ export function createStreamTranslator() {
 /** The longest unfinished stream event kept while waiting for its end. */
 const FRAME_CHARS = 4 * 1024 * 1024;
 
-function anthropicHeaders(key) {
-    return { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION };
+function anthropicHeaders(key, { fallback = false } = {}) {
+    return { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION, ...(fallback ? { 'anthropic-beta': FALLBACK_BETA } : {}) };
 }
 
-/** The model's catalogue entry, or null when it cannot be had. Cached an hour. */
+/** The model's catalogue entry, or null when it cannot be had. Cached an hour.
+ *  Its fallback models are listed only under their header; an API that does not
+ *  know the header is asked without it. */
 async function modelCaps(origin, key, model, fetchImpl, signal) {
     const ck = `${origin}|${model}`;
     const hit = capsCache.get(ck);
     if (hit && Date.now() - hit.at < CAPS_TTL_MS) return hit.caps;
     try {
-        const res = await fetchImpl(`${origin}/v1/models/${encodeURIComponent(model)}`, {
-            headers: anthropicHeaders(key), signal: signal ?? AbortSignal.timeout(8000),
+        const ask = (fallback) => fetchImpl(`${origin}/v1/models/${encodeURIComponent(model)}`, {
+            headers: anthropicHeaders(key, { fallback }), signal: signal ?? AbortSignal.timeout(8000),
         });
+        let res = await ask(true);
+        if (res.status === 400) {
+            res.body?.cancel().catch(() => { });
+            res = await ask(false);
+        }
         if (res.status === 404) { capsCache.set(ck, { caps: null, at: Date.now() }); return null; }
         if (!res.ok) return hit?.caps ?? null;
         const caps = await res.json();
@@ -418,12 +503,22 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
         let body;
         try { body = JSON.parse(init.body || '{}'); } catch { return jsonResponse(400, { error: { message: 'Request body is not JSON' } }); }
         const caps = await modelCaps(origin, key, String(body.model || ''), fetchImpl, signal);
-        const req = toAnthropicRequest(body, { caps });
-        const res = await fetchImpl(`${origin}/v1/messages`, {
-            method: 'POST', headers: anthropicHeaders(key), body: JSON.stringify(req), signal,
+        const ck = `${origin}|${body.model}`;
+        const turnedDown = Date.now() - (fallbackRefused.get(ck) ?? -Infinity) < CAPS_TTL_MS;
+        const built = toAnthropicRequest(body, { caps, fallbacks: !turnedDown && offersFallbacks(caps, origin) });
+        const req = turnedDown ? withoutFallback(built) : built;
+        const send = (r) => fetchImpl(`${origin}/v1/messages`, {
+            method: 'POST', headers: anthropicHeaders(key, { fallback: carriesFallback(r) }), body: JSON.stringify(r), signal,
         });
+        let res = await send(req);
+        let text = res.ok ? '' : await res.text().catch(() => '');
+        // A beta can end or be closed to an account: the call goes on without it.
+        if (res.status === 400 && carriesFallback(req) && /fallback|anthropic-(beta|version)/i.test(text)) {
+            res = await send(withoutFallback(req));
+            if (res.ok) fallbackRefused.set(ck, Date.now());
+            text = res.ok ? '' : await res.text().catch(() => '');
+        }
         if (!res.ok) {
-            const text = await res.text().catch(() => '');
             return new Response(text, { status: statusForApp(res.status), headers: { 'content-type': 'application/json', ...(res.headers.get('retry-after') ? { 'retry-after': res.headers.get('retry-after') } : {}) } });
         }
         const translator = createStreamTranslator();
@@ -468,7 +563,12 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
                 try {
                     for (;;) {
                         const { done, value } = await it.next();
-                        if (done) { controller.close(); return; }
+                        if (done) {
+                            // Closed without its end event: the refusal is still said on, or the fragment reads as an answer.
+                            if (translator.refusedUnended) for (const l of translator.push({ type: 'message_stop' })) controller.enqueue(encoder.encode(l));
+                            controller.close();
+                            return;
+                        }
                         const lines = translator.push(value);
                         if (lines.length) { for (const l of lines) controller.enqueue(encoder.encode(l)); return; }
                     }

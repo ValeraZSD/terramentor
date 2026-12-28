@@ -89,6 +89,7 @@ if (sources > built) {
 
 const LONG_Q = 'Now the long version, please';
 const FAIL_Q = 'This one fails, please';
+const DECLINED_Q = 'This one is declined, please';
 const para = (i) => `Step ${i}. A wave on a string fixed at both ends reflects at each end, and the reflected wave adds to the incoming one. Where they always cancel the string stays still, a node; where they add the most it swings widest, an antinode.`;
 const LONG = Array.from({ length: 16 }, (_, i) => para(i + 1)).join('\n\n');
 const SHORT = 'Standing waves form when two equal waves travel in opposite directions.';
@@ -131,7 +132,7 @@ const stub = http.createServer((req, res) => {
                 return;
             }
             clearInterval(timer);
-            res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: asked.includes(DECLINED_Q) ? 'content_filter' : 'stop' }] })}\n\n`);
             res.end('data: [DONE]\n\n');
         }, 35);
         res.on('close', () => clearInterval(timer));
@@ -363,6 +364,13 @@ const run = (form) => async (page) => {
     check('a refused question stays at the top of the log', failed.questionAt != null && Math.abs(failed.questionAt - failed.pad) <= 4,
         `question at ${failed.questionAt?.toFixed(1)} px`);
     check('...with its notice in view under it', failed.noticeShown);
+
+    // The first question of a new chat, declined halfway through the answer.
+    await page.press(`document.querySelector('aside[aria-label="Assistant"] [aria-label="New chat"]')`, 'New chat');
+    await ask(page, DECLINED_Q);
+    await page.waitFor(`!!(${NOTICE}) && !document.querySelector('[aria-label="Stop generating"]')`, 'the declined turn\'s notice', 15_000);
+    const left = (await page.evaluate(STATE)).text;
+    check('a question declined mid-answer stays with its reason, without the fragment', left.includes(DECLINED_Q) && left.includes('declined this request') && !left.includes('Standing waves'), left);
 };
 
 const only = value('--only');

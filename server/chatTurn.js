@@ -1043,7 +1043,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
-        // and a turn that arrived at nothing takes its question with it.
+        // and a turn that arrived at nothing takes its question with it. So does
+        // one the model declined: its fragment is no answer, and a question it
+        // declined, left in the history, gets every later turn declined too.
+        if (error?.finishReason === 'content_filter') {
+            fullResponse = '';
+            thinkingText = '';
+            for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
+        }
         await holdSettings();
         saveAssistant();
         throw error;
