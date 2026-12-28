@@ -383,7 +383,7 @@ const drawingPage = (index, title, o = {}) => {
     if (o.thumb === undefined) ii.thumburl = `https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/${enc(title)}/960px-${enc(title)}.png?utm_source=commons.wikimedia.org`;
     return p;
 };
-const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, onSearch: null };
+const archive = { requests: [], inflight: 0, maxInflight: 0, foreign: [], busy: 0, oversize: false, streamed: 0, hold: null, later: {}, broken: false, full: false, onSearch: null };
 const OVERSIZE = 32 * 1024 * 1024;
 async function fakeArchive(url, init = {}) {
     const u = new URL(url);
@@ -400,6 +400,8 @@ async function fakeArchive(url, init = {}) {
         if (u.hostname === 'commons.wikimedia.org' && u.pathname === '/w/api.php') {
             // `broken`: the archive fails every search (section 25).
             if (archive.broken) return new Response('server error', { status: 500 });
+            // `full`: only the lookup by a file's name answers, with a file that is something else.
+            if (archive.full) return Response.json(u.searchParams.has('gpssearch') ? { query: { pages: archive.full } } : { error: { code: 'cirrussearch-too-busy-error' } });
             const q =(u.searchParams.get('gsrsearch') || '').replace(/ filetype:[a-z|]+$/, '');
             // `hold` keeps a search waiting, so a run is still going while the
             // gate asks for more; `later` answers a search asked a second time.
@@ -843,6 +845,13 @@ const busyTask = photoTask();
 ok('...and its task says it failed, not finished', busyTask?.status === 'error' && /slow down/.test(busyTask?.error || ''),
     JSON.stringify(busyTask && { status: busyTask.status, error: busyTask.error }));
 ok('nothing is left waiting', roofsTopic && photoRows(roofsTopic.id).every(r => r.status !== 'pending'));
+
+archive.full = [HALL];
+choiceReply = JSON.stringify({ picks: [] });
+if (roofsTopic) await fetch(`${base}/api/nodes/${roofsTopic.id}/photos/find`, { method: 'POST' });
+await settle();
+ok('a full search answered by file names alone is no proof that no photo fits', photoTask()?.status === 'error' && /slow down/.test(photoTask()?.error || ''), JSON.stringify(photoTask()));
+archive.full = false; choiceReply = undefined;
 
 // ---- 9. the setting off ----------------------------------------------------------
 section('9. with the setting off, nothing is asked');

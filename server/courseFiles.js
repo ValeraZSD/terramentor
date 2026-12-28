@@ -12,7 +12,7 @@ import { PHOTO_BYTES, PHOTO_MIMES } from './topicPhotos.js';
 import { syncPhotoCards } from './photoCards.js';
 import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { lazyStatement } from './statements.js';
-import { coveredPicture, coversColumn, coversForFile } from './pictureCovers.js';
+import { coveredPicture, coversColumn, coversForFile, pictureCredit } from './pictureCovers.js';
 import { setInFile } from './coverSets.js';
 
 /**
@@ -136,6 +136,7 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
                     ...(m.alt ? { alt: m.alt } : {}),
                     ...(m.at ? { at: m.at } : {}),
                     ...(m.say ? { say: m.say } : {}),
+                    ...(pictureCredit(m.credit) ? { credit: pictureCredit(m.credit) } : {}),
                 }));
                 if (named.length) media[side] = named;
             }
@@ -265,7 +266,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             for (const m of media[side] || []) {
                 const found = mediaByName?.get(m.name);
                 if (!found) { unresolvedMedia++; continue; }
-                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}), ...(m.credit ? { credit: m.credit } : {}) });
             }
             if (kept.length) out[side] = kept;
         }

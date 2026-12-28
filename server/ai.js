@@ -25,7 +25,7 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
-import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
+import { DECK_PHOTO_MAX, WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
 import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
@@ -4510,6 +4510,16 @@ meaning in: the code of the language they want the meanings in, from the same co
 count: how many words, at most ${WORD_ASK_MAX}
 \`\`\`
 Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Say in one or two sentences what the list is for, and that the button under your answer makes it; give the button no name of your own and promise no words by name, as the app chooses them. If you cannot tell which language they learn, ask that first; for a language not among the codes, say the app cannot make a list in it and prepare nothing. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
+- A DECK ON ANY OTHER SUBJECT, whenever they ask for a deck, a set of flashcards or cards to learn something by heart that is not words of a language ("make me a deck of 40 European birds", "I need cards for the muscles of the arm", "карточки по столицам Европы"). The answer to that is ALWAYS this block, never cards you write out. Pressing makes a new deck: the app chooses what goes on the cards, writes them, checks each one and finds the photos. At most 1 per message, and never beside a list of words:
+\`\`\`deck
+name: a short name for the deck
+about: what it is for, what it holds and the level, as they said it; one line
+written in: the code of the language the cards are in, from the codes above
+photos: question, answer or none
+besides: only when they want more of the same, the id of the deck or course whose cards it leaves out
+count: how many cards, at most ${WORD_ASK_MAX}, with photos at most ${DECK_PHOTO_MAX}
+\`\`\`
+"photos: question" makes the photo the question and the name the answer: for things told by their look (birds, trees, buildings, paintings, flags). "photos: answer" asks in words and shows the photo beside the answer: when they want pictures but the look is not what is learned. "photos: none" for everything else, and whenever a photo would teach nothing (dates, formulas, terms, laws). Do what they said when they said it. The photos are free ones from Wikimedia Commons: no drawing, no diagram and no picture made by a model, so for the parts of a body, a cell or a machine use "none" and say that a labelled picture of theirs can be made into cards on the topic's page. One to three cards are flashcards on a topic, not a deck. A few cards for a course they have belong to its topic. Say in one or two sentences what the deck is for and that the button under your answer makes it; give the button no name of your own and promise no card by name. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than fits, prepare the most and say another can follow. Cards have no sound yet: say so when they ask for it.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**
