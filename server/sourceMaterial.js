@@ -493,15 +493,24 @@ export function leaveOut(src, claims, leftOut, skip = []) {
 /**
  * Claims read back from stored page ranges, without the parts `titles` names
  * (`projects.left_out`): two parts that share a page come back together. Of
- * parts with one title, more than are named, those a claim holds stay.
+ * parts with one title, more than are named, those no claim reaches are the
+ * ones meant when there are enough of them; else each one not claimed itself.
  */
 export function withoutTitled(src, claims, titles) {
+    const trees = (ids) => new Set(ids.flatMap(id => subtree(src, id)));
     const claimed = new Set(claims.flat());
-    const out = [...new Set(titles)].flatMap(title => {
-        const same = src.sections.filter(s => s.title.slice(0, 200) === title).map(s => s.id);
-        return same.length <= titles.filter(t => t === title).length ? same : same.filter(id => !claimed.has(id));
-    });
-    const gone = new Set(out.flatMap(id => subtree(src, id)));
+    const reached = trees([...claimed]);
+    const named = [...new Set(titles)].map(title => ({
+        same: src.sections.filter(s => s.title.slice(0, 200) === title).map(s => s.id),
+        count: titles.filter(t => t === title).length,
+    }));
+    const sure = named.filter(n => n.same.length <= n.count).flatMap(n => n.same);
+    const within = trees(sure);
+    const out = [...sure, ...named.filter(n => n.same.length > n.count).flatMap(({ same, count }) => {
+        const apart = same.filter(id => !reached.has(id) && !within.has(id));
+        return apart.length >= count ? apart : same.filter(id => !claimed.has(id));
+    })];
+    const gone = trees(out);
     return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
 }
 

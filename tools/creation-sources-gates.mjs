@@ -594,6 +594,11 @@ ok('a short course teaches no chapter it names as left out, wherever the topic t
 ok('a later answer that cites a part left out loses it, and one around it keeps what is taught', JSON.stringify([[3], [1], [2, 4], [5]].map(c => material.taughtRefs(two, c, [2, 4]))) === '[[],[2],[2,4],[5]]' && JSON.stringify(material.taughtRefs(two, [3], undefined)) === '[3]');
 ok('parts read back from shared pages lose what the course names as left out', JSON.stringify([
     material.withoutTitled(two, [[1], [4]], ['S3']), material.withoutTitled(two, [[2, 3], [5]], ['S3', 'S6']), material.withoutTitled(two, [[1], [4]], ['Gone'])]) === '[[[2],[4]],[[2],[5]],[[1],[4]]]');
+// Soil (Clay, Practice), Sowing (Seeds, Practice): one title in two parts.
+const twice = material.creationSources([{ id: 'w', title: 'W.md', file_type: 'text', content: 'x', page_count: null,
+    map: { title: 'W', method: 'headings', pages: null, sections: ['Soil', 'Clay', 'Practice', 'Sowing', 'Seeds', 'Practice'].map((title, i) => ({ depth: i % 3 ? 1 : 0, title, from: null, to: null, start: i, end: i + 1 })) } }]);
+const untitled = (claims, titles) => JSON.stringify(material.withoutTitled(twice, claims, titles));
+ok('...and a taught part keeps the chapter that shares a title with one left out', untitled([[1], [5]], ['Practice']) === '[[1],[5]]' && untitled([[1], [5, 6]], ['Practice', 'Practice']) === '[[2],[5]]' && untitled([[1]], ['Sowing']) === '[[1]]', untitled([[1], [5]], ['Practice']));
 ok('a part and a chapter in it, both left out, are named once', inTwo([[4]], [1, 2]) === '[[[4]],[1]]', inTwo([[4]], [1, 2]));
 ok('a part with every chapter left out is named by its own title', inTwo([[4]], [2, 3]) === '[[[4]],[1]]', inTwo([[4]], [2, 3]));
 ok('the plan is told how a goal narrows the files only when there is a goal',

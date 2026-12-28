@@ -174,9 +174,11 @@ export function wordsAfterEdit({ goal = '', name = '', was = '', asked = '', was
     let added = goal;
     for (const t of sentences(was)) {
         if (!isWish(t, 3) || holds(asked, t)) continue;
-        const even = added.normalize('NFKC');
-        const rest = even.replace(opening(t), '\n');
-        if (rest !== even) added = rest;
+        // As written first: the other form turns "！" into a mark that ends no sentence here.
+        for (const form of [added, added.normalize('NFKC')]) {
+            const rest = form.replace(opening(t), '\n');
+            if (rest !== form) { added = rest; break; }
+        }
     }
     const wish = name !== wasName && isWish(name);
     const before = wish ? `${wasName}\n${was}` : was;

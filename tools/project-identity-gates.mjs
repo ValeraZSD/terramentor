@@ -193,7 +193,8 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
     check('...but a sentence of theirs made longer is theirs whole', edited('Learn only the soil exam in May', 'Learn only the soil', 'Learn only the soil').endsWith('\nLearn only the soil exam in May'));
     const renamed = (name) => P.wordsAfterEdit({ goal: AI, was: AI, name, wasName: 'Garden' });
     check('...and one of theirs that only uses its words is theirs whole', ['I will not learn only the soil on sowing.', 'Do not learn only the soil, please.'].every(t => edited(`Learn only the soil. ${t}`, 'Learn only the soil.', '') === t), edited('Learn only the soil. Do not learn only the soil, please.', 'Learn only the soil.', ''));
-    check('...nor when it is written with other forms of its letters', edited('Plan a garden of 20 m² exam in May', 'Plan a garden of 20 m²', '') === 'exam in May');
+    check('...nor when it is written with other forms of its letters', edited('Plan a garden of 20 m² exam in May', 'Plan a garden of 20 m²', '') === 'exam in May'
+        && edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', '') === '五月に試験！', edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', ''));
     const wishName = 'I want to learn only the tenses';
     const retitled = (name) => P.wordsAfterEdit({ goal: 'Exam in May', was: 'Exam in May', name, wasName: wishName, asked: `${wishName}\nExam in May` });
     check('a wish typed as the first name outlives a new title, not a new wish', retitled('English grammar') === `${wishName}\nExam in May` && retitled('I want to learn all of English') === 'I want to learn all of English\nExam in May', retitled('English grammar'));
