@@ -10,8 +10,9 @@
 import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
 import { coursesOpen, fromCopy, listKnown } from './courses';
-import { isRead } from './engine/reads.js';
+import { isRead, NUMBERED_FROM, paramsOf } from './engine/reads.js';
 import { asResponse, askDevice, type DeviceReply, type DeviceRequest } from './engineClient';
+import { ONLY_HERE } from './fromDevice';
 
 const SILENCE_MS = 2_500;
 /** What was asked before may still be answered this long after the computer is back. */
@@ -33,9 +34,22 @@ function endedWith(caller: AbortSignal | null | undefined): AbortController {
     return ends;
 }
 
+function readOf(url: string, headers: Headers): DeviceRequest {
+    const zone = headers.get('X-Time-Zone');
+    return { method: 'GET', url, headers: zone ? { 'X-Time-Zone': zone } : {} };
+}
+
+/**
+ * A check handed in here, opened from the day's list by the number it has here.
+ * The computer has it under another, so it is never asked: the list is read
+ * again when the learner goes back to it.
+ */
+const isMadeHere = (path: string) => Number(paramsOf('/api/today/sittings/:evidenceId', path)?.evidenceId) > NUMBERED_FROM;
+const madeHere = async (url: string, headers: Headers) =>
+    asResponse(await askDevice(readOf(url, headers)) ?? { status: 404, headers: { 'Content-Type': 'application/json' }, text: '{"error":"Not found"}' }, ONLY_HERE);
+
 async function reply(url: string, init: RequestInit & { headers: Headers }, network: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
-    const zone = init.headers.get('X-Time-Zone');
-    const request: DeviceRequest = { method: 'GET', url, headers: zone ? { 'X-Time-Zone': zone } : {} };
+    const request = readOf(url, init.headers);
     const caller = init.signal;
     const asked = endedWith(caller);
 
@@ -77,7 +91,9 @@ let known: Promise<void> | null = fromCopy ? listKnown().then(() => {
 }) : null;
 
 setDeviceReplies((url, init, network) => {
-    if (!/^GET$/i.test(init.method ?? 'GET') || !isRead(new URL(url, window.location.origin).pathname)) return null;
+    const path = new URL(url, window.location.origin).pathname;
+    if (!/^GET$/i.test(init.method ?? 'GET') || !isRead(path)) return null;
+    if (isMadeHere(path)) return madeHere(url, init.headers);
     if (known) return known.then(() => (coursesOpen() ? reply(url, init, network) : network()));
     return coursesOpen() ? reply(url, init, network) : null;
 });

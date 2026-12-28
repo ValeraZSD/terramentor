@@ -60,6 +60,7 @@ import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink, openedFil
 
 import { projectOrderAfterDrop, type ProjectStatusValue } from '../utils/dragOrder';
 import { taskStateKey } from '../utils/taskList';
+import { useReloadWithTasks } from '../hooks/useReloadWithTasks';
 import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash';
 
 /**
@@ -159,11 +160,10 @@ export default function ProjectsGrid() {
     // A course made from a link or a file is written by a `short_course` task:
     // when that task moves (queued, running, done, failed), its card's state
     // and topics change, so the list is read again.
-    const shortTaskKey = useStore(s => taskStateKey(s.aiTasks, 'short_course'));
-    useEffect(() => {
-        if (!shortTaskKey) return;
-        void loadProjects({ silent: true });
-    }, [shortTaskKey, loadProjects]);
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'short_course')));
+    // A deck the assistant's word list makes goes away again when no word
+    // reaches it (server/wordListDeck.js), and has its cards when the task ends.
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'flashcards')));
     const recordChanged = useCallback(() => { void loadProjects({ silent: true }); }, [loadProjects]);
 
     const sensors = useSensors(

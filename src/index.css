@@ -2233,3 +2233,43 @@ body > div[id^="dvisual-mermaid-"] {
     outline-offset: -2px;
   }
 }
+
+/* The welcome's buttons (welcome/StepBar.tsx) cover the card's foot from edge to
+   edge: --pad is the card's own padding, p-5 sm:p-8 in WelcomeFlow. */
+.step-bar {
+  --pad: 1.25rem;
+}
+@media (min-width: 640px) {
+  .step-bar {
+    --pad: 2rem;
+  }
+}
+
+/* They hold to the bottom of the window: a field reached with Tab or typed in
+   stops above them, never under them. Any window over 30rem, where StepBar's
+   own max-height rules end. */
+@media (min-height: 30.01rem) {
+  .step-bar {
+    position: sticky;
+  }
+  html:has(.step-bar) {
+    scroll-padding-bottom: calc(12.5rem + var(--safe-bottom));
+  }
+  /* The row's own buttons are on screen already: focus on one scrolls nothing
+     (they stand above the home bar's inset, so it needs no part here). */
+  .step-bar * {
+    scroll-margin-bottom: -12.5rem;
+  }
+}
+
+/* The Getting started list on a card narrow for its text (OnboardingCard.tsx):
+   a step's button goes under its label instead of beside it. */
+@container (max-width: 20rem) {
+  .first-steps {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0.5rem;
+  }
+  .first-steps button {
+    grid-column-start: 2;
+  }
+}

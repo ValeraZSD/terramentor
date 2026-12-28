@@ -7,7 +7,7 @@ import {
     Archive, BookOpen, CheckCircle2, ExternalLink, MoreVertical,
     Layers, RotateCcw, Trash2, Trophy,
 } from 'lucide-react';
-import { countsInCards } from '../../utils/projectShape';
+import { cardsOrWaiting, countsInCards } from '../../utils/projectShape';
 import { useStore } from '../../store';
 import type { Project } from '../../types';
 import { IconButton } from '../ui/Button';
@@ -36,7 +36,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     // A deck is measured in cards, as on its Active card (`countsInCards`): a
     // collection with no topics would otherwise read "0 / 0 topics".
     const cards = project.card_count ?? 0;
-    const isDeck = countsInCards({ teaches: project.teaches, topics: total, cards });
+    const isDeck = countsInCards({ teaches: project.teaches, topics: total, cards: cardsOrWaiting(project) });
     const allDone = !isDeck && total > 0 && done >= total;
 
     const setStatus = async (status: 'active' | 'completed' | 'archived') => {
@@ -67,7 +67,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const day = project.last_done_at ? dayLabel(project.last_done_at) : '';
     const when = !archived && allDone && day
         ? t("Finished {{date}}", { date: day })
-        : isDeck
+        : isDeck && cards === 0 ? t("No cards yet") : isDeck
             ? t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count ?? 0), value2: num(cards) })
             : t("{{done}} / {{total}} topics", { count: total, done: num(done), total: num(total) });
     const meta = (
