@@ -1239,10 +1239,13 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     </MenuItem>
                 )}
                 {/* "Code", not "Source": an answer's own Sources line (the
-                    documents it read) sits right under this block. */}
-                <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
-                    {showSource ? tr("Hide code") : tr("Code")}
-                </MenuItem>
+                    documents it read) sits right under this block. An error
+                    shows the code itself, and there is no hiding it then. */}
+                {status !== 'error' && (
+                    <MenuItem icon={<Code2 className="w-4 h-4" />} onSelect={fromMenu(() => setShowSource(v => !v))}>
+                        {showSource ? tr("Hide code") : tr("Code")}
+                    </MenuItem>
+                )}
                 <MenuItem icon={<Copy className="w-4 h-4" />} onSelect={fromMenu(() => { void handleCopy(); })}>
                     {/* A brief is words, and so may a widget's source be: that is no code. */}
                     {sourceIsBrief || kind === 'widget' ? tr("Copy") : tr("Copy code")}

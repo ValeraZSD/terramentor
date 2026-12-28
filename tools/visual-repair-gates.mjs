@@ -211,9 +211,9 @@ console.log('\n--- a fault in the spec, and a repair that does not draw either -
     check('Fix with AI is still on offer to try again by hand', !!button(/Fix with AI/));
     const press = (el) => act(async () => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
     await press(host.querySelector('button[aria-label="More"]'));
-    const src = [...window.document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.trim() === 'Code');
-    await press(src);
-    check('Code still shows the original spec', !!src && host.textContent.includes('pow(x,2)') && !host.textContent.includes('(x^2"'), text());
+    const listed = [...window.document.querySelectorAll('[role="menuitem"]')].map(b => b.textContent.trim()).join(', ');
+    check('the menu offers no Code: the error shows it', listed === 'Copy code', listed);
+    check('…and it is still the original spec', host.textContent.includes('pow(x,2)') && !host.textContent.includes('(x^2"'), text());
     m.unmount();
 }
 

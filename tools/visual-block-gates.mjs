@@ -235,7 +235,7 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     const after = globalThis.__author.calls.slice(1);
     check('pressing it is the consent: an authoring call WITHOUT cacheOnly', after.some(c => !c.opts.cacheOnly), JSON.stringify(after.map(c => c.opts)));
     const listed = await inMore();
-    check('"More" on a drawn brief says Copy, not Copy code: a brief is words', listed === 'Code, Copy', listed);
+    check('"More" on a brief says Copy, not Copy code: a brief is words', listed === 'Copy', listed);
     m.unmount();
 }
 
