@@ -64,9 +64,8 @@ const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
 
 /** A PDF of these pages: `{ text }` typed, `{ scan }` as a picture without text, `{}` empty. */
-let made = 0;
 function pdf(pages) {
-    const doc = new PDFDocument({ title: `${++made}` }); // each file a different one, so no reading is reused
+    const doc = new PDFDocument({ title: crypto.randomUUID() }); // each file a different one, so no reading is reused
     for (const { text, scan } of pages) {
         const ctx = doc.beginPage(595, 842);
         if (scan) ctx.drawImage(scan, 0, 0, 595, 842);
@@ -79,13 +78,13 @@ function pdf(pages) {
 function scanOf(text) {
     const scan = createCanvas(1190, 1684);
     const ctx = scan.getContext('2d');
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, 1190, 1684);
-    ctx.fillStyle = 'black';
     ctx.font = '28px Page';
     text.split('\n').forEach((line, i) => ctx.fillText(line, 120, 120 + i * 40));
     return { scan };
 }
+const english = scanOf('The heart is a pump that pushes blood\nthrough the body. It has four parts, and\neach of them has walls that are strong.\nBlood comes back to the heart from the\nlungs, where it takes up the oxygen.');
+const dutch = scanOf('Het hart is een pomp die het bloed door\nhet lichaam duwt. Het heeft vier delen en\nelk van deze delen heeft een sterke wand.\nHet bloed komt terug naar het hart uit de\nlongen, waar het de zuurstof opneemt.');
+const latin = scanOf('Gallia est omnis divisa in partes tres,\nquarum unam incolunt Belgae, aliam\nAquitani, tertiam qui ipsorum lingua\nCeltae, nostra Galli appellantur.');
 const typed = { text: 'This page has a text layer of its own, with enough\nwords on it to be a page nobody has to read from a picture.' };
 
 const stage = (pages) => staged.stageFile(Buffer.isBuffer(pages) ? pages : pdf(pages), 'scan.pdf');
@@ -96,13 +95,11 @@ const base = `http://127.0.0.1:${server.address().port}/v1`;
 for (const [key, value] of [['ai_provider', 'openai'], ['ai_openai_base_url', base], ['ai_enabled', 'true'], ['ai_openai_model', 'sees-main']]) set(key, value);
 
 try {
-    console.log('\n--- found without asking a model ---');
     const bytes = pdf([typed, dutch, {}, english]);
     const one = await stage(bytes);
     check('two pictures wait; the typed and the empty page do not', one.scan?.unread === 2 && one.scan.pages === 2, one.scan);
     check('a PDF with text on every page has nothing to read, and no model was asked', (await stage([typed, typed])).scan === null && sent.pages.length + sent.tests.length === 0, sent);
 
-    console.log('\n--- read once, in place ---');
     answers = ['```markdown\nHet hart\n-- 9 of 9 --\nis een pomp.\n```', 'The heart is a pump.'];
     const done = await read(one);
     check('both pages are read, one call each', done.read === 2 && sent.pages.length === 2 && done.running === null, { done, sent });
@@ -111,7 +108,6 @@ try {
     const again = await stage(bytes);
     check('the same file added again is read already, for nothing', again.scan.read === 2 && !again.noText && /is een pomp/.test(textOf(again)) && sent.pages.length === 2, again);
 
-    console.log('\n--- a page nobody can read ---');
     const hard = await stage([dutch, dutch, dutch, dutch]);
     const projectId = db.prepare("INSERT INTO projects (name) VALUES ('Biology')").run().lastInsertRowid;
     const courseText = () => db.prepare('SELECT content FROM documents WHERE project_id = ?').get(projectId).content;
