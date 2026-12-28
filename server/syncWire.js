@@ -263,7 +263,7 @@ const DECLARATION = {
     },
     exam_papers: {
         project_id: ref('projects'), title: text(SHORT), minutes: int(1, 1e6),
-        grade_min: real(), grade_max: real(), pass_grade: real(),
+        grade_min: real(), grade_max: real(), pass_grade: real(), n_term: real(0, 4),
         paper_document_id: ref('documents'), solution_document_id: ref('documents'),
         created_at: time(), source: word(), pass_right: int(0, 1e6), look_back: flag(),
     },
@@ -467,7 +467,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'd33b38a5bb1ff854bccc0d9f96cd28fe47b80a5c7bc0891139990b1e7fb23d8f',
+    1: '3a6b7161b057162acb64a48a64c505cbb89d79ad4a2786f39ae2f6f6e8632e23',
 });
 
 /**
