@@ -719,7 +719,7 @@ if (!HEAD) {
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
     await patchRun({ leftOut: ['Sound', 'Light'] });
-    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069 · \u2068Light\u2069'), dialog().textContent);
+    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069\u00a0· \u2068Light\u2069'), dialog().textContent);
     await show({ tree: course(3) }, { lesson: true, landed: 3 });
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
