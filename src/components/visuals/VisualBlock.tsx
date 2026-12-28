@@ -1197,7 +1197,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
                 </span>
                 <div className="flex items-center shrink-0 -me-2.5">
-                    {/* SAME BUTTON, SAME PLACE, EVERY VISUAL.
+                    {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
 
                         A drawing that renders and is wrong is the one failure
                         nothing in this app can detect — so the report has to be
@@ -1222,7 +1222,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     {(canSave || (status === 'pending' && !IFRAME_KINDS.has(kind))) && (
                         <Button
                             {...TOOL}
-                            onClick={() => setExportOpen(true)}
+                            // Safari does not focus a pressed button, and the dialog
+                            // gives focus back to whatever had it.
+                            onClick={e => { e.currentTarget.focus(); setExportOpen(true); }}
                             disabled={!canSave}
                             title={kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
                             icon={<Download size={14} aria-hidden="true" />}

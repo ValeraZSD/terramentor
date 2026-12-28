@@ -1810,7 +1810,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "ปรับค่าเมื่อ {{when}} · ค่าสูญเสียลอการิทึมชุดทดสอบ {{fmt}} → {{fmt2}}",
   "Fitted to you": "ปรับให้เหมาะกับคุณแล้ว",
   "Fitting the review times to your answers": "กำลังปรับเวลาทบทวนให้เข้ากับคำตอบของคุณ",
-  "Fix": "แก้ไข",
+  "Fix": "แก้ภาพ",
   "Fix with AI": "แก้ไขด้วย AI",
   "Flag": "ธง",
   "Flame": "เปลวไฟ",

@@ -331,9 +331,11 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     const press = async (el) => { if (el) await click(el); };
 
     const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: SPEC, live: false, surface: 'assistant' });
+    check('Save is in place but off while the graph is being drawn', !host.querySelector('svg[data-drawn]') && button(/^Save$/)?.disabled === true, text());
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
     check('Fix, Save and "More" stand in the row, in that order', JSON.stringify([...button(/^Fix$/).parentElement.children].map(b => b.textContent.trim() || b.getAttribute('aria-label'))) === '["Fix","Save","More"]', text());
+    check('…and Save is on', button(/^Save$/)?.disabled === false);
     check('…and Code and Copy do not', !button(/code$/i) && !button(/^Copy/), text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
     await press(more());
