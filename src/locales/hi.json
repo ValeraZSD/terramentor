@@ -5797,7 +5797,7 @@
   "Your feed": "आपकी फ़ीड",
   "Your flashcards weren't made": "आपके फ़्लैशकार्ड नहीं बने",
   "Your GIF": "आपका GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "आपके लक्ष्य से साफ़ नहीं है कि आपको कौन से हिस्से चाहिए, इसलिए ऐप ने अपनी पसंद चुनी है। {{time}} तक जवाब न मिलने पर वह उसी पसंद के साथ आगे बढ़ेगा।",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "आपके लक्ष्य से पता नहीं चलता कि आपको कौन से हिस्से चाहिए। ऐप ने वे हिस्से चुने हैं जो सबसे सही लगते हैं, और जवाब न मिलने पर {{time}} बजे उन्हीं के साथ आगे बढ़ेगा।",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "आपकी कुंजी इसी कंप्यूटर पर सहेजी जाती है और केवल उसी पते पर भेजी जाती है जिसके लिए सहेजी गई थी। हर पाठ, प्रश्न या चैट के एक चरण के लिए मॉडल को जो टेक्स्ट चाहिए (विषय, आपकी प्रोफ़ाइल, आपका प्रश्न) वह उस प्रदाता को उसकी शर्तों के तहत जाता है।",
   "Your last full round: {{correct}} of {{total}}": "आपका पिछला पूरा राउंड: {{total}} में से {{correct}}",
   "Your library may be somewhere else": "आपकी लाइब्रेरी कहीं और हो सकती है",

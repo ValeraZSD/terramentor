@@ -9,9 +9,8 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import Checkbox from '../Checkbox';
 import { IconButton } from '../ui/Button';
 import { num } from '../../utils/numberFormat';
-import type { CoursePart, CourseParts } from '../../types';
-
-type Files = CourseParts['files'];
+import type { Files } from './unsureParts';
+import type { CoursePart } from '../../types';
 
 /** The rows of one file that show: a row is hidden while any row above it is folded. */
 function shown(parts: CoursePart[], file: number, open: Set<string>) {
@@ -28,13 +27,12 @@ function shown(parts: CoursePart[], file: number, open: Set<string>) {
     return out;
 }
 
-/** The rows that start open: those that hold both ticked and unticked parts, and those around a part the app is unsure of. */
-export function startOpen({ files, picked }: { files: Files; picked: string[] }) {
+/** The rows that start open: those that hold both ticked and unticked parts. */
+export function startOpen(files: Files, picked: string[]) {
     const on = new Set(picked);
     return new Set(files.flatMap(f => f.parts.map((p, i) => {
         const mixed = p.units.some(u => on.has(u)) && p.units.some(u => !on.has(u));
-        const end = f.parts.findIndex((x, j) => j > i && x.depth <= p.depth);
-        return mixed || f.parts.slice(i + 1, end < 0 ? undefined : end).some(x => x.unsure) ? `${f.documentId}:${i}` : '';
+        return mixed ? `${f.documentId}:${i}` : '';
     })).filter(Boolean));
 }
 
@@ -57,7 +55,7 @@ function showRows(row: HTMLElement | null, depth: number) {
 }
 
 /** One box and its title: a part, or a whole file (`whole`) over its parts. */
-export function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }: {
+function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }: {
     part: Pick<CoursePart, 'title' | 'units'>; picked: Set<string>; disabled: boolean; onTick: (units: string[], on: boolean) => void; pages?: string; note?: string; whole?: boolean;
 }) {
     const on = part.units.filter(u => picked.has(u)).length;
@@ -74,9 +72,9 @@ export function PartRow({ part, picked, disabled, onTick, pages, note, whole = f
     );
 }
 
-/** `note` is a part's second line; `opened` says its own parts stand under it. */
-export default function PartsList({ files, picked, setPicked, open, setOpen, disabled, note }: {
-    files: Files; picked: Set<string>; setPicked: Dispatch<SetStateAction<Set<string>>>;
+/** `heading` stands over the rows instead of a file's box. `note` is a part's second line; `opened` says its own parts stand under it. */
+export default function PartsList({ files, heading, picked, setPicked, open, setOpen, disabled, note }: {
+    files: Files; heading?: string; picked: Set<string>; setPicked: Dispatch<SetStateAction<Set<string>>>;
     open: Set<string>; setOpen: Dispatch<SetStateAction<Set<string>>>; disabled: boolean;
     note?: (part: CoursePart, opened: boolean) => string | undefined;
 }) {
@@ -86,10 +84,10 @@ export default function PartsList({ files, picked, setPicked, open, setOpen, dis
         ? t("pp. {{from}}–{{to}}", { from: num(p.from), to: num(p.to) })
         : t("p. {{page}}", { page: num(p.from) }));
     return files.map(file => (
-        <section key={file.documentId}>
-            <PartRow part={{ title: file.title, units: file.parts.flatMap(p => p.units) }} picked={picked} disabled={disabled} onTick={tick} whole />
+        <section key={file.documentId} role="group" aria-label={heading ?? file.title}>
+            {heading ? <h3 className="text-body font-medium text-primary">{heading}</h3> : <PartRow part={{ title: file.title, units: file.parts.flatMap(p => p.units) }} picked={picked} disabled={disabled} onTick={tick} whole />}
             <ul className="mt-1 border-t border-line pt-1">
-                {file.parts.length > 1 && shown(file.parts, file.documentId, open).map(({ part, key, folds }) => (
+                {(file.rows || file.parts.length > 1) && shown(file.parts, file.documentId, open).map(({ part, key, folds }) => (
                     <li key={key} data-depth={part.depth} aria-level={part.depth + 1} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
                         <PartRow part={part} picked={picked} disabled={disabled} onTick={tick} pages={pages(part)} note={note?.(part, folds && open.has(key))} />
                         {folds && <IconButton size="sm" label={t("Parts of {{name}}", { name: part.title })} aria-expanded={open.has(key)}

@@ -6117,7 +6117,7 @@
   "Your feed": "O seu feed",
   "Your flashcards weren't made": "Os seus cartões não foram criados",
   "Your GIF": "O seu GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "O seu objetivo não esclarece de que partes precisa, por isso a aplicação assinalou a sua própria escolha. Sem resposta até às {{time}}, continua com essa escolha.",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "O seu objetivo não diz de que partes precisa. A aplicação assinalou o que parece mais adequado e continua com isso às {{time}} se não responder.",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "A sua chave é guardada neste computador e enviada apenas para o endereço para o qual foi guardada. Em cada lição, pergunta ou vez de chat, o texto de que o modelo precisa (o tema, o seu perfil, a sua pergunta) vai para esse fornecedor, nos termos dele.",
   "Your last full round: {{correct}} of {{total}}": "A sua última ronda completa: {{correct}} de {{total}}",
   "Your library may be somewhere else": "A sua biblioteca pode estar noutro local",

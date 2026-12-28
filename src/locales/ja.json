@@ -5477,7 +5477,7 @@
   "Your feed": "あなたのフィード",
   "Your flashcards weren't made": "フラッシュカードは作成されませんでした",
   "Your GIF": "作成した GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "目標だけでは必要な部分を決めきれないため、アプリの案にチェックを入れました。{{time}} までに回答がなければ、その案で進みます。",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "目標だけでは、どの部分が必要かわかりません。最も合いそうな部分にアプリがチェックを入れました。回答がなければ、{{time}} にその内容で進みます。",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "キーはこのコンピューターに保存され、保存したアドレスにのみ送信されます。レッスン、問題、チャットの1往復ごとに、モデルが必要とするテキスト（トピック、プロフィール、質問）がそのプロバイダーの規約のもとで送られます。",
   "Your last full round: {{correct}} of {{total}}": "前回のフルラウンド：{{total}}問中{{correct}}問正解",
   "Your library may be somewhere else": "ライブラリが別の場所にある可能性があります",

@@ -539,7 +539,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
                                 {landing ? foot === 'finished-study' && study : question ? (
-                                    <Button variant="primary" size="lg" className={ACTION} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>
+                                    <Button variant="primary" size="lg" className={cx(ACTION, choosing && 'invisible')} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>
                                 ) : creditUrl || thenAgain ? (
                                     <>
                                         {thenAgain}

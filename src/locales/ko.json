@@ -5477,7 +5477,7 @@
   "Your feed": "내 피드",
   "Your flashcards weren't made": "플래시카드가 만들어지지 않았어요",
   "Your GIF": "내 GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "목표만으로는 필요한 부분을 정할 수 없어서 앱이 고른 부분을 선택해 두었어요. {{time}}까지 답이 없으면 앱이 고른 대로 계속해요.",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "목표만으로는 어떤 부분이 필요한지 알 수 없어요. 앱이 가장 알맞아 보이는 부분을 선택해 두었고, 답이 없으면 {{time}}에 그대로 계속해요.",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "키는 이 컴퓨터에 저장되며, 저장할 때 지정한 주소로만 전송돼요. 레슨, 문제, 대화 한 턴마다 모델에 필요한 텍스트(주제, 프로필, 질문)가 해당 공급자의 약관에 따라 그 공급자에게 전송돼요.",
   "Your last full round: {{correct}} of {{total}}": "마지막 전체 라운드: {{total}}개 중 {{correct}}개",
   "Your library may be somewhere else": "라이브러리가 다른 곳에 있을 수 있어요",

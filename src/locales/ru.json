@@ -6437,7 +6437,7 @@
   "Your feed": "Ваша лента",
   "Your flashcards weren't made": "Ваши карточки не созданы",
   "Your GIF": "Ваш GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "Из цели не ясно, какие части вам нужны, поэтому приложение отметило свой вариант. Без ответа до {{time}} оно продолжит с этим вариантом.",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "Из цели не ясно, какие части вам нужны. Приложение отметило то, что, похоже, подходит лучше всего, и в {{time}} продолжит с этим, если вы не ответите.",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "Ваш ключ хранится на этом компьютере и отправляется только на тот адрес, для которого сохранён. Для каждого урока, вопроса или реплики в чате нужный модели текст (тема, ваш профиль, ваш вопрос) уходит этому провайдеру на его условиях.",
   "Your last full round: {{correct}} of {{total}}": "Последний полный раунд: {{correct}} из {{total}}",
   "Your library may be somewhere else": "Ваша библиотека, возможно, в другом месте",

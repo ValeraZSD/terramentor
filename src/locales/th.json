@@ -5477,7 +5477,7 @@
   "Your feed": "ฟีดของคุณ",
   "Your flashcards weren't made": "ยังไม่ได้สร้างแฟลชการ์ดของคุณ",
   "Your GIF": "GIF ของคุณ",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "เป้าหมายของคุณยังไม่ชัดเจนว่าต้องการส่วนใด แอปจึงเลือกส่วนที่เห็นว่าเหมาะไว้ให้ หากไม่มีคำตอบภายใน {{time}} แอปจะดำเนินต่อด้วยตัวเลือกนั้น",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "เป้าหมายของคุณไม่ได้บอกว่าต้องการส่วนใด แอปเลือกส่วนที่ดูเหมาะที่สุดไว้ให้แล้ว และจะดำเนินต่อด้วยส่วนเหล่านั้นเวลา {{time}} หากคุณไม่ตอบ",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "คีย์ของคุณถูกเก็บไว้ในคอมพิวเตอร์เครื่องนี้ และส่งไปยังที่อยู่ที่บันทึกไว้เท่านั้น สำหรับบทเรียน คำถาม หรือการแชตแต่ละครั้ง ข้อความที่โมเดลต้องใช้ (หัวข้อ โปรไฟล์ของคุณ คำถามของคุณ) จะส่งไปยังผู้ให้บริการนั้นภายใต้ข้อกำหนดของผู้ให้บริการ",
   "Your last full round: {{correct}} of {{total}}": "รอบเต็มล่าสุดของคุณ: {{correct}} จาก {{total}}",
   "Your library may be somewhere else": "ห้องสมุดของคุณอาจอยู่ที่อื่น",

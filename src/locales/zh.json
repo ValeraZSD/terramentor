@@ -5477,7 +5477,7 @@
   "Your feed": "你的信息流",
   "Your flashcards weren't made": "闪卡没有生成",
   "Your GIF": "你的 GIF",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "你的目标没有说明需要哪些部分，所以应用勾选了它自己的选择。如果到 {{time}} 仍没有回答，就按该选择继续。",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "你的目标没有说明需要哪些部分。应用勾选了看起来最合适的部分，如果你不回答，将在 {{time}} 按此继续。",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "你的密钥保存在这台电脑上，只会发送到保存它时对应的地址。每节课、每道题或每轮对话中，模型所需的文本（主题、你的档案、你的问题）会按该服务商的条款发送给它。",
   "Your last full round: {{correct}} of {{total}}": "上一轮完整练习：{{total}} 题答对 {{correct}} 题",
   "Your library may be somewhere else": "你的课程库可能在别处",

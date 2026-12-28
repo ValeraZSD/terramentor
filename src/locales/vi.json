@@ -5477,7 +5477,7 @@
   "Your feed": "Luồng học của bạn",
   "Your flashcards weren't made": "Thẻ ghi nhớ của bạn chưa được tạo",
   "Your GIF": "Ảnh GIF của bạn",
-  "Your goal does not settle which parts you need, so the app ticked its own choice. Without an answer by {{time}}, it goes on with that choice.": "Mục tiêu của bạn chưa nói rõ bạn cần phần nào, nên ứng dụng đã đánh dấu lựa chọn của nó. Nếu không có câu trả lời trước {{time}}, ứng dụng tiếp tục với lựa chọn đó.",
+  "Your goal does not say which parts you need. The app ticked its best guess, and goes on with that guess at {{time}} if you do not answer.": "Mục tiêu của bạn chưa nói rõ bạn cần phần nào. Ứng dụng đã đánh dấu những phần có vẻ phù hợp nhất và sẽ tiếp tục với chúng lúc {{time}} nếu bạn không trả lời.",
   "Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.": "Khóa của bạn được lưu trên máy tính này và chỉ gửi tới địa chỉ mà nó được lưu cho. Với mỗi bài học, câu hỏi hoặc lượt trò chuyện, phần văn bản mô hình cần (chủ đề, hồ sơ của bạn, câu hỏi của bạn) sẽ được gửi tới nhà cung cấp đó, theo điều khoản của họ.",
   "Your last full round: {{correct}} of {{total}}": "Lượt làm đầy đủ gần nhất của bạn: {{correct}}/{{total}}",
   "Your library may be somewhere else": "Thư viện của bạn có thể ở nơi khác",

@@ -66,7 +66,7 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
             if (mine !== last.current) return;
             setData(next);
             setPicked(new Set(next.picked));
-            setOpen(startOpen(next));
+            setOpen(startOpen(next.files, next.picked));
         } catch (e) {
             if (mine === last.current) setFailed(failureText(e, '') || t("Couldn't read the files"));
         }

@@ -37,6 +37,7 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const B = new URL('../server/', import.meta.url).href;
 
@@ -753,6 +754,22 @@ ask = await askedFor((q) => { planFails = true; return [...q.picked, ...unitsOf(
 planFails = false;
 const resumed = await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: r.row.id }) })).text();
 ok('a run that failed after the answer is continued with it, not asked again', !r.done && !ask.sowing && !resumed.includes('"question":{') && sowing(r.row.id), says(ask));
+ask = await askedFor((q) => { shortFails = planFails = true; return unitsOf(q, 'Part II '); }, { size: 'short' });
+shortFails = planFails = false;
+const { readCreationContext, saveNotes } = await import(`${B}creationContext.js`);
+const answers = [readCreationContext(r.row.id).picked];
+saveNotes(r.row.id, { name: 'Garden', goal: 'Another goal', asked: '', notes: '' });
+answers.push(readCreationContext(r.row.id).picked);
+ok('an answer from before the course was made is kept, for its own goal alone', answers[0]?.length > 0 && answers[1] === null, JSON.stringify(answers));
+const mod = await bundleTs('src/components/creation/unsureParts.ts', scratch, { what: 'the unsure parts apart', needs: ['splitUnsure'] });
+if (mod) {
+    const nested = ask.q.files.map(f => ({ ...f, parts: f.parts.map(p => ({ ...p, unsure: p.title.startsWith('2.2') || p.title.startsWith('Part III') })) }));
+    const { unsure, rest, within } = mod.splitUnsure(nested);
+    const units = (parts) => new Set(parts.flatMap(p => p.units));
+    const [a, b, all] = [units(unsure), units(rest[0].parts), units(nested[0].parts)];
+    ok('the unsure parts stand apart, each box in one place, a chapter with the part it is from', a.size + b.size === all.size && [...a].every(u => !b.has(u))
+        && unsure[0].title.startsWith('2.2') && unsure[0].depth === 0 && within.get(unsure[0]) === '2 Seeds' && rest[0].parts.some(p => p.title === 'Part II Sowing'), JSON.stringify([unsure, rest]));
+}
 let stopped = 0;
 ask = await askedFor((q, runId) => { stopped = Date.now(); return api('ai/cancel-creation', { runId }).then(() => null); });
 ok('Stop ends a run that waits for the answer, at once', Date.now() - stopped < 1500 && !r.done && r.frames.some(f => f.phase === 'cancelled') && ask.answered === undefined, says(ask));
