@@ -16,9 +16,10 @@ import { repairPercent, type RepairProgress } from './repairProgress';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import { TextArea } from '../ui/Field';
-import { FOCUS_RING } from '../ui/vocabulary';
+import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useWordsFit } from '../../hooks/useWordsFit';
 import { announce } from '../../utils/a11y';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
@@ -1178,22 +1179,47 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // save before that, and nothing to save from an iframe (p5, widget), whose
     // pixels the parent cannot read.
     const canSave = status === 'ok' && !IFRAME_KINDS.has(kind);
+    // In place, but off, while a picture is being drawn: Fix does not move
+    // under the finger when it is ready.
+    const showSave = canSave || (status === 'pending' && !IFRAME_KINDS.has(kind));
+
+    // What a narrow card draws of the row: all of it; else the buttons with
+    // their words, without the drawing's name; else the name and the icons.
+    const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
+    const rowGhostRef = useRef<HTMLDivElement>(null);
+    const toolsGhostRef = useRef<HTMLDivElement>(null);
+    const rowFits = useWordsFit(rowGhostRef, `${label}|${toolWords.join('|')}`);
+    const toolsFit = useWordsFit(toolsGhostRef, toolWords.join('|'));
+    const nameShown = rowFits || !toolsFit;
+    const ghost = (ref: RefObject<HTMLDivElement | null>, name: string) => (
+        <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 px-4 text-xs overflow-hidden invisible pointer-events-none">
+            <div data-word="" className="flex whitespace-nowrap">
+                {name && <span className="shrink-0 pe-3">{name}</span>}
+                {/* The spinner's room, taken or not: the row keeps its form when a picture is ready. */}
+                <span className="w-4 shrink-0" />
+                {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="w-3.5" />{word}</span>)}
+                <span className="w-8 shrink-0" />
+            </div>
+        </div>
+    );
 
     return (
         // `relative`: the text twin is `sr-only` (absolute) and must be placed
         // against this card, which clips it; otherwise it lands at the foot of
         // whatever scrolls the card and makes the page taller than the window.
         <div ref={wrapperRef} className="visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+            {ghost(rowGhostRef, label)}
+            {ghost(toolsGhostRef, '')}
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale
-                on a phone even this row can be wider than the card. */}
+                on a phone even the icons can be wider than the card. */}
             <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs border-b border-slate-200 dark:border-slate-700">
                 <span className="flex items-center gap-1.5 min-w-0">
                     {/* Copied from the menu, which has shut: said here for a
                         moment, in the drawing's name's place, so nothing moves. */}
                     {copied
-                        ? <><Check size={14} className="text-success" aria-hidden="true" />{tr("Copied!")}</>
-                        : label}
+                        ? <><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!nameShown && 'sr-only')}>{tr("Copied!")}</span></>
+                        : <span className={cx(!nameShown && 'sr-only')}>{label}</span>}
                     {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
                 </span>
                 <div className="flex items-center shrink-0 -me-2.5">
@@ -1213,13 +1239,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         title={tr("Tell the AI what is wrong with this and rebuild it")}
                         icon={<MessageSquareWarning size={14} aria-hidden="true" />}
                         // The row is one button tall and the card clips: a ring outside it is cut.
-                        className="focus-visible:ring-inset"
+                        className="focus-visible:ring-inset touch:min-w-11"
                     >
-                        {tr("Fix")}
+                        <span className={cx(!toolsFit && 'sr-only')}>{tr("Fix")}</span>
                     </Button>
-                    {/* In place, but off, while a picture is being drawn: Fix
-                        does not move under the finger when it is ready. */}
-                    {(canSave || (status === 'pending' && !IFRAME_KINDS.has(kind))) && (
+                    {showSave && (
                         <Button
                             {...TOOL}
                             // Safari does not focus a pressed button, and the dialog
@@ -1228,9 +1252,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                             disabled={!canSave}
                             title={kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
                             icon={<Download size={14} aria-hidden="true" />}
-                            className="focus-visible:ring-inset"
+                            className="focus-visible:ring-inset touch:min-w-11"
                         >
-                            {tr("Save")}
+                            <span className={cx(!toolsFit && 'sr-only')}>{tr("Save")}</span>
                         </Button>
                     )}
                     <IconButton

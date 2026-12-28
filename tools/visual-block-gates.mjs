@@ -70,6 +70,16 @@ Object.defineProperty(window.Element.prototype, 'clientWidth', {
     get() { return this.classList?.contains('visual-block') ? globalThis.__widths.block : clientWidth.get.call(this); },
 });
 
+// How wide the unseen copies of a drawing's row want to be, `[whole, buttons only]`.
+const scrollWidth = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollWidth');
+Object.defineProperty(window.Element.prototype, 'scrollWidth', {
+    configurable: true,
+    get() {
+        const copies = globalThis.__widths.copies && this.matches('.visual-block [data-word]') && [...this.closest('.visual-block').querySelectorAll('[data-word]')];
+        return copies ? globalThis.__widths.copies[copies.indexOf(this)] : scrollWidth.get.call(this);
+    },
+});
+
 // What the stubbed api records and answers with.
 globalThis.__author = { calls: [], answer: null };
 // The widget compiler: `lookup` answers a cacheOnly request, `build` any other
@@ -357,6 +367,27 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
     check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
     m.unmount();
+}
+
+console.log('\n--- the row on a card too narrow for its words ---');
+{
+    const drawn = () => {
+        const row = button(/^Fix$/).parentElement.parentElement;
+        const seen = (el) => el && !el.classList.contains('sr-only');
+        return [...row.querySelectorAll('span')].filter(s => !s.children.length && seen(s)).map(s => s.textContent).join(' ');
+    };
+    for (const [copies, want, what] of [
+        [[0, 0], 'Graph Fix Save', 'room for all of it: the name and both words'],
+        [[99, 0], 'Fix Save', 'too narrow for all: the buttons keep their words, the name goes'],
+        [[99, 99], 'Graph', 'too narrow for the words: icons, and the name is back'],
+    ]) {
+        globalThis.__widths = { block: 0, copies };
+        const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'assistant' });
+        await settle(600);
+        check(what, drawn() === want && !!button(/^Save$/), drawn());
+        m.unmount();
+    }
+    globalThis.__widths = { block: 0 };
 }
 
 console.log('\n--- the hidden text twin stays inside the card that clips it ---');
