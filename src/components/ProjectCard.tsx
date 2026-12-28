@@ -446,7 +446,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                 <MaterialPassPanel projectId={project.id} />
             </Modal>
 
-            {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={() => { setShowWhy(false); void retry(); }} />}
+            {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={down ? undefined : () => { setShowWhy(false); void retry(); }} />}
 
             {/* Mounted per opening: a tick left on or off for one file must not decide the next. */}
             {showExport && <ExportProjectModal

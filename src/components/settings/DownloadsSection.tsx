@@ -102,7 +102,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
     return (
         <section ref={section} id={settingTargetId('downloads')} tabIndex={-1} className="focus:outline-none">
             {rows.length > 0 && (
-                <div className="mb-2 px-1">
+                <div className="mb-2">
                     <SettingNote>{t("Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>
                 </div>
             )}
