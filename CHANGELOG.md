@@ -4,14 +4,14 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
-## [1.10.0] - 2026-12-31
+## [2.0.0] - 2026-12-31
 
-**Talk with your tutor, turn pictures into cards, and study on your phone while the computer is off.**
+**Your library on every computer and in any browser, talk with your tutor, and study on your phone while the computer is off.**
 
+- An optional account keeps one library the same on all your computers and opens it in any web browser.
 - Talk out loud with the tutor about a topic. It uses your own Google Gemini key, Google charges for it, and the app shows the cost.
 - Hide parts of a diagram, map or photo, and each hidden part becomes a card. These cards work with Anki too, both ways.
 - Download a course to your phone and study it there while your computer is off: lessons, card reviews and the mastery check.
-- An optional account keeps one library the same on all your computers and opens it in any web browser.
 - Press the small number after a sentence to see the place in your file or video it comes from.
 - Plan days off. After a break, the reviews that piled up are spread over the coming days, and none are lost.
 - Anki decks in the current format import again, and their cards come back on the days Anki had planned.

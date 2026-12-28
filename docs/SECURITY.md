@@ -1928,7 +1928,7 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+config sets that option, so it was not reachable). For 2.0.0: `parse5` 7.3 → 8.1.1 through
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
