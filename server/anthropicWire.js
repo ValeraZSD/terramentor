@@ -477,9 +477,10 @@ async function listModels(origin, key, fetchImpl, signal) {
  * the normalised base URL (`https://api.anthropic.com/v1`); every path the app
  * asks for is answered: chat completions (JSON or SSE), the model list, one
  * model's catalogue entry in the shape `catalogueVision` reads, and the
- * embedding routes, which Anthropic does not have.
+ * embedding routes, which Anthropic does not have. `handover: false` never asks
+ * for another model to finish a declined reply.
  */
-export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
+export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}) {
     return async function anthropicFetch(url, init = {}) {
         const u = new URL(url);
         const origin = u.origin;
@@ -505,7 +506,7 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
         const caps = await modelCaps(origin, key, String(body.model || ''), fetchImpl, signal);
         const ck = `${origin}|${body.model}`;
         const turnedDown = Date.now() - (fallbackRefused.get(ck) ?? -Infinity) < CAPS_TTL_MS;
-        const built = toAnthropicRequest(body, { caps, fallbacks: !turnedDown && offersFallbacks(caps, origin) });
+        const built = toAnthropicRequest(body, { caps, fallbacks: handover && !turnedDown && offersFallbacks(caps, origin) });
         const req = turnedDown ? withoutFallback(built) : built;
         const send = (r) => fetchImpl(`${origin}/v1/messages`, {
             method: 'POST', headers: anthropicHeaders(key, { fallback: carriesFallback(r) }), body: JSON.stringify(r), signal,
@@ -554,6 +555,10 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
 
         const encoder = new TextEncoder();
         const it = events();
+        // Closed or broken off without its end event: the refusal is still said on, or the fragment reads as an answer.
+        const endRefusal = (controller) => {
+            if (translator.refusedUnended) for (const l of translator.push({ type: 'message_stop' })) controller.enqueue(encoder.encode(l));
+        };
         const stream = new ReadableStream({
             async pull(controller) {
                 // A failed read (an event past FRAME_CHARS, a dropped
@@ -564,8 +569,7 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
                     for (;;) {
                         const { done, value } = await it.next();
                         if (done) {
-                            // Closed without its end event: the refusal is still said on, or the fragment reads as an answer.
-                            if (translator.refusedUnended) for (const l of translator.push({ type: 'message_stop' })) controller.enqueue(encoder.encode(l));
+                            endRefusal(controller);
                             controller.close();
                             return;
                         }
@@ -574,6 +578,11 @@ export function createAnthropicFetch({ fetchImpl = fetch } = {}) {
                     }
                 } catch (err) {
                     reader.cancel(err).catch(() => { });
+                    if (translator.refusedUnended && !signal?.aborted) {
+                        endRefusal(controller);
+                        controller.close();
+                        return;
+                    }
                     controller.error(err);
                 }
             },

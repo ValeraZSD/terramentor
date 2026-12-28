@@ -621,12 +621,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let finalPhotos = [];
     const terminal = () => ({ content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations });
     const changesMade = () => toolCalls.flatMap(c => c.change ?? []);
+    let declined = false;
     const saveAssistant = () => {
         // A turn that changed something happened, words or not.
         if (!fullResponse.trim() && !thinkingText.trim() && !changesMade().length) {
             // A question asked again is left as it was found, its files with
-            // it: this retry did not write it, and the next one reuses it.
-            if (askedAgain) return null;
+            // it: this retry did not write it, and the next one reuses it. One
+            // the model declined goes, or every later turn sends it again.
+            if (askedAgain && !declined) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
@@ -1048,6 +1050,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         // one the model declined: its fragment is no answer, and a question it
         // declined, left in the history, gets every later turn declined too.
         if (error?.finishReason === 'content_filter') {
+            declined = true;
             fullResponse = '';
             thinkingText = '';
             for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };

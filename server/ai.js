@@ -875,11 +875,12 @@ function emptyReplyError(settings, shape, extra = {}) {
 /** The model, or its provider's filter, declined: `finish_reason` is
  *  `content_filter`, before any text or halfway through. Nothing of such a reply
  *  is an answer, neither the text before the stop nor a tool call in it. Marked
- *  `emptyReply` too, so every reader of a reply without an answer takes it. */
+ *  `emptyReply` too, so every reader of a reply without an answer takes it;
+ *  `rawResponse: null` keeps the fragment out of the failure's details. */
 const DECLINED = 'content_filter';
 function declinedReplyError(settings, shape, extra = {}) {
     return tagAIError(
-        learnerError(k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.')),
+        Object.assign(learnerError(k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.')), { rawResponse: null }),
         { ...shape, provider: settings.provider, model: settings.model, emptyReply: true, ...extra },
     );
 }
@@ -1422,6 +1423,10 @@ function callChain(chainFor, job, pick, options) {
         throw tagAIError(err, { notSent: true });
     }
 }
+
+/** The settings a call is sent with: one that picked its model stays on it, so
+ *  its provider is not asked to let another model finish (aiWire.js). */
+const sentOn = (settings, pick) => (typeof pick === 'function' ? { ...settings, oneModel: true } : settings);
 
 /** Hand an answer's token counts to the caller that asked for them, with the
  *  model that gave them. Never throws: a counter is not worth a failed call.
@@ -1980,7 +1985,7 @@ export async function generateResponse(prompt, system_prompt = '', context = [],
     const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
-        (settings, onModel) => generateOnce(settings, prompt, system_prompt, context, { ...options, onModel }),
+        (settings, onModel) => generateOnce(sentOn(settings, options.pick), prompt, system_prompt, context, { ...options, onModel }),
         (err) => refusedWhatItCarried(err, options, context));
 }
 
@@ -2225,7 +2230,7 @@ export async function* streamResponse(prompt, systemPrompt = '', context = [], o
         const onModel = (model) => { by = model; if (yielded) record(); };
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
         try {
-            for await (const part of streamOnce(chain[i], p, s, context, { ...options, onModel })) {
+            for await (const part of streamOnce(sentOn(chain[i], options.pick), p, s, context, { ...options, onModel })) {
                 if (!yielded) record();
                 yielded = true;
                 yield part;

@@ -359,6 +359,14 @@ check('...also when the connection closes right after the refusal', cut.error?.f
 anth.script = () => declined(textBlock(0, 'Let me look.'), toolBlock(1, 'toolu_declined', { query: 'x' }));
 cut = await streamOf({ tools: library });
 check('a complete tool call in a declined reply is never handed on to run', !!cut.error && !cut.parts.some(p => p.type === 'tool_calls'), JSON.stringify(cut.parts));
+const brokenOff = aw.createAnthropicFetch({ fetchImpl: async (url) => (String(url).includes('/models/')
+    ? new Response(JSON.stringify(CAPS), { status: 200, headers: { 'content-type': 'application/json' } })
+    : new Response(new ReadableStream({
+        start(c) { for (const ev of declined(textBlock(0, FRAGMENT)).slice(0, -1)) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(ev)}\n\n`)); },
+        async pull(c) { await new Promise(r => setTimeout(r, 20)); c.error(new Error('socket hang up')); },
+    }), { status: 200 })) });
+const afterBreak = await (await brokenOff('https://broken.example/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'stub-claude', stream: true, messages: [{ role: 'user', content: 'x' }] }) })).text().catch(e => `threw: ${e.message}`);
+check('...and when it breaks off right after the refusal', /"finish_reason":"content_filter"/.test(afterBreak), afterBreak.slice(-200));
 anth.script = () => declined();
 said = null;
 try { await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
@@ -381,6 +389,11 @@ aw.resetAnthropicWireState();
 await ai.generateResponse('x', 's', [], { operation: 'summary' });
 check('the catalogue is read with the header that makes it list them', anth.requests.find(q => q.url.startsWith('/v1/models/stub-claude'))?.headers['anthropic-beta'] === BETA);
 check('a model that has one is sent the default choice of it, with its header', lastPost().body.fallbacks === 'default' && lastPost().headers['anthropic-beta'] === BETA, JSON.stringify(lastPost().body.fallbacks));
+
+await ai.generateResponse('x', 's', [], { operation: 'summary', pick: (chain) => chain.slice(0, 1) });
+check('a call that picked its model asks for no other to finish it', !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
+await streamOf({ pick: (chain) => chain.slice(0, 1) });
+check('...streamed too', !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
 
 const spent = (first, second) => ({
     input_tokens: second.input_tokens, output_tokens: second.output_tokens,
@@ -1477,9 +1490,19 @@ anth.script = () => declined(thinkingBlock(0, 'Hmm.', 'sig-R'), textBlock(1, FRA
 const declinedTurn = await assistantTurn('And a virus?', chatId);
 check('a declined turn ends in an error that says so', /"error"/.test(declinedTurn) && /declined/.test(declinedTurn), declinedTurn.slice(-400));
 check('neither its fragment nor its question stays in the conversation', keptBefore === 2 && turnRows().length === 2 && !JSON.stringify(turnRows()).includes(FRAGMENT), JSON.stringify(turnRows()));
+db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'And a virus?')").run(chatId);
+await assistantTurn('And a virus?', chatId);
+check('...nor one an earlier, interrupted turn had left there', turnRows().length === 2, JSON.stringify(turnRows()));
 anth.script = null;
 await assistantTurn('Thank you', chatId);
 check('…so the next turn does not send them', !JSON.stringify(anth.requests.at(-1).body).includes('And a virus?'));
+{
+    const course = db.prepare("INSERT INTO projects (name) VALUES ('Declined cards')").run().lastInsertRowid;
+    const nodeId = Number(db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Cells')").run(course).lastInsertRowid);
+    anth.script = () => declined(textBlock(0, FRAGMENT));
+    const cards = await (await api('/api/ai/flashcards/stream', { method: 'POST', body: JSON.stringify({ nodeId, count: 3 }) })).text();
+    check('the failure\'s details do not carry the fragment', /declined/.test(cards) && !cards.includes(FRAGMENT), cards.slice(-300));
+}
 del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort');
 ai.clearActiveKey();
 
