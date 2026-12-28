@@ -633,6 +633,22 @@ export function smallestLabelUnits(svg: SVGSVGElement, fallback = 16): number {
     return Number.isFinite(min) ? min : fallback;
 }
 
+/** Every size its words are written in, times `k` (sceneStage). A size in `em` follows by itself. */
+export function scaleLabelSizes(svg: SVGSVGElement, k: number): void {
+    if (Math.abs(k - 1) < 0.001) return;
+    const times = (n: string) => String(Math.round(parseFloat(n) * k * 100) / 100);
+    for (const node of [svg, ...Array.from(svg.querySelectorAll('text, tspan, g'))] as SVGElement[]) {
+        const units = /^\s*([\d.]+)\s*(?:px)?\s*$/;
+        const inline = units.exec(node.style?.fontSize || ''), attr = units.exec(node.getAttribute('font-size') || '');
+        if (inline) node.style.fontSize = `${times(inline[1])}px`;
+        if (attr) node.setAttribute('font-size', times(attr[1]));
+        else if (node === svg && !inline) node.setAttribute('font-size', times('16'));
+    }
+    for (const sheet of styleSheets(svg)) {
+        sheet.textContent = (sheet.textContent || '').replace(CSS_FONT_SIZE, (_, prefix: string, value: string, unit?: string) => `${prefix}${times(value)}${unit ?? 'px'}`);
+    }
+}
+
 export function sanitizeAnimatedSvg(code: string): SVGSVGElement {
     const svg = parseSvg(extractSvg(code.trim()));
     stripComments(svg);

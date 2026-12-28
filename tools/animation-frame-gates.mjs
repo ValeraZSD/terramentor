@@ -132,6 +132,15 @@ const unlabelled = Object.entries({ ...PHONE_STAGES, ...DESKTOP_STAGES })
 check('a scene with no text is the card\'s width on every phone and desktop card',
     !!stage && unlabelled.length === 0, unlabelled.map(([where, px, got]) => `${where}: ${got}px, card ${px}px`).join('; '));
 
+section('a wide card shows more picture, not larger words');
+for (const [w, h] of [[360, 240], [360, 320]]) for (const ctx of [279, 337, 459, 559, 680, 900]) {
+    const s = stage.sceneStage(w, h, S, ctx), paints = S * s.width / w * s.type;
+    check(`${w}x${h} at ${ctx}px: ${s.width}px wide, words ${paints.toFixed(1)}px`,
+        s.width >= stage.legibleStageWidth(w, S, ctx) && s.width <= Math.max(ctx, stage.legibleStageWidth(w, S, ctx))
+        && s.width * h / w <= Math.max(stage.TALL_STAGE + 1, stage.legibleStageWidth(w, S, ctx) * h / w)
+        && (ctx < 680 || s.width > stage.legibleStageWidth(w, S, ctx)) && s.type <= 1 && paints >= floorPx && paints <= ceilingPx + 0.05);
+}
+
 // The scratch database is still open (ai.js opened it on import).
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* temp dir, best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -262,6 +262,12 @@ section('SVG animation — a relative font size in a stylesheet is left alone');
     check('a px (or bare) size under the floor is still raised',
         px.querySelector('style').textContent === '.a{font-size:12px} .b{font:bold 12px sans-serif} .c{font-size:12px}',
         px.querySelector('style').textContent);
+    const wide = parse('.a{font-size:20px} .b{font:bold 16px sans-serif} .c{font-size:0.8em}');
+    wide.querySelector('text').setAttribute('font-size', '18');
+    svgAnim.scaleLabelSizes(wide, 0.5);
+    check('words drawn smaller than their picture: every size in units shrinks, a relative one follows',
+        wide.querySelector('style').textContent === '.a{font-size:10px} .b{font:bold 8px sans-serif} .c{font-size:0.8em}'
+        && wide.querySelector('text').getAttribute('font-size') === '9' && wide.getAttribute('font-size') === '8', wide.outerHTML);
     check('and still counted as the smallest label', svgAnim.smallestLabelUnits(parse('.a{font-size:8px}')) === 8);
 }
 

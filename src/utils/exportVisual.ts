@@ -22,7 +22,7 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 import { toPlainText } from './plainMath';
 import { animationLoopSeconds, parseViewBox } from '../components/visuals/svgLabelFit';
-import { cloneForFile, loadSvgImage, pictureSize, svgDocumentAtTime } from '../components/visuals/svgFrames';
+import { cloneForFile, dropScreenStyle, loadSvgImage, pictureSize, svgDocumentAtTime } from '../components/visuals/svgFrames';
 
 // The frame helpers live in svgFrames.ts (the animation renderer's motion
 // probe needs them without the encoder); re-exported so callers and the gate
@@ -257,7 +257,7 @@ async function pictureOf(el: SVGSVGElement | HTMLCanvasElement, width: number): 
     if (!clone.getAttribute('viewBox') && rect.width > 0) clone.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
     clone.setAttribute('width', String(w));
     clone.setAttribute('height', String(h));
-    clone.removeAttribute('style');
+    dropScreenStyle(clone);
     const img = await loadSvgImage(new XMLSerializer().serializeToString(clone));
     return { img, w, h };
 }

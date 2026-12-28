@@ -441,6 +441,12 @@ function declaredBackdrop(svg: SVGSVGElement): { color: string; el: Element } | 
     return null;
 }
 
+/** The page's colours by the names a drawing may use, the same names a widget has. */
+export const pageColours = (p: VisualPalette): Record<string, string> => ({
+    '--w-bg': p.bg, '--w-fg': p.fg, '--w-muted': p.muted, '--w-border': p.border, '--w-accent': p.accent, '--w-accent-fg': p.accentFg,
+});
+export const usesPageColours = (source: string): boolean => /var\(\s*--w-(?:bg|fg|muted|border|accent)/.test(source);
+
 /**
  * Recolour an SVG a model wrote so it is legible on this theme.
  *
@@ -451,6 +457,12 @@ function declaredBackdrop(svg: SVGSVGElement): { color: string; el: Element } | 
  * visible, never change what it depicts.
  */
 export function themeSvgColors(svg: SVGSVGElement, palette: VisualPalette): void {
+    // A drawing that names the page's colours knows which page it is on, so
+    // the rest of its colours are its own: skin, brass, a lit edge, a shadow.
+    if (usesPageColours(svg.outerHTML)) {
+        for (const [name, value] of Object.entries(pageColours(palette))) svg.style.setProperty(name, value);
+        return;
+    }
     const backdrop = declaredBackdrop(svg);
     const assumed = backdrop?.color ?? DEFAULT_ASSUMED_BG;
     const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))];
