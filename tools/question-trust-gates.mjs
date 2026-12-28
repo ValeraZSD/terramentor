@@ -409,7 +409,7 @@ async function writeRun(rounds, { target = 4, together = true, hold = false, sig
                     ask.onText(text.slice(i, i + 37));
                     await new Promise(r => setImmediate(r));
                 }
-                if (reply.thenThrow) throw new Error('stub: broken off');
+                if (reply.thenThrow) throw Object.assign(new Error('stub: broken off'), reply.thenThrow);
                 return text;
             },
             onStep: (s) => { steps.push(s); drawnEarly += drawFromNode(nodeId, 10).questions.length; during?.({ nodeId, step: s }); },
@@ -450,6 +450,8 @@ for (const together of [true, false, undefined]) {
         cut.counts === '4,2,1' && cut.good === 4 && cut.bank.length === 4 && cut.bank.some(q => q.question.startsWith('CONFIRM e')) && cut.steps.every(s => s.ready <= s.written), said(cut) + JSON.stringify(cut.steps));
     const threw = await writeRun([GOOD3, Object.assign(['CONFIRM e'], { thenThrow: true })]);
     check('...and so is one whose call broke after it', threw.counts === '4,1' && threw.good === 4 && !threw.error, said(threw));
+    const refused = await writeRun([GOOD3, Object.assign(['CONFIRM e'], { thenThrow: { finishReason: 'content_filter' } })]);
+    check('...but not one from a reply the model declined: the questions that passed are the quiz', refused.counts === '4,1' && refused.good === 3 && refused.bank.length === 3 && !refused.error, said(refused));
     const none = await writeRun([['DISPUTE a', 'DISPUTE b', 'DISPUTE c', 'DISPUTE d'], ['CONFIRM e', 'CONFIRM f']]);
     check('a first round in which every question fails ends there, says so and leaves no bank', none.counts === '4' && /failed the answer check/.test(none.error?.message) && none.bank === null, said(none));
     const one = await writeRun([['DISPUTE a'], ['CONFIRM b']], { target: 1 });

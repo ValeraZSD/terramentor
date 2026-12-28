@@ -292,6 +292,7 @@ export const NOT_INDEXED_KEYS = {
     atlas_color_mode: 'set on the Atlas screen',
     atlas_surface: 'set on the Atlas screen',
     atlas_viewer: 'set on the Atlas screen',
+    creation_view: 'set on the screen of a course being written',
     welcome_done: 'a first-run screen seen',
     about_you_ask: 'whether Today still asks for About you',
     ai_setup_dismissed: 'a notice dismissed',
