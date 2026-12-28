@@ -216,8 +216,8 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                     {data.undo != null && locked !== 'writing' && (
                         <div className="space-y-1.5">
                             <ActionLine><Button size="sm" disabled={changed || busy} onClick={() => { const { id } = data.undo!; setData(null); void undo(id).then(ok => (ok ? onClose() : read())); }}>{t("Undo the last change")}</Button></ActionLine>
-                            {data.undo.added.length > 0 && <p className="break-words text-help text-muted">{t("Added: {{titles}}", { titles: data.undo.added.join(' · ') })}</p>}
-                            {data.undo.removed.length > 0 && <p className="break-words text-help text-muted">{t("Removed: {{titles}}", { titles: data.undo.removed.join(' · ') })}</p>}
+                            {data.undo.added.length > 0 && <p className="break-words text-help text-muted">{t("Added: {{titles}}", { titles: data.undo.added.join('\u00a0· ') })}</p>}
+                            {data.undo.removed.length > 0 && <p className="break-words text-help text-muted">{t("Removed: {{titles}}", { titles: data.undo.removed.join('\u00a0· ') })}</p>}
                         </div>
                     )}
                     {!data.files.length && !locked && <p className="py-6 text-center text-body text-muted">{t("This course has no files to choose parts from.")}</p>}
@@ -229,7 +229,7 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                                     return (
                                         <li key={key} data-depth={part.depth} aria-level={part.depth + 1} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
                                             <PartRow part={part} picked={picked} disabled={!!locked || busy} onTick={tick} pages={pages(part)}
-                                                note={part.kept.length && !(folds && open.has(key)) && !part.units.some(u => picked.has(u)) ? t("Kept: {{titles}}", { titles: part.kept.join(' · ') }) : undefined} />
+                                                note={part.kept.length && !(folds && open.has(key)) && !part.units.some(u => picked.has(u)) ? t("Kept: {{titles}}", { titles: part.kept.join('\u00a0· ') }) : undefined} />
                                             {folds && <IconButton size="sm" label={t("Parts of {{name}}", { name: part.title })} aria-expanded={open.has(key)}
                                                 tooltip={false} className="mt-px touch:mt-0" icon={open.has(key) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                                                 onClick={e => {

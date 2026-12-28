@@ -702,7 +702,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     {run.status === 'complete' && !landing && leftOut.length > 0 && (
                                         // Named here, since the way on goes past the Outline, which lists them all.
                                         <>
-                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join(' · ') })}</p>
+                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join('\u00a0· ') })}</p>
                                             {run.projectId != null && <ChangeParts projectId={run.projectId} look={{ style: chip.style, className: cx(hover, 'mt-2') }} />}
                                         </>
                                     )}
