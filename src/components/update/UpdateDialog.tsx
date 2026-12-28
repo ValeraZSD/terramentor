@@ -282,7 +282,7 @@ function failureSentence(kind: string, t: (k: string) => string): string {
         case 'space': return t("There is not enough free space on this disk for the update.");
         case 'disk': return t("Terramentor could not write into its own folder.");
         case 'manual': return t("This version cannot be installed with one click. Download it from the release page instead.");
-        default: return t("Something went wrong while downloading.");
+        default: return t("Nothing was installed. Press Try again.");
     }
 }
 

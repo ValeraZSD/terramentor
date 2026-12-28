@@ -55,7 +55,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 let sounds = null;
 globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { this.state = 'closed'; } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
-globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
+globalThis.document = { visibilityState: 'visible', documentElement: {}, addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
 
 const stubs = {

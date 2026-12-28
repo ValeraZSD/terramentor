@@ -301,7 +301,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             // Over by the time it was joined, or it ended without a set: the list
             // has what there is, and the task bar says how the run went.
             else if (join) await loadData('questions');
-            else addToast('error', t("Could not generate questions"), error.message);
+            // A run that began and failed is a row in the task bar, with the way to fix it.
+            else if (!error.inTaskBar) addToast('error', t("Your questions weren't made"), error.message);
         } finally {
             if (genAbortRef.current === controller) genAbortRef.current = null;
             if (!controller.signal.aborted) setGenerating(null);
@@ -335,7 +336,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             await loadData('cards');
             addToast('success', t("Flashcards generated!"));
         } catch (error: any) {
-            if (!controller.signal.aborted) addToast('error', t("Failed to generate flashcards"), error.message);
+            if (!controller.signal.aborted && !error.inTaskBar) addToast('error', t("Your flashcards weren't made"), error.message);
         } finally {
             if (genAbortRef.current === controller) genAbortRef.current = null;
             if (!controller.signal.aborted) setGenerating(null);
@@ -411,7 +412,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             setFlashcards(prev => prev.filter(f => f.id !== id));
             addToast('success', t("Flashcard deleted"));
         } catch (error: any) {
-            addToast('error', t("Failed to delete flashcard"), error.message);
+            addToast('error', t("The card wasn't deleted"), error.message);
         }
     };
 
