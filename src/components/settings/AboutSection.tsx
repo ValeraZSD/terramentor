@@ -11,7 +11,6 @@ import ReportProblemDialog from '../ReportProblemDialog';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
 import { uiLocale } from '../../utils/locale';
-import { storedError } from '../../utils/serverText';
 import { Panel } from './SettingsParts';
 import { Select } from '../ui/Field';
 import UpdateDialog from '../update/UpdateDialog';
@@ -132,7 +131,7 @@ export default function AboutSection() {
                                     {updateStatus?.error && (
                                         <span className="text-warning"> {isOfflineError(updateStatus.error)
                                             ? tr("The last check could not reach GitHub. Check the internet connection.")
-                                            : tr("The last check failed: {{error}}", { error: storedError(updateStatus) })}</span>
+                                            : tr("Couldn't check for updates just now. Try again later.")}</span>
                                     )}
                                 </span>
                                 {!canPress && (

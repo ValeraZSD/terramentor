@@ -7,6 +7,7 @@ import ScrollShade from './ui/ScrollShade';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
+import { failureText } from '../utils/failureText';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
 import { ownDirection, textDirection } from '../utils/direction';
 import { planLink } from '../utils/sameOrigin';
@@ -154,7 +155,7 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
     onClose: () => void;
 }) {
     const { t } = useTranslation();
-    const [loaded, setLoaded] = useState<{ of: Citation; passage: OpenedPassage | null } | null>(null);
+    const [loaded, setLoaded] = useState<{ of: Citation; passage: OpenedPassage | null; failed?: string } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const body = useRef<HTMLDivElement>(null);
     const noteId = useId();
@@ -167,9 +168,9 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         let live = true;
         api.openPassage(citation)
             .then(p => { if (live) setLoaded({ of: citation, passage: p }); })
-            .catch(() => { if (live) setLoaded({ of: citation, passage: null }); });
+            .catch((e: unknown) => { if (live) setLoaded({ of: citation, passage: null, failed: failureText(e, t("The text didn't load.")) }); });
         return () => { live = false; };
-    }, [citation, attempt]);
+    }, [citation, attempt, t]);
 
     // Opened at the words, before the first paint shows the top of the text.
     // The text takes the focus, so the arrow keys move it from there.
@@ -263,8 +264,8 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
                         </div>
                     ) : !passage ? (
                         <div className="flex flex-wrap items-center gap-3 text-sm text-secondary">
-                            <p role="alert">{t("Failed to load extracted text")}</p>
-                            <Button size="sm" onClick={() => { setLoaded(null); setAttempt(n => n + 1); }}>{t("Retry")}</Button>
+                            <p role="alert">{current.failed}</p>
+                            <Button size="sm" onClick={() => { setLoaded(null); setAttempt(n => n + 1); }}>{t("Try again")}</Button>
                         </div>
                     ) : doc && (
                         <>

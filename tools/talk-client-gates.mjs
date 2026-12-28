@@ -55,7 +55,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 let sounds = null;
 globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { this.state = 'closed'; } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
-globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
+globalThis.document = { visibilityState: 'visible', documentElement: {}, addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
 
 const stubs = {
@@ -806,6 +806,27 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     mock.timers.tick(100); const fading = mine.state;
     mock.timers.tick(300); await settle();
     ok('End lets the voice fade before the sound is let go', early === 'running' && fading === 'running' && mine.state === 'closed', [early, fading, mine.state]);
+}
+
+{
+    // End is on its way to the server, and the microphone is asked for again.
+    await begin();
+    const ending = talk.endTalk(); await settle();
+    const off = micsOpen;
+    talk.switchMic(true); await settle();
+    ok('no microphone opens again once End is pressed', off === 0 && micsOpen === 0, [off, micsOpen]);
+    void talk.pauseTalk(); await settle();
+    ok('...nor does Pause take the place of End', waiting('pause').length === 0 && now().phase === 'live', now().phase);
+    waiting('end')[0].res(ended([])); await ending; await settle();
+}
+
+{
+    // Two states of the server in the same millisecond, the second with the link down.
+    const t = await begin();
+    await t.push({ type: 'state', ...state({ liveMs: 1000 }) });
+    await t.push({ type: 'state', ...state({ liveMs: 12_000, link: false }) });
+    ok('the time shown is the last the server gave', talk.useTalk.getState().liveMs === 12_000, talk.useTalk.getState().liveMs);
+    await t.push({ type: 'ended', summary: { why: 'learner', liveMs: 12_000, usd: 0, unsaved: 0 } });
 }
 
 {

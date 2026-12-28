@@ -38,7 +38,7 @@ import { parseObjectOrNull } from './agentic.js';
 import { sameAnswer } from './feedQuality.js';
 import { sameOption } from './questionOptions.js';
 import { bankTitle } from './studyMaterial.js';
-import { reachReason } from './clientError.js';
+import { aiSentence, endpointBody, reachReason } from './clientError.js';
 import { safeFetch } from './netSafety.js';
 import { decodeText } from './httpBody.js';
 import { sanitizeUrl } from './urlSafety.js';
@@ -172,7 +172,8 @@ export async function checkCards(cards, { signal } = {}) {
                 reading = await cardCheckReading(nodeId, group);
             } catch (err) {
                 if (err?.name === 'AbortError') throw err;
-                return group.map(() => ({ verdict: 'unchecked', reason: `the topic's text could not be read (${String(err?.message || err).slice(0, 120)})` }));
+                console.error('[assistant checks] reading the topic failed:', err?.message);
+                return group.map(() => ({ verdict: 'unchecked', reason: "the topic's text could not be read" }));
             }
             return checkTopicCards(bankTitle(nodeId), group, { signal, ...reading });
         });
@@ -304,7 +305,15 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null || !String(a.answer).trim() ? '' : asLines(a.answer)));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
-        return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})`, ...(err?.noModel === true ? { noModel: true } : {}) }));
+        // The app's own sentence, never the error's: that one carries the address and the reply's body.
+        // The Ollama client gives its status as `status_code`.
+        const refused = err?.httpStatus == null && err?.status_code ? { httpStatus: err.status_code } : err;
+        const { error, messageKey, params } = aiSentence(refused) ?? endpointBody(null, refused);
+        return group.map(() => ({
+            verdict: 'unchecked', reason: `the checking model could not be asked (${error})`,
+            ...(messageKey ? { cause: { messageKey, ...(params ? { params } : {}) } } : {}),
+            ...(err?.noModel === true ? { noModel: true } : {}),
+        }));
     }
     if (!cold || cold.size === 0) return group.map(() => ({ verdict: 'unchecked', reason: 'the checking model gave no usable answer' }));
 

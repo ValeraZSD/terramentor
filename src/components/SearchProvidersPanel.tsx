@@ -6,6 +6,7 @@ import { SearchProvider, providerName, providerDescription, providerHost } from 
 import { useTranslation } from 'react-i18next';
 import { providerIdFor } from '../../server/providerId.js';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton } from './ui/Button';
 import { AddRow, ListRow, ListSection } from './ui/List';
 import { SettingRow } from './ui/SettingRow';
@@ -273,12 +274,12 @@ export default function SearchProvidersPanel() {
                                     {t("Fill in an example")}
                                 </Button>
                             </div>
-                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                            <ActionLine end className="mt-2">
                                 <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
                                 <Button variant="primary" onClick={handleAddJson} busy={busy} disabled={!draft.trim()}>
                                     {t("Add")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </>
                     ) : (
                         <>
@@ -369,12 +370,12 @@ export default function SearchProvidersPanel() {
                                     {t("Paste a manifest instead")}
                                 </Button>
                             </div>
-                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                            <ActionLine end className="mt-2">
                                 <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
                                 <Button variant="primary" onClick={handleAddForm} busy={busy} disabled={!canAddForm}>
                                     {t("Add")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </>
                     )}
                 </div>

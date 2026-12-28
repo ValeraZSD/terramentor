@@ -4,7 +4,27 @@ import { AlertTriangle, Check, Copy, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStore } from '../../store';
 import { copyText } from '../../utils/clipboard';
-import { clearLostWords, lostShown, useTalk } from './talk';
+import { clearLostWords, lostShown, useTalk, type LostTurn } from './talk';
+
+/** What was lost and what to say of it; null while there is nothing to say. */
+export function useLostWords(): { words: LostTurn[]; lines: string[] } | null {
+    const { t } = useTranslation();
+    const lost = useTalk(s => s.lost);
+    if (!lost.some(lostShown)) return null;
+    const words = lost.filter(turn => turn.text.trim());
+    const change = lost.some(turn => turn.sure && turn.changes);
+    const maybe = !change && lost.some(turn => turn.changes && lostShown(turn));
+    return {
+        words,
+        lines: [
+            change && t("A change the tutor prepared could not be saved. Ask for it again."),
+            maybe && t("A change the tutor prepared may not have been saved. If it is not in the conversation, ask for it again."),
+            words.length > 0 && (words.every(turn => turn.sure)
+                ? t("The last words could not be saved. Copy them if you need them.")
+                : t("The last words may not have been saved. Copy them if you need them.")),
+        ].filter(line => line !== false),
+    };
+}
 
 /**
  * Says that the last words of a talk were lost, and which, with the press that copies them,
@@ -14,14 +34,12 @@ import { clearLostWords, lostShown, useTalk } from './talk';
  */
 export default function LostWords({ className = '', children }: { className?: string; children?: ReactNode }) {
     const { t } = useTranslation();
-    const lost = useTalk(s => s.lost);
+    const lost = useLostWords();
     const addToast = useStore(s => s.addToast);
     /** The words that were copied: more of them lost since are not. */
     const [copied, setCopied] = useState('');
-    if (!lost.some(lostShown)) return null;
-    const words = lost.filter(turn => turn.text.trim());
-    const change = lost.some(turn => turn.sure && turn.changes);
-    const maybe = !change && lost.some(turn => turn.changes && lostShown(turn));
+    if (!lost) return null;
+    const { words, lines } = lost;
     const text = words.map(turn => `${turn.role === 'user' ? t("You said:") : t("Assistant said:")} ${turn.text}`).join('\n\n');
     const done = copied === text;
     const copy = async () => {
@@ -33,14 +51,8 @@ export default function LostWords({ className = '', children }: { className?: st
             <div className="flex min-w-0 flex-1 basis-64 items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                    {change && <p role="alert" className="break-words">{t("A change the tutor prepared could not be saved. Ask for it again.")}</p>}
-                    {maybe && <p role="alert" className="break-words">{t("A change the tutor prepared may not have been saved. If it is not in the conversation, ask for it again.")}</p>}
-                    {words.length > 0 && <>
-                        <p role="alert" className="break-words">{words.every(turn => turn.sure)
-                            ? t("The last words could not be saved. Copy them if you need them.")
-                            : t("The last words may not have been saved. Copy them if you need them.")}</p>
-                        <p dir="auto" className="truncate text-secondary">{words.map(turn => turn.text).join(' · ')}</p>
-                    </>}
+                    {lines.map(line => <p key={line} role="alert" className="break-words">{line}</p>)}
+                    {words.length > 0 && <p dir="auto" className="truncate text-secondary">{words.map(turn => turn.text).join(' · ')}</p>}
                 </div>
             </div>
             <div className="ms-auto flex shrink-0 items-center gap-1">

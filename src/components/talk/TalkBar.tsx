@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Mic, MicOff, Send, Square } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
-import { endTalk, hushTalk, pauseTalk, resumeTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
+import { endTalk, hushTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
+import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
 import { useTalkLines, useTalkWords } from './useTalkWords';
 
@@ -80,27 +81,15 @@ export default function TalkBar() {
     const why = useTalk(s => s.why);
     const spent = useTalk(s => s.usd);
     const limitUsd = useTalk(s => s.limitUsd);
-    const moreUsd = useTalk(s => s.moreUsd);
     const typed = useTalk(s => s.draft !== null);
     const { mode, head, line } = useTalkWords();
     const lines = useTalkLines();
-    const [resuming, setResuming] = useState(false);
-    // Pause, Resume and going on past the limit are one button, so a keyboard keeps its place. While it
-    // waits it is switched off, which lets go of the focus: it is given back after.
-    const way = useRef<HTMLButtonElement>(null);
-    const focused = useRef(false);
-    const goOn = async () => { focused.current = document.activeElement === way.current; setResuming(true); await resumeTalk(); setResuming(false); };
-    useEffect(() => {
-        if (resuming) return;
-        if (focused.current && document.activeElement === document.body) way.current?.focus();
-        focused.current = false;
-    }, [resuming]);
     const ACTION = { size: 'lg', className: 'flex-1 min-w-fit' } as const;
 
     return (
         <div data-talk-bar={mode} className="space-y-3 pt-1">
             <div className="flex items-start gap-3">
-                {/* The orb the assistant's button shows while the assistant is closed, so the two are known for one thing. */}
+                {/* The orb that floats over the page while the assistant is closed, so the two are known for one thing. */}
                 <TalkOrb size={2.75} place="bar" beside />
                 {/* Two lines of room at least, and while it runs as many as its longest line takes, so the buttons under it stay put. */}
                 <div className="min-h-11 min-w-0 flex-1" role="status" aria-live="polite">
@@ -120,12 +109,7 @@ export default function TalkBar() {
             {(phase === 'live' || (phase === 'paused' && typed)) && <TypeRow />}
             {why === 'limit' && phase === 'paused' && spent - limitUsd >= 0.005 && <p className="text-help text-secondary">{t("The last answer went a little over your limit.")}</p>}
             <div className="flex flex-wrap gap-2">
-                {phase !== 'starting' && (
-                    // More money is never the button that looks like the way on.
-                    <Button ref={way} {...ACTION} variant={phase === 'paused' && why !== 'limit' ? 'primary' : 'neutral'} busy={resuming && phase === 'paused'} onClick={() => void (phase === 'live' ? pauseTalk() : goOn())}>
-                        {phase === 'live' ? t("Pause") : why === 'limit' ? t("Go on for {{amount}} more", { amount: usd(moreUsd) }) : t("Resume")}
-                    </Button>
-                )}
+                {phase !== 'starting' && <PauseButton {...ACTION} />}
                 <Button {...ACTION} variant="neutral" onClick={() => void endTalk()}>{phase === 'starting' ? t("Cancel") : t("End the talk")}</Button>
             </div>
         </div>

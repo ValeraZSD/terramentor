@@ -9,6 +9,7 @@ import SpellingNote from '../answer/SpellingNote';
 import SpellingOffer from '../answer/SpellingOffer';
 import { formatOf, answerHint, defaultAnswer, answerIsComplete, answerAsText, correctVerdict } from '../answer/formats';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { gradeAnswer, GradedAnswer } from '../../utils/grading';
 import { holdReload } from '../../utils/freshness';
@@ -301,14 +302,14 @@ export default function InlineQuestion({ question, graded = null, onGraded, node
                             <MathText content={tryHint} />
                         </p>
                         {(blocked || unreached) && <UncheckedNote why={blocked ? 'down' : unreached || 'lost'} className="mt-3" />}
-                        <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
+                        <ActionLine end className="mt-3">
                             <Button size="md" disabled={checking} onClick={() => setRetry('shown')}>
                                 {t("Show the answer")}
                             </Button>
                             <Button variant="primary" size="md" busy={checking} disabled={!draft.trim() || blocked} onClick={() => void checkAgain()}>
                                 {unreached && !blocked ? t("Try again") : t("Check again")}
                             </Button>
-                        </div>
+                        </ActionLine>
                     </div>
                 )}
                 {final && !open && !reportedNote && look && (

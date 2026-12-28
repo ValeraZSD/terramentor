@@ -82,8 +82,8 @@ import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
 import { askInTalk, clearTalkNotice, forgetPreparedIn, preparedSeen, takeTalkDraft, useTalk } from './talk/talk';
-import { useAssistantCovered } from './talk/TalkLine';
-import { useTalkTopic } from './talk/TalkWay';
+import { useAssistantCovered } from './talk/useAssistantCovered';
+import { useTalkTopic } from './talk/useTalkWords';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -2373,7 +2373,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             .finally(() => setLoadingHistory(false));
     };
 
-    // Changes the tutor prepared in a talk: the line under the header speaks of each until its answer is in view
+    // Changes the tutor prepared in a talk: the talk's floating control speaks of each until its answer is in view
     // here, and its press brings the conversation up.
     const prepared = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
@@ -2384,6 +2384,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // Those that came while the learner could not see them (the assistant closed or covered, on its list or another
     // conversation): more may have been said since, so the first of them is what opens.
     const missedRef = useRef(new Set<number>());
+    /** Those that were on this conversation with nothing over it: known here, read or not. */
+    const metRef = useRef(new Set<number>());
     /** The newest that was brought up as it came. */
     const followedRef = useRef(0);
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
@@ -2391,8 +2393,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
     /** One is to be brought up and the log has not moved yet: a frame drawn now shows where it was left, so nothing in it is seen. */
     const movingRef = useRef(false);
-    useEffect(() => {
-        for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
+    // Before the next frame, which looks at what is in view: at the log's old place that may be the newest.
+    useLayoutEffect(() => {
+        const away = (b: { in: number }) => conversationId !== null && b.in !== conversationId;
+        // One that came in sight is not missed for a dialog over it since (a photo opened from the log).
+        if (!open || showList) metRef.current.clear();
+        for (const b of prepared) {
+            if (away(b) || (!inSight && !metRef.current.has(b.id))) missedRef.current.add(b.id);
+            else metRef.current.add(b.id);
+        }
+        for (const id of metRef.current) if (!prepared.some(b => b.id === id && !away(b))) metRef.current.delete(id);
         if (!open || covered || streaming || loadingHistory || !prepared.length) return;
         if (!preparedHere.length) {
             if (!bringPrepared || talking) return;
@@ -3109,6 +3119,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         action={noModelCard
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
+                        onSetUpAI={() => { navigate('/settings#ai'); if (!docked) onClose(); }}
                     />
                 )}
 
@@ -3174,7 +3185,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     the conversation list hides that card, so the notice is
                     back while the list is open. Nor does it ask for a model
                     the chat job already has on its own list. */}
-                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
+                {status && !streaming && !isAIUsable(status) && !(status.paused && turnError?.failure?.final && !showList) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
                     <AIUnavailableNotice
                         status={status}
                         connectHeadline={tr("Connect an AI model so the assistant can answer")}
