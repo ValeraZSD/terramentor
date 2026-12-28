@@ -92,8 +92,8 @@ export function topicRange(size) {
 
 /**
  * The size of a course whose phases already exist (a continued creation): the
- * smallest whose phase range holds them. The size is not stored; the phase
- * count is.
+ * smallest whose phase range holds them. Only for a run that left no size of
+ * its own (creationContext.js), or whose phases have changed since.
  * @param {number} n
  */
 export function sizeForPhaseCount(n) {

@@ -63,7 +63,7 @@ export async function readBundleCourse(zip) {
         const header = normalizeImportProject(manifest.project, { isSupportedLanguage });
         const tree = normalizeImportTree(manifest.nodes || [], { ...IMPORT_QUESTION_DEPS, learningLanguage: header.project.learning_language });
         return {
-            manifest, project: header.project, nodes: tree.nodes, cardCount: tree.cardCount, questionCount: tree.questionCount,
+            manifest, project: header.project, nodes: tree.nodes, cardCount: tree.cardCount, questionCount: tree.questionCount, blankCards: tree.blankCards,
             warnings: [...header.warnings, ...tree.warnings],
         };
     } catch (err) {

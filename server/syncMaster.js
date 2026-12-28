@@ -414,10 +414,11 @@ const refusedAnswer = (ctx, t, k, reason, column, detail) => ({
 /**
  * The newest change by another device to the same group of row (t, k) after
  * `base`. A whole new row meets every group; a gravestone meets only a row put
- * back after it (`new`).
+ * back after it (`new`). A rating letting go of its text (`place`) is no word
+ * on the rating, so a new tap does not meet it.
  */
 function rivalOf(ctx, t, k, g, base, device) {
-    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? '1' : "(grp = ? OR grp = 'new')";
+    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? "(tbl <> 'lesson_ratings' OR grp <> 'place')" : "(grp = ? OR grp = 'new')";
     const args = [t, k, base ?? 0, device, ...(g === GONE_LINE || g === NEW_LINE ? [] : [g])];
     return ctx.prep(`SELECT at, device FROM sync_log WHERE tbl = ? AND row_key = ? AND seq > ? AND device <> ? AND ${groups}
         ORDER BY at DESC, seq DESC LIMIT 1`).get(...args) ?? null;
@@ -743,6 +744,12 @@ function claimMarkHere(ctx, v) {
     return { ...v, evidence_mark: prev ?? 0 };
 }
 
+/** A rating given on a lesson text removed here names no text, as the row's own link lets go of it. */
+function ratingHere(ctx, v) {
+    const l = v.lesson_id;
+    return isUuid(l) && !ctx.prep('SELECT 1 FROM lessons WHERE uuid = ?').get(l) && headOf(ctx, 'lessons', l)?.gone ? { ...v, lesson_id: null } : v;
+}
+
 /**
  * One line, judged and written. Returns its answer; null when it names a row
  * this push may still bring (`final` false), to be tried again.
@@ -809,7 +816,7 @@ function judge(ctx, device, line, now, final) {
         if (g !== NEW_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'no such row here');
     }
     let before = null;
-    let v = t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : line.v;
+    let v = t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : t === 'lesson_ratings' ? ratingHere(ctx, line.v) : line.v;
     if (t === 'study_time') {
         v = studyTimeToWrite(ctx, device, line, exists ? encodeByKey(ctx, t, k)?.v ?? null : null, rival, at);
     } else if (exists && rival) {
