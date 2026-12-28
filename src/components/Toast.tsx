@@ -84,7 +84,8 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}
                 onFocus={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget)) before.current = e.relatedTarget;
+                    // None when the details close and give it back: what had it first still counts.
+                    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) before.current = e.relatedTarget;
                     focus.current = true; sync();
                 }}
                 onBlur={(e) => {
