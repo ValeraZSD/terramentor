@@ -631,8 +631,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 41,
-  "dark": 23,
+  "raw": 39,
+  "dark": 22,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
