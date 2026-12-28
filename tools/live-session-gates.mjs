@@ -995,6 +995,17 @@ section('5d. the spending limit');
     f.emit({ type: 'interrupted' });
     await settle();
     ok('...unless the learner speaks again: then it pauses there', s.state().why === 'limit');
+    s.resume();
+    f.emit({ type: 'tool', id: 'bye2', name: 'end_session', args: {} });
+    f.emit({ type: 'audio', data: 'AAAA' });
+    f.emit({ type: 'turn' });
+    spend(9);
+    f.emit({ type: 'heard', text: 'Wait.' });
+    const out = [];
+    s.attach((e) => out.push(e.type));
+    out.length = 0;
+    f.emit({ type: 'audio', data: 'AAAA' });
+    ok('...and a reply to one early word is not played', s.state().why === 'limit' && !out.includes('audio'), JSON.stringify([s.state().why, out]));
     s.end('learner');
 }
 {

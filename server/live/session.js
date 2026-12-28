@@ -456,7 +456,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 hearing = false;
                 voiceEnds = Math.max(voiceEnds, now()) + Buffer.byteLength(String(e.data ?? ''), 'base64') / VOICE_BYTES_PER_MS;
                 // Another reply after the goodbye, to words heard since: they had more to say.
-                if (closing?.over && lastHeard >= closing.at) stayOpen();
+                if (closing?.over && lastHeard >= closing.at) {
+                    stayOpen();
+                    // Past the limit none of that reply is played.
+                    if (usage.usd >= limit) return pause('limit');
+                }
                 if (closing) closing.said = true;
                 // A reply begins: the record keeps the picture the teacher had last been sent.
                 if (!speaking) { speaking = true; help.turns++; if (lastSent) record({ kind: 'picture', jpeg: lastSent }); }

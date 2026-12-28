@@ -961,7 +961,11 @@ export function createTalkSession({
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
                 // Another answer after the goodbye, to words heard since: they had more to say.
-                if (!speaking && leaving?.over && leaving.heard >= leaving.at) stay();
+                if (!speaking && leaving?.over && leaving.heard >= leaving.at) {
+                    stay();
+                    // Past the limit none of that answer is played.
+                    if (usage.usd >= limit) return pause('limit');
+                }
                 if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
                 {
                     // The page has nothing left to play: this is heard as soon as it gets there.

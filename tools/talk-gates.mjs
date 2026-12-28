@@ -368,12 +368,17 @@ try {
             if (dear) t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
             return t;
         };
-        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), soon = await goodbye(), brief = await goodbye(), hushed = await goodbye(), dear = await goodbye(true), typedOn = await goodbye(true);
+        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), soon = await goodbye(), brief = await goodbye(), hushed = await goodbye(), dear = await goodbye(true), dearSoon = await goodbye(true), typedOn = await goodbye(true);
         const told = t.f.answers.at(-1);
         hushed.s.hush();
         await pass(1200);
         heard(soon.f, 'Wait,');
+        heard(brief.f, 'Wait.');
+        heard(dearSoon.f, 'Wait.');
         await pass(500);
+        speaks(brief.f, 'Yes?'); brief.f.emit({ type: 'turn' });
+        const played = dearSoon.events.filter(e => e.type === 'audio').length;
+        speaks(dearSoon.f, 'Yes?');
         ok('asked to end the talk, it is told the talk closes by itself, and the talk stays open while its goodbye is heard',
             told.id === 'bye' && !told.response.error && told.scheduling === 'SILENT' && !t.ended, told);
         heard(more.f, 'Wait, one more thing.');
@@ -381,16 +386,14 @@ try {
         heard(dear.f, 'Wait, one more thing.');
         wrote.s.say('One more question');
         const taken = typedOn.s.say('One more question');
-        await pass(700);
-        heard(brief.f, 'Wait.');
-        await pass(600);
-        speaks(brief.f, 'Yes?'); brief.f.emit({ type: 'turn' });
-        await pass(6000);
+        await pass(7300);
+        const leaked = dearSoon.events.filter(e => e.type === 'audio').length - played;
         ok('...and ends once it has been, by the tutor, also when it went past the limit', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
         ok('the learner speaking first keeps it open, and so do typing and Stop', !more.ended && !wrote.ended && !hushed.ended, [more.ended, wrote.ended, hushed.ended]);
         ok('...and so do words begun right after the goodbye, or one word the tutor answers', !soon.ended && !brief.ended, [soon.ended, brief.ended]);
         ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
-        for (const x of [more, wrote, soon, brief, hushed, dear, typedOn]) x.s.end('learner');
+        ok('...and an answer begun there is not played', dearSoon.s.state().why === 'limit' && leaked === 0, [dearSoon.s.state().why, leaked]);
+        for (const x of [more, wrote, soon, brief, hushed, dear, dearSoon, typedOn]) x.s.end('learner');
         mock.timers.reset();
     }
     {
