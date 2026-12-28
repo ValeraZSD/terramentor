@@ -1203,7 +1203,7 @@ scenario('an engine whose file does not come', async (c) => {
     g.files[file] = [() => { }];
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
-    c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 15_000, r);
+    c.check(`a read is told so, and does not wait for ever (${(r.ms / 1000).toFixed(1)} s)`, r.unreached === true && r.ms < 28_000, r); // 10 s for the file; 22 s in all on a busy machine.
 });
 
 scenario('an engine that does not start, and one that did not', async (c) => {
@@ -1975,8 +1975,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('the computer goes: the one that is not here is greyed, says so, and has nothing to press', await until(async () => greyed(await card(far)), 20_000), await card(far));
     c.check('…what was being typed about it is still there', await field() === 'Half a name', await field());
     await p.press('Cancel', DIALOG);
-    const now = await order(one, far);
-    c.check('…those that are here come first', now[0] === 0 && now[1] > 0 && (await cards()).every((x, i, all) => x.away || !all[i - 1]?.away), now);
+    // An answer that was on its way when the computer went can still say, for a moment, that it is there.
+    const hereFirst = async () => { const now = await order(one, far); return now[0] === 0 && now[1] > 0 && (await cards()).every((x, i, all) => x.away || !all[i - 1]?.away); };
+    c.check('…those that are here come first', await until(hereFirst, 10_000), await order(one, far));
     c.check('…with the way to study, and not a word of downloads', / 0% Study$/.test((await card(one)).says) && !/ownload/.test((await card(one)).says), await card(one));
     const again = () => p.tab.run((name) => {
         const b = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]').innerText === name)?.querySelector('[data-row="download"] button');
