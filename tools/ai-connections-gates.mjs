@@ -336,8 +336,7 @@ const streamOf = async (options = {}) => {
 };
 const FRAGMENT = 'A lesson begins here and then';
 anth.script = () => declined(textBlock(0, FRAGMENT));
-let whole = null, said = null;
-try { whole = await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
+let whole = null, said = null; try { whole = await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
 check('a reply cut off by a refusal is a failure, never its fragment as the answer', whole === null && !!said, JSON.stringify(whole));
 check('…it says the model declined, in a sentence the screen can translate, with no fragment in its details', /declined/.test(said?.message || '') && typeof said?.messageKey === 'string' && said.finishReason === 'content_filter' && said.rawResponse === null, `${said?.message} ${said?.rawResponse}`);
 let cut = await streamOf();
@@ -365,8 +364,8 @@ await ai.generateResponse('x', 's', [], { operation: 'summary' });
 check('the catalogue is read with the header that makes it list them', anth.requests.find(q => q.url.startsWith('/v1/models/stub-claude'))?.headers['anthropic-beta'] === BETA);
 check('a model that has one is sent the default choice of it, with its header', lastPost().body.fallbacks === 'default' && lastPost().headers['anthropic-beta'] === BETA, JSON.stringify(lastPost().body.fallbacks));
 anth.requests = [];
-await streamOf({ pick: (chain) => chain.slice(0, 1) });
-check('a call that picked its model asks for no other to finish it', anth.requests.some(q => q.method === 'POST') && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
+await streamOf({ pick: (chain) => chain.slice(0, 1) }); await ai.transcribeImageToText(Buffer.from('x'), { seenOnly: 'maybe' });
+check('a call that picked its model, or needs one known to see, asks for no other to finish it', eq(anth.requests.filter(q => q.method === 'POST').map(q => 'fallbacks' in q.body || 'anthropic-beta' in q.headers), [false, false]), JSON.stringify(anth.requests.map(q => q.body?.fallbacks)));
 
 const spent = (first, second) => ({
     input_tokens: second.input_tokens, output_tokens: second.output_tokens,
@@ -380,9 +379,9 @@ check('an answer the second model finishes is one whole text, recorded under tha
 check('…and counted for both models\' tokens', counted?.prompt_tokens === 204 && counted?.completion_tokens === 7, JSON.stringify(counted));
 cut = await streamOf({ answered: who = {} });
 check('streamed, the text joins the same way and names the same model', !cut.error && cut.text === 'Cells take in sugar.' && who.model === 'stub-older' && cut.parts.at(-1).type === 'done', JSON.stringify([cut.text, who.model, cut.error?.message]));
-anth.script = () => [start('stub-older'), ...textBlock(0, 'Straight there.'), ...end('end_turn', spent({ input_tokens: 0, output_tokens: 0 }, { input_tokens: 50, output_tokens: 5 }))];
-cut = await streamOf({ answered: who = {} });
-check('a conversation the provider keeps on the second model names it too', who.model === 'stub-older' && cut.text === 'Straight there.', JSON.stringify(who));
+for (const ending of [end('end_turn', spent({ input_tokens: 0, output_tokens: 0 }, { input_tokens: 50, output_tokens: 5 })), []]) {
+    anth.script = () => [start('stub-older'), ...textBlock(0, 'Straight there.'), ...ending]; cut = await streamOf({ answered: who = {} });
+    check(`a conversation the provider keeps on the second model names it, ${ending.length ? 'finished' : 'broken off'}`, who.model === 'stub-older' && cut.text === 'Straight there.', JSON.stringify(who)); }
 const beforeOutput = (category) => aw.usageOf(spent({ input_tokens: 100, output_tokens: 0 }, { input_tokens: 100, output_tokens: 5 }), [category]);
 check('a request declined before any output counts only where it is billed', beforeOutput('cyber').prompt_tokens === 100 && beforeOutput('bio').prompt_tokens === 200, `${beforeOutput('cyber').prompt_tokens} ${beforeOutput('bio').prompt_tokens}`);
 
@@ -1463,7 +1462,7 @@ await assistantTurn('Thank you', chatId);
 const sentNext = JSON.stringify(anth.requests.at(-1).body);
 const reopened = await (await import('../server/chatAttachments.js')).openAttachmentTool(chatId).run(db.prepare('SELECT id FROM chat_attachments WHERE conversation_id = ?').get(chatId).id);
 const quotedOld = (await import('../server/chatSearch.js')).chatLookup('virus');
-check('…nor can a lookup bring them back, in this chat or another', reopened.summary === 'no such file' && quotedOld.count === 1 && !/And a virus/.test(quotedOld.context), JSON.stringify([reopened.summary, quotedOld]));
+check('…nor can a lookup bring them back, in this chat or another', reopened.summary === 'no such file' && quotedOld.count === 0, JSON.stringify([reopened.summary, quotedOld]));
 check('…and the next turn sends neither it nor its file', sentNext.includes('Thank you') && !/And a virus|cell\.png/.test(sentNext));
 const holder = createServer((req, res) => {
     if (req.method === 'GET') return res.writeHead(404).end();
@@ -1478,10 +1477,11 @@ check('a declined reply stopped at its end keeps no fragment either', /"cancelle
 ai.USAGE_WAIT.ms = 0; await streamOf({ answered: who = {} });
 check('only the Anthropic wire may name another model as the writer', who.model === 'stub-claude', who.model);
 holder.closeAllConnections(); holder.close(); anthropicRows();
+anth.script = () => [start(), ...thinkingBlock(0, 'Hmm.', 'sig-R')]; await assistantTurn('And a prion?', chatId); anth.script = null;
+check('a retry that broke off while thinking answers nothing, so the mark stays', eq(db.prepare("SELECT declined FROM chat_messages WHERE content = 'And a prion?'").all(), [{ declined: 1 }]) && turnRows().at(-1) === '', JSON.stringify(turnRows()));
 await assistantTurn('And a prion?', chatId); await assistantTurn('Thank you', chatId);
 check('a question answered at last is sent on like any other', JSON.stringify(anth.requests.at(-1).body).includes('And a prion?'));
-del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort');
-ai.clearActiveKey();
+del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort'); ai.clearActiveKey();
 
 cauth.resetChatgptAuthState();
 for (const s of [anthropicStub, responsesStub, authStub, collector, appServer]) s.close();

@@ -1970,7 +1970,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // files sent without words stay on the card, to be sent again.
             const refused = e?.failure?.finishReason === 'content_filter';
             if (refused && !message) { full = ''; reasoned = false; }
-            if (e?.turnEnded && !(refused && message) && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
+            if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
+            if (refused && message) terminal = false;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),

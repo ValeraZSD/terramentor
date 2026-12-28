@@ -654,7 +654,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             const citations = citationsFor(resolved.marks, ragItems);
             return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw, stored: content, reasoning: keptReasoning || '', sources: ragSources, contents: ragItems.map(i => i.content) }) : null };
         };
-        const whole = { append: !signal.aborted };
+        const whole = { append: !signal.aborted && !declined };
         const photos = photoTurn.place(fullResponse, whole);
         ({ content: finalContent, actions: finalActions, citations: finalCitations } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
@@ -671,8 +671,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 before ? JSON.stringify(before) : null,
                 finalCitations ? JSON.stringify(finalCitations) : null);
         const messageId = Number(info.lastInsertRowid);
-        // Declined once, answered now: a question like any other again.
-        if (askedAgain && !declined) db.prepare('UPDATE chat_messages SET declined = NULL WHERE id = ?').run(userMessageId);
+        // Declined once, answered now: a question like any other again. Thinking
+        // broken off before any answer leaves the mark.
+        if (askedAgain && !declined && (finalContent.trim() || changesMade().length)) db.prepare('UPDATE chat_messages SET declined = NULL WHERE id = ?').run(userMessageId);
         // A photo that cannot be kept is left out, its marker with it; the
         // answer is stored anyway.
         try {

@@ -326,8 +326,10 @@ export function fromAnthropicMessage(msg) {
 /**
  * Translate one Anthropic SSE stream into OpenAI SSE lines. A generator over
  * already-split `{event, data}` frames, so the gate can feed it recorded ones.
+ * `asked` is the model of a request another may finish: one the provider starts
+ * on that other model is named at once, so a reply broken off names it too.
  */
-export function createStreamTranslator() {
+export function createStreamTranslator({ asked = '' } = {}) {
     const blocks = [];           // the reply as it is assembled, for tool rounds
     let calls = [];              // tool calls, held to the end: a refusal or a handover drops them
     let usage = {};
@@ -345,6 +347,8 @@ export function createStreamTranslator() {
                 case 'message_start':
                     usage = { ...(ev.message?.usage || {}) };
                     head = { id: ev.message?.id || '', model: ev.message?.model || '' };
+                    // An alias answers under its dated id: the same model.
+                    if (asked && head.model && !`${head.model}-`.startsWith(`${asked.replace(/-latest$/, '')}-`)) out.push(chunk({}, { answered_model: head.model }));
                     break;
                 case 'content_block_start': {
                     const b = ev.content_block || {};
@@ -512,18 +516,20 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
         const send = (r) => fetchImpl(`${origin}/v1/messages`, {
             method: 'POST', headers: anthropicHeaders(key, { fallback: carriesFallback(r) }), body: JSON.stringify(r), signal,
         });
-        let res = await send(req);
+        let sent = req;
+        let res = await send(sent);
         let text = res.ok ? '' : await res.text().catch(() => '');
         // A beta can end or be closed to an account: the call goes on without it.
         if (res.status === 400 && carriesFallback(req) && /fallback|anthropic-(beta|version)/i.test(text)) {
-            res = await send(withoutFallback(req));
+            sent = withoutFallback(req);
+            res = await send(sent);
             if (res.ok) fallbackRefused.set(ck, Date.now());
             text = res.ok ? '' : await res.text().catch(() => '');
         }
         if (!res.ok) {
             return new Response(text, { status: statusForApp(res.status), headers: { 'content-type': 'application/json', ...(res.headers.get('retry-after') ? { 'retry-after': res.headers.get('retry-after') } : {}) } });
         }
-        const translator = createStreamTranslator();
+        const translator = createStreamTranslator({ asked: carriesFallback(sent) ? String(body.model || '') : '' });
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -549,7 +555,7 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
         if (body.stream !== true) {
             // The caller wants one answer; the upstream still streamed it.
             try { for await (const ev of events()) translator.push(ev); }
-            catch (err) { if (!translator.refusedUnended || signal?.aborted) throw err; } // broken off after a refusal: still the refusal
+            catch (err) { if (!translator.refusedUnended) throw err; } // broken off or stopped after a refusal: still the refusal
             finally { reader.cancel().catch(() => { }); }
             const failed = translator.failure;
             if (failed) return jsonResponse(failed.status, { type: 'error', error: { type: failed.type, message: failed.message } });
@@ -581,7 +587,7 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
                     }
                 } catch (err) {
                     reader.cancel(err).catch(() => { });
-                    if (translator.refusedUnended && !signal?.aborted) {
+                    if (translator.refusedUnended) {
                         endRefusal(controller);
                         controller.close();
                         return;

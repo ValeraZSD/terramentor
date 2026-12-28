@@ -442,7 +442,9 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, question
     const inConversation = (row) => !!row && !onDeclinedQuestion(row, question) && (pending.map(Number).includes(row.id) || (Number.isInteger(conversationId) && row.conversation_id === conversationId));
     const sentIds = [...new Set([
         ...pending.map(Number),
-        ...(Number.isInteger(conversationId) ? db.prepare("SELECT id FROM chat_attachments WHERE conversation_id = ? AND kind = 'image' ORDER BY id DESC LIMIT ?").all(conversationId, EARLIER_PHOTOS).map(r => r.id) : []),
+        ...(Number.isInteger(conversationId) ? db.prepare(`SELECT id FROM chat_attachments WHERE conversation_id = ? AND kind = 'image'
+            AND (message_id IS NULL OR message_id IS ? OR message_id NOT IN (SELECT id FROM chat_messages WHERE conversation_id = ? AND declined = 1))
+            ORDER BY id DESC LIMIT ?`).all(conversationId, question, conversationId, EARLIER_PHOTOS).map(r => r.id) : []),
     ])].filter(id => inConversation(sentRow(id)));
     const quoted = (s) => `“${plainText(s, 60).replace(/[“”"|]/g, '\'')}”`;
     /** The photos in reach, by what the model calls each: a number, or a sent picture's attachment id. */

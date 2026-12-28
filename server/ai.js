@@ -1376,7 +1376,8 @@ export async function transcribeImageToText(png, options = {}) {
     if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings, onModel) => {
-        const text = await transcribeOnce(settings, png, { ...options, onModel });
+        // Chosen for being known to see: no other model may finish it (sentOn).
+        const text = await transcribeOnce(seenOnly ? { ...settings, oneModel: true } : settings, png, { ...options, onModel });
         // An empty reading is a model that could not read the picture, so the
         // next one is asked. The last one's '' is the answer callers expect
         // ("nothing legible"), as it was before the list.
