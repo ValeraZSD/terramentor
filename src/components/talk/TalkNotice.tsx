@@ -6,7 +6,7 @@ import { Button, IconButton } from '../ui/Button';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useUsd } from '../live/PastSessions';
 import { clearTalkNotice, lostShown, retryTalk, switchMic, takeOverTalk, useTalk } from './talk';
-import { useTalkEnd, useTalkLength } from './useTalkWords';
+import { useTalkEnd, useTalkLength, useTalkProblem } from './useTalkWords';
 
 /** Reasons only Settings can put right. */
 const IN_SETTINGS = new Set(['labs-off', 'no-key', 'key']);
@@ -24,6 +24,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     const usd = useUsd();
     const length = useTalkLength();
     const why = useTalkEnd();
+    const text = useTalkProblem();
     const navigate = useAppNavigate();
     const problem = useTalk(s => s.problem);
     const over = useTalk(s => s.over);
@@ -36,16 +37,6 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     if (problem) {
         const running = phase !== 'idle';
         const reason = problem.kind === 'server' ? problem.reason : undefined;
-        const text = problem.kind === 'mic-blocked'
-            ? t("The microphone is blocked. Allow it for this page in the browser's address bar, or in your device's privacy settings, then try again.")
-            : problem.kind === 'mic-missing'
-                ? t("No working microphone was found. Connect one, then try again.")
-                : problem.kind === 'mic-address'
-                    ? t("The browser gives the microphone only to a secure address. Open Terramentor on this computer, or over https.")
-                    : ('text' in problem && problem.text)
-                        || (reason === 'key' && t("Gemini refused the key. Check it in Settings, under AI & Models."))
-                        || (reason === 'quota' && t("The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio."))
-                        || t("The talk could not start. Try again in a moment.");
         const again = async () => {
             setBusy(true);
             if (reason === 'busy') await takeOverTalk();
