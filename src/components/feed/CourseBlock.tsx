@@ -44,13 +44,13 @@ export default function CourseBlock({ name, color, icon, continued, onOpen, chil
                 id={headingId}
                 data-course-heading=""
                 style={accent as CSSProperties | undefined}
-                className="sticky top-0 z-[5] -mx-3 sm:-mx-4 bg-canvas after:absolute after:bottom-0 after:inset-x-3 sm:after:inset-x-4 after:border-b after:border-line"
+                className="sticky top-0 z-[5] -mx-4 bg-canvas after:absolute after:bottom-0 after:inset-x-4 after:border-b after:border-line"
             >
                 <button
                     type="button"
                     data-row="course"
                     onClick={onOpen}
-                    className={cx('group flex w-full min-h-11 items-center gap-2.5 rounded-lg px-3 sm:px-4 py-2 text-start', FOCUS_RING, 'focus-visible:ring-inset')}
+                    className={cx('group flex w-full min-h-11 items-center gap-2.5 rounded-lg px-4 py-2 text-start', FOCUS_RING, 'focus-visible:ring-inset')}
                 >
                     <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-on-accent bg-accent">
                         <ProjectIcon icon={icon} className="h-4 w-4" />

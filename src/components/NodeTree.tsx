@@ -15,6 +15,7 @@ import { useAICreationContext } from './aiCreationContext';
 import { useScrollToSelected } from '../hooks/useScrollToSelected';
 import { useDragA11y, useDragKeyboard, nodeTitle } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { Field, TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
@@ -317,10 +318,10 @@ export default function NodeTree() {
             {/* Over a list, the header's row is the list's column: centred at
                 the same width, with the same scrollbar gutter on both sides as
                 the scroller under it, so their edges line up at any width. */}
-            <div className={`px-6 py-4 border-b border-slate-200 dark:border-slate-700 shrink-0 ${listed ? 'overflow-hidden [scrollbar-gutter:stable_both-edges]' : ''}`}>
+            <div className={`px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 shrink-0 ${listed ? 'overflow-hidden [scrollbar-gutter:stable_both-edges]' : ''}`}>
             <div data-outline-header="" className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 ${listed ? 'max-w-2xl mx-auto' : ''}`}>
                 {/* Left section - the heading: Phases, Topics, or both */}
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex grow-[999] items-center gap-3 min-w-0">
                     <div>
                         <h2 className="font-semibold text-slate-800 dark:text-white">{shape === 'mixed' ? t(MIXED_HEADING) : t(words.heading)}</h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{t("Drag to reorder")}</p>
@@ -356,20 +357,22 @@ export default function NodeTree() {
                     own last row adds a topic and a Study button is the
                     primary. `whitespace-nowrap`: beside a narrow pane (detail
                     panel open) its label would wrap onto the heading; the row
-                    wraps instead. */}
-                <Button
-                    size="sm"
-                    variant={listed ? 'neutral' : 'primary'}
-                    onClick={() => setCreateWords(PHASE_WORDS)}
-                    icon={<Plus className="w-4 h-4" aria-hidden="true" />}
-                    className="shrink-0 whitespace-nowrap"
-                >
-                    {t(PHASE_WORDS.add)}
-                </Button>
+                    wraps instead, and the button fills its line. */}
+                <ActionLine end>
+                    <Button
+                        size="sm"
+                        variant={listed ? 'neutral' : 'primary'}
+                        onClick={() => setCreateWords(PHASE_WORDS)}
+                        icon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                        className="shrink-0 whitespace-nowrap"
+                    >
+                        {t(PHASE_WORDS.add)}
+                    </Button>
+                </ActionLine>
             </div>
             </div>
 
-            <div ref={scrollRef} data-outline-scroll="" className={`flex-1 overflow-auto p-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
+            <div ref={scrollRef} data-outline-scroll="" className={`flex-1 overflow-auto px-4 sm:px-6 py-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
                 <DndContext
                     sensors={sensors}
                     accessibility={dragA11y}

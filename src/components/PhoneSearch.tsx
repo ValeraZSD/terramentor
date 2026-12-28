@@ -10,6 +10,9 @@ import { useWordsFit } from '../hooks/useWordsFit';
  * whole (a long name, a large text size). The place it takes is the same in
  * both forms and never under a thumb's width, so the name keeps its own width
  * and the form drawn now does not change the answer.
+ *
+ * The bar is padded for icons, whose own inset puts them on the page's edge. A
+ * field is drawn to its box, so it stands 0.5rem in, where the cards end.
  */
 export default function PhoneSearch() {
     const { t } = useTranslation();
@@ -19,7 +22,7 @@ export default function PhoneSearch() {
     return (
         <div data-phone-search={fits ? 'field' : 'icon'} className="relative ms-1 flex min-w-11 flex-1 shrink-0 basis-11 justify-end">
             {/* The field's inside at its natural width: never drawn. */}
-            <div ref={ghostRef} aria-hidden="true" className="absolute inset-0 overflow-hidden invisible pointer-events-none">
+            <div ref={ghostRef} aria-hidden="true" className="absolute inset-y-0 start-0 end-2 overflow-hidden invisible pointer-events-none">
                 <div data-word="">
                     <div className="flex w-max items-center gap-1.5 px-3.5 text-sm font-medium whitespace-nowrap">
                         <Search className="w-4 h-4 shrink-0" />
@@ -27,7 +30,9 @@ export default function PhoneSearch() {
                     </div>
                 </div>
             </div>
-            <SearchBar field={fits} iconOnly={!fits} bare={!fits} />
+            <div className={fits ? 'flex min-w-0 flex-1 pe-2' : 'contents'}>
+                <SearchBar field={fits} iconOnly={!fits} bare={!fits} />
+            </div>
         </div>
     );
 }

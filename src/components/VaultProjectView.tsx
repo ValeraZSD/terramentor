@@ -5,6 +5,7 @@ import VaultPanel from './VaultPanel';
 import Checkbox from './Checkbox';
 import { Upload, Loader2, Check, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { PanelPopover } from './ui/Popover';
 
@@ -110,7 +111,7 @@ export default function VaultProjectView() {
     };
 
     return (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
             <div className="max-w-2xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
                     <div>
@@ -119,26 +120,28 @@ export default function VaultProjectView() {
                             {t("Upload your own materials — curriculum, notes, textbooks, past exams. They become searchable text the AI uses to ground answers, quizzes and mastery checks.")}
                         </p>
                     </div>
-                    <div className="relative self-start shrink-0 flex items-center gap-2">
-                        <Button
-                            onClick={handleExportAnki}
-                            busy={exportingAnki}
-                            title={t("Export this course's flashcards as an Anki .apkg deck")}
-                            icon={<Layers className="w-4 h-4" aria-hidden="true" />}
-                        >
-                            {t("Export to Anki")}
-                        </Button>
-                        <Button
-                            ref={optionsRef}
-                            onClick={() => setShowOptions(v => !v)}
-                            busy={exporting}
-                            aria-haspopup="dialog"
-                            aria-expanded={showOptions}
-                            title={t("Export course + files as a .studyvault bundle")}
-                            icon={<Upload className="w-4 h-4" aria-hidden="true" />}
-                        >
-                            {t("Export bundle")}
-                        </Button>
+                    <div className="relative shrink-0">
+                        <ActionLine>
+                            <Button
+                                onClick={handleExportAnki}
+                                busy={exportingAnki}
+                                title={t("Export this course's flashcards as an Anki .apkg deck")}
+                                icon={<Layers className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("Export to Anki")}
+                            </Button>
+                            <Button
+                                ref={optionsRef}
+                                onClick={() => setShowOptions(v => !v)}
+                                busy={exporting}
+                                aria-haspopup="dialog"
+                                aria-expanded={showOptions}
+                                title={t("Export course + files as a .studyvault bundle")}
+                                icon={<Upload className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("Export bundle")}
+                            </Button>
+                        </ActionLine>
 
                         {/* The bundle's options: a `PanelPopover` on the button's
                             right edge, on a phone too. */}

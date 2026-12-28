@@ -171,7 +171,7 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
-| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem | a dialog's foot (`DialogFooter`) |
+| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem, at the start or (`end`) the end. A button that stops short of its column fails `tools/axe-gates.mjs` | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |
 | `Chip`, `ChipLink` | a small label or filter | a button's job |
 | `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
