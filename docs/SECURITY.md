@@ -1641,8 +1641,8 @@ not sign in to the one on your computer. The shell adds this on the phone:
 - **It talks over https only.** On Android a release trusts the certificate authorities that came with
   the phone and none added later. On iPhone it trusts what iOS trusts, which includes a certificate you
   installed and switched on yourself. A link to another site opens in the phone's browser.
-- **What it keeps for the reminder and the widget is numbers:** when cards come due, and how many topics
-  your plan has for each of the next days. No card, question or topic title is among them. It also keeps
+- **What it keeps for the reminder and the widget is numbers:** when cards come due, how many topics
+  your plan has for each of the next days and the most reviews each of them asks for. No card, question or topic title is among them. It also keeps
   your account's e-mail address and id, the reminder's time, and a PDF you shared with it until you say
   which course it is for. A photo you take in the app and a copy of a file you open from it are deleted
   when the app starts a day or more later. On Android the photo lies in the app's folder on the phone's
