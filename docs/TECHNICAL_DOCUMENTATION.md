@@ -1633,7 +1633,7 @@ The modules the sections above do not cover, one line each.
 | `questionLog.js` | Which question of a bank is asked next, for the feed, the mastery check and a saved quiz |
 | `progress.js`, `completion.js` | What progress means (a closed topic is 1, a card topic earns cards met) and whether a project is finished, with the counts its completion screen shows |
 | `fsrsOptimizer.js`, `bktOptimizer.js` | Fitting FSRS weights and BKT rates to the learner's own history; defaults ship until a fit wins on held-out data |
-| `visualBuilds.js`, `visualAuthor.js`, `visualFeedback.js` | When a widget or scene is built, the specialist pass that draws `animation`/`p5` from a brief, and the learner's "Fix this" notes kept as a file they can share |
+| `visualBuilds.js`, `visualAuthor.js`, `visualFeedback.js` | When a widget or scene is built, the specialist pass that draws `animation`/`p5` from a brief, and the learner's "Fix" notes kept as a file they can share |
 | `webContext.js`, `citations.js`, `searchBackends.js` | Web lookups for an answer, numbered sources resolved into titles and links, and the hosted engines reached only with a saved key |
 | `netSafety.js`, `urlSafety.js`, `originGuard.js`, `uploadGuard.js` | Outbound fetch vetting (private addresses refused, every redirect re-checked, the socket pinned to the vetted address through undici's own `fetch` + `Agent`), link sanitising, the same-origin and host check on every request, and the cap on an upload's total size |
 | `version.js` | The update check (see SECURITY.md, *The update check*) |

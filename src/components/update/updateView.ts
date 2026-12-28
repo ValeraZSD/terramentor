@@ -1,5 +1,6 @@
 import type { ReleaseNote, UpdateStatus } from '../../types';
 import { num } from '../../utils/numberFormat';
+import { interfaceCodeOf } from '../../../server/interfaceCode.js';
 
 /**
  * What the update control shows, decided in one place from the server's
@@ -56,7 +57,7 @@ export const unbroken = (version: string): string => version.replace(/-/g, '‑'
  *  never mixes two languages. */
 export function noteIn(release: ReleaseNote, language: string): { title: string | null; items: string[] } {
     const local = release.local;
-    const own = local?.[language.split('-')[0].toLowerCase()] ?? local?.en;
+    const own = local?.[interfaceCodeOf(language)] ?? local?.en;
     return own && own.items.length === release.items.length
         ? { title: own.title ?? release.title, items: own.items }
         : { title: release.title, items: release.items };

@@ -72,6 +72,7 @@ for (const q of ['"', "'", '?', 'AND', 'NEAR(', 'osmosis AND', 'NEAR(osmosis mem
     ok(`${JSON.stringify(q)} ${wants ? 'finds the passage' : 'finds nothing'}`, Array.isArray(got) && (wants ? got[0] === wants : got.length === 0), got);
 }
 ok('a name in capitals is no filler word', questionWords('What does the IT department do?').some(w => w.text === 'it') && !questionWords('What does it do?').length);
+ok('a function\'s name is no filler word of a language nobody wrote in', questionWords('ord()').some(w => w.text === 'ord'));
 ok('an accent typed apart is the same word', questionWords('Wie heißt der Zöllner?'.normalize('NFD')).some(w => w.text === 'zöllner'));
 ok('a word said before the question and in it belongs to the question', questionWords('I read about osmosis. What does osmosis do?').find(w => w.text === 'osmosis')?.asks === true);
 ok('with no question mark the last sentence asks, words said before included',

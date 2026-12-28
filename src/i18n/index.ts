@@ -32,6 +32,7 @@ import { initReactI18next } from 'react-i18next';
 import enPlurals from './enPlurals';
 import { intlTag } from './intlTag';
 import { signsStay } from '../../server/signs.js';
+import { interfaceCodeOf } from '../../server/interfaceCode.js';
 
 /** Locales the app can be read in. Native names, because a person looking for
  *  their language in a list is looking for it in their language. Order is by
@@ -39,10 +40,12 @@ import { signsStay } from '../../server/signs.js';
 export const LANGUAGES: { code: string; name: string }[] = [
     { code: 'en', name: 'English' },
     { code: 'ar', name: 'العربية' },
+    { code: 'cs', name: 'Čeština' },
     { code: 'de', name: 'Deutsch' },
     { code: 'es', name: 'Español' },
     { code: 'fa', name: 'فارسی' },
     { code: 'fr', name: 'Français' },
+    { code: 'he', name: 'עברית' },
     { code: 'hi', name: 'हिन्दी' },
     { code: 'id', name: 'Bahasa Indonesia' },
     { code: 'it', name: 'Italiano' },
@@ -51,19 +54,22 @@ export const LANGUAGES: { code: string; name: string }[] = [
     { code: 'nl', name: 'Nederlands' },
     { code: 'pl', name: 'Polski' },
     { code: 'pt', name: 'Português' },
+    { code: 'ro', name: 'Română' },
     { code: 'ru', name: 'Русский' },
+    { code: 'sv', name: 'Svenska' },
     { code: 'th', name: 'ไทย' },
     { code: 'tr', name: 'Türkçe' },
     { code: 'uk', name: 'Українська' },
     { code: 'vi', name: 'Tiếng Việt' },
-    { code: 'zh', name: '中文' },
+    { code: 'zh', name: '简体中文' },
+    { code: 'zh-Hant', name: '繁體中文' },
 ];
 
 export const DEFAULT_LANGUAGE = 'en';
 export const LANGUAGE_STORAGE_KEY = 'terramentor-lang';
 
 /** Right-to-left scripts: `<html dir="rtl">` for these, and the layout follows
- *  (logical classes everywhere, `tools/rtl-gates.mjs`). Arabic and Persian ship. */
+ *  (logical classes everywhere, `tools/rtl-gates.mjs`). Arabic, Persian and Hebrew ship. */
 const RTL = new Set(['ar', 'he', 'fa', 'ur']);
 
 const SUPPORTED = new Set(LANGUAGES.map((l) => l.code));
@@ -101,7 +107,8 @@ export function languageLabel(code: string, interfaceLocale: string): string {
 export function languageByName(name: string, interfaceLocale: string): string | null {
     const v = foldName(name);
     for (const l of LANGUAGES) {
-        const names = [l.name, nameIn(l.code, 'en'), nameIn(l.code, interfaceLocale)];
+        const names = [l.name, nameIn(l.code, 'en'), nameIn(l.code, interfaceLocale),
+            l.code === 'zh' ? '中文' : ''];   // "Chinese" without a script
         if (names.some((n) => n && foldName(n) === v)) return l.code;
     }
     return null;
@@ -116,18 +123,19 @@ function foldName(s: string): string {
 
 /**
  * Which language to show. `auto` (the stored default) follows the browser's
- * preference list, matched on the language part only — `pt-BR` reads `pt`,
- * `zh-Hant` reads `zh`, which is a coarser answer than a region-aware one and
- * the right one while there is one file per language.
+ * preference list, matched on the language part — `pt-BR` reads `pt` — except
+ * for Chinese, which has a file per script (`server/interfaceCode.js`).
  */
 export function detectLanguage(preference: string | null | undefined, navigatorLanguages: readonly string[]): string {
     if (isSupportedLanguage(preference) && preference !== 'auto') return preference;
     for (const tag of navigatorLanguages) {
-        const base = String(tag || '').toLowerCase().split(/[-_]/)[0];
-        if (SUPPORTED.has(base)) return base;
+        const code = interfaceCodeOf(tag);
+        if (SUPPORTED.has(code)) return code;
     }
     return DEFAULT_LANGUAGE;
 }
+
+export { interfaceCodeOf };
 
 /** Locale files, one chunk each, loaded on demand. `import.meta.glob` is Vite's,
  *  replaced at BUILD time — so it must be called, never inspected: a

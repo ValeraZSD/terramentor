@@ -132,6 +132,10 @@ const REGISTER = {
     // list is the same register, so the count still says the right thing.
     hi: { informal: word('तुम|तुम्हारा|तुम्हारी|तुम्हारे|तुम्हें|तू|तेरा|तेरी'), formal: word('आप|आपका|आपकी|आपके|आपको') },
     fa: { informal: word('تو'), formal: word('شما') },
+    // Czech "ty" is also "those" (ty karty), so the informal side is its other forms.
+    cs: { informal: word('tvůj|tvoje|tvá|tvého|tvých|tebe|tobě|tebou|můžeš'), formal: word('vy|vás|vám|vámi|váš|vaše|vašeho|vašich|můžete') },
+    ro: { informal: word('tu|tău|tale|ție|poți|ești'), formal: word('dumneavoastră|puteți|sunteți|vă') },
+    sv: { informal: word('du|din|ditt|dina|dig'), formal: word('ni|er|ert|era', 'gu') },
 };
 /**
  * Japanese makes the same choice, spelled as a verb ending rather than a
@@ -202,6 +206,17 @@ const GENDERED = {
         word('(?:io|tu|te|sé)\\s+stess[oa]'),
     ],
     fr: word('sûr|sûre|prêt|prête|connecté|connectée|inscrit|inscrite|content|contente|certain|certaine|fatigué|fatiguée'),
+    // Czech: a past tense beside "jste" (jste dokončil / dokončila) or an
+    // adjective about the reader names their gender.
+    cs: [
+        word('jste\\s+\\p{L}+(?:l|la)|\\p{L}+(?:l|la)\\s+jste'),
+        word('jistý|jistá|připraven|připravena|přihlášen|přihlášena|unavený|unavená|spokojený|spokojená|sám'),
+    ],
+    // Romanian: an adjective or participle after "sunteți" agrees with the reader.
+    ro: word('sunteți\\s+(?:sigur|sigură|pregătit|pregătită|conectat|conectată|autentificat|autentificată|mulțumit|mulțumită|gata să)'),
+    // Hebrew: an imperative or second-person form in either gender addresses
+    // the reader as a man or as a woman; the file uses nouns and infinitives.
+    he: word('שמור|שמרי|בחרי|לחצי|הקישי|תוכל|תוכלי|אתה|תרצה|תרצי|בטוח שברצונך|בטוחה שברצונך'),
     de: word('Benutzer|Nutzer|Lernender|Anfänger|Besitzer|Autor'),
     // Arabic: an imperative or a second-person verb or adjective, in either
     // gender, addresses the reader as a man or as a woman; the file is written
@@ -212,7 +227,7 @@ const GENDERED = {
 
 const NON_LATIN = {
     ru: /[Ѐ-ӿ]/, uk: /[Ѐ-ӿ]/, ja: /[぀-ヿ一-鿿]/, zh: /[一-鿿]/, ar: /[؀-ۿ]/,
-    fa: /[؀-ۿ]/, ko: /[가-힯]/, hi: /[ऀ-ॿ]/, th: /[฀-๿]/,
+    fa: /[؀-ۿ]/, ko: /[가-힯]/, hi: /[ऀ-ॿ]/, th: /[฀-๿]/, he: /[֐-׿]/, 'zh-Hant': /[一-鿿]/,
 };
 /** Words that stay Latin in every language: the app's own nouns and the stack's. */
 const KEEP_LATIN = /^(Anki|Atlas|Terramentor|Ollama|SQLite|FSRS|BKT|PDF|OCR|AI|API|URL|CSV|JSON|HTML|SVG|GPU|VRAM|RAM|CPU|GB|MB|KB|px|Docker|Tailscale|GitHub|YouTube|Wikipedia|LaTeX|KaTeX|Markdown|Vega|Lite|Mermaid|SMIL|WAL|UUID|ISO|HTTP|HTTPS|Express|Node|React|Vite|Windows|macOS|Linux|Edge|Chrome|Brave|Firefox|Safari|LM|Studio|llama|swap|nomic|embed|text|Qwen|GNU|Affero|General|Public|License|AGPL|MIT|SearXNG|DuckDuckGo)$/i;
