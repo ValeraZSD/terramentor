@@ -649,15 +649,24 @@ if (!HEAD) {
     };
     let written;
     await show({ status: 'complete', tree: course(4) }, { lesson: new Promise(r => { written = r; }), landed: 4 });
+    const early = !!button('Go to Course');
+    await elapse(2000);
     const alone = names().join(), toCourse = button('Go to Course'), waited = slot('Go to Course');
     toCourse?.focus();
     written(true);
     await elapse(400);
-    check('...and so is Go to Course, when it was there first', !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse && waited === slot('Go to Course') && slot('Start Studying') === 1, `${alone} / ${names().join()}`);
+    check('...and so is Go to Course, when no answer came and it was there first', !early && !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse && waited === slot('Go to Course') && slot('Start Studying') === 1, `${alone} / ${names().join()}`);
     await lessonNow(false);
     const without = [!!button('Start Studying'), slot('Go to Course')].join();
     await lessonNow(true);
     check('...and a lesson taken back and written again moves neither', without === 'false,2' && slot('Go to Course') === 2 && slot('Start Studying') === 1, without);
+
+    await show({ status: 'complete', tree: course(4) }, { lesson: new Promise(r => { written = r; }), landed: 4 });
+    await elapse(2000);
+    const lower = button('Go to Course'), look = lower?.className;
+    written(false);
+    await elapse(400);
+    check('...and a no that comes late does not lift it', !!lower && button('Go to Course') === lower && lower.className === look, `${look} / ${button('Go to Course')?.className}`);
 
     await show({ status: 'complete', tree: course(4) }, { lesson: false, landed: 4 });
     const onTop = slot('Go to Course');
