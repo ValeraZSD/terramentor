@@ -130,6 +130,7 @@ button:focus-visible, .field:focus-visible {
 
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .actions.single { grid-template-columns: 1fr; }
+.actions > :only-child { grid-column: 1 / -1; }
 
 /* Undo points back along the line, as in the app. */
 [dir="rtl"] .icon-undo { transform: scaleX(-1); }
