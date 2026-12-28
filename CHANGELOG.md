@@ -4,6 +4,21 @@ Every release up to 1.5.0 is one line. From 1.6.0 on, a release opens with its b
 on its line, then a short list of highlights, then one paragraph naming everything.
 Versions are [semantic](https://semver.org/). Git tags start at 1.0.0; the entries before it are dated history.
 
+## [1.10.0] - 2026-12-31
+
+**Talk with your tutor, turn pictures into cards, and study without the computer.**
+
+- Talk out loud with the tutor about a topic and its files; it runs on your own Google Gemini key and shows what the talk costs.
+- Cover parts of a diagram, map or photo and each part becomes a card; such cards also move from and to Anki.
+- Download a course to your phone and study it, reviews and mastery check included, while your computer is off.
+- With an account, one library stays the same on every computer you connect and opens in any browser.
+- Press the small number after a sentence to see the words in your own file, or the moment in a video, that it rests on.
+- Plan days off, and come back after a break to a few reviews a day instead of a pile.
+- The assistant finds and changes settings, shows real photos in its answers, and finds what is in your files.
+- Lessons can show 3D models you turn with a finger, and graphs you can drag and read values from.
+
+A question you missed comes back once in other words, a mastery check you take again asks new questions, and its result is a ring of your answers; New card writes your own cards in any topic or deck, with pictures and sounds, and the assistant can propose a whole word list; Anki decks in the current format import again and keep the days Anki had planned; a photo of your handwritten work that is too blurry to read costs no points, you can draw your working by hand for the assistant, and a Dutch exam paper can be graded with its N-term; you can say whether a lesson part was explained well; lesson photos mark the part to look at, and every photo opens full screen with its credit; a course being written is shown as islands with a boat at the topic in work, and every finished course ends on its own globe with its summary; the Atlas keeps its places and names steady while you move and zoom; a phone has its places in a bar at the bottom, the first screens fit a small phone, and the first lesson takes fewer taps; the search box finds settings, related settings stand together, and search shows results faster; an update shows one calm screen; answers given while the computer is away wait on the device and count at the time you gave them; your own coding agent can build practice for a topic; under Labs, off at first, a teacher on Gemini Live watches one window you choose and marks it while you work; installing from source needs no compiler; HTML in lessons and imports is handled more safely; and dependencies are updated. **Database:** before the update, the app saves a copy of your library, and your courses, cards, notes and progress stay as they are. The update adds tables and columns, for example for answers, covered pictures, the map's places and lesson ratings. 1.9.0 still opens the library after the update.
+
 ## [1.9.0] - 2026-12-13
 
 **Photos for topics you learn by looking, a Windows installer, and smaller updates.**
