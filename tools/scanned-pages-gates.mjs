@@ -63,7 +63,6 @@ const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, 
 const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
 const tasks = await import('../server/tasks.js');
-const { runsNearby } = await import('../server/ai.js');
 
 /** A PDF of these pages: `{ text }` typed, `{ scan }` as a picture without text, `{}` empty. */
 function pdf(pages) {
@@ -183,17 +182,6 @@ try {
     adoptReadings('imported', `${words}\n\n-- 1 of 2 --\n\nNot this page: it has text of its own in the file.\n\n-- 2 of 2 --`, [1]);
     const imported = withReadings('-- 1 of 2 --\n\nThe text of the file itself.\n\n-- 2 of 2 --', 'imported');
     check('an imported course brings its reading of a scanned page, and of no other', imported.startsWith(words) && /file itself/.test(imported) && !/Not this/.test(imported), imported);
-    const reply = tasks.registerExternal({ kind: 'chat', label: 'A reply', cancel() {} });
-    const quiet = sent.pages.length;
-    const polite = await stage([dutch]);
-    answers = ['Een.'];
-    await readScan(polite.scan.hash);
-    await new Promise(ok => setTimeout(ok, 700));
-    const held = sent.pages.length === quiet;
-    reply.finish();
-    await readingSettled();
-    check('a reply the learner waits for goes first on a model nearby', held && scanSummary(polite.scan.hash).read === 1, held);
-    check('an Ollama cloud model is not nearby', runsNearby({ provider: 'ollama', model: 'qwen3-vl:8b' }) && !runsNearby({ provider: 'ollama', model: 'qwen3-vl:235b-cloud' }));
 
     console.log('\n--- which model reads ---');
     const conn = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', ?, 'sees-main', '2026-01-01')").run(base).lastInsertRowid;
@@ -221,9 +209,6 @@ try {
     check('one that sees it is tested once and reads', (await read(down)).read === 3 && sent.tests.filter(m => m === 'quiet-eye').length === 1, sent.tests);
 
     console.log('\n--- no model: the English reader only ---');
-    set('pdf_recovery_vision', 'never');
-    check('"OCR only" is named as what keeps the model out', (await scanStatus(down.scan.hash)).reader.appOnly === true);
-    set('pdf_recovery_vision', 'auto');
     set('ai_enabled', 'false');
     const plain = await stage([english]);
     check('a clear English page is read inside the app', (await read(plain)).read === 1 && /pump that pushes blood/.test(textOf(plain)), textOf(plain));

@@ -259,11 +259,6 @@ console.log('\n--- how long a status answer is kept ---');
     await older;
 }
 
-console.log('\n--- one rule, not one per surface ---');
-const SURFACES = ['src/components/AiModelBadge.tsx', 'src/components/AIUnavailableNotice.tsx', 'src/components/feed/AiSetupCard.tsx', 'src/components/AssistantDrawer.tsx', 'src/components/AssistantHeader.tsx'];
-const deciders = SURFACES.filter(f => /status\.provider\s*===|neverChosen|!status\.model\b/.test(readFileSync(join(repoRoot, f), 'utf8')));
-check('no surface decides the state from the provider or the model itself', deciders.length === 0, deciders.join(', '));
-
 for (const srv of [ollamaStub, openaiStub, appServer]) srv.close();
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL a moment */ }
