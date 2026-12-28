@@ -95,7 +95,11 @@ function codeOnly(src) {
         } else if (c === '/' && (!last || BEFORE_PATTERN.has(last) || (/^[^\p{ID_Continue}$)\]"'`]/u.test(last) && last !== '++' && last !== '--')) && (piece = read(pattern, i))) {
             out += blank(piece);
             last = ')';
-        } else if ((piece = read(word, i))) { out += piece; last = piece; }
+        } else if ((piece = read(word, i))) {
+            out += piece;
+            // A name after a dot is a property, whatever word it is: `o.if() / 2` divides.
+            last = last === '.' ? 'a' : piece;
+        }
         else if (c === '`') { out += c; i++; template(); continue; }
         else if (c === '}' && inside.length && !inside[inside.length - 1]) { inside.pop(); out += c; i++; template(); continue; }
         else {
@@ -165,9 +169,10 @@ export function stageModuleName(specifier) {
 
 /**
  * Where a script opens. A comment or a text field is matched whole and has no
- * `script` group: an example of a script in one is never run.
+ * `script` group: an example of a script in one is never run. So is a tag with
+ * quoted attributes, whose text may look like either.
  */
-export const scriptOpenings = () => /<!--(?:-?>|[\s\S]*?(?:-->|$))|<(textarea|title|style)\b[^<>]{0,2000}(?<!\/)>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)/gi;
+export const scriptOpenings = () => /<!--(?:-?>|[\s\S]*?(?:-->|$))|<(textarea|title|style)\b[^<>]{0,2000}(?<!\/)>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)|<[a-z][^<>"']{0,500}(?:(?:"[^"]{0,2000}"|'[^']{0,2000}')[^<>"']{0,500}){1,60}>/gi;
 
 /**
  * The document with every import written by the name the frame knows, and what

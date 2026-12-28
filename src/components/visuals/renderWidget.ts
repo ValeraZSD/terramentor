@@ -401,7 +401,7 @@ const currentPalette = () => {
 type OtherVersion = { html: string; h: number; newer: boolean };
 
 /** The last build of each spec that ran in this session: what comes back when a rebuild from a note does not run. */
-const ranHere = new Map<string, string>();
+const ranHere = new Map<string, { html: string; h: number }>();
 
 /**
  * Mount the verified build as the visible sandboxed iframe. Registers its
@@ -419,7 +419,7 @@ function mountWidget(
     other?: OtherVersion,
     note = '',
 ): void {
-    ranHere.set(spec, html);
+    ranHere.set(spec, { html, h: initialH });
     const token = Math.random().toString(36).slice(2);
     // The spec is what the model wrote; this is what it was built into.
     ctx.onResolved?.(html);
@@ -643,7 +643,7 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
         // A rebuild from the learner's note replaced a build that ran. If the
         // new one does not, the one they had comes back.
         // Left before the new one was tried, the server still has it.
-        const before = ranHere.get(spec) || cached.before;
+        const before = ranHere.get(spec)?.html || cached.before;
         // Stored again only once a repair was tried and failed: a page that just
         // could not show the new one leaves it for the device that can.
         const goBack = async (why: unknown, over?: string) => {
@@ -657,7 +657,7 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
             const { h } = await probeWidget(cached.html, ctx.palette, 'quick', ctx.signal);
             // Rebuilt from a note while the page was open: the one it had stays a press away, as after Improve.
             const had = ranHere.get(spec);
-            mountWidget(el, cached.html, ctx, live, title, h, spec, had && had !== cached.html ? { html: had, h, newer: false } : undefined);
+            mountWidget(el, cached.html, ctx, live, title, h, spec, had && had.html !== cached.html ? { ...had, newer: false } : undefined);
             return cleanup;
         } catch (e) {
             // The cache is written when the build finishes, BEFORE client-side
