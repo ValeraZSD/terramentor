@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { api } from '../api';
+import { useStore } from '../store';
+import type { FileScan } from '../types';
+import { serverText } from '../utils/serverText';
+import ActionLine, { ACTION_LINE_TEXT } from './ui/ActionLine';
+import { Button } from './ui/Button';
+import ProgressBar from './ui/ProgressBar';
+
+/** Whether there is something to say about a file's scanned pages. */
+export const scanOpen = (scan?: FileScan | null) => !!scan && (!!scan.running || scan.unread + scan.unreadable > 0);
+
+/**
+ * THE SCANNED PAGES OF ONE FILE, under its row in the New course window and in
+ * a course's Vault: how many are not read, what would read them, and the press
+ * that starts it. Reading may cost money, so nothing starts by itself. Draws
+ * nothing for a file whose pages are all read.
+ */
+export default function ScanReader({ scan: given, onScan, onDone }: {
+    scan: FileScan;
+    /** Each state read from the server, so the parent knows a run is on. */
+    onScan?: (scan: FileScan) => void;
+    /** A run ended: the file's text may have changed. */
+    onDone: () => void;
+}) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const aiConfigRev = useStore(s => s.aiConfigRev);
+    const [scan, setScan] = useState(given);
+    const [sending, setSending] = useState(false);
+    const running = !!scan.running;
+    const { hash } = given;
+
+    const told = useRef({ onScan, onDone });
+    told.current = { onScan, onDone };
+    const wasRunning = useRef(running);
+    const take = useRef((next: FileScan) => {
+        setScan(next);
+        told.current.onScan?.(next);
+        if (wasRunning.current && !next.running) told.current.onDone();
+        wasRunning.current = !!next.running;
+    });
+
+    // Once for what would read the pages, then as they are read.
+    useEffect(() => {
+        let live = true;
+        const look = () => { if (!document.hidden) api.getScan(hash).then(s => { if (live) take.current(s); }, () => { /* asked again */ }); };
+        look();
+        const timer = running ? setInterval(look, 1500) : undefined;
+        return () => { live = false; clearInterval(timer); };
+    }, [hash, running, aiConfigRev]);
+
+    const send = async (ask: () => Promise<FileScan>) => {
+        setSending(true);
+        // A short run can be over before its start is answered: it ended all the same.
+        try { const next = await ask(); wasRunning.current = true; take.current(next); }
+        catch (e) { addToast('error', t("Could not read it"), e instanceof Error ? e.message : undefined); }
+        finally { setSending(false); }
+    };
+
+    if (!scanOpen(scan)) return null;
+    if (scan.running) {
+        const { done, total, stopping } = scan.running;
+        const at = t("Page {{page}} of {{total}}", { page: Math.min(done + 1, total), total });
+        return (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className={ACTION_LINE_TEXT}>
+                    <p className="mb-1 text-sm text-muted">{at}</p>
+                    <ProgressBar label={at} value={done} max={total} size="sm" />
+                </div>
+                <ActionLine>
+                    <Button size="sm" variant="neutral" disabled={stopping || sending} onClick={() => void send(() => api.stopScan(hash))}>
+                        {stopping ? t("Stopping…") : t("Stop")}
+                    </Button>
+                </ActionLine>
+            </div>
+        );
+    }
+
+    const { reader, ending } = scan;
+    // Pages the English reader gave up on are new to a model that sees.
+    const waiting = scan.unread + (reader?.kind === 'model' ? scan.ocrOnly : 0);
+    const failed = scan.unread + scan.unreadable - waiting;
+    const stuck = reader && serverText(reader);
+    return (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
+                {waiting > 0 && <p>{t("{{count}} scanned pages are not read yet.", { count: waiting })}</p>}
+                {failed > 0 && <p>{t("{{count}} scanned pages could not be read.", { count: failed })}</p>}
+                <div role="status">{ending && <p className="text-warning">{serverText(ending)}</p>}</div>
+                {stuck ? <p className="text-warning">{stuck}</p>
+                    : reader?.kind === 'model' ? <p className="break-words">{t("{{model}} will do the reading.", { model: reader.model })}</p>
+                        : reader?.kind === 'ocr' && !ending && <p>{t("Without a model that reads pictures, only clear English pages can be read.")}</p>}
+            </div>
+            <ActionLine>
+                <Button size="sm" variant="neutral" busy={sending} disabled={!reader || reader.kind === 'none'}
+                    onClick={() => void send(() => api.readScan(hash, waiting === 0))}>
+                    {waiting === 0 ? t("Try again") : scan.read + scan.blank + failed > 0 || ending ? t("Continue") : t("Start reading")}
+                </Button>
+            </ActionLine>
+        </div>
+    );
+}

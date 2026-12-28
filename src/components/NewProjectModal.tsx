@@ -54,7 +54,7 @@ import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
-import type { StagedDocument } from '../types';
+import type { FileScan, StagedDocument } from '../types';
 
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
 const LINK_READS_AT_ONCE = 4;
@@ -390,6 +390,17 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     }, [pumpReads, addToast, t]);
 
     const linkFixes = {
+        onScan: (key: string, scan: FileScan) => {
+            setFiles(prev => prev.map(f => (f.key === key && f.doc?.ok ? { ...f, doc: { ...f.doc, scan } } : f)));
+        },
+        // Its pages were read: the file again, with its text and chapters.
+        onScanned: (key: string) => {
+            const doc = filesRef.current.find(x => x.key === key)?.doc;
+            if (!doc?.ok) return;
+            void api.getStagedDocument(doc.id).then((read) => {
+                if (mounted.current) setFiles(prev => prev.map(f => (f.key === key ? { ...f, doc: read } : f)));
+            }).catch((e: unknown) => addToast('error', t("Could not read it"), e instanceof Error ? e.message : undefined));
+        },
         onRetry: (key: string) => {
             const f = filesRef.current.find(x => x.key === key);
             if (f?.url) queueRead(key, { url: f.url });
@@ -419,7 +430,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         setFiles(prev => prev.filter(x => x.key !== key));
     };
 
-    const reading = files.some(f => f.status === 'reading');
+    const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';

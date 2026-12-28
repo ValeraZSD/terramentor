@@ -105,6 +105,7 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
     embed: k("Indexing"),
     bulk: k("Study material"),
     recover: k("PDF recovery"),
+    scan: k("Reading files"),
     placement: k("Placement"),
     atlas: k("Atlas"),
     media_describe: k("Image descriptions"),

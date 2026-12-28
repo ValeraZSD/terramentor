@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { StagedDocument } from '../../types';
+import type { FileScan, StagedDocument } from '../../types';
 import { useStore } from '../../store';
 import { Button, IconButton } from '../ui/Button';
 import { TextArea, TextInput } from '../ui/Field';
@@ -28,6 +28,7 @@ import type { NumberOptions } from '../../utils/numberFormat';
 import { serverText } from '../../utils/serverText';
 import { readReason } from '../shortCourses/readReasons';
 import type { ShortReadFail } from '../shortCourses/shortCourseTypes';
+import ScanReader, { scanOpen } from '../ScanReader';
 import OwnLine from '../ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
 import { PROBLEM_BOX, PROBLEM_REASON, PROBLEM_TONE } from './problemStyle';
@@ -162,12 +163,15 @@ async function droppedFiles(dt: DataTransfer): Promise<{ loose: File[]; inFolder
     return { loose, inFolder };
 }
 
-/** What the window does with a failed link's way on. */
+/** What the window does with a failed link's way on, and with a file's scanned pages. */
 export interface LinkFixes {
     onRetry: (key: string) => void;
     onTranscript: (key: string, text: string) => void;
     /** A video with nothing to read: its title names the course instead. */
     onUseTitle: (key: string) => void;
+    onScan: (key: string, scan: FileScan) => void;
+    /** A run on its scanned pages ended. */
+    onScanned: (key: string) => void;
 }
 
 export default function SourceFiles({ files, onAdd, onRemove, onLinks, fixes, draft = '', onDraft }: {
@@ -479,7 +483,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // An amber FILE mark, the row's name quieter than the files that are
         // used, and one clause that says what happens to it.
         icon = <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = t("No text found, so it will be skipped.");
+        line = doc.scan?.running ? null : t("No text found, so it will be skipped.");
     } else if (doc?.ok && source) {
         // A link, as a person would name it: what it is, how long, where.
         const Kind = source.kind === 'video' ? SquarePlay : source.kind === 'page' ? Globe : source.kind === 'pdf' ? FileText : File;
@@ -534,6 +538,9 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                     {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
                     {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
                     {fix && <div className="mt-2">{fix}</div>}
+                    {doc?.ok && doc.scan && scanOpen(doc.scan) && (
+                        <ScanReader scan={doc.scan} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
+                    )}
                 </div>
                 <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
             </div>

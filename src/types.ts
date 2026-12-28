@@ -870,7 +870,7 @@ export type AITaskKind =
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
     | 'bulk' | 'recover' | 'placement' | 'atlas'
     | 'media_describe' | 'srs_optimize' | 'search_words' | 'short_course' | 'instruments'
-    | 'find_photos';
+    | 'find_photos' | 'scan';
 
 export type AITaskStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
 
@@ -2469,6 +2469,19 @@ export interface DrillRoundResult {
     timings?: ({ latencyMs: number; shownMs: number } | null)[];
 }
 
+/** A line from the server: its English, its key and values (serverText()). */
+type ServerLine = { error?: string; messageKey?: string; params?: Record<string, unknown> };
+
+/** A PDF's pages that are pictures without text (server/scannedPages.js), counted by state. */
+export interface FileScan extends Record<'pages' | 'read' | 'blank' | 'unread' | 'unreadable' | 'ocrOnly', number> {
+    hash: string;
+    running: { done: number; total: number; stopping: boolean } | null;
+    /** Why the last run ended before its last page. */
+    ending: ServerLine | null;
+    /** What would read the rest; only on the scan's own route. `none` says why in words. */
+    reader?: { kind: 'model' | 'ocr' | 'none'; model: string | null } & ServerLine;
+}
+
 export interface Document {
     id: number;
     node_id: number | null;
@@ -2498,6 +2511,7 @@ export interface Document {
     recovery_status?: 'running' | 'recovered' | 'failed' | 'skipped' | 'pending' | null;
     // JSON: { method:'vision'|'ocr'|'mixed', recovered:N, degradedPages:[…], perPage:{…} }
     recovery_meta?: string | null;
+    scan?: FileScan | null;
     // Number of characters extracted for RAG (from LENGTH(content) in the list query).
     char_count?: number | null;
     created_at: string;
@@ -2585,6 +2599,7 @@ export type StagedDocument =
         char_count: number;
         /** A scan with no text layer: it goes into the project but cannot shape the outline. */
         noText: boolean;
+        scan?: FileScan | null;
         /** Over the 100 MB keep limit: read for its text, its original not stored. */
         textOnly: boolean;
         /** Its text ran past the characters that are read; the rest is not used. */

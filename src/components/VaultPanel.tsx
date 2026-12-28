@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, IconLink } from './ui/Button';
+import ScanReader, { scanOpen } from './ScanReader';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
@@ -465,7 +466,7 @@ export default function VaultPanel({
                                 <li
                                     key={doc.id}
                                     data-just-added={justAdded.includes(doc.id) || undefined}
-                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${(doc.embedding_status === 'error' && doc.status !== 'failed') || scanOpen(doc.scan) ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
                                 >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
@@ -547,6 +548,11 @@ export default function VaultPanel({
                                         )}
                                         <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
+                                    {doc.scan && scanOpen(doc.scan) && (
+                                        <div className="basis-full">
+                                            <ScanReader scan={doc.scan} onDone={() => { void refresh(true); }} />
+                                        </div>
+                                    )}
                                 </li>
                             ))}
                         </ul>

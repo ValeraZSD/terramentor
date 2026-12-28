@@ -9,7 +9,7 @@ import { DEFAULT_OLLAMA_URL } from './aiDefaults';
  */
 
 /** Mirrors `AI_JOBS` in server/aiJobs.js; the gate holds the two equal. */
-export const JOB_IDS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'small'] as const;
+export const JOB_IDS = ['conversation', 'courses', 'questions', 'checks', 'vision', 'files', 'small'] as const;
 
 /** What the client knows of a connection: its id and its saved model. */
 export interface ConnLike { id: number; model: string }
