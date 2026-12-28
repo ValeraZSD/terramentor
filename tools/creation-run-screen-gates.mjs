@@ -107,6 +107,12 @@ const written = [
     { phase: 'resources_saved', categoryIndex: 0, elementIndex: 0, subElementIndex: 0, resourceCount: 1 },
 ];
 
+section('the parts a goal leaves out of the files are named with the phases');
+{
+    const run = await play([{ ...written[0], leftOut: ['Sound', 'Light'] }, ...written.slice(1), { phase: 'cancelled', runId: 'r1' }]);
+    check('the run holds them', JSON.stringify(run?.leftOut) === '["Sound","Light"]', JSON.stringify(run?.leftOut));
+}
+
 section('a run that was stopped keeps the topics it never started pending');
 {
     const run = await play([...written, { phase: 'cancelled', runId: 'r1' }]);
@@ -287,7 +293,8 @@ section('a run met after a reload keeps what is written, while the model thinks 
         const m = c.foldScene(null, run(), 0, 'return');
         return { run: run(), done: m.done, states: c.phaseStands(m).map(p => p.state), at: c.stoppedLeaf(run().tree)?.title ?? null };
     };
-    const live = await read('mid', { outcome: 'running', phase: 'finding_resources' });
+    const live = await read('mid', { outcome: 'running', phase: 'finding_resources', leftOut: ['Sound'] });
+    check('it names the parts left out', live.run.leftOut?.[0] === 'Sound', JSON.stringify(live.run.leftOut));
     const thinks = await read('thinks', { outcome: 'running', phase: 'thinking' });
     check('a model that thinks between two topics un-writes none of them', live.done === 2 && thinks.done === 2, JSON.stringify([live.done, thinks.done]));
     // The front topic is in the database: what is saved counts as written.
@@ -648,6 +655,8 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
+    await patchRun({ leftOut: ['Sound', 'Light'] });
+    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069 and \u2068Light\u2069'), dialog().textContent);
     await show({ tree: course(3) }, { lesson: true, landed: 3 });
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
