@@ -60,7 +60,7 @@ export function SectionHeader({ title, level: Heading = 'h2', children }: {
                 near each other, the second one inside the card the first
                 was about. */}
             {children && (
-                <div className="mb-2 px-1">
+                <div className="mb-2">
                     <SettingNote>{children}</SettingNote>
                 </div>
             )}
