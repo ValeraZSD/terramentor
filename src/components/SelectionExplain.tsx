@@ -7,6 +7,7 @@ import type { AIStatus } from '../types';
 import Markdown from './Markdown';
 import MathText from './MathText';
 import AiDisclosure from './AiDisclosure';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { TextArea } from './ui/Field';
 import { SelectionSurface, endOutsidePress } from './ui/Popover';
@@ -460,7 +461,7 @@ export default function SelectionExplain() {
                     : card.kind === 'added' && card.existed ? 'text-slate-600 dark:text-slate-300'
                     : 'text-emerald-700 dark:text-emerald-400'}`} role="status">{cardLine}</p>
             )}
-            <div className="flex flex-wrap justify-end gap-2">
+            <ActionLine end>
                 {phase === 'failed' && (
                     <Button size="sm" onClick={() => void explain()}>{t("Try again")}</Button>
                 )}
@@ -475,7 +476,7 @@ export default function SelectionExplain() {
                     </Button>
                 )}
                 <Button size="sm" variant="quiet" onClick={dismiss}>{t("Close")}</Button>
-            </div>
+            </ActionLine>
         </div>
     );
 

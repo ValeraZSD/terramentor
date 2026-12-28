@@ -30,6 +30,7 @@ import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../u
 import { ArrowLeft, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n/key';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
@@ -478,7 +479,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="max-w-2xl mx-auto px-4">
             <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
@@ -671,7 +672,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                     the notices above it stay at the top; the bottom padding
                     keeps it clear of the task dock. */}
                 <div
-                    className="max-w-2xl mx-auto px-3 sm:px-4 pt-4 min-h-full flex flex-col gap-5"
+                    className="max-w-2xl mx-auto px-4 pt-4 min-h-full flex flex-col gap-5"
                     style={{ paddingBottom: 'calc(1rem + var(--task-dock-h, 0px))' }}
                 >
                     {/* The library warning first: on this one screen it outranks
@@ -804,7 +805,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                 running), so reserve that. */}
             <div
                 // On a day off its card is the only thing here, in the middle of the page.
-                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5'}
+                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-4 py-4 space-y-5'}
                 style={{ paddingBottom: resting ? 'calc(1rem + var(--task-dock-h, 0px))' : 'calc(3rem + var(--task-dock-h, 0px))' }}
             >
                 {/* First-run guidance. Renders nothing once the loop has been run
@@ -885,7 +886,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                                 </p>
                             )}
                             {/* Two at most: the cards of this page come before the ways out of it. */}
-                            <div className="flex flex-wrap justify-center gap-2">
+                            <ActionLine className="justify-center">
                                 {cardsRun && <Button variant={waiting && !endCardOpen ? 'primary' : 'neutral'} busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>}
                                 {missedButton}
                                 {studying && !missedButton && currentProjectId != null && (
@@ -900,7 +901,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                                         {tr("Back to the feed")}
                                     </Button>
                                 )}
-                            </div>
+                            </ActionLine>
                         </div>
                     ) : !feedCards.some(c => c.kind === 'notice' && ENDED.includes(c.message)) && (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">
