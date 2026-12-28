@@ -23,7 +23,8 @@ import { prepare } from './prepare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, '../android/app');
-const APP_KEYS = ['release-build-key.pem', 'debug-build-key.pem'].map((name) => join(APP, name)).filter(existsSync);
+// The key of the apps people have. A debug build's key has to be named with --app-key.
+export const APP_KEYS = [join(APP, 'release-build-key.pem')];
 
 const derOf = (key) => key.export({ type: 'spki', format: 'der' });
 
@@ -54,9 +55,11 @@ function readPublished(out, keys) {
 
 export async function publish({ dist, out, key, appKeys = APP_KEYS, asNew = false }) {
     const secret = readKey(key);
+    const missing = appKeys.find((file) => !existsSync(file));
+    if (missing) throw new Error(`no app would take this: there is no public key in ${missing}`);
     const known = publicKeys(appKeys);
     const own = derOf(createPublicKey(secret));
-    if (!known.some((k) => derOf(k).equals(own))) throw new Error(`no app would take this: the public half of ${key} is not in ${appKeys.join(' or ') || APP}`);
+    if (!known.some((k) => derOf(k).equals(own))) throw new Error(`no app would take this: the public half of ${key} is not in ${appKeys.join(' or ') || 'any file'}`);
 
     // Two at once would clear away each other's files. A run that was ended from outside leaves it behind.
     const lock = join(out, '.lock');

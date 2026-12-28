@@ -69,7 +69,8 @@ client until people update the app itself. The second file is the public half. C
 not build without it.
 
 A debug build has a key of its own, `mobile/android/app/debug-build-key.pem`, which git ignores. Make it
-with the same command and another private file. Without it a debug build takes no newer client.
+with the same command and another private file. Without it a debug build takes no newer client. To
+publish for a debug build, name that key too: `--app-key mobile/android/app/debug-build-key.pem`.
 
 ### Publish a build
 

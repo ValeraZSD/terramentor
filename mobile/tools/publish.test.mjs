@@ -8,12 +8,12 @@ import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { TYPES } from './prepare.mjs';
-import { newKey, publish } from './publish.mjs';
+import { APP_KEYS, newKey, publish } from './publish.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, '../android/app/src');
@@ -149,6 +149,11 @@ test('only a key the app knows signs', async () => {
     assert.ok(!existsSync(join(out, 'build.json')));
     // The next key: an app that knows both takes either.
     await publish({ dist: client(), out, key: other.key, appKeys: [...ours.appKeys, ...other.appKeys] });
+});
+
+test("a debug build's key is taken only when it is named", () => {
+    // An app from a store has the release key alone: it would refuse the folder and never get a newer client.
+    assert.deepEqual(APP_KEYS.map((file) => basename(file)), ['release-build-key.pem']);
 });
 
 test('a folder with a list of somebody else is left alone', async () => {
