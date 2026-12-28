@@ -2836,7 +2836,9 @@ function htmlToText(html) {
 /** The page a result actually points at, out of DuckDuckGo's redirect wrapper. */
 function ddgTargetUrl(href) {
     const wrapped = String(href).match(/[?&]uddg=([^&]+)/);
-    let url = wrapped ? decodeURIComponent(wrapped[1]) : String(href);
+    let url = String(href);
+    // One result with a broken address is dropped, not the whole search.
+    try { if (wrapped) url = decodeURIComponent(wrapped[1]); } catch { return ''; }
     if (url.startsWith('//')) url = `https:${url}`;
     return url;
 }

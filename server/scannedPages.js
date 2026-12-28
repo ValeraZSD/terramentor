@@ -21,7 +21,7 @@ import { replaceDocumentText } from './documentText.js';
 import { adoptReadings, foundPages, lookedAt, pageStates, saveReading, sparsePages, withReadings } from './pageReadings.js';
 import { drawPage, ocrPage, openPdf, readingModel, readingMode, renderPageToPng, scheduleOcrTeardown } from './pdfRecovery.js';
 import { buildSourceMap, mapOnText } from './sourceMap.js';
-import { blobHeld } from './vaultBlobs.js';
+import { fileNamed } from './storedFiles.js';
 
 /** A picture with this many pixels is a scan or a photo, not a logo. */
 const PICTURE_PIXELS = 600_000;
@@ -313,7 +313,7 @@ async function readPages(hash, run, reader, handle) {
             try {
                 const reading = await readPage(doc, page, reader, cut, wanted);
                 // A page that is paid for is kept while a deleted course can come back.
-                if (!blobHeld(hash)) return;
+                if (!fileNamed(db, 'vault', hash)) return;
                 saveReading(hash, page, reading);
                 failed = 0;
                 foreign = reading.state === 'unreadable' && reading.method === 'ocr' ? foreign + 1 : 0;
