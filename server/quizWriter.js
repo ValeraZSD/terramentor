@@ -183,8 +183,9 @@ export async function writeCheckedQuiz({ nodeId, target, questionType, includeGh
                         onText,
                     });
                 } catch (err) {
-                    // A replacement that arrived whole before the call broke is kept.
-                    if (round === 0 || signal?.aborted || !alreadyRead.size) throw err;
+                    // A replacement that arrived whole before the call broke is kept,
+                    // unless the model declined: nothing of that reply is used.
+                    if (round === 0 || signal?.aborted || !alreadyRead.size || err?.finishReason === 'content_filter') throw err;
                     console.warn(`[Quiz] A replacement reply for node ${nodeId} broke off (${err.message}); kept ${alreadyRead.size} question(s) of it`);
                 }
                 if (round === 0) {
