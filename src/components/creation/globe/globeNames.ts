@@ -25,7 +25,8 @@ export function namesOf(tree: ScenePhase[], over: boolean, places: Map<string, P
         if (!others.has(most.id)) others.set(most.id, { name: most.name, topics: [] });
         others.get(most.id)!.topics.push(...topics.map(t => t.id));
     }
-    const called = new Set(named.map(p => p.name));
+    // Another course of the same name would take the place of this one's at the end.
+    const called = new Set([own, ...named.map(p => p.name)]);
     return [...named, ...[...others].filter(([, o]) => !called.has(o.name)).sort((a, b) => b[1].topics.length - a[1].topics.length).map(([id, { name, topics }]) => {
         const step = Math.ceil(topics.length / MOST);
         return { name, course: id, quiet: true, at: topics.filter((_, i) => i % step === 0).map(placeOf).filter((u): u is Vec3 => !!u) };

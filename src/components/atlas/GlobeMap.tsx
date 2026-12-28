@@ -328,7 +328,7 @@ const STAGE_NAME_PX = 15;
 const STAGE_QUIET = 0.88;
 /** While more may come, a name waits until some of it can stand on land of its own course: all at sea is 0.4. */
 const STAGE_ABROAD = 0.39;
-/** At the end, and after a drag, it is left out sooner than written mostly on another course's land. */
+/** At the end, and when the land under it has changed, it is left out sooner than written mostly on another course's. */
 const STAGE_ASTRAY = 0.5;
 /** A name is inside a land with this much of it there, and no more than so much on any other. */
 const STAGE_INSIDE = 0.75, STAGE_OVER = 0.125;
@@ -2699,7 +2699,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 }
                 if (!it || !spot) continue;
                 const had = it.on || it.at > 0;
-                Object.assign(it, arrive(it.at, it.on, fits && (it.on || calm) ? 1 : 0, step));
+                Object.assign(it, arrive(it.at, it.on, fits && (it.on || (calm && (!going || part?.quiet))) ? 1 : 0, step));
                 // Gone now: another place is looked for on the next frame.
                 if (had && !it.on && !it.at && every.length) nameFading = true;
                 if (it.at !== +it.on) nameFading = true;
