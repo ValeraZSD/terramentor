@@ -556,7 +556,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                     ) : about}
                     {fix && <div className="mt-2">{fix}</div>}
                 </div>
-                <IconButton size="sm" className={cx(scanned && '[@container_(max-width:28rem)]:absolute [@container_(max-width:28rem)]:end-0 [@container_(max-width:28rem)]:top-0')} label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
+                <IconButton size="sm" className={cx(scanned && '[@container_(max-width:27.99rem)]:absolute [@container_(max-width:27.99rem)]:end-0 [@container_(max-width:27.99rem)]:top-0')} label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
             </div>
             {pasting && file.fail?.fix === 'transcript' && (
                 // The video's own words, copied from YouTube, in place of the

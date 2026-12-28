@@ -11,7 +11,7 @@ import ProgressBar from './ui/ProgressBar';
 import { cx } from './ui/vocabulary';
 
 /** On a narrow row the words take the whole line, so the button gets the next one. */
-const NARROW_WORDS = '[@container_(max-width:28rem)]:basis-full';
+const NARROW_WORDS = '[@container_(max-width:27.99rem)]:basis-full';
 
 /** Whether there is something to say about a file's scanned pages. */
 export const scanOpen = (scan?: FileScan | null) => !!scan && (!!scan.running || scan.unread + scan.unreadable > 0);

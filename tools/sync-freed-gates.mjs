@@ -526,10 +526,11 @@ console.log('--- a file put here for a row that comes later ---');
     await A.sync();
     // An import on the site is being looked over: its picture is one the course has too.
     siteMedia.put(c.files.picture.bytes, { rowLater: true });
+    siteDb.prepare("INSERT INTO page_readings (file_hash, page, state) SELECT file_hash, 1, 'read' FROM documents WHERE file_hash IS NOT NULL").run();
     forGood(A, c);
     await A.sync();
     await siteDone(1);
-    check('the picture of an import still open stays; the rest goes', which(site, c.files), ['picture']);
+    check('the picture of an import still open stays; the rest goes, with what its scanned pages said', [which(site, c.files), siteDb.prepare('SELECT COUNT(*) FROM page_readings WHERE file_hash NOT IN (SELECT file_hash FROM documents WHERE file_hash IS NOT NULL)').pluck().get()], [['picture'], 0]);
     check('...and is still written down', unnamed(site), 1);
     freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS, forMs: 60_000 });
     check('...an hour later, with no row come for it, it goes', which(site, c.files), []);
