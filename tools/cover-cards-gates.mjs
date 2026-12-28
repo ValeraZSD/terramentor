@@ -1447,10 +1447,13 @@ section('a picture found in the archive');
         let text = '';
         req.on('data', d => { text += d; }).on('end', () => {
             if (!req.url.endsWith('/chat/completions')) { res.writeHead(404).end('{}'); return; }
-            prompts.push(JSON.parse(text).messages);
-            if (hold) return;
+            const { messages } = JSON.parse(text);
+            // The app also asks, in the background, for a new course's own search words.
+            const background = JSON.stringify(messages).includes('Topic titles, in course order');
+            if (!background) prompts.push(messages);
+            if (hold && !background) return;
             res.writeHead(200, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ model: 'stub', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: reply } }] }));
+            res.end(JSON.stringify({ model: 'stub', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: background ? '{"words": ""}' : reply } }] }));
         });
     });
     await new Promise(r => model.listen(0, '127.0.0.1', r));
