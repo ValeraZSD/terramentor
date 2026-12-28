@@ -97,7 +97,7 @@ const hero = task(3, 'Limits');
 const dashboard = {
     todaySchedule: [hero, task(4, 'Continuity'), task(5, 'Derivatives')], overdueTopics: [], heroTask: hero, milestones: [],
     flashcardSummary: { totalCards: 0, dueCount: 0, newAvailable: 0, newPerDay: 0, introducedToday: 0, weakCount: 0, retention: null, decks: [] },
-    quizSummary: { totalQuizzes: 0, averageScore: null, weakTopics: [], recentAttempts: [] },
+    quizSummary: { totalQuizzes: 0, averageScore: null, recentAttempts: [] },
     insights: null, pace: null,
     stats: { totalNodes: 6, completedNodes: 1, progressPercent: 17, daysUntilDeadline: 20 },
 };
@@ -131,6 +131,12 @@ section('the course Dashboard has one way into today\'s work');
     check('Start Studying is on the page', !!start);
     if (start) await act(async () => { start.click(); });
     check('…and it opens the course\'s lesson stream', went.at(-1) === '/project/1/study', JSON.stringify(went));
+    check('no weakest topics, no button for them', !w.document.querySelector('[data-weakest]'));
+    await act(async () => { useStore.setState({ dashboardData: { ...dashboard, weakest: { section: 2, title: 'Rules', topics: [{ nodeId: 7, title: 'Product rule' }, { nodeId: 8, title: 'Quotient rule' }] } } }); });
+    const weakest = w.document.querySelector('[data-weakest]');
+    check('the weakest topics are named beside one button', /Rules/.test(weakest?.textContent) && /Product rule and Quotient rule/.test(weakest?.textContent) && weakest.querySelectorAll('button').length === 1, weakest?.textContent);
+    await act(async () => { weakest?.querySelector('button').click(); });
+    check('…which opens practice of that section', went.at(-1) === '/project/1/practice/2', JSON.stringify(went));
     check('there is no "Today\'s Plan" list', !text.includes("Today's Plan"));
     check('the other topics due today are not listed as rows of their own',
         !text.includes('Continuity') && !text.includes('Derivatives'));

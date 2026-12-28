@@ -30,6 +30,7 @@ import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
 import { drawFromNode, parseSavedKey, logAsked, bankPartLookup } from './questionLog.js';
+import { weakestRound } from './weakest.js';
 import { feedAnswerIsProof, feedBankQuestion, bankRefOfFeedKey } from './questionTrust.js';
 import { HELP, logAnswers, readTiming, verdictOfResult } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
@@ -706,11 +707,15 @@ let nextTopicStmt = null;
  * practice: on a finished topic's page, `{ nodeId, rounds }` after the learner
  *   pressed Practice `rounds` times: that many rounds of the topic's own bank,
  *   less what the page already holds of it.
+ * weakest: with `projectId`, practice from that course's weakest topics
+ *   (server/weakest.js): `{ section, rounds }`, the section they are under
+ *   (null: the whole course) and how many rounds the learner asked for.
  * newVersionOf: `(nodeId) => 'writing' | 'failed' | null` for a finished
  *   topic's new version (`feedGen.newVersionState`); without it, a version
  *   asked for counts as being written.
  */
-export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, nextLessonOf = null, updates = false, now = new Date(), courses = [], practice = null, newVersionOf = null } = {}) {
+export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGateConfig(), nodeId = null, projectId = null, lessonWrite = null, lessonWriteOf = null, nextLessonOf = null, updates = false, now = new Date(), courses = [], practice = null, weakest = null, newVersionOf = null } = {}) {
+    if (weakest) return weakestPage(projectId, weakest, excludeKeys, gate);
     // The learner's day as the instants it spans: every "today" counter below
     // counts what was stamped inside it (server/studyDay.js).
     const day = studyDay();
@@ -718,7 +723,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const fs = getFeedSettings();
     // Three scopes, one stream: everything (no argument) by urgency; a PROJECT
     // the same way for one course; a TOPIC reads what the learner pointed at,
-    // schedule ignored. A new way to start learning is a new scope here, never
+    // schedule ignored. (A fourth, practice of the weakest topics, holds only
+    // saved questions: `weakestPage`.) A new way to start learning is a new scope here, never
     // a second composer.
     const scoped = Number.isInteger(nodeId) && nodeId > 0;
     const projectScope = !scoped && Number.isInteger(projectId) && projectId > 0 ? projectId : null;
@@ -1710,6 +1716,34 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         : projectScope && exhausted ? courseCardsLeft(projectScope, focusIds, onPage) : null;
 
     return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
+}
+
+/**
+ * A page of practice from a course's weakest topics: saved questions only, in
+ * one mixed set. A whole round fits any page, so the page is always the last
+ * one until the learner asks for another round.
+ */
+function weakestPage(projectId, { section = null, rounds = 1 }, excludeKeys, gate) {
+    const held = new Set();
+    for (const key of excludeKeys) {
+        const s = parseSavedKey(key);
+        if (s) held.add(`${s.quizId}:${s.index}`);
+    }
+    const course = db.prepare('SELECT id, name, color FROM live_projects WHERE id = ?').get(projectId);
+    const { questions, left, title, topics } = weakestRound(projectId, { section, rounds, held, gate });
+    const items = questions.map(({ quizId, index, question, nodeId, nodeTitle }) => ({
+        key: `savedq-${quizId}-${index}`, kind: 'question', feedItemId: null,
+        nodeId, projectId, projectName: course?.name, projectColor: course?.color, nodeTitle,
+        question,
+        source: 'saved',
+        practice: true,
+        mixed: true,
+    }));
+    return {
+        items, exhausted: true, topics: topicUuids(items), transfers: {}, placements: {},
+        lessonWrite: null, lessonWrites: {}, courseNext: {}, capacity: null, topicCards: null,
+        weakest: { section, title, topics, left },
+    };
 }
 
 /** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */

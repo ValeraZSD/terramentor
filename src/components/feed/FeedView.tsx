@@ -27,7 +27,7 @@ import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
-import { ArrowLeft, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
+import { ArrowLeft, Dumbbell, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n/key';
 import { Button } from '../ui/Button';
@@ -72,11 +72,12 @@ const HOME_ENDS = [
 const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
 
 /**
- * ONE STREAM, THREE SCOPES — the same component draws all of them, because
+ * ONE STREAM, FOUR SCOPES — the same component draws all of them, because
  * they are the same stream with a different WHERE clause (`composeFeed`,
  * server/feed.js). No argument is the home feed over the whole library;
  * `studyProjectId` is one course, taught by the same urgency rules;
- * `studyNodeId` is one topic or section with the schedule ignored.
+ * `studyNodeId` is one topic or section with the schedule ignored; with
+ * `practising`, saved questions from the course's weakest topics under it.
  *
  * What differs is chrome: a scoped stream trades today's activity strip for a
  * header naming what is being studied and the way back, drops the first-run
@@ -85,6 +86,7 @@ const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
 export default function FeedView(props: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
+    practising?: boolean;
     /** The learner's days off and the plan for coming back, for Today. */
     breaks: ReturnType<typeof useBreaks>;
 }) {
@@ -93,16 +95,17 @@ export default function FeedView(props: {
     return <><FeedPage {...props} cardsRun={offer} />{run}</>;
 }
 
-function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun }: {
+function FeedPage({ studyNodeId = null, studyProjectId = null, practising = false, breaks, cardsRun }: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
+    practising?: boolean;
     breaks: ReturnType<typeof useBreaks>;
     cardsRun: TopicCardsRun | null;
 }) {
     const { t: tr } = useTranslation();
-    const studying = studyNodeId != null;
-    const courseStudying = !studying && studyProjectId != null;
-    const scoped = studying || courseStudying;
+    const studying = !practising && studyNodeId != null;
+    const courseStudying = !practising && !studying && studyProjectId != null;
+    const scoped = studying || courseStudying || practising;
     const openProject = useStore(s => s.openProject);
     const feedScope = useStore(s => s.feedScope);
     const tree = useStore(s => s.tree);
@@ -121,7 +124,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     // A stream loaded for another scope (the home feed, another topic, another
     // course) must not be drawn under this header while the right one is on
     // its way. Compared by KEY — a fresh scope object is a different object.
-    const wantScope = studying
+    const wantScope = practising ? `practice:${studyProjectId}:${studyNodeId ?? 0}` : studying
         ? `node:${studyNodeId}`
         : courseStudying ? `project:${studyProjectId}` : '';
     const scopeMatches = scopeKey(feedScope) === wantScope;
@@ -174,6 +177,8 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     const setFeedFocusItem = useStore(s => s.setFeedFocusItem);
     const setWorkspaceView = useStore(s => s.setWorkspaceView);
     const studyProjectFeed = useStore(s => s.studyProject);
+    const weakest = useStore(s => s.feedWeakest);
+    const practiseMore = useStore(s => s.practiseMore);
 
     // The background lesson generator's state, if it is working right now.
     // Selected as PRIMITIVES on purpose: the task list is replaced ~4×/s while
@@ -475,7 +480,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
     // whole course, which is the scope above this one. Details (the topic's
     // own page, notes and tutor) is a different destination, so the two
     // buttons never lead to the same place.
-    const studyHeader = studying ? (
+    const studyHeader = practising ? (
+        <PracticeHeader section={weakest?.title} />
+    ) : studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
         <div className="max-w-2xl mx-auto px-3 sm:px-4">
@@ -596,6 +603,21 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                             <Button variant="primary" busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>
                             {missedButton}
                         </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (practising && feedCards.length === 0) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                <div className="flex-1 flex items-center justify-center">
+                    <div className="text-center max-w-sm px-6">
+                        <Dumbbell className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
+                        <h1 className="text-balance text-lg font-medium text-strong">{tr("Nothing here needs practice right now")}</h1>
+                        <p className="text-body text-secondary mt-1 mb-4">{tr("Topics you find hard show up here as you answer their questions.")}</p>
+                        <Button variant="primary" onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
                     </div>
                 </div>
             </div>
@@ -852,7 +874,15 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
                 {!resting && roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
                     // A finished topic's new version is said on its own card,
                     // where its parts land; nothing more is appended below.
-                    generating && !revisitWriting ? (
+                    practising ? (
+                        <div className="text-center py-6 space-y-3">
+                            {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}
+                            <div className="flex flex-wrap justify-center gap-2">
+                                {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={practiseMore}>{tr("More practice")}</Button>}
+                                <Button onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
+                            </div>
+                        </div>
+                    ) : generating && !revisitWriting ? (
                         // Reaching the end while the generator is mid-burst is not
                         // a dead end — the next lessons are minutes away and will
                         // append themselves. Say so, rather than "come back later".
@@ -911,6 +941,19 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun 
             </div>
         </div>
         </StreamCourse.Provider>
+    );
+}
+
+/** Over practice of a course's weakest topics: what it is and which section they are in. The bar above names the course and leads back to it. */
+function PracticeHeader({ section }: { section?: string | null }) {
+    const { t } = useTranslation();
+    return (
+        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+            <div className="pt-gutter pb-stack">
+                <h1 className="text-heading font-semibold text-strong">{t("Practise your weakest topics")}</h1>
+                {section && <p className="text-help text-secondary"><OwnLine>{section}</OwnLine></p>}
+            </div>
+        </div>
     );
 }
 
@@ -980,6 +1023,7 @@ function standaloneCard(card: StandaloneCard, done: boolean, onDone: (key: strin
     switch (card.kind) {
         case 'flashcard':
             return <FlashcardFeedCard card={card} done={done} onDone={onDone} />;
+        case 'question':
         case 'recall':
         case 'reask':
             return <QuestionCard card={card} done={done} onDone={onDone} />;

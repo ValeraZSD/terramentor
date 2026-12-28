@@ -19,6 +19,7 @@ import { isReadyToProve } from './readyToProve.js';
 import { getGateConfig } from './settingsStore.js';
 import { studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
+import { weakestGroup } from './weakest.js';
 
 /** Open topics listed with their dates and mastery: enough for a course
  *  section or two, short enough that a small model reads all of it. The next
@@ -275,6 +276,9 @@ export function projectStateText(projectId, { markers = true, spoken = false } =
         }
         if (closed.length > recent.length) lines.push(`(${closed.length - recent.length} more closed topics not listed)`);
     }
+    // The group the course page offers to practise, for the assistant to offer too.
+    const weakest = status === 'active' ? weakestGroup(p.id) : null;
+    if (weakest) lines.push('', `Weakest topics${weakest.title ? ` (in ${weakest.title})` : ''}: ${weakest.topics.map(t => t.title).join(', ')}.${markers && !spoken ? ` [[practise:${p.id}${weakest.section ? `:${weakest.section}` : ''}]] draws a button to practise them.` : ''}`);
     // The course's own sections, by id: an outline change ("add three topics to
     // Travel") names the section it goes into, and the topic lines above name
     // a section only by its title.

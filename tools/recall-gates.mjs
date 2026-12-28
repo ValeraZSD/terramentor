@@ -17,6 +17,9 @@
 // never asked next. Only questions a draw could hand out at all: a usable key,
 // confirmed by a verifier. A recall answer is recorded in the same log.
 //
+// Questions practised on purpose, from a course's weakest group of topics
+// (server/weakest.js), are here too: which group it is, and a round of it.
+//
 // No model calls, no network, no clock: every fading stamp sits in 2020 and
 // every fresh one in 2099, and the pick takes a pinned `now`.
 // Scratch database, never the real library.
@@ -277,6 +280,67 @@ mastered(asks, LONG_AGO(20));
 bank(asks, [mc('the eleventh topic’s question')]);
 check('a fading topic behind ten with nothing to ask still gets its recall',
     getGhostQuestions(crowded, 4, 14, NOW).map(g => g.nodeId), [asks]);
+
+console.log('\n--- practising the weakest topics of a course ---');
+{
+    const { updateMasteryFromAttempt } = await import(B + 'mastery.js');
+    const { weakestGroup } = await import(B + 'weakest.js');
+    const { projectStateText } = await import(B + 'projectState.js');
+    const under = (pid, parent, title, status = 'in_progress') => db.prepare('INSERT INTO nodes (project_id, parent_id, title, status) VALUES (?, ?, ?, ?)')
+        .run(pid, parent, title, status).lastInsertRowid;
+    const answered = (id, right, total) => { for (let i = 0; i < total; i++) updateMasteryFromAttempt(id, i < right ? 1 : 0, 1, 'quiz', { source: 'feed' }); };
+    const many = (name, n) => Array.from({ length: n }, (_, i) => mc(`${name} ${i}`));
+
+    const mech = project('Mechanics');
+    const forces = topic(mech, 'Forces'), energy = topic(mech, 'Energy');
+    const [friction, torque, levers] = ['Friction', 'Torque', 'Levers'].map(t => under(mech, forces, t));
+    const [work, power] = ['Work', 'Power'].map(t => under(mech, energy, t, 'completed'));
+    for (const [id, name] of [[friction, 'friction'], [torque, 'torque'], [levers, 'levers'], [work, 'work'], [power, 'power']]) bank(id, many(name, 8));
+    check('a course nobody has answered in names no weakest group', weakestGroup(mech), null);
+    answered(friction, 0, 4); answered(torque, 1, 4);
+    answered(levers, 0, 2);                       // two answers say nothing yet
+    answered(work, 2, 4); answered(power, 3, 4);
+    const group = weakestGroup(mech);
+    check('the section with the lowest scores, weakest topic first, without a topic too little answered',
+        [group?.section, group?.title, group?.topics.map(t => t.title)], [forces, 'Forces', ['Friction', 'Torque']]);
+    check('the assistant reads the same group', /Weakest topics[^\n]*Forces[^\n]*Friction, Torque[^\n]*\[\[practise:\d+:\d+\]\]/.test(projectStateText(mech)), true);
+    check('...and a reader with no buttons is given no marker', /\[\[/.test(projectStateText(mech, { markers: false })), false);
+
+    const round = (opts = {}, held = []) => feed({ projectId: mech, weakest: { section: forces, rounds: 1, ...opts }, excludeKeys: new Set(held) });
+    const one = round();
+    const from = (page) => page.items.reduce((n, i) => ({ ...n, [i.nodeTitle]: (n[i.nodeTitle] ?? 0) + 1 }), {});
+    check('a round is ten questions shared by the group, as questions of one mixed set',
+        [from(one).Friction, from(one).Torque, one.items.every(i => i.kind === 'question' && i.practice && i.mixed)], [5, 5, true]);
+    check('...the page is told what it practises and how many questions are left',
+        [one.weakest?.title, one.weakest?.left, one.exhausted], ['Forces', 6, true]);
+    const held = one.items.map(i => i.key);
+    check('a pull in the middle of a round adds nothing', round({}, held).items.length, 0);
+    const two = round({ rounds: 2 }, held);
+    check('More practice asks the rest, none of them twice', [two.items.length, two.items.some(i => held.includes(i.key)), two.weakest?.left], [6, false, 0]);
+    const first = one.items[0];
+    consumeFeedItem({ key: first.key, kind: 'question', nodeId: first.nodeId, result: { correct: true, answer: 'yes' }, attemptId: 'weakest-1' });
+    check('an answer there counts for its topic as any saved question does',
+        db.prepare(`SELECT COUNT(*) c FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'quiz'`).get(first.nodeId).c, 5);
+
+    // Friction is being taught: one of its two parts is read, and two questions belong to it.
+    db.prepare('UPDATE quizzes SET questions = ? WHERE node_id = ?').run(JSON.stringify(many('friction', 8).map((q, i) => ({ ...q, uuid: `friction-uuid-${i}` }))), friction);
+    const row = db.prepare('INSERT INTO feed_items (node_id, seq, kind, content, meta, status) VALUES (?, ?, ?, ?, ?, ?)');
+    row.run(friction, 0, 'plan', JSON.stringify({ parts: ['a', 'b'] }), JSON.stringify({ bankParts: { map: { 'friction-uuid-3': 1, 'friction-uuid-5': 1 } } }), 'consumed');
+    row.run(friction, 1, 'lesson', 'Part one', '{"partIndex":1}', 'consumed');
+    const taught = round().items.filter(i => i.nodeId === friction).map(i => i.question.question).sort();
+    check('a topic still being taught is asked only about the parts already read', taught, ['friction 3', 'friction 5']);
+
+    for (const id of [friction, torque]) updateMasteryFromAttempt(id, 10, 10, 'mastery_check');
+    check('topics that pass leave the group: the next weakest section takes its place', weakestGroup(mech)?.title, 'Energy');
+    check('...and the section that was practised has nothing more to ask', [round().items.length, round().weakest?.left], [0, 0]);
+    updateMasteryFromAttempt(power, 10, 10, 'mastery_check');
+    check('one weak topic is no group', weakestGroup(mech), null);
+    const flat = project('No sections');
+    for (const t of ['One', 'Two', 'Three']) { const id = topic(flat, t, 'in_progress'); bank(id, many(t, 3)); if (t !== 'Three') answered(id, 0, 3); }
+    check('a course without sections is one group with no name', [weakestGroup(flat)?.section, weakestGroup(flat)?.title, weakestGroup(flat)?.topics.length], [null, null, 2]);
+    db.prepare("UPDATE nodes SET status = 'skipped' WHERE project_id = ?").run(flat);
+    check('a skipped topic is not offered', weakestGroup(flat), null);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 db.close();

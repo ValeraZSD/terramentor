@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -210,17 +210,18 @@ export const themeKeyOf = (theme: Theme, tint: string) => `${theme}:${tint}`;
  *  comparison it now is, because ninety-odd call sites read it and the day the
  *  axis grows a third answer is not the day to find them. */
 export const isDarkTheme = (t: Theme): boolean => t === 'dark';
-export type WorkspaceView = 'dashboard' | 'tree' | 'vault' | 'study' | 'exam' | 'sight';
+export type WorkspaceView = 'dashboard' | 'tree' | 'vault' | 'study' | 'practice' | 'exam' | 'sight';
 
 /** The in-workspace views, used to validate the `:view` URL segment. `study`
  *  is the LEARNING view of a course: the feed scoped to the whole project
  *  (`/project/:id/study`) or to one topic (`/project/:id/study/:nodeId`).
- *  Every other view administers the course; this one teaches it. */
+ *  `practice` is the same feed with questions from the course's weakest topics
+ *  (`/project/:id/practice/:sectionId?`). The other views administer the course. */
 export const VALID_WORKSPACE_VIEWS: ReadonlySet<WorkspaceView> = new Set<WorkspaceView>([
-    'dashboard', 'tree', 'vault', 'study', 'exam', 'sight',
+    'dashboard', 'tree', 'vault', 'study', 'practice', 'exam', 'sight',
 ]);
 
-/** THREE SCOPES, ONE STREAM — defined in types.ts (api.ts names it too),
+/** FOUR SCOPES, ONE STREAM — defined in types.ts (api.ts names it too),
  *  re-exported here because every caller reaches it through the store. */
 export type { FeedScope } from './types';
 export { scopeKey } from './types';
@@ -923,7 +924,7 @@ function mergeFeedPage(
     fresh: FeedCard[],
     writes: Readonly<Record<number, LessonWrite>>,
 ) {
-    const stream = state.feedScope?.kind !== 'node';
+    const stream = state.feedScope?.kind !== 'node' && state.feedScope?.kind !== 'practice';
     if (!fresh.length) {
         // A page with nothing new can still end a topic's wait (its topic
         // closed, AI off): the topics that waited under it go ahead too.
@@ -1315,6 +1316,8 @@ interface AppState {
     feedCourseNext: Record<number, CourseNext>;
     /** The studied topic's cards, for what its page says when it has no more to show. */
     feedTopicCards: TopicCards | null;
+    /** On practice of a course's weakest topics: what is practised and how many questions are left. */
+    feedWeakest: FeedResponse['weakest'] | null;
     /** Keys of held cards a landed lesson replaced (the Overview standing in
      *  for it), still sent as held on every later page (`heldKeys`). */
     feedReplacedKeys: string[];
@@ -1353,6 +1356,8 @@ interface AppState {
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
     studyProject: (projectId: number) => void;
+    /** Practise a course's weakest topics: under one section, or (null) anywhere in it. */
+    practiseWeakest: (projectId: number, section: number | null) => void;
     /** Fetch the next batch (exclude = keys already on screen); append-only. */
     extendFeed: () => Promise<void>;
     /** Below the reader's screen, the stream as the computer has it: what is there is a downloaded course's. */
@@ -1372,6 +1377,8 @@ interface AppState {
     retryCourseNext: (projectId: number) => Promise<void>;
     /** Practice on a finished or skipped topic's page: five more of its own questions. */
     practiseTopic: (nodeId: number) => void;
+    /** Another round on the page of a course's weakest topics. */
+    practiseMore: () => void;
     /** "Write a new version" (or "Write the lesson") on a finished or skipped topic's page. */
     writeTopicLesson: (nodeId: number) => Promise<void>;
     /**
@@ -1891,6 +1898,7 @@ export const useStore = create<AppState>((set, get) => ({
     feedLessonWrites: {},
     feedCourseNext: {},
     feedTopicCards: null,
+    feedWeakest: null,
     feedReplacedKeys: [],
     feedLoading: false,
     feedLoadError: null,
@@ -2894,6 +2902,11 @@ export const useStore = create<AppState>((set, get) => ({
         if (nav) nav(`/project/${projectId}/study`);
     },
 
+    practiseWeakest: (projectId, section) => {
+        const nav = get()._navigate;
+        if (nav) nav(`/project/${projectId}/practice${section == null ? '' : `/${section}`}`);
+    },
+
     loadFeed: async (scope = null) => {
         const seq = ++feedSeq;
         const headerSeq = feedHeaderSeq;
@@ -2904,7 +2917,7 @@ export const useStore = create<AppState>((set, get) => ({
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
         set(sameScope
             ? { feedLoading: true, feedLoadError: null, feedScope: scope }
-            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedReplacedKeys: [] });
+            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedWeakest: null, feedReplacedKeys: [] });
         feedPractice = null;
         const before = heldNow();
         const missedBefore = missedSeq;
@@ -2928,6 +2941,7 @@ export const useStore = create<AppState>((set, get) => ({
                 feedCourseNext: pulledLessonWrites(res.courseNext, sameScope ? get().feedCourseNext : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
                 feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                feedWeakest: res.weakest ?? null,
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
@@ -2991,6 +3005,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                 };
@@ -3057,6 +3072,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     feedLoadError: null,
@@ -3123,6 +3139,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
                     feedTopicCards: missedSince(res.topicCards, missedBefore, held.answers),
+                    feedWeakest: res.weakest ?? null,
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     // The page came after all: a failure said earlier is over.
@@ -3154,6 +3171,12 @@ export const useStore = create<AppState>((set, get) => ({
 
     practiseTopic: (nodeId) => {
         feedPractice = { nodeId, rounds: (feedPractice?.nodeId === nodeId ? feedPractice.rounds : 0) + 1 };
+        void get().pullFeedUpdates({ force: true });
+    },
+
+    practiseMore: () => {
+        // The page came with its first round.
+        feedPractice = { nodeId: null, rounds: (feedPractice?.rounds ?? 1) + 1 };
         void get().pullFeedUpdates({ force: true });
     },
 
@@ -3558,13 +3581,15 @@ export const useStore = create<AppState>((set, get) => ({
         // open one at a time. The node (when there is one) is the page, not a
         // selection: the detail panel stays closed, so on a phone the study
         // stream is not covered by the panel's full-screen overlay.
-        if (wsView === 'study') {
-            const scope: FeedScope = nodeId != null && !Number.isNaN(nodeId)
-                ? { kind: 'node', id: nodeId }
-                : { kind: 'project', id: projectId };
+        // PRACTICE: the same page with questions from the course's weakest
+        // topics; its node is the section they are under.
+        if (wsView === 'study' || wsView === 'practice') {
+            const node = nodeId != null && !Number.isNaN(nodeId) ? nodeId : null;
+            const scope: FeedScope = wsView === 'practice' ? { kind: 'practice', id: projectId, section: node }
+                : node != null ? { kind: 'node', id: node }
+                    : { kind: 'project', id: projectId };
             if (get().selectedNodeId !== null) set({ selectedNodeId: null, focusedNodeId: null, resources: [] });
-            const wantNode = scope.kind === 'node' ? scope.id : null;
-            if (get().studyNodeId !== wantNode) set({ studyNodeId: wantNode });
+            if (get().studyNodeId !== node) set({ studyNodeId: node });
             if (scopeKey(get().feedScope) !== scopeKey(scope)) void get().loadFeed(scope);
             return;
         }
@@ -4065,7 +4090,7 @@ export const useStore = create<AppState>((set, get) => ({
         // narrowed the whole course down to itself.
         // The photo practice carries none either: an open topic's photos
         // beside it would name the answers.
-        const nodeId = view === 'study' || view === 'sight' ? null : get().selectedNodeId;
+        const nodeId = view === 'study' || view === 'practice' || view === 'sight' ? null : get().selectedNodeId;
         nav(`/project/${pid}/${view}${nodeId ? `/${nodeId}` : ''}`);
     },
 

@@ -81,10 +81,10 @@ export default function Workspace() {
     // ~17rem of every screen while answering a question the reader is not
     // asking. The other views administer the course and are exactly where
     // the tree belongs; it is one tab away from here.
-    const studyView = workspaceView === 'study';
-    // The mock exam and the photo practice have no tab of their own: they open
-    // from the Dashboard's tools, so the rail keeps saying Dashboard.
-    const tabView: WorkspaceView = workspaceView === 'exam' || workspaceView === 'sight' ? 'dashboard' : workspaceView;
+    const studyView = workspaceView === 'study' || workspaceView === 'practice';
+    // The mock exam, the photo practice and practice of the weakest topics have
+    // no tab of their own: they open from the Dashboard, so the rail keeps saying Dashboard.
+    const tabView: WorkspaceView = workspaceView === 'exam' || workspaceView === 'sight' || workspaceView === 'practice' ? 'dashboard' : workspaceView;
     // While a mock is answered, the tabs and the course tree step aside like
     // the app header (mockExam/ExamFrame): an exam screen holds the exam only.
     const examFocus = useStore(s => s.examFocus);
@@ -549,6 +549,7 @@ export default function Workspace() {
                     {workspaceView === 'vault' && <VaultProjectView />}
                     {workspaceView === 'exam' && currentProjectId != null && <MockExamView key={currentProjectId} projectId={currentProjectId} />}
                     {workspaceView === 'sight' && currentProjectId != null && <PhotoPractice key={currentProjectId} projectId={currentProjectId} />}
+                    {workspaceView === 'practice' && <FeedScreen studyNodeId={studyNodeId} studyProjectId={currentProjectId} practising />}
                     {/* Study is the scoped stream — except for a project measured
                         in cards, where it is the review session (DeckStudy): a
                         deck has nothing to teach, so the stream would only hand

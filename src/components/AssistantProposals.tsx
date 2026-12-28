@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
+    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, Dumbbell, ExternalLink, Flag, Layers, Lightbulb, Link2,
     Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
@@ -21,7 +21,7 @@ import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
-    type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
+    type OutlineProposal, type PracticeTarget, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
     type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
@@ -101,6 +101,20 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
                 </Button>
             ))}
         </div>
+    );
+}
+
+/** Practice of a course's weakest topics, the course page's own button. */
+export function PracticeButton({ practice }: { practice: PracticeTarget | null }) {
+    const { t } = useTranslation();
+    const course = useStore(s => s.projects.find(p => p.id === practice?.projectId));
+    const practiseWeakest = useStore(s => s.practiseWeakest);
+    if (!practice || !course) return null;
+    return (
+        <Button className="max-w-full self-start" icon={<Dumbbell className="w-4 h-4 shrink-0" aria-hidden="true" />} title={course.name}
+            onClick={() => practiseWeakest(course.id, practice.section)}>
+            <span className="min-w-0 truncate">{t("Practise your weakest topics")}</span>
+        </Button>
     );
 }
 

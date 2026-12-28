@@ -7,7 +7,7 @@ import { FeedQuestionCard, FeedReaskCard, FeedRecallCard } from '../../types';
 import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
-import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
+import ReportItem, { FLAG_FLOAT_XS, FLAG_IN_ROW, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
 import { shownAnswer, useKeptFeedAnswer, useSavedLate } from '../../utils/keptAnswers';
@@ -72,6 +72,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     const isRecall = card.kind === 'recall';
     const isSecondTry = card.kind === 'reask';
+    // Its place in a set that mixes topics. Which topic it is from is part of
+    // the question, so the card says so only once it is answered.
+    const place = useStore(s => (card.kind === 'question' && card.mixed ? s.feedCards.filter(c => c.kind === 'question' && c.mixed).findIndex(c => c.key === card.key) + 1 : 0));
 
     // Half right and not marked are kept as such on the answer's row; the
     // evidence still reads `correct` alone.
@@ -128,6 +131,8 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, standing)}</p>
     );
 
+    const openTopic = () => openProjectNode(card.projectId, card.nodeId);
+
     // A kept answer is already on its way: no Continue to send it a second time.
     const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
         <div className="mt-4 flex justify-end">
@@ -175,7 +180,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         <FeedCardShell
             projectColor={card.projectColor}
             projectName={card.projectName}
-            nodeTitle={card.nodeTitle}
+            nodeTitle={!place ? card.nodeTitle : graded ? `${t("Question {{n}}", { n: place })} · ${card.nodeTitle}` : t("Question {{n}}", { n: place })}
             // The flag floats at the end of this small label line, as on a
             // flashcard: floated into the stem it read as part of the question.
             // Under a pill the line takes the card's full width, so the flag
@@ -183,7 +188,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             // The same line before and after a report: a line that moved would
             // mount the flag anew, and Undo would lose the focus it is given.
             wideSubtitle={!!label}
-            subtitle={(
+            subtitle={place ? undefined : (
                 <>
                     {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
                     {isRecall
@@ -193,7 +198,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                             : t("Check your understanding")}
                 </>
             )}
-            badge={pill ? (
+            badge={place ? report && <span className={FLAG_IN_ROW}>{report}</span> : pill ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
                     <History className="w-3 h-3" />
                     {pill}
@@ -203,7 +208,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             // says it is fixed: while the verdict is on screen it speaks alone.
             // So does "Reported", as on a flashcard.
             done={done && !kept && !standing && !(isSecondTry && graded)}
-            onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
+            onOpenNode={place && !graded ? undefined : openTopic}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
                 surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
