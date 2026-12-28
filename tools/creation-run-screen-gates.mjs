@@ -492,7 +492,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: globalThis.__probe ?? null }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it says back what a case tells it to, once a frame.
         CreationGlobe: `import { useEffect } from 'react';
             const g = globalThis;
@@ -668,6 +668,10 @@ if (!HEAD) {
     await show({ tree: course(3) });
     check('...and so for a connection that offers none', listed() && !toasts());
     globalThis.__refused = false;
+    globalThis.__probe = { ok: false };
+    await show({ tree: course(3) });
+    check('...and for a model that does not answer', listed() && !toasts());
+    globalThis.__probe = null;
     await show({ tree: course(3) }, { landed: 2 });
     button('Outline').focus();
     await act(async () => globalThis.__globe.onNone());

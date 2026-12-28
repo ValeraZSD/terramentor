@@ -69,10 +69,15 @@ const CreationGlobe = lazy(loadGlobe);
 
 /** Whether this computer gives topics their places by meaning, as it last said. */
 let givesPlaces: boolean | null = null;
-const askForPlaces = () => api.getEmbeddingStatus({ probe: false }).then(
-    s => { givesPlaces = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
+/** With `probe` the model itself is asked: one that does not answer would have the globe come only to go again. */
+const askForPlaces = (probe: boolean) => api.getEmbeddingStatus({ probe }).then(
+    s => { givesPlaces = s.config.enabled && s.config.vecAvailable && !s.refused && s.probe?.ok !== false; }, () => { });
 /** Asked, and the globe's code fetched, while the form that opens this screen is on show. */
-export const prepareRunView = () => askForPlaces().then(() => { if (givesPlaces) void loadGlobe().catch(() => { }); });
+export const prepareRunView = () => askForPlaces(false).then(() => {
+    if (!givesPlaces) return;
+    void loadGlobe().catch(() => { });
+    void askForPlaces(true);
+});
 
 /** `pressed`: the words have begun to go and the page under it is still the old
  *  one. From `waiting` on it is no dialog any more: the next page is opened.
@@ -165,14 +170,14 @@ function RunScreen({ run }: { run: CreationRun }) {
     const pageTint = useStore(s => s.pageTint);
     /** Whether the course can be shown on it. Null while it is being asked. */
     const [mapped, setMapped] = useState(givesPlaces);
-    /** A globe is drawn. */
-    const begun = useRef(false);
+    /** A globe is drawn, and not the list. */
+    const onGlobe = useRef(false);
     /** The globe said there is no map after all. */
     const unmapped = useRef(false);
     useEffect(() => {
         let gone = false;
         // A globe that stands is told so by the server itself, and gives way to the list as it comes.
-        void askForPlaces().then(() => { if (!gone && !unmapped.current && (givesPlaces || !begun.current)) setMapped(givesPlaces ?? false); });
+        void askForPlaces(true).then(() => { if (!gone && !unmapped.current && (givesPlaces || !onGlobe.current)) setMapped(givesPlaces ?? false); });
         return () => { gone = true; };
     }, []);
 
@@ -199,7 +204,6 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = mapped !== false && !narrow && noRoom !== envKey;
-    begun.current = pictured && frame.begun;
     /** The window and the buttons in it whose words together are wider than it: the Outline's goes, as on a narrow one. */
     const [crowded, setCrowded] = useState('');
     const head = useRef<HTMLDivElement>(null);
@@ -214,10 +218,11 @@ function RunScreen({ run }: { run: CreationRun }) {
     useEffect(() => {
         if (pictured) return;
         listed.current = true;
+        onGlobe.current = false;
         setFrame({ landed: m.done, said: m.end === 'complete', begun: true });
     }, [pictured, m.done, m.end]);
     // Until the first picture is drawn the words say what the run says.
-    const drawn = pictured && frame.begun;
+    const drawn = pictured && onGlobe.current && frame.begun;
     const landed = drawn ? frame.landed : m.done;
     const said = drawn ? frame.said : m.end === 'complete';
     /** Written to the end, and the last topics still on their way to their places. */
@@ -323,7 +328,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** What was once shown as written stays written, and a course once ready is ready: the globe and the
      *  list count a topic at moments of their own. */
     const follow = (now: SceneFrame) => {
-        stood.current = true;
+        stood.current = onGlobe.current = true;
         const { done, end } = memory.current!;
         setFrame(was => ({ begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)), said: now.said || (was.said && end === 'complete') }));
     };
@@ -536,7 +541,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                 </div>
 
                 <div className={cx('flex min-h-0 flex-1', beside ? 'gap-4' : 'flex-col', (beside || !pictured) && 'overflow-y-auto')}>
-                    <Phases stands={stands} words={phrases} shown={!pictured} beside={beside} />
+                    <Phases stands={stands} words={phrases} shown={!pictured} comes={live} beside={beside} />
 
                     <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : pictured ? 'mt-auto' : 'mb-auto')}>
                         <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.75rem]' : 'min-h-[12.375rem]')}>
@@ -673,14 +678,14 @@ interface PhaseWords {
 
 /** The course in words: for a screen reader, and for everyone where there is no picture. There it stands right
  *  over the page's words, the two of them in the middle, and its room is kept until it comes. */
-function Phases({ stands, words, shown, beside }: { stands: PhaseStand[]; words: () => PhaseWords; shown: boolean; beside: boolean }) {
+function Phases({ stands, words, shown, comes, beside }: { stands: PhaseStand[]; words: () => PhaseWords; shown: boolean; comes: boolean; beside: boolean }) {
     const { t } = useTranslation();
     const w = words();
     const says = (p: PhaseStand) => p.state === 'done' ? w.all(p.of)
         : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
             : p.state === 'some' ? w.some(p.n, p.of)
                 : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
-    if (!stands.length) return shown && !beside ? <div className="mt-auto h-[16.5rem] shrink" /> : null;
+    if (!stands.length) return shown && !beside ? <div className={cx('mt-auto shrink', comes && 'h-[16.5rem]')} /> : null;
     return (
         <ol
             aria-label={t("Phases")}
