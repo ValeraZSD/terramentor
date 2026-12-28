@@ -190,7 +190,7 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
                     ? <ChunkFailureScreen onReload={() => { void reloadOntoNewBuild(); }} />
                     : fallback
                         ? fallback(error, reset)
-                        : <DefaultErrorFallback error={error} componentName={name} onReset={reset} />
+                        : <DefaultErrorFallback error={error} onReset={reset} />
             )}
         >
             <Suspense fallback={pending ?? <div className="h-full" aria-busy="true" data-code-loading />}>

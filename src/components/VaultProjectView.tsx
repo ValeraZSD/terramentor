@@ -64,7 +64,7 @@ export default function VaultProjectView() {
             // click() cancels the download silently.
             setTimeout(() => URL.revokeObjectURL(url), 60_000);
         } catch (e: any) {
-            addToast('error', t("Export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExporting(false);
         }
@@ -83,7 +83,7 @@ export default function VaultProjectView() {
             const { notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
             if (notice) addToast(notice.kind, notice.title, notice.detail);
         } catch (e: any) {
-            addToast('error', t("Anki export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExportingAnki(false);
         }

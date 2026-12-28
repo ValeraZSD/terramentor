@@ -190,7 +190,8 @@ function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>,
     }, [key, enabled]);
     return ids.map(id => {
         const check = checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined);
-        return check?.noModel ? { ...check, reason: t("No AI model is connected.") } : check;
+        if (check?.noModel) return { ...check, reason: t("No AI model is connected.") };
+        return check?.cause ? { ...check, reason: t(check.cause.messageKey, check.cause.params) } : check;
     });
 }
 
@@ -1656,6 +1657,8 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
                 const open = () => {
                     useCreationRuns.setState({
                         draft: { name: c.name, description: c.goal, color: c.color ?? '', icon: c.icon ?? '', language: lang?.code ?? '', documents: [] },
+                        // Not a failed run's text: taking this draft must not dismiss that run.
+                        draftOf: null,
                     });
                     onOpen();
                 };

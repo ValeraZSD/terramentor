@@ -95,7 +95,7 @@ export default function AboutYouCard() {
         try { await api.setSetting(ASK_KEY, 'false'); } catch {
             focusOnReturn.current = true;
             setShow(true);
-            addToast('error', t("Could not save"));
+            addToast('error', t("That wasn't saved"));
             return;
         }
         addToast('info', t("You can write it any time in Settings → Learning."), undefined, { label: t("Undo"), run: undo });
@@ -114,7 +114,7 @@ export default function AboutYouCard() {
                 return;
             }
         } catch (e) {
-            addToast('error', t("Failed to save learner profile"), e instanceof Error ? e.message : undefined);
+            addToast('error', t("That wasn't saved"), e instanceof Error ? e.message : undefined);
             setSaving(false);
             return;
         }

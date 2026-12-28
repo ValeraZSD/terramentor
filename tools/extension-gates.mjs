@@ -296,7 +296,7 @@ export default {
         if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
-        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job) {
+        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job || globalThis.__chainFinal === 'all') {
             throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' } });
         }
         if (job === 'vision') throw Object.assign(new Error('no vision now'), { unavailable: true });
@@ -636,6 +636,16 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     globalThis.__finalMode = false;
     const sent = globalThis.__extensionSeen.length - before;
     ok('a final refusal from the module\'s fetch, through a real model call: sent once, never retried', sent === 1 && called?.final === true, `sent ${sent}, ${called?.message}`);
+
+    // Every model held back: the status is "paused" before a job is started.
+    globalThis.__chainFinal = 'all';
+    let heldStatus;
+    try { heldStatus = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('with every model held back the status is paused, in the refusal\'s own words', heldStatus?.paused === true && heldStatus.available === false && heldStatus.messageKey === 'Paused until {{when}}' && heldStatus.params?.when === 'June', JSON.stringify(heldStatus));
+    globalThis.__chainFinal = 'conversation';
+    let oneHeld;
+    try { oneHeld = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('...and not while one of them still goes out', !oneHeld?.paused, JSON.stringify(oneHeld));
 
     // A final refusal of the short course refuses the course: it is not
     // built in phases instead, which the same refusal would meet call by call.
