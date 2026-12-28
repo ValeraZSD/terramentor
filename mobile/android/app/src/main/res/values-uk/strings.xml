@@ -56,6 +56,7 @@
     <string name="share_not_pdf">Це не PDF-файл.</string>
     <string name="share_too_big">Цей PDF завеликий для застосунку. Додайте його на сайті.</string>
     <string name="share_failed">Застосунок не зміг прочитати цей файл.</string>
+    <string name="share_lost">Застосунок закрився раніше, ніж зберіг ваш PDF. Поділіться ним ще раз.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Не вдалося зберегти файл.</string>

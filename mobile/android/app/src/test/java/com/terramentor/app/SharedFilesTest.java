@@ -78,6 +78,35 @@ public class SharedFilesTest {
     }
 
     @Test
+    public void oneThatTheProcessDidNotFinishIsToldOnce() throws IOException {
+        assertFalse(files.lostOne());
+        files.turn();
+        file("two");
+        // The one that waited stays, and may be answered while the next is still copied.
+        files.done("one");
+        assertFalse(files.lostOne());
+        SharedFiles next = start();
+        assertTrue(next.lostOne());
+        assertFalse(next.lostOne());
+        assertFalse(start().lostOne());
+    }
+
+    @Test
+    public void oneThatEndedIsNotLost() {
+        Turns.Turn older = files.turn();
+        Turns.Turn turn = files.turn();
+        assertFalse(files.ends(older));
+        assertTrue(start().lostOne());
+        turn = files.turn();
+        assertTrue(files.ends(turn));
+        assertFalse(files.ends(turn));
+        assertFalse(start().lostOne());
+        files.turn();
+        files.clear();
+        assertFalse(start().lostOne());
+    }
+
+    @Test
     public void anAccountThatLeavesTakesItAlong() {
         files.clear();
         assertNull(files.offer());

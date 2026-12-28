@@ -32,6 +32,7 @@ final class SharedFiles {
     /** The other app may never finish: a copy that takes longer is given up. */
     static final long LONGEST_MS = 2 * 60 * 1000;
     private static final String ROOT = RequestRule.NATIVE_ROOT + "/shared/";
+    private static final String COPYING = "copying";
     private static SharedFiles only;
 
     static final class Offer {
@@ -52,10 +53,12 @@ final class SharedFiles {
     private final ContentResolver apps;
     private final String ownPackage;
     private final File folder;
-    /** The waiting file's id, name and size. */
+    /** The waiting file's id, name and size, and whether a copy is under way. */
     private final SharedPreferences kept;
     private final SecureRandom random = new SecureRandom();
     private final Turns turns = new Turns();
+    /** The process ended before the copy did: nobody has told the learner. */
+    private boolean lost;
 
     private String id;
     private String name;
@@ -76,6 +79,7 @@ final class SharedFiles {
         this.ownPackage = ownPackage;
         this.folder = folder;
         this.kept = kept;
+        lost = kept.getBoolean(COPYING, false);
         String waiting = kept.getString("id", null);
         // The phone may clear the cache of its own accord.
         if (waiting != null && new File(folder, waiting).isFile()) {
@@ -91,8 +95,25 @@ final class SharedFiles {
     }
 
     /** For {@link #take}. A copy that is still under way ends here. */
-    Turns.Turn turn() {
-        return turns.next();
+    synchronized Turns.Turn turn() {
+        Turns.Turn turn = turns.next();
+        kept.edit().putBoolean(COPYING, true).apply();
+        return turn;
+    }
+
+    /** {@link Turns.Turn#end}, and nothing is under way any more. */
+    synchronized boolean ends(Turns.Turn turn) {
+        if (!turn.end()) return false;
+        kept.edit().remove(COPYING).apply();
+        return true;
+    }
+
+    /** True once when a file was on its way in as the phone ended the app. Ask before the next {@link #turn}. */
+    synchronized boolean lostOne() {
+        if (!lost) return false;
+        lost = false;
+        kept.edit().remove(COPYING).apply();
+        return true;
     }
 
     /**
@@ -108,7 +129,7 @@ final class SharedFiles {
             long length = copy(from, to, turn);
             String called = nameOf(from);
             synchronized (this) {
-                if (!turn.end()) {
+                if (!ends(turn)) {
                     to.delete();
                     return false;
                 }
@@ -116,7 +137,7 @@ final class SharedFiles {
                 return true;
             }
         } catch (SharedPdf.Refused | IOException e) {
-            if (turn.end()) throw e;
+            if (ends(turn)) throw e;
             return false;
         }
     }
@@ -179,6 +200,8 @@ final class SharedFiles {
 
     synchronized void clear() {
         turns.stop();
+        lost = false;
+        kept.edit().remove(COPYING).apply();
         forget();
         File[] left = folder.listFiles();
         if (left != null) for (File file : left) file.delete();
@@ -188,7 +211,7 @@ final class SharedFiles {
         if (id != null) new File(folder, id).delete();
         id = null;
         address = null;
-        kept.edit().clear().apply();
+        kept.edit().remove("id").remove("name").remove("size").apply();
     }
 
     /** Called for every path under /__app/. */

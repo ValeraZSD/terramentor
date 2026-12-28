@@ -38,6 +38,7 @@
     <string name="share_not_pdf">Berkas ini bukan PDF.</string>
     <string name="share_too_big">PDF ini terlalu besar untuk aplikasi. Tambahkan lewat situs web.</string>
     <string name="share_failed">Aplikasi tidak dapat membaca berkas ini.</string>
+    <string name="share_lost">Aplikasi tertutup sebelum PDF Anda tersimpan. Bagikan lagi.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Tidak dapat menyimpan berkas.</string>

@@ -44,6 +44,7 @@
     <string name="share_not_pdf">این فایل PDF نیست.</string>
     <string name="share_too_big">این PDF برای برنامه بیش از حد بزرگ است. آن را در وب‌سایت اضافه کنید.</string>
     <string name="share_failed">برنامه نتوانست این فایل را بخواند.</string>
+    <string name="share_lost">برنامه پیش از ذخیرهٔ فایل PDF بسته شد. آن را دوباره هم‌رسانی کنید.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">ذخیره فایل ناموفق بود.</string>

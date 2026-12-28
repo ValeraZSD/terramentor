@@ -56,6 +56,7 @@
     <string name="share_not_pdf">To nie jest plik PDF.</string>
     <string name="share_too_big">Ten plik PDF jest za duży dla aplikacji. Dodaj go na stronie internetowej.</string>
     <string name="share_failed">Aplikacja nie mogła odczytać tego pliku.</string>
+    <string name="share_lost">Aplikacja została zamknięta przed zapisaniem pliku PDF. Udostępnij go ponownie.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Nie udało się zapisać pliku.</string>

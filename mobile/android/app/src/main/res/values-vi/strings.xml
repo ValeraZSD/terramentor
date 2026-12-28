@@ -38,6 +38,7 @@
     <string name="share_not_pdf">Tệp này không phải là PDF.</string>
     <string name="share_too_big">Tệp PDF này quá lớn đối với ứng dụng. Hãy thêm tệp trên trang web.</string>
     <string name="share_failed">Ứng dụng không đọc được tệp này.</string>
+    <string name="share_lost">Ứng dụng đã đóng trước khi lưu tệp PDF của bạn. Hãy chia sẻ lại.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Không thể lưu tệp.</string>

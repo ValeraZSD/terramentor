@@ -68,6 +68,7 @@
     <string name="share_not_pdf">هذا الملف ليس بصيغة PDF.</string>
     <string name="share_too_big">ملف PDF هذا أكبر من أن يفتحه التطبيق. يمكن إضافته من الموقع.</string>
     <string name="share_failed">تعذّر على التطبيق قراءة هذا الملف.</string>
+    <string name="share_lost">أُغلق التطبيق قبل أن يحفظ ملف PDF. شاركه مرة أخرى.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">تعذر حفظ الملف.</string>

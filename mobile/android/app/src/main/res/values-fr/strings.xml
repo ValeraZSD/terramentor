@@ -50,6 +50,7 @@
     <string name="share_not_pdf">Ce fichier n’est pas un PDF.</string>
     <string name="share_too_big">Ce PDF est trop volumineux pour l’application. Ajoutez-le sur le site web.</string>
     <string name="share_failed">L’application n’a pas pu lire ce fichier.</string>
+    <string name="share_lost">L’application s’est fermée avant d’avoir enregistré votre PDF. Partagez-le à nouveau.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Impossible d’enregistrer le fichier.</string>

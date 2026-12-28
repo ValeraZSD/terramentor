@@ -44,6 +44,7 @@
     <string name="share_not_pdf">Dit bestand is geen pdf.</string>
     <string name="share_too_big">Deze pdf is te groot voor de app. Voeg hem toe op de website.</string>
     <string name="share_failed">De app kon dit bestand niet lezen.</string>
+    <string name="share_lost">De app werd gesloten voordat je pdf was opgeslagen. Deel hem opnieuw.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Het bestand kon niet worden opgeslagen.</string>

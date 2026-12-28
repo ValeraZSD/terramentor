@@ -216,10 +216,12 @@ public class MainActivity extends BridgeActivity {
         boolean again = before != null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (!again && REVIEW.equals(intent.getAction())) path = "/review";
         if (!again && TODAY.equals(intent.getAction())) path = TOPICS;
+        boolean lost = SharedFiles.of(this).lostOne();
         // The rest of a sign-out that was cut off comes before any page.
         if (state.mustWipe()) wipe(() -> open("/"));
         else open(path == null ? "/" : path);
         if (!again) take(intent);
+        if (lost && (again || !Intent.ACTION_SEND.equals(intent.getAction()))) say(getApplicationContext(), R.string.share_lost);
         SignIn.ENDED.open(signInEnded);
     }
 
@@ -259,7 +261,7 @@ public class MainActivity extends BridgeActivity {
             }
         });
         Background.onScreenLater(() -> {
-            if (turn.end()) say(app, R.string.share_failed);
+            if (shared.ends(turn)) say(app, R.string.share_failed);
         }, SharedFiles.LONGEST_MS);
     }
 

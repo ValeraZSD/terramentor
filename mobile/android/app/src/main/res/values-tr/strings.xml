@@ -44,6 +44,7 @@
     <string name="share_not_pdf">Bu dosya PDF değil.</string>
     <string name="share_too_big">Bu PDF uygulama için çok büyük. Web sitesinden ekleyin.</string>
     <string name="share_failed">Uygulama bu dosyayı okuyamadı.</string>
+    <string name="share_lost">Uygulama PDF’niz kaydedilmeden kapandı. Yeniden paylaşın.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">Dosya kaydedilemedi.</string>

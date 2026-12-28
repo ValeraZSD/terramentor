@@ -38,6 +38,7 @@
     <string name="share_not_pdf">ไฟล์นี้ไม่ใช่ PDF</string>
     <string name="share_too_big">PDF นี้ใหญ่เกินไปสำหรับแอป โปรดเพิ่มบนเว็บไซต์</string>
     <string name="share_failed">แอปอ่านไฟล์นี้ไม่ได้</string>
+    <string name="share_lost">แอปปิดก่อนที่จะบันทึก PDF ของคุณ โปรดแชร์อีกครั้ง</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">ไม่สามารถบันทึกไฟล์ได้</string>

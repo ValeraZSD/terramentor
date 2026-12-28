@@ -38,6 +38,7 @@
     <string name="share_not_pdf">PDF 파일이 아니에요.</string>
     <string name="share_too_big">이 PDF는 너무 커서 앱에서 열 수 없어요. 웹사이트에서 추가해 주세요.</string>
     <string name="share_failed">앱에서 이 파일을 읽지 못했어요.</string>
+    <string name="share_lost">PDF를 저장하기 전에 앱이 종료됐어요. 다시 공유해 주세요.</string>
 
     <!-- A file for the phone -->
     <string name="save_failed">파일을 저장하지 못했어요.</string>
