@@ -630,8 +630,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (!fullResponse.trim() && !thinkingText.trim() && !changesMade().length) {
             // A question asked again is left as it was found, its files with
             // it: this retry did not write it, and the next one reuses it. One
-            // the model declined stays too, marked (`declined`); files alone go
-            // back to the composer, since only words can be asked again in place.
+            // the model declined stays too, marked (`declined`); files alone are
+            // released to be sent again, since only words are asked again in place.
             if (askedAgain || (declined && message.trim())) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);

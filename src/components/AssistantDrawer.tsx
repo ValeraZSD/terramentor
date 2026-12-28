@@ -1967,7 +1967,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // path, which reads it back and raises the card under it.
             // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
             // One the model declined keeps its question there, whatever it wrote;
-            // files sent without words are handed back instead.
+            // files sent without words stay on the card, to be sent again.
             const refused = e?.failure?.finishReason === 'content_filter';
             if (refused && !message) { full = ''; reasoned = false; }
             if (e?.turnEnded && !(refused && message) && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
