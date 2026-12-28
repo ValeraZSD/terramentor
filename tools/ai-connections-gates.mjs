@@ -1479,8 +1479,8 @@ check('only the Anthropic wire may name another model as the writer', who.model 
 holder.closeAllConnections(); holder.close(); anthropicRows();
 anth.script = () => [start(), ...thinkingBlock(0, 'Hmm.', 'sig-R')]; await assistantTurn('And a prion?', chatId); anth.script = null;
 check('a retry that broke off while thinking answers nothing, so the mark stays', eq(db.prepare("SELECT declined FROM chat_messages WHERE content = 'And a prion?'").all(), [{ declined: 1 }]) && turnRows().at(-1) === '', JSON.stringify(turnRows()));
-await assistantTurn('And a prion?', chatId); await assistantTurn('Thank you', chatId);
-check('a question answered at last is sent on like any other', JSON.stringify(anth.requests.at(-1).body).includes('And a prion?'));
+db.prepare("DELETE FROM chat_messages WHERE conversation_id = ? AND content = ''").run(chatId); await assistantTurn('And a prion?', chatId); await assistantTurn('Thank you', chatId);
+check('a question answered at last is sent on like any other', eq(db.prepare("SELECT declined FROM chat_messages WHERE content = 'And a prion?'").all(), [{ declined: null }]) && JSON.stringify(anth.requests.at(-1).body).includes('And a prion?'));
 del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort'); ai.clearActiveKey();
 
 cauth.resetChatgptAuthState();
