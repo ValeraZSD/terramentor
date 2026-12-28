@@ -615,7 +615,7 @@ for (const [file, why] of [
 check('a session surface claims above a dialog', /'session'/.test(src('src/components/GlobalFlashcardReview.tsx'))
     && /'session'/.test(src('src/components/MasteryGateModal.tsx')) && /'session'/.test(src('src/components/PlacementModal.tsx')));
 check('every Modal pauses the page beneath it', /useStudyClock\(null,[^)]*'dialog'/.test(src('src/components/Modal.tsx')));
-check('a widget\'s frame reports that it is being used', /type:\s*'active'|send\('active'/.test(src('src/components/visuals/renderWidget.ts')));
+check('a widget\'s frame reports that it is being used', /type:\s*'active'|send\('active'/.test(src('src/components/visuals/widgetStage.ts')));
 check('…and so does a p5 sketch\'s', /'active'/.test(src('src/components/visuals/renderP5.ts')));
 // The clock hears a frame only through the frame's HOST, after the host has
 // checked the message's source window and its token. A `message` listener in
