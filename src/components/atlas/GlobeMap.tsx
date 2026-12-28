@@ -152,7 +152,7 @@ export interface GlobeView {
 export interface StagePart { name: string; at: Vec3[]; course: number | null; quiet?: boolean; unsaid?: boolean }
 
 /** Where each name of a stage was put. The page keeps it, so a planet that is shown again has its names where they were. */
-export type StagePins = Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean; last: boolean; leaves?: boolean }>;
+export type StagePins = Map<string, { u: Vec3; layout: NameLayout; at: number; on: boolean; last: boolean; leaves?: boolean; kept?: boolean }>;
 
 /** The planet as the picture behind a page's own words: it can be turned and zoomed, and
  *  nothing on it is pressed, named by a card or controlled by a button. */
@@ -2640,7 +2640,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const share = (of: number[], is: (owner: number) => boolean) => of.filter(is).length / of.length;
                 const foreign = (on: number[]) => share(on, o => o !== OCEAN && courseOf.get(o) !== part?.course);
                 // One that stands there goes a little later than one would come, or it would come and go.
-                const stands = !!pinned.get(name)?.on || !!pinned.get(name)?.leaves;
+                const was = pinned.get(name), stands = !!(was?.on || was?.leaves || was?.kept);
                 const fair = (layout: NameLayout, x: number, y: number, stays = false) => clear(size, layout, x, y, part?.quiet && !stays ? STAGE_ASIDE : 0)
                     && Math.hypot(x - cx, y - cy) < R * Math.sqrt(1 - NAME_LIMB[0] ** 2)
                     // Another course's name on the new land would make that land its own.
@@ -2667,19 +2667,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const v = n !== name && (it.on || (it.leaves && it.at > 0)) && parts.some(p => p.name === n && (!p.quiet || part?.quiet)) ? turn(it.u) : null;
                     return v && v[2] > NAME_LIMB[0] ? [{ ...project(v, cx, cy, R), layout: it.layout, home: missedRef.current.homes.get(n)?.[0] }] : [];
                 });
-                // Two that stand on each other's land both go: one that is not on its own is no hindrance then.
-                const free = (layout: NameLayout, x: number, y: number, stays = false, change = false) => fair(layout, x, y, stays)
-                    && others.every(o => (change && o.home !== undefined && !inside(o.home, o.layout, o.x, o.y)) || Math.abs(o.x - x) > (o.layout.w + layout.w) / 2 + (part?.quiet && !stays ? STAGE_ASIDE : 0) || Math.abs(o.y - y) > (o.layout.h + layout.h) / 2 + STAGE_AIR);
+                // Two that stand on each other's land both go: neither is a hindrance to the other then.
+                const free = (layout: NameLayout, x: number, y: number, stays = false, change = -1) => fair(layout, x, y, stays)
+                    && others.every(o => (o.home === change && !inside(change, o.layout, o.x, o.y)) || Math.abs(o.x - x) > (o.layout.w + layout.w) / 2 + (part?.quiet && !stays ? STAGE_ASIDE : 0) || Math.abs(o.y - y) > (o.layout.h + layout.h) / 2 + STAGE_AIR);
                 // One that comes back does not come over another's.
-                if (it && spot && !it.on) fits &&= free(it.layout, spot.x, spot.y);
+                if (it && spot && !it.on) fits &&= free(it.layout, spot.x, spot.y, stands);
+                if (it?.kept && (it.on || !fits)) it.kept = false;
                 const among = (of: typeof every, may = free) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), may, strange);
                 // Land by land, so that it lies inside one of them; between them only when none has room.
-                const search = (change = false) => {
+                const search = (change = -1) => {
                     const on = lands.map(land => seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)));
                     for (const [i, land] of lands.entries()) {
                         const may = (layout: NameLayout, x: number, y: number) => free(layout, x, y, false, change) && inside(land, layout, x, y);
                         // On its own land also beside another phase's lights, before it goes to a second one.
-                        const spot = among(on[i], may) ?? (i ? null : among(seen(staged.filter(p => !p.quiet).flatMap(p => p.at).filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)), may));
+                        const spot = among(on[i], may) ?? (i ? null : among(seen(staged.filter(p => !p.quiet).flatMap(p => p.at).filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)), (layout, x, y) => near(layout, x, y) && may(layout, x, y)));
                         if (spot) return spot;
                     }
                     for (const its of on) {
@@ -2690,7 +2691,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 };
                 const astray = () => !!it && !!spot && strange(it.layout, spot.x, spot.y) > STAGE_ASTRAY;
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
-                    const here = landOf({ layout: it.layout, x: spot.x, y: spot.y }), best = here ? search(true) : null, there = best ? landOf(best) : -1;
+                    const here = landOf({ layout: it.layout, x: spot.x, y: spot.y }), best = here ? search(lands[here]) : null, there = best ? landOf(best) : -1;
                     it.last = true;
                     // The land under it can have become another course's since: then it goes, even to no place at all.
                     const far = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH;
@@ -2710,7 +2711,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
                         missed.set(name, scene);
                         // The better place is taken: the old one will do.
-                        if (it?.leaves && at && spot && at[2] > NAME_LIMB[0] && free(it.layout, spot.x, spot.y, true) && !astray()) { it.leaves = false; nameFading = true; }
+                        if (it?.leaves && at && spot && at[2] > NAME_LIMB[0] && free(it.layout, spot.x, spot.y, true) && !astray()) { it.leaves = false; it.kept = true; nameFading = true; }
                         continue;
                     }
                     missed.delete(name);
