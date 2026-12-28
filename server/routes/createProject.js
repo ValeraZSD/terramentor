@@ -71,7 +71,7 @@ function screenFailure(record, error, said) {
         message: fromModel ? withAccountMark(text, record.responseBody) : text,
         ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
-        looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
+        looped: record.looped, emptyReply: record.emptyReply, finishReason: record.finishReason, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
         final: record.final, noModel: record.noModel,
         // Who refused or did not answer, so the screen names the provider and
