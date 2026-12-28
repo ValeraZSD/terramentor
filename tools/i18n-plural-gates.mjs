@@ -210,8 +210,35 @@ const SAME_SINCE_PLURAL_SWEEP = {
         // "завдання", "питання": -ння neuters again.
         'read about {{count}} settings',
         '{{count}} items$', 'feed questions'],
+    // Czech: no noun agrees with the count: an impersonal verb, a verb that is
+    // one form for one and many ("vrátí"), or a count after a colon.
+    cs: ['{{count}} coming back', '{{count}} could not be read', '{{count}} kept, because you studied or edited them',
+        '{{count}} not taken by the server', '{{fmt}} more come back after that.'],
+    // Hebrew "פי 3": a multiplier, not a counted noun; the button names no noun.
+    he: ['{{times}} times the standard speed', 'Show them now anyway'],
+    // Romanian: a present-tense verb is the same for one and for many
+    // ("necesită", "așteaptă"), and no noun follows the count.
+    ro: ['{{count}} needs your choice', '{{count}} wait for room in your account', '{{count}} wait for room on the server'],
+    // Swedish: a verb is one form for one and for many (är, kunde, kräver,
+    // väntar, kommer, har), and no noun follows the count.
+    sv: ['{{count}} coming back', '{{count}} are a kind of file that does not sync', '{{count}} could not be read', '{{count}} needs your choice',
+        '{{count}} not taken by the server', '{{count}} wait for room in your account', '{{count}} wait for room on the server',
+        '{{fmt}} more come back after that.', 'have never been forgotten.'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
+
+/** Words that are the same after 1 and after 3 in that language: Swedish neuters ending in a consonant (ett kort,
+ *  tre kort); Czech "sekce", "konverzace", the -ní neuters, "starší", "×" and "-krát" ("3krát"). Only right after
+ *  the number: "listade dokument {{count}} gång" counts "gång". */
+const SAME_WORD = {
+    sv: /\}\}\s(kort|flashkort|ord|svar|poäng|avsnitt|dokument|tecken|år|objekt|försök|kapitel|resultat)(?!\p{L})/u,
+    cs: /\}\}\s(sekce|konverzace|opakování|hlášení|vydání|starší)(?!\p{L})|\}\}(krát|×)/u,
+};
+assert(SAME_WORD.sv.test('{{count}} kort') && !SAME_WORD.sv.test('{{count}} ämne') && !SAME_WORD.sv.test('{{count}} kortlek')
+    && !SAME_WORD.sv.test('listade dokument {{count}} gång'),
+    'a word that stays the same lets its pair through, only as a whole word and only when it is the one counted');
+assert(SAME_WORD.cs.test('{{count}}krát') && !SAME_WORD.cs.test('{{count}} téma') && !SAME_WORD.cs.test('{{count}} opakovánís'),
+    '...in Czech too ("3krát" and "opakování" pass, "téma" does not)');
 
 const exemptBy = (base, entry) => (entry.endsWith('$') ? base === entry.slice(0, -1) : base.startsWith(entry));
 
@@ -232,6 +259,7 @@ for (const loc of [...locales, 'en']) {
         const flat = bases.filter((b) => {
             if (exempt.some((p) => exemptBy(b, p))) return false;
             const one = d[`${b}_${rules.select(1)}`];
+            if (one !== undefined && SAME_WORD[loc]?.test(one)) return false;
             return one !== undefined && one === d[`${b}_${rules.select(3)}`];
         });
         assert(
