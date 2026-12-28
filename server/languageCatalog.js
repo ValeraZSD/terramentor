@@ -39,3 +39,20 @@ export const LANGUAGES = [
     { code: 'vi', name: 'Vietnamese', endonym: 'Tiếng Việt', scripts: [] },
     { code: 'id', name: 'Indonesian', endonym: 'Bahasa Indonesia', scripts: [] },
 ];
+
+/**
+ * The catalog's language for a name or code somebody wrote ("nl", "Dutch",
+ * "Nederlands", "nl (Dutch)", "en-GB"), or null.
+ * @param {unknown} raw
+ */
+export function readLanguage(raw) {
+    const said = String(raw ?? '').trim().toLowerCase();
+    if (!said) return null;
+    const tries = [said, said.replace(/\s*\(.*$/, ''), said.replace(/^([a-z]{2})[-_].*$/, '$1')];
+    for (const one of tries) {
+        const code = one === 'no' ? 'nb' : one;
+        const found = LANGUAGES.find(l => [l.code, l.name.toLowerCase(), l.endonym.toLowerCase()].includes(code));
+        if (found) return found;
+    }
+    return null;
+}

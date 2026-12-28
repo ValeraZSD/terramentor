@@ -53,7 +53,10 @@ const projectSummarySql = () => `
         COALESCE(fc.due_flashcard_count, 0) as due_flashcard_count,
         COALESCE(cc.card_count, 0) as card_count,
         COALESCE(cc.seen_card_count, 0) as seen_card_count,
-        COALESCE(ph.phase_count, 0) as phase_count
+        COALESCE(ph.phase_count, 0) as phase_count,
+        -- A word list of it still waits for words or meanings
+        -- (server/wordListDeck.js): with no card yet it is a deck all the same.
+        EXISTS (SELECT 1 FROM settings s WHERE s.key = 'word_list_pending_' || p.uuid) as list_waiting
     FROM live_projects p
     LEFT JOIN (
         SELECT n.project_id,

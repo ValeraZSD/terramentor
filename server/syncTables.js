@@ -272,7 +272,7 @@ export const LOOSE_POINTERS = Object.freeze({
     review_log: { reclaimed_from: 'flashcards' },
     answer_log: { instrument_id: 'instruments' },
     assistant_edits: {
-        target_id: { by: 'kind', tables: { project: 'projects', outline: 'projects', topic: 'nodes', link: 'nodes', attachment: 'chat_attachments' } },
+        target_id: { by: 'kind', tables: { project: 'projects', outline: 'projects', topic: 'nodes', link: 'nodes', attachment: 'chat_attachments', word_list: 'projects' } },
     },
 });
 

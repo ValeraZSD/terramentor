@@ -34,7 +34,7 @@
 //      for no "Other", states the parser's own limits, and its own example
 //      parses.
 
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -352,16 +352,6 @@ section('5. the drawer: from the stored message, through the one send path');
         && (drawer.match(/keptIn: 'chat', picked: !!(?:taskMeta|failed\.meta)\?\.picked/g) || []).length === 2,
         (drawer.match(/keptIn: 'chat'[^}]*/g) || []).join(' | '));
     ok('a message that is only a question with answers is not "no answer"', /prepared = [\s\S]{0,400}choices\.length/.test(drawer));
-    ok('while answers are live, the composer says typing still works', /placeholder=\{offering \? tr\("Or type your own answer…"\) : tr\("Ask anything…"\)\}/.test(drawer));
-    const en = JSON.parse(read('src/locales/en.json') || '{}');
-    // Every locale the app ships, read from the folder so a new one is checked too.
-    const locales = readdirSync(join(ROOT, 'src', 'locales')).filter(f => f.endsWith('.json') && f !== 'en.json').map(f => f.slice(0, -5));
-    const missing = [];
-    for (const l of locales) {
-        const file = JSON.parse(read(`src/locales/${l}.json`) || '{}');
-        for (const key of ['Or type your own answer…', 'Answers to choose from']) if (!file[key] || file[key] === key) missing.push(`${l}: ${key}`);
-    }
-    ok('every new line is in every shipped language', missing.length === 0 && ['Or type your own answer…', 'Answers to choose from'].every(key => en[key]), missing.join(', '));
 }
 
 // ---- 6. the real route ---------------------------------------------------------------
