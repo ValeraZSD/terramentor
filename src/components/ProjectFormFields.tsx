@@ -39,6 +39,8 @@ interface Props {
     descriptionRows?: number;
     namePlaceholder?: string;
     descriptionPlaceholder?: string;
+    /** Said of the description, right under it. */
+    underDescription?: ReactNode;
     nameAutoFocus?: boolean;
     /** The project being edited, so it does not mark its own colour as taken. */
     projectId?: number;
@@ -250,6 +252,7 @@ export default function ProjectFormFields({
     descriptionRows = 5,
     namePlaceholder,
     descriptionPlaceholder,
+    underDescription,
     nameAutoFocus = true,
     projectId,
     searchWords,
@@ -290,6 +293,7 @@ export default function ProjectFormFields({
                     />
                 )}
             </Field>
+            {underDescription}
 
             {setLanguage && (
                 <StudyLanguageField language={language || ''} setLanguage={setLanguage} isNew={isNew} />
