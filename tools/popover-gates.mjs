@@ -643,8 +643,8 @@ section('4. what floats from a button stacks above every dialog that can hold it
         check('…and what is named as above it is above it', notAbove.length === 0, notAbove.join(', '));
         const search = read('src/components/SearchBar.tsx');
         const layerIn = (src, re) => zOf(re.exec(src)?.[0] ?? '') ?? 0;
-        const control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\]/), below = Number(/\.under-lists \{\s*z-index: (\d+)/.exec(read('src/index.css'))?.[1]);
-        check('…the talk\'s control stands over every dialog and the search', control > highest && control > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT, `${control}`);
+        const control = layerIn(read('src/components/talk/TalkFloat.tsx'), /fixed z-\[\d+\] under-lists\b/), hint = layerIn(read('src/components/talk/TalkGuide.tsx'), /fixed z-\[\d+\] under-lists\b/), below = Number(/body:has\([^{]*\) \.under-lists \{\s*z-index: (\d+)/.exec(read('src/index.css'))?.[1]);
+        check('…the talk\'s control stands over every dialog and the search', control > highest && control > layerIn(search, /fixed inset-0 z-\[\d+\]/) && control > FLOAT && hint === control, `${control}, its hint ${hint}`);
         check('…and, with a list open, under the list but still over the dialogs (a bottom sheet lies over it)', below < FLOAT && below > highest, `${below}, dialogs up to ${highest}`);
         check('…the running talk\'s panel opens over the search, not behind it',
             layerIn(read('src/components/talk/TalkFloat.tsx'), /layer="[^"]+"/) > layerIn(search, /fixed inset-0 z-\[\d+\]/));
