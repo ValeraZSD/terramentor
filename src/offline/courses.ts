@@ -89,7 +89,7 @@ export function heldCourses(): readonly HeldCourse[] {
 }
 
 const watchers = new Set<() => void>();
-/** Told when the courses on this device may have changed, in this tab or in another. */
+/** Told when the courses on this device may have changed, or whether it is signed in, in this tab or in another. */
 export function onCoursesChange(fn: () => void): () => void {
     watchers.add(fn);
     return () => { watchers.delete(fn); };
@@ -165,6 +165,7 @@ function word(): Word {
 }
 function say(is: Word['is'], n = word().n + 1): void {
     try { window.localStorage.setItem(SHUT, `${n} ${is}`); } catch { /* the disk has it */ }
+    for (const w of watchers) w();
 }
 const writeWord = (s: Stores) => s('state').put({ name: SHUT_ROW, ...word() });
 /** The courses that are kept, and in the same write the names of all: they stay for as long as a course does. */
@@ -533,7 +534,7 @@ async function dropLost(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
-    window.addEventListener('storage', (e) => { if (e.key === LIST || e.key === null) for (const w of watchers) w(); });
+    window.addEventListener('storage', (e) => { if (e.key === LIST || e.key === SHUT || e.key === null) for (const w of watchers) w(); });
     // In `writing`: what another tab writes meanwhile comes after this, or is in it.
     if (tabs) tabs.onmessage = () => void writing(async () => { if (disk) take(await disk('readonly', ['courses'], s => s('courses').getAll() as IDBRequest<HeldCourse[]>)); })
         .catch((e) => { console.error('[courses] the list of another tab could not be read:', e); });
