@@ -465,17 +465,18 @@ function RunScreen({ run }: { run: CreationRun }) {
     const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
     // The way on has two places, one under the other, kept from the start: a button that is there never
     // moves for the one that comes. Start Studying is the upper one, and what may be said or opened
-    // instead is under it. Only a course that had no lesson yet when it ended keeps Go to Course on top.
-    const courseFirst = useRef(false);
-    if (foot === 'finished' && firstLesson === false && !landing) courseFirst.current = true;
+    // instead is under it. Only a course known to have no lesson when it ended has Go to Course on top, for good.
     const offersStudy = foot === 'live-study' || foot === 'finished-study';
+    const studyFirst = useRef(false), courseFirst = useRef(false);
+    if (offersStudy && !courseFirst.current) studyFirst.current = true;
+    if (foot === 'finished' && firstLesson === false && !landing && !studyFirst.current) courseFirst.current = true;
     const offersCourse = (foot === 'finished' || foot === 'finished-study') && !landing;
     const place = (top: boolean) => {
-        const at = cx('col-start-1 w-60 max-w-full animate-fade-in', top ? 'row-start-1' : 'row-start-2');
+        const at = cx('col-start-1 w-60 self-start max-w-full animate-fade-in', top ? 'row-start-1' : 'row-start-2');
         return top ? { variant: 'primary', size: 'lg', className: at } as const : { ...plain, className: cx(at, hover) };
     };
     const studyButton = offersStudy && <Button key="study" {...place(!courseFirst.current)} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
-    const courseButton = offersCourse && <Button key="course" {...place(courseFirst.current || !offersStudy)} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>;
+    const courseButton = offersCourse && <Button key="course" {...place(courseFirst.current)} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>;
     /** Failed with not one part written: there is no half course to open. */
     const nothingMade = run.status === 'error' && !m.tree.length;
     const again = (how: 'primary' | 'plain') => {

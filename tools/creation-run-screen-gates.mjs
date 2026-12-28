@@ -639,20 +639,29 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is the same button, with the focus on it, in its place, when Go to Course comes up under it',
         !!button('Go to Course') && button('Start Studying') === study && doc.activeElement === study && study.className === placed && slot('Go to Course') === 2, names().join());
+    let moves = 0;
+    /** The lesson writer moves on, and the screen asks again. */
+    const lessonNow = async (yes) => {
+        globalThis.__lesson = yes;
+        globalThis.__store.aiTasks = [{ id: 'w', kind: 'feed', status: 'running', progress: { percent: ++moves } }];
+        await patchRun({ leftOut: [] });
+        await elapse(400);
+    };
     let written;
     await show({ status: 'complete', tree: course(4) }, { lesson: new Promise(r => { written = r; }), landed: 4 });
-    const alone = names().join(), toCourse = button('Go to Course');
+    const alone = names().join(), toCourse = button('Go to Course'), waited = slot('Go to Course');
     toCourse?.focus();
     written(true);
     await elapse(400);
-    check('...and so is Go to Course, when it was there first', !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse, `${alone} / ${names().join()}`);
+    check('...and so is Go to Course, when it was there first', !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse && waited === slot('Go to Course') && slot('Start Studying') === 1, `${alone} / ${names().join()}`);
+    await lessonNow(false);
+    const without = [!!button('Start Studying'), slot('Go to Course')].join();
+    await lessonNow(true);
+    check('...and a lesson taken back and written again moves neither', without === 'false,2' && slot('Go to Course') === 2 && slot('Start Studying') === 1, without);
 
     await show({ status: 'complete', tree: course(4) }, { lesson: false, landed: 4 });
     const onTop = slot('Go to Course');
-    globalThis.__lesson = true;
-    await act(async () => { globalThis.__store.aiTasks = [{ id: 'w', kind: 'feed', status: 'running', progress: { percent: 2 } }]; });
-    await patchRun({ leftOut: [] });
-    await elapse(400);
+    await lessonNow(true);
     check('...and a lesson written after the end comes under Go to Course, which stays', onTop === 1 && slot('Go to Course') === 1 && slot('Start Studying') === 2, `${onTop} ${slot('Go to Course')} ${slot('Start Studying')}`);
     globalThis.__store.aiTasks = [];
     const note = () => [...dialog().querySelectorAll('p')].filter(p => /carries on/.test(p.textContent) && !p.getAttribute('aria-hidden')).map(p => p.textContent).join('|');
