@@ -42,10 +42,12 @@ const MODULES = new Set([...STAGE_LIBRARIES, ...THREE_ADDONS.map((a) => ADDON + 
 // shown there.
 const STAGE_MARK = '<!--stage:3-->';
 
+/** @param {string} html */
 export function markStageBuild(html) {
-    return html.replaceAll(STAGE_MARK, '').replace(/^(?:\s*<!doctype[^>]*>)?/i, (doctype) => doctype + STAGE_MARK);
+    return html.replaceAll(STAGE_MARK, '').replace(/^(?:\s*<!doctype[^>]*>)?/i, (/** @type {string} */ doctype) => doctype + STAGE_MARK);
 }
 
+/** @param {unknown} html */
 export function isStageBuild(html) {
     return /^\s*(?:<!doctype[^>]*>)?<!--stage:3-->/i.test(String(html ?? ''));
 }
@@ -54,7 +56,10 @@ export function isStageBuild(html) {
 // starts (so not in a comment's prose), and `import('…')` anywhere.
 const SPECIFIER = /((?<=(?:^|[;}\n])\s*)(?:import\b\s*(?:[\w$*{][^'"`;()]*?\bfrom\s*)?|export\s*(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*)|\bimport\s*\(\s*)(['"`])([^'"`\n]+)\2/g;
 
-/** The bare name behind a CDN address or an alias a model writes from habit, or the name unchanged. */
+/**
+ * The bare name behind a CDN address or an alias a model writes from habit, or the name unchanged.
+ * @param {string} specifier
+ */
 export function stageModuleName(specifier) {
     let s = String(specifier).trim();
     const cdn = /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net\/npm|unpkg\.com|esm\.sh|cdn\.skypack\.dev|esm\.run|ga\.jspm\.io\/npm:|cdnjs\.cloudflare\.com\/ajax\/libs)\/?(.+)$/i.exec(s);
@@ -69,9 +74,13 @@ export function stageModuleName(specifier) {
     return specifier;
 }
 
-/** Only script text is read for imports: the word in a sentence on the page is not one. */
+/**
+ * Only script text is read for imports: the word in a sentence on the page is not one.
+ * @param {string} html
+ * @param {(code: string) => string} edit
+ */
 function inScripts(html, edit) {
-    return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (_all, open, body, close) => {
+    return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (/** @type {string} */ _all, /** @type {string} */ open, /** @type {string} */ body, /** @type {string} */ close) => {
         const code = edit(body);
         // A script that imports runs only as a module, whether or not it says so.
         const module = /(?:^|[;}\n])\s*import\b\s*[\w$*{'"]/.test(code) && !/\btype\s*=/i.test(open);
@@ -82,9 +91,12 @@ function inScripts(html, edit) {
 /**
  * The document with every import written by the name the frame knows, and what
  * it imports. `unknown` names what the frame does not have.
+ * @param {string} html
  */
 export function stageImports(html) {
+    /** @type {Set<string>} */
     const modules = new Set();
+    /** @type {Set<string>} */
     const unknown = new Set();
     const out = inScripts(html, (code) => code.replace(SPECIFIER, (_all, head, quote, spec) => {
         const name = stageModuleName(spec);
@@ -96,7 +108,10 @@ export function stageImports(html) {
     return { html: out, modules: [...modules], unknown: [...unknown] };
 }
 
-/** The libraries (not add-ons) a list of modules needs. */
+/**
+ * The libraries (not add-ons) a list of modules needs.
+ * @param {string[]} modules
+ */
 export function stageLibrariesOf(modules) {
     return STAGE_LIBRARIES.filter((lib) => modules.some((m) => m === lib || (lib === 'three' && m.startsWith(ADDON))));
 }

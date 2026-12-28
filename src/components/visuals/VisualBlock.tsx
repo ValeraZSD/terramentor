@@ -105,15 +105,14 @@ const settleWidth = (w: number, prev: number): number => {
 };
 
 /**
- * One line of a scene brief to show while it is not yet drawn: the `Shows:`
- * line if the author wrote one, else the first sentence. Long enough to say
+ * One line of a brief to show while it is not yet drawn: what a widget makes
+ * clear (`Objective:`), what a scene shows (`Shows:`), else the first sentence. Long enough to say
  * what the picture will be about, short enough to stay one line on a phone.
  */
 export function briefSummary(code: string, max = 160): string {
     const lines = code.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    // A scene brief says what it shows on `Shows:`; a widget spec says what it
-    // teaches on `Objective:` (its `Title:` is a label, not a sentence).
-    const lead = lines.find(l => /^shows\s*:/i.test(l)) || lines.find(l => /^objective\s*:/i.test(l));
+    // A widget's request has both, and its `Shows:` is written for the builder.
+    const lead = lines.find(l => /^objective\s*:/i.test(l)) || lines.find(l => /^shows\s*:/i.test(l));
     const text = (lead ? lead.replace(/^(?:shows|objective)\s*:\s*/i, '') : (lines[0] || '').replace(/^title\s*:\s*/i, '')).replace(/\s+/g, ' ');
     if (text.length <= max) return text;
     const cut = text.slice(0, max);

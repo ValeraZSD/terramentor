@@ -44,8 +44,10 @@ WHAT MAKES IT GOOD
 /** Of the document being fixed or improved. The largest build measured was 48 kB. */
 const PREVIOUS_HTML_CAP = 90_000;
 
+/** @param {string} spec */
 const request = (spec) => `The tutor's request:\n${spec}\n\nIt says what has to be understood. Take its facts and formulas seriously and check them; do more than it asks for where that makes the idea plainer.`;
 
+/** @param {string} html */
 const previous = (html) => (html.length > PREVIOUS_HTML_CAP ? `${html.slice(0, PREVIOUS_HTML_CAP)}\n…(truncated)…` : html);
 
 /**
@@ -55,6 +57,9 @@ const previous = (html) => (html.length > PREVIOUS_HTML_CAP ? `${html.slice(0, P
  * works. `improve` asks for a better version of a build that runs, with the
  * learner's own words when they left any and, where the model can see, a
  * picture of what the build looks like now.
+ *
+ * @param {string} spec
+ * @param {{ error?: string, previousHtml?: string, improve?: boolean, note?: string, seen?: boolean }} [about]
  */
 export function widgetCompilePrompt(spec, { error = '', previousHtml = '', improve = false, note = '', seen = false } = {}) {
     const last = previousHtml ? `\n\nYour page so far:\n\n${previous(previousHtml)}` : '';
