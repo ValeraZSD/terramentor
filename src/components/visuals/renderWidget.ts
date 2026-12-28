@@ -536,7 +536,7 @@ function mountWidget(
         return b;
     };
     const status = document.createElement('div');
-    status.className = 'mr-auto text-sm text-muted tabular-nums';
+    status.className = 'me-auto text-sm text-muted tabular-nums';
     status.setAttribute('role', 'status');
     status.textContent = note;
     let otherButton: HTMLButtonElement | null = null;
