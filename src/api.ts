@@ -351,7 +351,7 @@ function noteEvidenceWrite(url: string, options?: RequestInit) {
 
 /** The writes that tell who counts what is due (`dueChanged`): a course's status or schedule, a course, topic or card deleted or brought back, a topic added or moved, a check, an import, an update, a report, days off and how the reviews after them are shared out.
  *  A review and a change of a topic say it themselves (store.ts, `updateNode`): most of them move nothing. */
-const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/(authoring\/material|mastery\/mastery-check)$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?|breaks(\/\d+\/(end|study)|\/spread(\/undo)?|\/more)?)$|^DELETE \/(breaks|covered-pictures)\/\d+(\?whole=1)?$/;
+const DUE_WRITE = /^(PUT|DELETE) \/projects\/\d+$|^(POST|DELETE) \/projects\/\d+\/schedule$|^POST \/projects\/\d+\/(authoring\/material|mastery\/mastery-check)$|^DELETE \/(nodes|ai\/flashcards|item-reports)\/\d+$|^PUT \/nodes\/(reorder|\d+\/move)$|^POST \/(nodes|nodes\/\d+\/(wrap|undo-move)|deleted\/.+\/restore|import(\/bundle|\/anki\/commit)?|item-reports|course-updates\/(commit|\d+\/undo)|assistant\/edits(\/\d+\/undo)?|breaks(\/\d+\/(end|study)|\/spread(\/undo)?|\/more)?)$|^DELETE \/breaks\/\d+(\?whole=1)?$|^(PUT|DELETE) \/covered-pictures\/\d+$/;
 /** What of a topic decides whether, and on which day, the plan has it. */
 const PLANNED_BY = ['status', 'is_note', 'estimated_weight', 'position', 'parent_id'] as const;
 

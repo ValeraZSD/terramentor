@@ -145,7 +145,8 @@ function page({ native = null, extension = null, kept = null, look = null, answe
         p.fetched.push([String(url), init.method ?? 'GET', init]);
         const { status = 200, body: said = {}, headers = {} } = answer(String(url), init);
         // A page that keeps an answer asks what this server can date before it sends it.
-        const body = /\/api\/build$/.test(url) && status === 200 && !Object.keys(said).length ? { buildId: 'own-build', answerTimes: 2 } : said;
+        const body = /\/api\/build$/.test(url) && status === 200 && !Object.keys(said).length ? { buildId: 'own-build', answerTimes: 2 }
+            : /\/api\/projects$/.test(url) && status === 200 && !Object.keys(said).length ? [] : said;
         // As server/answerTime.js: a taken answer that carries its name is said to be recorded.
         const word = status === 200 && new Headers(init.headers).has('X-Answer') ? { 'X-Answer-Outcome': 'recorded' } : {};
         const res = new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { ...word, ...headers } });
@@ -416,8 +417,9 @@ section('signed out');
     woke = true;
     pauses.push(await retry(4000));
     await wait(100);
+    // The start, one more at once because the server itself is there, and the three after a pause.
     const asked = asks();
-    check('a start that got no answer about signing in opens, and asks again until it has one', [opened, pauses, auth().authExtra.site, auth().authenticated, asked], [[true, undefined], [1000, 2000, 4000], true, true, 4]);
+    check('a start that got no answer about signing in opens, and asks again until it has one', [opened, pauses, auth().authExtra.site, auth().authenticated, asked], [[true, undefined], [1000, 2000, 4000], true, true, 5]);
     check('  and no more after that', again.some(([, ms]) => ms === 8000), false);
 
     const p = await gate({});
@@ -828,7 +830,8 @@ section('uploads');
     const pieces = p.named('uploadPart').map(([, { part, base64 }]) => [part, Buffer.from(base64, 'base64')]);
     check('  in pieces, in order and whole', [pieces.map(([part, b]) => [part, b.length]), Buffer.concat(pieces.filter(([part]) => part === 0).map(([, b]) => b)).equals(bytes), String(pieces.at(-1)?.[1])], [[[0, MIB], [0, MIB], [0, 5], [2, 2]], true, 'ab']);
     await p.g.api.importBundle(new p.w.File(['x'], 'a.zip'));
-    check('  and a write that moves what is due is told', plans, ['plan']);
+    await p.g.api.updateCoverSet(5, {}).catch(() => { });
+    check('  and a write that moves what is due is told, a picture with fewer parts too', plans, ['plan', 'plan']);
 
     site.answers = [{ status: 403, headers: { ...site.headers, 'X-Model-Permission': 'needed' }, body: '{"error":"Not yet"}' }];
     let asked = 0;
