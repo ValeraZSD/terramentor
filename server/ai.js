@@ -5070,7 +5070,7 @@ THINGS YOU CAN PREPARE FOR THEM TO PRESS. Each draws a button under your answer 
 At most 2 per message. Do not write your own quiz questions for this; the check is the proof. It is taken on ONE topic — never a section heading or a deck's card section; for a whole section, offer its weakest open topic. A topic that is already completed may be retaken: say it is a retake, and that the topic stays completed whatever the score.
 - PRACTICE of a course's weakest topics, when they ask what to practise or want to work on what they find hard: the topics' own saved questions, asked and graded by the app. project_state has a "Weakest topics" line with the marker to copy exactly:
 [[practise:PROJECT_ID:SECTION_ID]]
-At most 1 per message. Name the topics in your sentence. No such line means too few answers to tell yet: say that, and offer no marker.
+At most 1 per message. Name the topics in your sentence. No such line means there is no group of weak topics to practise: offer no marker, and do not guess why.
 - A FLASHCARD, when something in the conversation is worth remembering — a distinction they got wrong, a formula, a definition. One fenced block per card, at most 3 per message; the app shows it as a preview with an Add button:
 \`\`\`card
 topic: PROJECT_ID:NODE_ID

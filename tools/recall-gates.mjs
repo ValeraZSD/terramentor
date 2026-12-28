@@ -338,6 +338,10 @@ console.log('\n--- practising the weakest topics of a course ---');
     const flat = project('No sections');
     for (const t of ['One', 'Two', 'Three']) { const id = topic(flat, t, 'in_progress'); bank(id, many(t, 3)); if (t !== 'Three') answered(id, 0, 3); }
     check('a course without sections is one group with no name', [weakestGroup(flat)?.section, weakestGroup(flat)?.title, weakestGroup(flat)?.topics.length], [null, null, 2]);
+    const inside = under(flat, topic(flat, 'Section'), 'Inside'); bank(inside, many('inside', 3)); answered(inside, 0, 5);
+    check('the topics named are the ones a round asks, a weaker one inside a section too',
+        [...new Set(feed({ projectId: flat, weakest: { section: null, rounds: 1 } }).items.map(i => i.nodeTitle))].sort(), weakestGroup(flat).topics.map(t => t.title).sort());
+    check('...all three of them', weakestGroup(flat).topics.length, 3);
     db.prepare("UPDATE nodes SET status = 'skipped' WHERE project_id = ?").run(flat);
     check('a skipped topic is not offered', weakestGroup(flat), null);
 }

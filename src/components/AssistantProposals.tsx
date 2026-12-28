@@ -105,14 +105,14 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
 }
 
 /** Practice of a course's weakest topics, the course page's own button. */
-export function PracticeButton({ practice }: { practice: PracticeTarget | null }) {
+export function PracticeButton({ practice, onOpen }: { practice: PracticeTarget | null; onOpen: () => void }) {
     const { t } = useTranslation();
     const course = useStore(s => s.projects.find(p => p.id === practice?.projectId));
     const practiseWeakest = useStore(s => s.practiseWeakest);
     if (!practice || !course) return null;
     return (
         <Button className="max-w-full self-start" icon={<Dumbbell className="w-4 h-4 shrink-0" aria-hidden="true" />} title={course.name}
-            onClick={() => practiseWeakest(course.id, practice.section)}>
+            onClick={() => { practiseWeakest(course.id, practice.section); onOpen(); }}>
             <span className="min-w-0 truncate">{t("Practise your weakest topics")}</span>
         </Button>
     );

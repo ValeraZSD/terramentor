@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { PaceVerdict, WeakestTopics } from '../../types';
+import { isolate } from '../../utils/direction';
 import { listFormat } from '../../utils/locale';
 import { todayStr } from '../../utils/tree';
 import { VerdictPill, finishBy, shortDay, verdictLine } from '../plan/verdict';
@@ -92,8 +93,8 @@ export function CourseStanding({ projectId, done, total, percent, verdict, deadl
             {weakest && (
                 <div data-weakest="" className="mt-gutter flex flex-wrap items-center gap-x-section gap-y-stack border-t border-line pt-gutter">
                     <div className={ACTION_LINE_TEXT}>
-                        <p className="text-body font-medium text-strong">{weakest.title ? t("Weakest so far: {{section}}", { section: weakest.title }) : t("Weakest so far")}</p>
-                        <p className="text-help text-secondary">{listFormat(weakest.topics.map(topic => topic.title))}</p>
+                        <p className="text-body font-medium text-strong">{weakest.title ? t("Weakest so far: {{section}}", { section: isolate(weakest.title) }) : t("Weakest so far")}</p>
+                        <p className="text-help text-secondary">{listFormat(weakest.topics.map(topic => isolate(topic.title)))}</p>
                     </div>
                     <ActionLine>
                         <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseWeakest(projectId, weakest.section)}>

@@ -906,6 +906,8 @@ let feedSeq = 0;
 let lessonRetrySeq = 0;
 /** Practice presses on the open finished topic's page; every load starts at none. */
 let feedPractice: FeedPractice | null = null;
+/** More practice was pressed and its questions are on their way. */
+let moreAsked = false;
 /**
  * A next or pulled page merged into the stream (`placeCheckpoints`). Cards on
  * screen never move, except that a lesson the page was waiting on goes where
@@ -1323,6 +1325,8 @@ interface AppState {
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
+    /** Saved answers to questions by card, right or not; one the grader could not mark is left out. */
+    feedMarks: Record<string, boolean>;
     /** Whether each end-of-topic card last drew a filled button, by card key. */
     endCardFilled: Record<string, boolean>;
     setEndCardFilled: (key: string, filled: boolean) => void;
@@ -1904,6 +1908,7 @@ export const useStore = create<AppState>((set, get) => ({
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
+    feedMarks: {},
     endCardFilled: {},
     setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
         : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
@@ -2919,6 +2924,7 @@ export const useStore = create<AppState>((set, get) => ({
             ? { feedLoading: true, feedLoadError: null, feedScope: scope }
             : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedWeakest: null, feedReplacedKeys: [] });
         feedPractice = null;
+        moreAsked = false;
         const before = heldNow();
         const missedBefore = missedSeq;
         try {
@@ -3115,6 +3121,7 @@ export const useStore = create<AppState>((set, get) => ({
             const held = await before;
             const here = answeredHere(res, held);
             if (seq !== feedSeq) return;
+            moreAsked = false;
             fromHere.feed ||= fromDevice(res);
             const seen = new Set(exclude);
             const fresh = here.cards.filter(c => !seen.has(c.key));
@@ -3146,8 +3153,15 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLoadError: null,
                 };
             });
-        } catch {
-            if (seq === feedSeq) set({ feedLoading: false });
+        } catch (e) {
+            if (seq !== feedSeq) return;
+            set({ feedLoading: false });
+            // Pressed, so its failure is said, and the next press asks for the same round.
+            if (moreAsked && feedPractice) {
+                moreAsked = false;
+                feedPractice = { ...feedPractice, rounds: feedPractice.rounds - 1 };
+                get().addToast('error', i18n.t("Couldn't load these questions"), messageOf(e));
+            }
         }
     },
 
@@ -3176,6 +3190,8 @@ export const useStore = create<AppState>((set, get) => ({
 
     practiseMore: () => {
         // The page came with its first round.
+        if (moreAsked) return;
+        moreAsked = true;
         feedPractice = { nodeId: null, rounds: (feedPractice?.rounds ?? 1) + 1 };
         void get().pullFeedUpdates({ force: true });
     },
@@ -3303,6 +3319,8 @@ export const useStore = create<AppState>((set, get) => ({
                 kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,
                 body: { key, ...payload, attemptId }, node: topicName(payload.nodeId) ?? undefined, shown,
             });
+            const { result } = payload;
+            if (result && !result.unsure) set(state => ({ feedMarks: { ...state.feedMarks, [key]: result.correct === true } }));
             return true;
         } catch (e: unknown) {
             // The server refused it: the card opens again, so the learner can
@@ -3561,6 +3579,11 @@ export const useStore = create<AppState>((set, get) => ({
         // WORKSPACE
         if (projectId == null || Number.isNaN(projectId)) { get()._navigate?.('/'); return; }
         const wsView = VALID_WORKSPACE_VIEWS.has(workspaceView) ? workspaceView : 'dashboard';
+        // Practice is asked anew each time its page is opened: the round left
+        // behind is answered, and the weakest topics may be others by now.
+        if (wsView === 'practice' && get().workspaceView !== 'practice' && get().feedScope?.kind === 'practice') {
+            set({ feedScope: null, feedCards: [], feedWeakest: null });
+        }
         // Switch the shell to workspace up front so the header updates immediately,
         // even while a cold deep-link is still loading its data below.
         if (get().view !== 'workspace' || get().workspaceView !== wsView) {

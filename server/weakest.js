@@ -49,10 +49,10 @@ function askableNow(topic) {
 }
 
 /**
- * Every weak topic of a course, weakest first.
+ * Every weak topic of a course, weakest first; none when fewer than `least`.
  * @returns {{ nodeId: number, title: string, status: string, score: number, parentId: number | null, askable: (q: any) => boolean }[]}
  */
-function weakTopics(projectId, gate) {
+function weakTopics(projectId, gate, least = 1) {
     if (!projectTeaches(projectId)) return [];
     const answered = stmt(`
         SELECT n.id AS nodeId, n.title, n.status, n.parent_id AS parentId
@@ -60,17 +60,17 @@ function weakTopics(projectId, gate) {
         WHERE n.project_id = ? AND ${WORK_LEAF} AND COALESCE(n.status, 'not_started') <> 'skipped'
           AND (SELECT SUM(total) FROM mastery_evidence WHERE node_id = n.id AND ${PROVING_EVIDENCE_SQL}) >= ?
     `).all(projectId, FEW_ANSWERS);
-    if (!answered.length) return [];
-    const banks = banksOfProject(projectId);
-    const weak = [];
+    if (answered.length < least) return [];
+    const low = [];
     for (const topic of answered) {
         const { eligible, shown_score: score } = checkMasteryEligibility(topic.nodeId, gate.threshold, gate.checkPass);
         if (eligible || score >= gate.threshold) continue;
-        const askable = askableNow(topic);
-        if (!banks.get(topic.nodeId)?.some(b => !isUnverified(b.question) && askable(b.question))) continue;
-        weak.push({ ...topic, score, askable });
+        low.push({ ...topic, score, askable: askableNow(topic) });
     }
-    return weak.sort((a, b) => a.score - b.score || a.nodeId - b.nodeId);
+    // The saved questions are read last: most of a course is not low.
+    if (low.length < Math.max(least, 1)) return [];
+    const banks = banksOfProject(projectId);
+    return low.filter(t => banks.get(t.nodeId)?.some(b => !isUnverified(b.question) && t.askable(b.question))).sort((a, b) => a.score - b.score || a.nodeId - b.nodeId);
 }
 
 /** Each topic's sections, the nearest first. */
@@ -90,7 +90,7 @@ function sectionsAbove(projectId) {
  * @returns {{ section: number | null, title: string | null, topics: { nodeId: number, title: string }[] } | null}
  */
 export function weakestGroup(projectId, gate = getGateConfig()) {
-    const weak = weakTopics(projectId, gate);
+    const weak = weakTopics(projectId, gate, 2);
     if (weak.length < 2) return null;
     const above = sectionsAbove(projectId);
     const paths = new Map(weak.map(t => [t, above(t)]));
@@ -103,7 +103,8 @@ export function weakestGroup(projectId, gate = getGateConfig()) {
         }
         const average = (topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
         const [found] = [...groups].filter(([, topics]) => topics.length > 1).sort(([, a], [, b]) => average(a) - average(b));
-        if (found) return { section: found[0], title: titleOf(found[0]), topics: named(found[1]) };
+        // Named as the round asks them: with the weak topics of sections inside this one.
+        if (found) return { section: found[0], title: titleOf(found[0]), topics: named(found[0] == null ? weak : weak.filter(t => paths.get(t).includes(found[0]))) };
     }
     return null;
 }

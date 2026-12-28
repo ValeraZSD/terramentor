@@ -40,7 +40,7 @@ import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
 import { flashElement } from '../../utils/flash';
 import { useItemReports } from '../../utils/itemReportStore';
-import { feedRowRef } from '../../utils/itemReports';
+import { feedRowRef, questionRef } from '../../utils/itemReports';
 import OwnLine from '../ui/OwnLine';
 import { LoadFailedPage } from '../LoadFailed';
 
@@ -179,6 +179,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const studyProjectFeed = useStore(s => s.studyProject);
     const weakest = useStore(s => s.feedWeakest);
     const practiseMore = useStore(s => s.practiseMore);
+    const feedMarks = useStore(s => s.feedMarks);
+    // What the learner answered on this page of practice; a reported question counts neither way.
+    const marked = practising ? feedCards.filter(c => c.kind === 'question' && feedDone[c.key] && feedMarks[c.key] != null
+        && reportsByRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null) : [];
 
     // The background lesson generator's state, if it is working right now.
     // Selected as PRIMITIVES on purpose: the task list is replaced ~4×/s while
@@ -374,9 +378,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     useStudyClock(clockKey && !lookBack ? { nodeId: Number(clockNode), activity: clockActivity as StudyActivity } : null);
 
     // First load (deep-link/refresh straight to '/' before applyRoute fired).
-    // On the study page applyRoute loads the scoped stream itself.
+    // On the study and practice pages applyRoute loads the scoped stream itself.
     useEffect(() => {
-        if (studying) return;
+        if (studying || practising) return;
         if (!feedHeader && !feedLoading && feedCards.length === 0) void loadFeed();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -876,10 +880,11 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     // where its parts land; nothing more is appended below.
                     practising ? (
                         <div className="text-center py-6 space-y-3">
+                            {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedMarks[c.key]).length, total: marked.length })}</p>}
                             {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}
                             <div className="flex flex-wrap justify-center gap-2">
                                 {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={practiseMore}>{tr("More practice")}</Button>}
-                                <Button onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
+                                <Button variant={weakest?.left ? 'neutral' : 'primary'} onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
                             </div>
                         </div>
                     ) : generating && !revisitWriting ? (

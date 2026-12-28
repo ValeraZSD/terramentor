@@ -85,7 +85,7 @@ const tidy = (s: string) => s.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n'
 /** `[[check:3:41]]`, matched loosely and validated after, like `[[open:…]]`. */
 const CHECK_RE = /\[\[\s*check\s*:\s*([^\]:]*?)\s*:\s*([^\]:]*?)\s*\]\]/gi;
 /** `[[practise:3:41]]`: practice of a course's weakest topics, under one section or (`[[practise:3]]`) anywhere in it. */
-const PRACTICE_RE = /\[\[\s*practise\s*:\s*([^\]:]*?)\s*(?::\s*([^\]:]*?)\s*)?\]\]/gi;
+const PRACTICE_RE = /\[\[\s*practi[sc]e\s*:\s*([^\]:]*?)\s*(?::\s*([^\]:]*?)\s*)?\]\]/gi;
 const PARTIAL_MARKER_RE = /\[\[[a-z0-9:-]*\]?$/i;
 
 export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[]; practice: PracticeTarget | null } {

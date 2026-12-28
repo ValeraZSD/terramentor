@@ -2958,7 +2958,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 (utils/assistantWrites.ts). Nothing
                                                 here happens until they press it. */}
                                             <CheckButtons checks={splitChecks(m.content).checks} labels={labels} />
-                                            <PracticeButton practice={splitChecks(m.content).practice} />
+                                            <PracticeButton practice={splitChecks(m.content).practice} onOpen={() => { if (!docked) onClose(); }} />
                                             <CardProposals cards={writes.cards} labels={labels} turnKey={turnKey} />
                                             {/* An item on their screen it checked and
                                                 found wrong: Report sends the same
