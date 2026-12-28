@@ -192,7 +192,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const usage = emptyUsage();
     /** What the session may cost before it pauses; a Resume there allows `limitUsd` more. */
     let limit = limitUsd;
-    /** The number of the state that said the limit was reached while already paused: a Resume must have seen it. */
+    /** The number of the state that said the limit was reached: a Resume must have seen it. */
     let limitSeq = 0;
     /** Marks and sketches being looked for or drawn by the finder, by the teacher's call id. `stop` ends
      *  the request; `cleared`: every mark was cleared meanwhile. @type {Map<string, { stop: AbortController, from: number, cleared: boolean }>} */
@@ -336,8 +336,6 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if ('error' in call) return refuse(call.error);
         /** Draws a mark where the learner sees it and tells the teacher what landed. `picture`, `on`: the one its place is on, and its number. */
         const drawMark = async (/** @type {import('./tools.js').Mark} */ m, { on = sentNum, picture = lastSent, guessed = false, found = false } = {}) => {
-            // Nor one with a place of its own, which nothing was looked for.
-            if (held) return refuse(HELD_WHY);
             const mark = { ...m, id: `m${++markCount}` };
             /** @type {{ shown: boolean, element?: { role: string, name: string } | null, why?: string }} */
             let drawn = { shown: true };
@@ -361,6 +359,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
             return closeWhenHeard();
         }
+        // Said before "there is no picture": the hold is what took it away.
+        if (held && (call.kind === 'mark' || call.kind === 'sketch')) return refuse(HELD_WHY);
         if (call.kind === 'mark') {
             /** @type {import('./tools.js').Mark | null} */
             let placed = null;
@@ -534,7 +534,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         voiceEnds = 0;
         // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
         state = 'paused';
-        why = reason;
+        // Past the limit (a goodbye may go past it) every pause is the limit's, and Resume says what it
+        // allows. A closed window is asked for first; picking another then says so (`useWindow`).
+        why = usage.usd >= limit && reason !== 'window-gone' ? 'limit' : reason;
         // The page sends nothing while paused, so the last picture is from before the pause: it is
         // not sent again on resume, nor cropped for a closer look, once the learner has moved on.
         lastFrame = null;
@@ -546,9 +548,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         speaking = false;
         hearing = false;
         captionTurnOver = true;
-        record({ kind: 'state', state: 'paused', why: reason });
+        record({ kind: 'state', state: 'paused', why });
         sayState();
         pausedSeq = seq;
+        if (why === 'limit') limitSeq = seq;
         unmarkedPauseSeq = by ? 0 : seq;
     }
 
@@ -769,7 +772,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             windowNow = { app: w.app, title: w.title, key: w.key ?? null };
             if (waiting) { lastFrameN = 0; lastFrame = null; }
             // At the limit, picking a window is not a yes to spending more: Resume asks for that.
-            if (state === 'paused' && waiting && usage.usd >= limit) { why = 'limit'; sayState(); }
+            if (state === 'paused' && waiting && usage.usd >= limit) { why = 'limit'; sayState(); limitSeq = seq; }
             else if (state === 'paused' && waiting) api.resume();
             else sayState();
         },

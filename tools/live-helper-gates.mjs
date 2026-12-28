@@ -152,6 +152,15 @@ section('1. the protocol: what may pass between the server and the helper');
     ok('the strip\'s words from the page are taken, the rest in English', labels?.live === 'Le professeur regarde' && labels.end === P.STRIP_LABELS.end, JSON.stringify(labels));
     ok('a word the strip does not show is refused', P.readStripLabels({ live: 'x', script: '<b>' }) === null);
     ok('a label past 80 characters is refused', P.readStripLabels({ live: 'x'.repeat(81) }) === null);
+    // The strip's words as the page sends them, in every language: one too long and no session starts there.
+    const page = readFileSync(new URL('../src/components/live/useLiveTeacher.ts', import.meta.url), 'utf8');
+    const words = [...(page.match(/function stripLabels[\s\S]*?\n}/)?.[0] ?? '').matchAll(/(\w+): t\("([^"]+)"\)/g)];
+    const locales = new URL('../src/locales/', import.meta.url);
+    const refused = readdirSync(locales).filter(f => f.endsWith('.json')).filter(f => {
+        const said = JSON.parse(readFileSync(new URL(f, locales), 'utf8'));
+        return P.readStripLabels(Object.fromEntries(words.map(([, k, en]) => [k, said[en] ?? en]))) === null;
+    });
+    ok('the strip takes its words in every language', words.length === Object.keys(P.STRIP_LABELS).length && !refused.length, JSON.stringify([words.length, refused]));
     ok('no words at all is English', JSON.stringify(P.readStripLabels(undefined)) === JSON.stringify(P.STRIP_LABELS));
     ok('the key hint keeps its place for the key', P.STRIP_LABELS.keyHint.includes('{key}'));
     const look = P.readLook({ theme: 'dark', accent: '#0369a1', dir: 'rtl' });
