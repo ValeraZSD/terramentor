@@ -216,7 +216,9 @@ over the screens [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md) lists (not every
 it runs only on Windows). It needs Edge or Chrome: without one it skips and `npm test`
 still passes locally, showing `skip` instead of a count on the `tools/axe-gates.mjs` row; run
 `node tools/axe-gates.mjs` to see why. `a11y-lint-gates.mjs` runs oxlint's jsx-a11y rules over `src/`. Each
-has an allowlist that may only go down. What NVDA itself says is recorded by the **Screen
+has an allowlist that may only go down. On the same screens `axe-gates.mjs` also measures the layout
+(`tools/lib/layoutFaults.mjs`): a button that stops short of its column, a wrapped row with no shared
+edge or an icon off its middle fails it, and nothing is allowed. What NVDA itself says is recorded by the **Screen
 reader** workflow on a Windows runner ([docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)).
 
 The `tools/*-gates.mjs` scripts are the safety net. A new `*-gates.mjs` file is picked up by
