@@ -204,11 +204,11 @@ export default function App() {
     if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /><ModelPermissionHost /></>;
 
     const workspace = (
-        <RouteChunk name={k("Workspace")} load={importWorkspace} fallback={workspaceFallback} />
+        <RouteChunk name="Workspace" load={importWorkspace} fallback={workspaceFallback} />
     );
 
     return (
-        <ErrorBoundary componentName={k("Application")}>
+        <ErrorBoundary componentName="Application">
             <UpdatePrompt />
             <PasswordAgainDialog />
             <ModelPermissionHost />
@@ -216,7 +216,7 @@ export default function App() {
                 <Suspense fallback={<RouteFallback />}>
                     <Routes location={shown}>
                         <Route path="/" element={
-                            <ErrorBoundary componentName={k("Feed")}>
+                            <ErrorBoundary componentName="Feed">
                                 <FeedScreen />
                             </ErrorBoundary>
                         } />

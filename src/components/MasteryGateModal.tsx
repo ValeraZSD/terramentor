@@ -11,7 +11,8 @@ import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
 import { aiRuntime, timeoutHint } from '../utils/aiHints';
-import { failureText } from '../utils/failureText';
+import { Explain } from './ui/Disclosure';
+import { aiFailure, failureText, plainReason } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -25,7 +26,7 @@ import ProgressBar from './ui/ProgressBar';
 import { DIALOG_SHELL, DialogFooter } from './ui/Dialog';
 import TextLink from './ui/TextLink';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
-import { KeptNote, UncheckedNote } from './ConnectionLine';
+import { KeptNote, UncheckedNote } from './AnswerNotes';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
 import { begunCheck, begunDay, begunWaits, dropBegun, keepBegun, type BegunCheck } from '../offline/begunChecks';
@@ -121,6 +122,9 @@ export default function MasteryGateModal({
     // replaces the questions with a failure screen: the answers stay on screen
     // and Submit sends the same sitting again.
     const [submitError, setSubmitError] = useState<string | null>(null);
+    // What the server gave as its reason, when a learner can read it, then what is left to do.
+    const notSaved = useCallback((why: string) =>
+        [plainReason(why), t("Your answers weren't saved. They are still here: press Submit to send them again.")].filter(Boolean).join(' '), [t]);
     // The computer cannot be reached. A course kept on this device is marked
     // here as far as that can be done without it (`canHandIn`); of any other
     // nothing can be checked, so Submit is greyed out under the reason.
@@ -164,7 +168,8 @@ export default function MasteryGateModal({
     const [step, setStep] = useState<QuestionsStep | null>(null);
     const stepTitle = useStepTitle();
     const [rawOutput, setRawOutput] = useState<string | null>(null);
-    const [showRawOutput, setShowRawOutput] = useState(false);
+    /** What the model or its server wrote, shown only under the closed details. */
+    const [errorDetail, setErrorDetail] = useState<string | null>(null);
     // The topic was already completed when the check opened: this is a
     // RETAKE. The score is evidence like any other, but the topic stays
     // completed either way, so nothing here may skip it or finish it again.
@@ -264,7 +269,7 @@ export default function MasteryGateModal({
         // "checking every answer" progress.
         setStep(null);
         setRawOutput(null);
-        setShowRawOutput(false);
+        setErrorDetail(null);
         setRetake(false);
         setNotTopic(false);
         setUncheckedOnly(false);
@@ -495,26 +500,27 @@ export default function MasteryGateModal({
                             const raw = genErr?.rawResponse || genErr?.data?.raw_response || null;
                             setRawOutput(raw);
 
-                            const reason = genErr?.message || t("Unknown error");
-                            // The explanation is translated; the raw `reason` in
-                            // brackets is not, on purpose — it is the upstream
-                            // message, and a translated copy of it would not match
-                            // anything the learner can search for or paste into an
-                            // issue. Same split the server's failure records use.
-                            if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
-                                setError(t("The questions came back unreadable. Try again. ({{reason}})", { reason }));
+                            // The words of the provider or the model are for the details,
+                            // never the sentence.
+                            const reason = genErr?.message || '';
+                            setErrorDetail(reason || null);
+                            const refused = aiFailure(reason);
+                            if (refused) {
+                                setError(refused);
+                            } else if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
+                                setError(t("The questions came back unreadable. Try again."));
                             } else if (reason.includes('Failed to generate')) {
-                                setError(t("The questions could not be written. Check in Settings → AI & Models that the model is connected. ({{reason}})", { reason }));
+                                setError(t("The questions could not be written. Check in Settings → AI & Models that the model is connected."));
                             } else if (reason.includes('context') || reason.includes('description')) {
-                                setError(t("This topic has nothing to ask about yet. Add a description or some material first. ({{reason}})", { reason }));
+                                setError(t("This topic has nothing to ask about yet. Add a description or some material first."));
                             } else if (reason.includes('timeout') || reason.includes('timed out')) {
-                                setError(`${t(timeoutHint(runtimeRef.current))} (${reason})`);
+                                setError(t(timeoutHint(runtimeRef.current)));
                             } else if (/cancel|abort|connection to the AI server closed/i.test(reason)) {
-                                setError(t("Writing the questions was interrupted. Give it a moment and try again. ({{reason}})", { reason }));
+                                setError(t("Writing the questions was interrupted. Give it a moment and try again."));
                             } else if (reason.includes('fetch') || reason.includes('network') || reason.includes('connect') || reason.includes('listening')) {
-                                setError(t("The AI model could not be reached. Check in Settings → AI & Models that it is connected and running. ({{reason}})", { reason }));
+                                setError(t("The AI model could not be reached. Check in Settings → AI & Models that it is connected and running."));
                             } else {
-                                setError(t("The questions could not be written: {{reason}}", { reason }));
+                                setError(plainReason(reason) ?? t("The questions could not be written. Try again."));
                             }
                             setLoading(false);
                             setGenerating(false);
@@ -543,7 +549,7 @@ export default function MasteryGateModal({
                 allQuestions = checkedOnly;
 
                 if (allQuestions.length === 0) {
-                    setError(t("Could not generate questions"));
+                    setError(t("Your questions weren't made"));
                     setLoading(false);
                     setGenerating(false);
                     return;
@@ -795,12 +801,12 @@ export default function MasteryGateModal({
             setHandedIn(null);
             if (await gotNoAnswer(err)) { setUnreached('lost'); return; }
             if (isSlowCheck(err)) { setUnreached('slow'); return; }
-            const reason = err instanceof Error ? err.message : String(err);
-            setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason }));
+            console.error(err);
+            setSubmitError(notSaved(err instanceof Error ? err.message : ''));
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks, retake]);
+    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, notSaved, isReported, minQ, clocks, retake]);
 
     useEffect(() => {
         if (computerSaid && !submitting) showOutcome(computerSaid, false);
@@ -810,8 +816,8 @@ export default function MasteryGateModal({
     useEffect(() => {
         if (!locked || !checkRefused) return;
         setHandedIn(null);
-        setSubmitError(t("Your answers were not saved ({{reason}}). They are still here — press Submit to send them again.", { reason: checkRefused }));
-    }, [locked, checkRefused, t]);
+        setSubmitError(notSaved(checkRefused));
+    }, [locked, checkRefused, notSaved]);
 
     // Counted among the questions still in the check: a reported one is
     // neither answered nor waiting for an answer.
@@ -1109,18 +1115,10 @@ export default function MasteryGateModal({
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
 
-                            {rawOutput && (
-                                <Button variant="quiet" size="sm" className="mt-3" onClick={() => setShowRawOutput(!showRawOutput)} aria-expanded={showRawOutput}>
-                                    {showRawOutput ? t("Hide Raw Output") : t("See Raw Output")}
-                                </Button>
-                            )}
-
-                            {showRawOutput && rawOutput && (
-                                <div className="mt-4 w-full p-4 bg-slate-100 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700 text-start overflow-auto max-h-[30vh]">
-                                    <pre className="text-xs text-slate-800 dark:text-slate-300 whitespace-pre-wrap font-mono">
-                                        {rawOutput}
-                                    </pre>
-                                </div>
+                            {(rawOutput || (errorDetail && errorDetail !== error)) && (
+                                <Explain summary={t("Technical details")} className="mt-3 w-full text-start">
+                                    <pre className="max-h-[30vh] overflow-auto whitespace-pre-wrap break-words text-xs text-muted">{[errorDetail, rawOutput].filter(Boolean).join('\n\n')}</pre>
+                                </Explain>
                             )}
                         </div>
                     )}

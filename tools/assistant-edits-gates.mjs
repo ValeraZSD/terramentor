@@ -327,6 +327,7 @@ ok('a checked card is added', addGood.status === 200 && addGood.json?.id > 0);
 modelDown = true;
 const down = await call('POST', '/api/assistant/checks', { cards: [{ nodeId: topic, front: 'Name a noble gas.', back: 'Neon' }] });
 ok('a checker that cannot be asked says UNCHECKED, and why', down.json?.cards?.[0]?.verdict === 'unchecked' && /could not be asked/.test(down.json.cards[0].reason), JSON.stringify(down.json));
+ok('...in the app\'s own sentence, with its key, and nothing of the address or the reply', !!down.json?.cards?.[0]?.cause?.messageKey && !/https?:|127\.0\.0\.1|failed \(|[{}]/.test(down.json.cards[0].reason), JSON.stringify(down.json));
 const addUnchecked = await call('POST', '/api/assistant/cards', { nodeId: topic, front: 'Name a noble gas.', back: 'Neon' });
 ok('...which is not evidence against the card: it can still be added', addUnchecked.status === 200);
 modelDown = false;

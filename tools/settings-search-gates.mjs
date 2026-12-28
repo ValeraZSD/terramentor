@@ -411,6 +411,9 @@ console.log('\n4. search');
         && !searchSettings('share screen', { lang: 'en', phone: true }).some(r => r.id.startsWith('labs-'))
         && SETTINGS_INDEX.filter(e => e.id.startsWith('labs-')).every(e => e.notIn === 'phone')
         && /!phoneApp\(\) && <LabsPanel/.test(read('src/components/settings/AISettings.tsx')));
+    check('nor Downloads: the phone app keeps no course', searchSettings('downloads', { lang: 'en' }).some(r => r.id === 'downloads')
+        && !searchSettings('downloads', { lang: 'en', phone: true }).some(r => r.id === 'downloads')
+        && /!phoneApp\(\) && <ListSection>\s*<SubPageRow\s+to="downloads"/.test(read('src/components/settings/LibrarySettings.tsx')));
     check('...and a talk switched on elsewhere is not offered there', /return on && !phoneApp\(\);/.test(read('src/components/talk/TalkButton.tsx')));
     check('the page says when it runs in the phone app', /if \(phoneApp\(\)\) params\.set\('app', 'phone'\)/.test(read('src/api.ts'))
         && /phone: client === 'phone'/.test(read('server/routes/search.js')));

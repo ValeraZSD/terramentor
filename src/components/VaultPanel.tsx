@@ -211,7 +211,7 @@ export default function VaultPanel({
             if (d.recovery_status === 'recovered') {
                 addToast('success', tr("Math recovered"), tr("\"{{title}}\": {{count}} pages re-read via {{method}}.", { title: d.title, count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' }));
             } else if (d.recovery_status === 'failed') {
-                addToast('error', tr("Math recovery failed"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
+                addToast('error', tr("The maths in your PDF wasn't restored"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
             } else if (d.recovery_status === 'skipped') {
                 addToast('info', tr("No recovery needed"), tr("\"{{title}}\": the text layer looks clean — no dropped formulas detected.", { title: d.title }));
             }
@@ -231,7 +231,7 @@ export default function VaultPanel({
             setDocs(next);
             return true;
         } catch (e: any) {
-            if (!silent) addToast('error', tr("Failed to load vault"), e.message);
+            if (!silent) addToast('error', tr("Couldn't load your files"), e.message);
             return false;
         } finally {
             if (!silent) setLoading(false);
@@ -335,7 +335,7 @@ export default function VaultPanel({
             }
         } catch (e: any) {
             // The batches before the failed one were added.
-            addToast('error', tr("Upload failed"), e.message);
+            addToast('error', tr("The upload didn't finish"), e.message);
         }
         const read = await refresh(true);
         setUploading(false);
@@ -381,7 +381,7 @@ export default function VaultPanel({
             await api.deleteDocument(doc.id);
             setDocs(prev => prev.filter(d => d.id !== doc.id));
         } catch (e: any) {
-            addToast('error', tr("Failed to remove file"), e.message);
+            addToast('error', tr("The file wasn't removed"), e.message);
         }
     };
 

@@ -676,7 +676,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     URL.revokeObjectURL = u => { urls.revoked.push(u); };
 
     const stubs = {
-        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) });',
+        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) }); export const initReactI18next = { type: "3rdParty", init() {} };',
         'api': "export const api = { uploadAttachment: (...a) => globalThis.__chip.upload(...a), discardAttachment: async () => ({ removed: true }), attachmentFileUrl: id => '/files/' + id };",
         'attachImage': 'export const prepareImage = f => globalThis.__chip.prepare(f);',
         'viewer': 'export default function ImageViewer() { return null; } export const attachmentPictures = items => items;',
@@ -899,7 +899,7 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
         'store': 'export const useStore = sel => sel({}); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
         'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
         'clock': 'export function useStudyClock() {}',
-        'i18n': 'export const currentLocale = () => "en"; export default { language: "en" };',
+        'i18n': 'export const k = (s) => s; export const currentLocale = () => "en"; export default { language: "en" };',
     };
     const cacheRoot = join(repoRoot, 'node_modules', '.cache');
     mkdirSync(cacheRoot, { recursive: true });

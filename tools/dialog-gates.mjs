@@ -110,6 +110,8 @@ globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
 globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window);
 window.URL.createObjectURL = () => 'blob:x';
 window.URL.revokeObjectURL = () => { };
+// jsdom has none, and a scrolling dialog measures itself with one.
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 for (const k of ['Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) if (window[k]) globalThis[k] = window[k];
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // A mouse-and-keyboard machine unless a case says otherwise: whether a form
@@ -338,6 +340,25 @@ section('Escape closes it once');
     const before = closes;
     press('Escape');
     check('Escape asks it to close', closes === before + 1, `${closes - before} call(s)`);
+}
+
+section('a ConfirmDialog fills the answer it advises');
+{
+    const ask = (more) => { act(() => globalThis.__setState({ confirmDialog: { isOpen: true, title: 'Add it to the Home Screen', message: 'A tab forgets it.', confirmLabel: 'Here anyway', cancelLabel: 'Got it', variant: 'info', resolvePromise: null, ...more } })); return [...doc.querySelectorAll('[role="dialog"]')].find(d => /Home Screen/.test(d.textContent)); };
+    const filled = (d) => [...d.querySelectorAll('button')].filter(b => /(^| )bg-accent( |$)/.test(b.className)).map(b => b.textContent);
+    const closeIt = () => act(() => globalThis.__setState({ confirmDialog: closedConfirm }));
+    check('as a rule that is going ahead', JSON.stringify(filled(ask({}))) === '["Here anyway"]', filled(ask({})).join());
+    closeIt();
+    const d = ask({ advise: 'cancel' });
+    const names = [...d.querySelectorAll('button')].map(b => b.textContent);
+    check('one that advises against it: closing it is the one filled button, last in the row', JSON.stringify([filled(d), names]) === '[["Got it"],["Here anyway","Got it"]]', JSON.stringify([filled(d), names]));
+    check('…and has the focus', doc.activeElement?.textContent === 'Got it', doc.activeElement?.textContent);
+    confirmResults = [];
+    act(() => { [...d.querySelectorAll('button')].find(b => b.textContent === 'Got it').click(); });
+    const e = ask({ advise: 'cancel' });
+    act(() => { [...e.querySelectorAll('button')].find(b => b.textContent === 'Here anyway').click(); });
+    check('…it answers no, the other one yes', JSON.stringify(confirmResults) === '[false,true]', JSON.stringify(confirmResults));
+    confirmResults = [];
 }
 
 section('a ConfirmDialog over it closes only itself');
@@ -740,7 +761,8 @@ section('toasts are announced, and no control sits inside another');
 {
     const toasts = [
         { id: 't1', type: 'success', message: 'Saved', count: 1 },
-        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'ECONNREFUSED', count: 2 },
+        { id: 't2', type: 'error', message: 'Could not reach the model', details: 'connect ECONNREFUSED 127.0.0.1:11434', count: 2 },
+        { id: 't4', type: 'error', message: 'Not added', details: 'That file is larger than 25 MB.', count: 1 },
         { id: 't3', type: 'info', message: 'Indexing', count: 1 },
     ];
     act(() => globalThis.__setState({ toasts }));
@@ -753,7 +775,12 @@ section('toasts are announced, and no control sits inside another');
         !!err && !err.querySelector('[role="button"]') && ![...err.querySelectorAll('button')].some(b => b.closest('[role="button"]')));
     const buttons = [...(err?.querySelectorAll('button') ?? [])];
     check('the details are one real button, named by what it says',
-        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Click for details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+        buttons.some(b => /Could not reach the model/.test(b.textContent) && /Details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
+    check('a reason only a program could read stays behind that button; the way on is said instead',
+        !/ECONNREFUSED/.test(err?.textContent ?? 'ECONNREFUSED') && /Try again in a moment/.test(err?.textContent ?? ''), err?.textContent);
+    const plain = region('Not added');
+    check('a reason in plain words is said on the toast, with nothing to open',
+        /larger than 25 MB/.test(plain?.textContent ?? '') && !/Details/.test(plain?.textContent ?? ''), plain?.textContent);
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
     act(() => globalThis.__setState({ toasts: [] }));
 }
@@ -1285,14 +1312,16 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
     for (const [label, name, make] of [
         ['Bulk generate', BULK, (onClose) => h(surfaces.BulkGenerateModal, { projectId: 1, onClose })],
         ['Task details', 'Task details', (onClose) => h(surfaces.TaskDetailModal, { task, onClose, onDismiss() { } })],
-        ['Task failure', 'Generation failure details', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
+        ['Task failure', '', (onClose) => h(surfaces.TaskFailureModal, { failure, onClose, onOpenOrigin() { } })],
     ]) {
         globalThis.__api = { getBulkCandidates: async () => ({ candidates: [], max: 60 }), getBulkStatus: async () => null };
         const s = mountedSurface(make);
         s.show();
         await settle();
-        const panel = dialogOf(name);
-        const backdrop = panel?.parentElement;
+        // The failure dialog is named by its own title, not by a label.
+        const panel = name ? dialogOf(name) : doc.querySelector('[role="dialog"]');
+        // Modal draws its backdrop beside the panel, the hand-made ones around it.
+        const backdrop = panel?.parentElement?.querySelector(':scope > [aria-hidden="true"]') ?? panel?.parentElement;
         act(() => { panel?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true })); });
         act(() => { backdrop?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
         check(`${label}: a press inside that is released over the backdrop does not close it`, s.closes() === 0, `${s.closes()} close(s)`);

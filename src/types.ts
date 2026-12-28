@@ -102,6 +102,9 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
+    /** Titles of the parts of its files the goal did not ask for, as a JSON
+     *  array (server/creationStages.js); null when none were left out. */
+    left_out?: string | null;
     /** Where a course made from a link, a file or a title came from, as JSON
      *  (server/shortCourses.js), never its text; NULL for every other course.
      *  Its card names the source (`projects/madeFrom.ts`). */
@@ -553,6 +556,8 @@ export interface AssistantCheck {
     unopened?: boolean;
     /** Not checked because no model is connected: the app says that in its own language. */
     noModel?: boolean;
+    /** Why the checker could not be asked, as a sentence of the app's own. */
+    cause?: { messageKey: string; params?: Record<string, unknown> };
     detail?: { url?: string; title?: string | null; answer?: string; status?: number };
 }
 
@@ -1256,6 +1261,8 @@ export interface FeedRevisitCard extends FeedCardCommon {
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */
     failed?: boolean;
+    /** Why it failed, when the writer still holds it. */
+    write?: LessonWrite | null;
     /** The topic's Overview or Material was edited after its lesson was written. */
     changed?: boolean;
 }
@@ -2245,9 +2252,11 @@ export interface LessonWrite {
     state: 'writing' | 'failed';
     /** Why the write stopped, as the model or the writer said it. */
     reason?: string;
-    /** What `plainCause` and `retryMayHelp` read to say it in plain words. */
+    /** What `plainCause` and `failureFix` read to say it in plain words. */
     httpStatus?: number | null;
     model?: string | null;
+    /** Sent with a 402 only: whose credits page to link. */
+    endpoint?: string | null;
     attempts?: number | null;
     looped?: boolean | null;
     emptyReply?: boolean | null;
@@ -2705,6 +2714,8 @@ export interface AIStatus {
     model: string;
     enabled: boolean;
     available: boolean;
+    /** Not available on purpose and for now (the site or the account has AI paused); `error` says it whole. */
+    paused?: boolean;
     models?: { name: string }[];
     error?: string;
 }
@@ -2718,6 +2729,8 @@ export interface ConfirmDialogState {
     // danger = destructive (delete/remove), warning = reversible-but-notable,
     // info = benign confirmation (e.g. bulk upload) — never red/trash.
     variant: 'danger' | 'warning' | 'info';
+    /** The answer the message advises, which gets the filled button: `cancel` where going ahead is the lesser choice. */
+    advise?: 'cancel';
     resolvePromise: ((value: boolean) => void) | null;
 }
 
@@ -2727,6 +2740,7 @@ export interface ShowConfirmOptions {
     confirmLabel?: string;
     cancelLabel?: string;
     variant?: 'danger' | 'warning' | 'info';
+    advise?: 'cancel';
 }
 
 // Study Dashboard Types

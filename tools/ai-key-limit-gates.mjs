@@ -188,11 +188,11 @@ try {
             const note = jobs.getFallbackNotes().small;
             check(`${name}: the fallback note says the limit`, note?.kind === 'limit' && jobModels.fallbackCause?.(note) === 'limit', JSON.stringify(note));
             const said = clientError.errorBody(refusal(status, body), 500);
-            check(`${name}: the server's sentence names the limit, not the key or a wait`, /spending limit/.test(said?.messageKey ?? '') && !/API key|in a moment/.test(said?.messageKey ?? ''), JSON.stringify(said));
+            check(`${name}: the server's sentence names the limit, not the key or a wait`, /spending limit/.test(said?.messageKey ?? '') && !/your key|in a moment/.test(said?.messageKey ?? ''), JSON.stringify(said));
         }
         jobs.noteFallback('small', 0, refusal(429, '{"error":{"message":"slow down"}}'), 'model-a');
         check('a plain 429 fallback is still busy', jobModels.fallbackCause?.(jobs.getFallbackNotes().small) === 'busy', JSON.stringify(jobs.getFallbackNotes().small));
-        check('a plain 403 sentence still points at the key', /API key/.test(clientError.errorBody(refusal(403, '{"error":{"message":"Forbidden"}}'), 500)?.messageKey ?? ''));
+        check('a plain 403 sentence still points at the key', /accept your key/.test(clientError.errorBody(refusal(403, '{"error":{"message":"Forbidden"}}'), 500)?.messageKey ?? ''));
 
         const providers = await loadTs('src/components/settings/connections/providers.ts');
         const text = providers.FAILURE_TEXT?.spend_limit ?? '';
@@ -205,7 +205,7 @@ try {
             clientSource && clientSource[1].toLowerCase() === SPEND_LIMIT_RE.source.toLowerCase() && clientSource[2] === SPEND_LIMIT_RE.flags && SPEND_LIMIT_RE.flags.includes('i'),
             clientSource ? `${clientSource[1]} vs ${SPEND_LIMIT_RE.source}` : 'no SPEND_LIMIT literal in failureCause.ts');
 
-        const { plainCause, retryMayHelp } = await loadTs('src/utils/failureCause.ts');
+        const { plainCause, failureFix } = await loadTs('src/utils/failureCause.ts');
         // The record as the chat client fills it (server/ai.js): the message
         // keeps the reduced body's first 300 characters, the body is kept whole.
         const inUse = (status, body) => {
@@ -218,28 +218,49 @@ try {
         for (const [name, status, body] of [['OpenRouter', 403, OR_KEY_LIMIT], ['OpenRouter, long message', 403, OR_LONG], ['OpenAI', 429, OAI_PROJECT], ['Anthropic', 400, ANTH_WORKSPACE]]) {
             const cause = plainCause(inUse(status, body))?.messageKey ?? '';
             check(`${name}: a job stopped by the limit says so`, /spending limit/i.test(cause), cause);
-            check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
+            check(`${name}: …and does not lead with Try again`, failureFix(inUse(status, body)) !== 'again');
         }
-        check('a plain 403 in use is still the key', /did not accept the API key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
+        check('a plain 403 in use is still the key', /didn't accept your key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
 
         // An account with no credit left, as each provider says it: the chat
         // card once printed the request line and the JSON body for it.
         const { addCreditUrl, providerWords } = await loadTs('src/utils/failureCause.ts');
         const OR_CREDITS = '{"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/settings/credits","code":402,"source":"openrouter_credits"}}';
+        const OR_SMALL = '{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 4096 tokens, but can only afford 1200.","code":402}}';
         const OAI_QUOTA = '{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}';
         const ANTH_LOW = '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}';
         const atOR = (status, body) => ({ ...inUse(status, body), endpoint: 'https://openrouter.ai/api/v1' });
-        for (const [name, status, body] of [['OpenRouter 402', 402, OR_CREDITS], ['OpenAI 429 insufficient_quota', 429, OAI_QUOTA], ['Anthropic 400', 400, ANTH_LOW]]) {
+        for (const [name, status, body] of [['OpenRouter 402', 402, OR_CREDITS], ['OpenRouter 402, a balance too small for the call', 402, OR_SMALL], ['OpenAI 429 insufficient_quota', 429, OAI_QUOTA], ['Anthropic 400', 400, ANTH_LOW]]) {
             const cause = plainCause(inUse(status, body))?.messageKey ?? '';
             check(`${name}: says the account is out of credit`, /out of credit/.test(cause), cause);
-            check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
+            const told = clientError.aiSentence({ httpStatus: status, responseBody: body })?.error ?? '';
+            check(`${name}: …in the server's own answers too`, /out of credit/.test(told), told);
+            check(`${name}: …and does not lead with Try again`, failureFix(inUse(status, body)) !== 'again');
         }
+        const pause = { message: 'Paused', messageKey: 'Paused', final: true };
+        check('a refusal said to be final offers no press; one that only lacks the yes to the model does',
+            failureFix(pause) === 'wait' && failureFix({ ...pause, httpStatus: 403, modelPermission: true }) === 'again');
         check('OpenRouter out of credit links its own credits page', addCreditUrl(atOR(402, OR_CREDITS)) === 'https://openrouter.ai/settings/credits', addCreditUrl(atOR(402, OR_CREDITS)));
         check('…another endpoint gets no link, whatever its body names', addCreditUrl(inUse(402, OR_CREDITS)) === null);
         check('…nor does OpenRouter refusing for another reason', addCreditUrl(atOR(429, '{"error":{"message":"Rate limit exceeded"}}')) === null);
         const GEMINI_RATE = '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 31s.","status":"RESOURCE_EXHAUSTED"}}';
-        check('Gemini\'s free-tier rate limit is not read as an empty account', !/out of credit/.test(plainCause(inUse(429, GEMINI_RATE))?.messageKey ?? '') && retryMayHelp(inUse(429, GEMINI_RATE)), plainCause(inUse(429, GEMINI_RATE))?.messageKey);
+        check('Gemini\'s free-tier rate limit is not read as an empty account', !/out of credit/.test(plainCause(inUse(429, GEMINI_RATE))?.messageKey ?? '') && failureFix(inUse(429, GEMINI_RATE)) === 'again', plainCause(inUse(429, GEMINI_RATE))?.messageKey);
+        const PACE = { ...inUse(429, '{"error":{"message":"Too many tokens per minute"}}') };
+        check('a pace of tokens a minute is a wait, not a request too long', /limiting requests/.test(plainCause(PACE)?.messageKey ?? '') && failureFix(PACE) === 'again', plainCause(PACE)?.messageKey);
         check('a spent limit is still a limit, not no credit', /spending limit/.test(plainCause(inUse(403, OR_KEY_LIMIT))?.messageKey ?? ''));
+        // OpenRouter's 403 is about the request or the model; its 401 is the key.
+        const MODERATED = '{"error":{"message":"Input was flagged","code":403}}';
+        check('OpenRouter refusing a request is not blamed on the key', /didn't let this AI model answer/.test(plainCause(atOR(403, MODERATED))?.messageKey ?? '')
+            && /didn't let this AI model answer/.test(clientError.aiSentence({ httpStatus: 403, responseBody: MODERATED, endpoint: 'https://openrouter.ai/api/v1' })?.messageKey ?? ''));
+        check('…while its 401 is', /didn't accept the key/.test(plainCause(atOR(401, '{}'))?.messageKey ?? ''));
+        check('a 408 is a model that took too long', /took too long/.test(plainCause(inUse(408, '{}'))?.messageKey ?? '') && /took too long/.test(clientError.aiSentence({ httpStatus: 408 })?.messageKey ?? ''));
+        check('a server that is loading offers Try again, whatever its sentence names', failureFix({ message: 'The provider answered with an error. Check the address and the key, or try again in a minute.', httpStatus: 503 }) === 'again');
+        check('a ChatGPT sign-in that ended goes to the settings, whatever its status', failureFix({ message: 'Your ChatGPT sign-in has ended.', httpStatus: 500 }) === 'settings');
+        check('a ChatGPT plan used up for now offers Try again', failureFix({ message: 'x', responseBody: 'subscription_sharing_usage_limit_exceeded', httpStatus: 403 }) === 'again');
+        // The course screen gets the message without the body.
+        const { withAccountMark } = await import('../server/spendLimit.js');
+        const cut = inUse(403, OR_LONG);
+        check('a limit named past the message\'s cut still reaches a screen without the body', /spending limit/i.test(plainCause({ message: withAccountMark(cut.message, cut.responseBody), httpStatus: 403 })?.messageKey ?? ''));
         // A refusal the app has no words for keeps what the provider said,
         // without the request line and the JSON around it.
         const odd = inUse(418, '{"error":{"message":"The teapot is busy brewing."}}');

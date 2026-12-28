@@ -3,14 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, LogIn } from 'lucide-react';
 import Modal from '../../Modal';
 import { Button } from '../../ui/Button';
+import { Explain } from '../../ui/Disclosure';
 import ActionLine from '../../ui/ActionLine';
 import { Field, PasswordInput, Select, TextInput } from '../../ui/Field';
 import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
 import { phoneApp } from '../../../phoneApp';
 import { connectOpenRouter } from '../../../utils/openRouterConnect';
-import { failureText, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
+import { failureText as connectionFailure, REGION_KEY_HINT, blurbOf, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
+import { failureText } from '../../../utils/failureText';
 
 type Step = 'pick' | 'form' | 'model';
 
@@ -189,7 +191,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                 setFailure(test); setCanSaveAnyway(e.data.canSaveAnyway === true);
                 if (test.reason === 'needs_model') setTimeout(() => modelRef.current?.focus(), 0);
             }
-            else setError(e?.message || t("Something went wrong"));
+            else setError(failureText(e, t("Something went wrong")));
         } finally { setBusy(false); }
     };
 
@@ -214,7 +216,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
             if (choosingFor?.needsPlanNotice) await api.planNoticeSeen(savedId).catch(() => { });
             onDone(savedId, { testIt: !!model });
             onClose();
-        } catch (e: any) { setError(e?.message || t("Something went wrong")); } finally { setBusy(false); }
+        } catch (e: any) { setError(failureText(e, t("Something went wrong"))); } finally { setBusy(false); }
     };
 
     const chatgpt = async () => {
@@ -225,7 +227,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
         } catch (e: any) {
             setError(e?.message === 'not-local'
                 ? t("Signing in with ChatGPT works in a browser on the computer Terramentor runs on. Open it there and try again.")
-                : (e?.message || t("Something went wrong")));
+                : (failureText(e, t("Something went wrong"))));
             setBusy(false);
         }
     };
@@ -322,7 +324,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             <ActionLine>
                                 <Button
                                     variant="primary"
-                                    onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
+                                    onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(failureText(e, t("Could not connect OpenRouter")))); }}
                                     icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
                                 >
                                     {phoneApp() ? t("Open the website") : t("Sign in with OpenRouter")}
@@ -411,11 +413,13 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />
                             <div className="min-w-0 space-y-1">
                                 <p>
-                                    {failure ? t(failureText(failure.reason ?? 'other')) : error}
+                                    {failure ? t(connectionFailure(failure.reason ?? 'other')) : error}
                                     {failure?.reason === 'key' && regions.length > 0 && <> {t(REGION_KEY_HINT)}</>}
                                 </p>
                                 {failure?.reason === 'other' && failure.detail && (
-                                    <p className="break-words text-xs opacity-80">{failure.status ? `${failure.status} · ` : ''}{failure.detail}</p>
+                                    <Explain summary={t("Technical details")}>
+                                        <p className="break-words text-xs text-muted">{failure.status ? `${failure.status} · ` : ''}{failure.detail}</p>
+                                    </Explain>
                                 )}
                             </div>
                         </div>

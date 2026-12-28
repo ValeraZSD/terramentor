@@ -121,7 +121,7 @@ const MET = [
 // params }; `body` = { error, messageKey, params } (a document, a staged file).
 const STORED = [];
 const URL_SCHEME = 'This link starts with {{scheme}}; only http and https links can be saved.';
-const OLLAMA_DOWN = 'Ollama is not running at {{url}}. Please start Ollama first.';
+const OLLAMA_DOWN = "Ollama isn't running. Open it, then try again.";
 {
     const { default: db } = await import(B + 'database.js');
     const { createApp } = await import(B + 'app.js');

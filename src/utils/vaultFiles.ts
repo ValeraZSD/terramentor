@@ -33,7 +33,7 @@ export function reportProblems(documents: UploadedDocument[]): void {
     // the notice itself: which files, how full the library is and how to make room, not behind a press.
     const noRoom = documents.filter(d => !d.ok && d.reason === 'no_room');
     if (noRoom.length) {
-        const [message, names] = noRoomNotice(noRoom) ?? [t("Upload failed")];
+        const [message, names] = noRoomNotice(noRoom) ?? [t("The upload didn't finish")];
         addToast('error', message, names && `${t("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
     }
     documents.filter(d => !d.ok && d.reason !== 'no_room').forEach(d => addToast('error', t("Couldn't read \"{{title}}\"", { title: d.title }), serverText(d) ?? d.error));
@@ -43,5 +43,5 @@ export function reportProblems(documents: UploadedDocument[]): void {
 export function uploadFailure(error: unknown): string {
     return phoneApp() && isUnreached(error)
         ? i18n.t("The app could not reach the site. Check the connection and try again.")
-        : failureText(error, i18n.t("Upload failed"));
+        : failureText(error, i18n.t("The upload didn't finish"));
 }

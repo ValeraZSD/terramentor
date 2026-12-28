@@ -127,7 +127,8 @@ await require('esbuild').build({
                 // newAttemptId too: the study clock (mounted by the session) names
                 // its flushes with it, and a stub missing a named export fails the build.
                 contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
-export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');`,
+export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');
+export const setSignedOutHandler = () => {};`,
                 loader: 'js',
             }));
         },
@@ -220,7 +221,7 @@ console.log('\n--- FlashcardView: a refused rating stays on the card ---');
     await click(button(doc.body, 'Good'));
     check('a refusal leaves the same card on screen', text(doc.body).includes('Question 1') && text(doc.body).includes('1 of 3'),
         text(doc.body).match(/\d of 3/)?.[0]);
-    check('with an error toast', toasts.some(t => t[0] === 'error' && t[1] === 'Failed to update card'), JSON.stringify(toasts));
+    check('with an error toast', toasts.some(t => t[0] === 'error' && t[1] === "Your rating wasn't saved. Rate the card again."), JSON.stringify(toasts));
     check('and no undo for a rating that never landed', !undoButton(doc));
     check('nothing of it is kept to be sent later', globalThis.__kept().length === 0, `${globalThis.__kept().length} kept`);
     respond = saved;
@@ -400,7 +401,7 @@ console.log('\n--- GlobalFlashcardReview: the same rules ---');
     respond = refused;
     await key('3');
     check('a refused rating stays on the card, with a toast', text(doc.body).includes('Question 1')
-        && toasts.some(t => t[0] === 'error' && t[1] === 'Failed to update card'));
+        && toasts.some(t => t[0] === 'error' && t[1] === "Your rating wasn't saved. Rate the card again."));
     respond = held;
     await reset();
     await key('3');

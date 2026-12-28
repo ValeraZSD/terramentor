@@ -13,7 +13,7 @@ import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { usePointerVerb } from '../../utils/platform';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { Button } from '../ui/Button';
-import { UncheckedNote } from '../ConnectionLine';
+import { UncheckedNote } from '../AnswerNotes';
 import { gotNoAnswer, serverDown } from '../../utils/serverReach';
 import { useServerDown } from '../../hooks/useServerDown';
 import { useArrivalFocus } from '../../hooks/useArrivalFocus';

@@ -47,9 +47,12 @@
 //                             offered (GET /api/updates `controls`). It hides
 //                             them only; refusing their writes is the
 //                             module's `requestGuard`.
-//   modelChain(chain, job)    the connections a model call tries, in order
-//                             (aiJobs.js chainFor), returned as an array,
-//                             synchronously. It may change them or throw;
+//   modelChain(chain, job, operation)  the connections a model call tries, in
+//                             order (aiJobs.js chainFor), returned as an array,
+//                             synchronously. `operation` is the one the call
+//                             names ('structure', 'authoring', ...), undefined
+//                             for a call that names none and for a check made
+//                             before a call. It may change them or throw;
 //                             an error with `unavailable: true` makes a
 //                             capability probe answer "no model" instead. A
 //                             list of its own is used as a copy that keeps the

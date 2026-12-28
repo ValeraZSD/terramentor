@@ -50,7 +50,8 @@ import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { handOverReviews } from '../utils/dueHandOver';
-import { ConnectionLine, KeptNote } from './ConnectionLine';
+import { ConnectionLine } from './ConnectionLine';
+import { KeptNote } from './AnswerNotes';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -509,7 +510,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
-            addToast('error', t("Failed to update card"), e.message);
+            addToast('error', t("Your rating wasn't saved. Rate the card again."), e.message);
         } finally {
             writing.current = false;
             setSaving(false);

@@ -595,8 +595,8 @@ console.log('\n--- what is not held ---');
     m.unmount();
 
     m = globalThis.__mount(host, { ...lessonProps, code: '<svg viewBox="0 0 10 10"><circle r="1"/></svg>' });
-    await settleUntil(600, () => /Couldn't render/.test(text()));
-    check('a scene that fails to draw keeps its error card, with no Play', /Couldn't render/.test(text()) && !playButton(), text());
+    await settleUntil(600, () => /couldn't be drawn/.test(text()));
+    check('a scene that fails to draw keeps its error card, with no Play', /couldn't be drawn/.test(text()) && !playButton(), text());
     m.unmount();
 }
 

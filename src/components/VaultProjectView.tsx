@@ -53,7 +53,7 @@ export default function VaultProjectView() {
         try {
             await exportBundleToFile(project.id, { includeNotes, includeProgress });
         } catch (e: any) {
-            addToast('error', t("Export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExporting(false);
         }
@@ -72,7 +72,7 @@ export default function VaultProjectView() {
             const { saved, notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
             if (saved && notice) addToast(notice.kind, notice.title, notice.detail);
         } catch (e: any) {
-            addToast('error', t("Anki export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExportingAnki(false);
         }

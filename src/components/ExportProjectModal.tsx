@@ -43,7 +43,7 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
             if (notice) addToast(notice.kind, notice.title, notice.detail);
             onClose();
         } catch (e: any) {
-            addToast('error', t("Export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExporting(false);
         }

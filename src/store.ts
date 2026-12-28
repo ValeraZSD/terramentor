@@ -37,12 +37,13 @@ import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer,
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, firstSendsOver, sendNow, sendWaiting } from './offline/answerSender';
+import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
-import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
+import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
 import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
-import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
+import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
@@ -2052,7 +2053,7 @@ export const useStore = create<AppState>((set, get) => ({
                         : i18n.t('"{{title}}" completed', { title: gate.nodeTitle }),
                 );
             } catch (e: any) {
-                get().addToast('error', i18n.t('Failed to update topic'), e.message);
+                get().addToast('error', i18n.t("Your progress wasn't saved"), e.message);
             }
         }
         if (ok && !written) onResolved?.({ outcome, proven });
@@ -2860,6 +2861,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
+            if (!here) noteLibrary(projects);
             // The computer does not count the answers that still wait; the rows shown from this device do, so their counts stay until those are sent.
             const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
@@ -2894,7 +2896,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Before any list has come, the Projects page says it in its body
             // (`LoadFailed`), so a toast there would say it twice.
             if (!get().projectsLoaded && get().view === 'projects') return;
-            get().addToast('error', i18n.t('Failed to load courses'), e.message);
+            get().addToast('error', i18n.t("Couldn't load your courses"), e.message);
         } finally {
             if (projectsRequest === request) projectsRequest = null;
         }
@@ -2993,7 +2995,7 @@ export const useStore = create<AppState>((set, get) => ({
             // With no cards the page says it, with its reason and Try again
             // (`LoadFailed`); a toast as well said it twice.
             if (get().feedCards.length === 0) return;
-            get().addToast('error', i18n.t('Failed to load your feed'), e.message);
+            get().addToast('error', i18n.t("Couldn't load your lessons"), e.message);
         }
     },
 
@@ -3045,7 +3047,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (seq !== feedSeq) return;
             set({ feedLoading: false });
             if (await lostWithServer(e) || seq !== feedSeq) return;
-            get().addToast('error', i18n.t('Failed to load more cards'), e.message);
+            get().addToast('error', i18n.t("Couldn't load more cards"), e.message);
         }
     },
 
@@ -3331,7 +3333,7 @@ export const useStore = create<AppState>((set, get) => ({
             // The server refused it: the card opens again, so the learner can
             // answer again or send the same once more.
             get().unmarkFeedCardDone(key);
-            get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
+            get().addToast('error', i18n.t("Your progress wasn't saved"), messageOf(e));
             return false;
         }
     },
@@ -3528,7 +3530,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ loading: false });
             // The line under the header already says the computer is gone.
             if (await lostWithServer(e) || superseded()) return;
-            get().addToast('error', i18n.t('Failed to open course'), e.message);
+            get().addToast('error', i18n.t("Couldn't open this course"), e.message);
         }
     },
 
@@ -3670,7 +3672,7 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('success', i18n.t('Course "{{name}}" created', { name: project.name }));
             return project;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to create course'), e.message);
+            get().addToast('error', i18n.t("Your course wasn't created"), e.message);
             throw e;
         }
     },
@@ -3682,7 +3684,7 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('success', i18n.t('Course updated'));
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to update course'), e.message);
+            get().addToast('error', i18n.t("The course wasn't changed"), e.message);
             return false;
         }
     },
@@ -3693,7 +3695,7 @@ export const useStore = create<AppState>((set, get) => ({
             await get().loadProjects();
             get().addToast('success', i18n.t('Course deleted'));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete course'), e.message);
+            get().addToast('error', i18n.t("The course wasn't deleted"), e.message);
             // A 404 means it was already gone: read the list again so its card
             // goes too. Quietly: the toast above already says it failed.
             await get().loadProjects({ silent: true });
@@ -3706,7 +3708,7 @@ export const useStore = create<AppState>((set, get) => ({
             set({ projects });
         } catch (e: any) {
             await get().loadProjects();
-            get().addToast('error', i18n.t('Failed to reorder courses'), e.message);
+            get().addToast('error', i18n.t("The course wasn't moved"), e.message);
         }
     },
 
@@ -3726,7 +3728,7 @@ export const useStore = create<AppState>((set, get) => ({
                 set({ wrapAsk: { topic, add: nodeData.title.trim() } });
                 return null;
             }
-            get().addToast('error', i18n.t('Failed to create "{{title}}"', { title: nodeData.title ?? '' }), e.message);
+            get().addToast('error', i18n.t("\"{{title}}\" wasn't added", { title: nodeData.title ?? '' }), e.message);
             return null;
         }
     },
@@ -3741,7 +3743,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             wrapped = await api.wrapNode(ask.topic.id, { title: title.trim(), add: ask.add, move: ask.move });
         } catch (e) {
-            get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
+            get().addToast('error', i18n.t("Your changes weren't saved"), failureText(e, '') || undefined);
             return false;
         }
         // Written: a refetch that fails now must not say the wrap failed.
@@ -3791,7 +3793,7 @@ export const useStore = create<AppState>((set, get) => ({
             } else {
                 // The title already says it failed; the line under it is the
                 // server's reason, or nothing.
-                get().addToast('error', i18n.t('Failed to save changes'), failureText(e, '') || undefined);
+                get().addToast('error', i18n.t("Your changes weren't saved"), failureText(e, '') || undefined);
                 return false;
             }
         }
@@ -3814,7 +3816,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId) get().checkProjectCompletion(projectId);
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to skip topic'), e.message);
+            get().addToast('error', i18n.t("The topic wasn't skipped"), e.message);
             return false;
         }
     },
@@ -3846,7 +3848,7 @@ export const useStore = create<AppState>((set, get) => ({
                 run: undo,
             });
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete "{{title}}"', { title }), e.message);
+            get().addToast('error', i18n.t("\"{{title}}\" wasn't deleted", { title }), e.message);
         }
     },
 
@@ -3876,7 +3878,7 @@ export const useStore = create<AppState>((set, get) => ({
                     endDropFlashIf(`node:${id}`, flash);
                 }
             },
-            i18n.t('Failed to move "{{title}}"', { title: moving?.title ?? '' }),
+            i18n.t("\"{{title}}\" wasn't moved", { title: moving?.title ?? '' }),
             // Refused, so it goes back: its flash would point where it never went.
             () => endDropFlashIf(`node:${id}`, flash),
         );
@@ -3891,7 +3893,7 @@ export const useStore = create<AppState>((set, get) => ({
         await writeNodes()(
             nodesAfterReorder(get().nodes, nodeIds, parentId),
             () => api.reorderNodes(nodeIds, parentId),
-            moved ? i18n.t('Failed to move "{{title}}"', { title: moved.title }) : i18n.t('Failed to save changes'),
+            moved ? i18n.t("\"{{title}}\" wasn't moved", { title: moved.title }) : i18n.t("Your changes weren't saved"),
             () => endDropFlashIf(`node:${movedId}`, flash),
         );
     },
@@ -3931,7 +3933,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             get().addToast('success', i18n.t('Resource added'));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to add resource'), e.message);
+            get().addToast('error', i18n.t("The resource wasn't added"), e.message);
         }
     },
 
@@ -3944,7 +3946,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (get().selectedNodeId === nodeId) set({ resources });
             }
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to update resource'), e.message);
+            get().addToast('error', i18n.t("The resource wasn't changed"), e.message);
         }
     },
 
@@ -3958,7 +3960,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             get().addToast('success', i18n.t('Resource deleted'));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to delete resource'), e.message);
+            get().addToast('error', i18n.t("The resource wasn't deleted"), e.message);
         }
     },
 
@@ -3971,7 +3973,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (get().selectedNodeId === nodeId) set({ resources });
             }
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to reorder resources'), e.message);
+            get().addToast('error', i18n.t("The resource wasn't moved"), e.message);
         }
     },
 
@@ -4144,7 +4146,7 @@ export const useStore = create<AppState>((set, get) => ({
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
-            if (!result.success) { get().addToast('error', i18n.t('Failed to generate schedule'), result.error); return false; }
+            if (!result.success) { get().addToast('error', i18n.t("Your plan wasn't made"), result.error); return false; }
             // Only a change to the open course outdates the pace on screen.
             if (projectId === get().currentProjectId) paceSeq++;
             // The allocator's English warnings are not shown. The pace ones
@@ -4157,7 +4159,7 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to generate schedule'), e.message);
+            get().addToast('error', i18n.t("Your plan wasn't made"), e.message);
             return false;
         }
     },
@@ -4171,7 +4173,7 @@ export const useStore = create<AppState>((set, get) => ({
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to remove schedule'), e.message);
+            get().addToast('error', i18n.t("Your plan wasn't removed"), e.message);
             return false;
         }
     },
@@ -4204,6 +4206,7 @@ export const useStore = create<AppState>((set, get) => ({
                     // imply destruction. Destructive callers pass 'danger'
                     // explicitly (they all already do).
                     variant: options.variant || 'info',
+                    advise: options.advise,
                     resolvePromise: resolve,
                 }
             });
@@ -4346,7 +4349,7 @@ export const useStore = create<AppState>((set, get) => ({
                 aiTasks: s.aiTasks.map(t => (t.id === id ? { ...t, status: 'cancelled' as const } : t)),
             }));
         } catch (e: any) {
-            get().addToast('error', i18n.t('Failed to cancel task'), e.message);
+            get().addToast('error', i18n.t("Couldn't stop it. Try again."), e.message);
         }
     },
 
@@ -4465,7 +4468,7 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     if (watched || QUIET.has(answer.kind) || (answer.kind === 'check' && checkOnScreen(answer.id))) return;
     if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
     if (answer.kind === 'rating') feedRatingRefused(answer);
-    useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
+    useStore.getState().addToast('error', i18n.t("Your progress wasn't saved"), messageOf(error));
 });
 // Unlocked: what met the lock goes now, whatever pause it is in.
 const isLocked = (s: { authEnabled: boolean; authenticated: boolean }) => s.authEnabled && !s.authenticated;
@@ -4499,6 +4502,7 @@ beforeSignOut(async () => {
         variant: 'warning',
     });
 });
+onAnswersSent(count => useStore.getState().addToast('success', i18n.t("{{value}} answers sent to your computer.", { count, value: num(count) })));
 
 // Asked again when the computer is back: a library with a password read as open until a reload.
 onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getState().recheckAuth(); });

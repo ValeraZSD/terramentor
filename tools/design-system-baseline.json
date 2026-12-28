@@ -1,6 +1,6 @@
 {
  "src/components/AIUnavailableNotice.tsx": {
-  "dark": 9
+  "dark": 8
  },
  "src/components/AiActions.tsx": {
   "raw": 13,
@@ -60,8 +60,8 @@
   "hex": 4
  },
  "src/components/ChatTurnError.tsx": {
-  "raw": 8,
-  "dark": 7
+  "raw": 4,
+  "dark": 3
  },
  "src/components/CompareCard.tsx": {
   "raw": 22,
@@ -73,7 +73,7 @@
  },
  "src/components/ConnectionLine.tsx": {
   "raw": 6,
-  "dark": 5
+  "dark": 4
  },
  "src/components/CourseLinkPage.tsx": {
   "raw": 36,
@@ -101,11 +101,6 @@
  "src/components/DocumentTextDialog.tsx": {
   "raw": 12,
   "dark": 6
- },
- "src/components/ErrorBoundary.tsx": {
-  "raw": 26,
-  "dark": 16,
-  "tiny": 1
  },
  "src/components/ExportProjectModal.tsx": {
   "raw": 16,
@@ -156,8 +151,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 50,
-  "dark": 26
+  "raw": 44,
+  "dark": 23
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -269,18 +264,13 @@
   "raw": 25,
   "dark": 13
  },
- "src/components/TaskFailureModal.tsx": {
-  "raw": 47,
-  "dark": 20,
-  "tiny": 1
- },
  "src/components/Timeline.tsx": {
   "raw": 8,
   "dark": 4
  },
  "src/components/Toast.tsx": {
-  "raw": 17,
-  "dark": 14
+  "raw": 15,
+  "dark": 11
  },
  "src/components/TopicLesson.tsx": {
   "raw": 6,
@@ -439,7 +429,7 @@
  },
  "src/components/attachments/AttachmentChips.tsx": {
   "raw": 30,
-  "dark": 22
+  "dark": 20
  },
  "src/components/attachments/AttachmentFigure.tsx": {
   "raw": 6,
@@ -473,12 +463,12 @@
   "dark": 2
  },
  "src/components/creation/CreationProgress.tsx": {
-  "raw": 20,
-  "dark": 14
+  "raw": 16,
+  "dark": 10
  },
  "src/components/creation/CreationRunParts.tsx": {
   "raw": 22,
-  "dark": 16
+  "dark": 14
  },
  "src/components/creation/SourceFiles.tsx": {
   "raw": 27,
@@ -558,8 +548,8 @@
   "dark": 30
  },
  "src/components/feed/AiSetupCard.tsx": {
-  "raw": 8,
-  "dark": 7
+  "raw": 6,
+  "dark": 6
  },
  "src/components/feed/ChapterGroup.tsx": {
   "raw": 16,
@@ -618,8 +608,8 @@
   "dark": 1
  },
  "src/components/feed/NoticeCard.tsx": {
-  "raw": 6,
-  "dark": 3
+  "raw": 2,
+  "dark": 1
  },
  "src/components/feed/OnboardingCard.tsx": {
   "raw": 13,
@@ -640,8 +630,8 @@
   "dark": 5
  },
  "src/components/feed/SittingReviewView.tsx": {
-  "raw": 10,
-  "dark": 5
+  "raw": 8,
+  "dark": 4
  },
  "src/components/feed/StartHereCard.tsx": {
   "raw": 8,
@@ -653,7 +643,7 @@
  },
  "src/components/feed/TodayActivityModal.tsx": {
   "raw": 27,
-  "dark": 14,
+  "dark": 13,
   "hex": 1,
   "tiny": 3
  },
@@ -788,8 +778,8 @@
   "dark": 2
  },
  "src/components/visuals/VisualBlock.tsx": {
-  "raw": 60,
-  "dark": 33,
+  "raw": 58,
+  "dark": 29,
   "tiny": 2
  },
  "src/components/visuals/chartTitle.ts": {

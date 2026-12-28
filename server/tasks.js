@@ -519,6 +519,10 @@ function emit(task, evt) {
 }
 
 function scheduleCleanup(task) {
+    // A course that failed was announced nowhere but here (creationRuns.ts
+    // `settle`), so while the app runs its row stays until it is
+    // dismissed, or its course is continued or deleted.
+    if (task.kind === 'create_project' && task.status === 'error') return;
     const ttl = HOUSEKEEPING_KINDS.has(task.kind) ? HOUSEKEEPING_TTL_MS : FINISHED_TTL_MS;
     task.cleanupTimer = setTimeout(() => {
         tasksById.delete(task.id);
@@ -702,6 +706,7 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
         },
         setProject(projectId, projectName, projectColor) {
             task.projectId = projectId;
+            if (task.kind === 'create_project') forgetFailedCreation(projectId, task.id);
             if (projectName) task.projectName = projectName;
             if (projectColor) task.projectColor = projectColor;
             if (isActive(task)) keeping(task, s => s.project(task.id, projectId, projectName, projectColor));
@@ -895,6 +900,14 @@ function dismissTask(id) {
     return { ok: true };
 }
 
+/** The failed creations of this course leave the list: a new run took over, or the course is gone. */
+function forgetFailedCreation(projectId, exceptId = null) {
+    for (const t of [...tasksById.values()]) {
+        if (t.kind === 'create_project' && t.status === 'error' && t.id !== exceptId
+            && t.projectId != null && Number(t.projectId) === Number(projectId)) dismissTask(t.id);
+    }
+}
+
 export {
     createTask,
     setConcurrencyProvider,
@@ -911,6 +924,7 @@ export {
     onListChange,
     cancelTask,
     dismissTask,
+    forgetFailedCreation,
     forgetFailed,
     resultUnusable,
 };

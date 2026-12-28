@@ -411,6 +411,8 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api/search/keys', (req, res, next) =>
         (/^\/[^/]+\/test$/.test(req.path) ? next() : onTheComputer(req, res, next)));
     app.use('/api/embeddings/settings', onTheComputer);
+    // Its test asks whatever address it is given, from the computer.
+    app.use('/api/searxng', onTheComputer);
     // With a password set, a change to an AI key, or to where the model's
     // calls and the search terms go, takes the password again within the last
     // five minutes (server/reauth.js). After onTheComputer, so a device let in

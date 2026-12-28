@@ -672,6 +672,9 @@ const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
     small.file('ppt/slides/slide1.xml', '<p:sld><a:t>Refraction</a:t></p:sld>');
     const smallText = await extractText(await small.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), 'ok.pptx').then(r => r.text, () => '');
     ok('an honest pptx still reads', smallText.includes('Refraction'), smallText.slice(0, 60));
+    small.file('ppt/slides/slide1.xml', '<p:sld><a:t>Refraction &#x99999999; bends</a:t></p:sld>');
+    const oddText = await extractText(await small.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }), 'slides.pptx').then(r => r.text, (e) => e.message);
+    ok('a character that does not exist leaves the rest of the slide readable', oddText.includes('bends'), oddText.slice(0, 80));
 
     // .docx and .xlsx are unzipped again inside mammoth / ExcelJS, where no
     // ceiling of ours reaches. So every entry is inflated first under the
