@@ -2062,7 +2062,7 @@ section('a change the tutor prepared, with the assistant closed');
     check('a change that is no longer in its conversation is let go', left() === '', left());
 
     // Two came while something lay over the open conversation, its reader at the end of the talk: the first is
-    // brought up, also when the second stood in view at the log's end before that.
+    // brought up, also when the second stood in view at the log's end before that and a frame is drawn before the log moves.
     const TWO = [{ id: 61, in: 9, n: 1 }, { id: 64, in: 9, n: 1 }];
     const under9 = async (then) => {
         let lid = null;
@@ -2076,14 +2076,14 @@ section('a change the tutor prepared, with the assistant closed');
     await set({ phase: 'idle', over: null });
     await nine({ 61: 400, 64: 1500 });
     await grow(2000);
-    await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; });
+    const drawn = p.w.requestAnimationFrame; await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; p.w.requestAnimationFrame = (f) => setImmediate(f, 0); });
     await grow(2050);
     check('of two that waited under a card review the first is brought up, and the second still waits', log.scrollTop === 400 && left() === '64', [log.scrollTop, left()]);
 
     // A page that is not looked at draws no frames: what comes then has not been seen.
     await set({ prepared: [] });
     await scrollTo(1500);
-    const draws = p.w.requestAnimationFrame;
+    const draws = p.w.requestAnimationFrame = drawn;
     const waiting = [];
     p.w.requestAnimationFrame = (f) => waiting.push(f);
     await set({ prepared: [{ id: 64, in: 9, n: 1 }] });

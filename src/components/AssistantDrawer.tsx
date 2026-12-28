@@ -2389,6 +2389,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
      *  check found), so the button at its foot stays until the reader touches the log. */
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
+    /** One is to be brought up and the log has not moved yet: a frame drawn now shows where it was left, so nothing in it is seen. */
+    const movingRef = useRef(false);
     useEffect(() => {
         for (const b of prepared) if (!inSight || (conversationId !== null && b.in !== conversationId)) missedRef.current.add(b.id);
         if (!open || covered || streaming || loadingHistory || !prepared.length) return;
@@ -2403,7 +2405,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const missed = preparedHere.find(id => missedRef.current.has(id));
         const newest = preparedHere[preparedHere.length - 1];
         for (const id of preparedHere) missedRef.current.delete(id);
-        if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
+        if (missed !== undefined) { movingRef.current = true; setBoxShown({ in: conversationId!, row: missed }); }
         // Scrolled up in what was said, the reader is left where they are.
         else if (newest > followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
         // The newest left may be an older one, once the last was seen.
@@ -2411,6 +2413,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
     useEffect(() => {
         if (!boxShown) return;
+        movingRef.current = false;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`, () => setBoxShown(null));
@@ -2428,6 +2431,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const content = scroll.contentRef.current;
         if (!inSight || loadingHistory || !preparedHere.length || !log || !content) return;
         const look = () => {
+            if (movingRef.current) return;
             const view = log.getBoundingClientRect();
             preparedSeen(preparedHere.filter(id => {
                 const row = content.querySelector(`[data-message-id="${id}"]`);
