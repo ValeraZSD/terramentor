@@ -20,6 +20,7 @@ import TaskFailure from './TaskFailure';
 import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
+import LeftOutParts, { leftOutOf } from './creation/LeftOutParts';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { cx, FOCUS_RING } from './ui/vocabulary';
@@ -433,6 +434,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                         namePlaceholder={project.name}
                         descriptionPlaceholder={project.description || t("No description")}
                         nameAutoFocus={true}
+                        underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} />}
                     />
                 </div>
             </Modal>

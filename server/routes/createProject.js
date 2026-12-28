@@ -31,7 +31,7 @@ import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
 import { findLearningLanguage } from '../learningLanguage.js';
 import {
-    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords,
+    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords, wordsAfterEdit,
 } from '../projectIdentity.js';
 import * as tasks from '../tasks.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
@@ -42,7 +42,7 @@ import { activeGenerations } from '../creationRuns.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
-    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
+    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, taughtRefs, thinkBlock, withoutTitled,
 } from '../sourceMaterial.js';
 import { newCoursePace, newCourseTime } from '../pace.js';
 import { readStudyDays, scheduleWindowError } from '../scheduling.js';
@@ -295,6 +295,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             // How many topics a short course's write made: the tree a
             // reattached page rebuilds from the database may hold more since.
             topicsWritten: null,
+            // The parts of the files the goal leaves out, once planned.
+            leftOut: null,
         },
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
@@ -333,6 +335,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
+        if (Array.isArray(data.leftOut)) s.leftOut = data.leftOut;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
@@ -633,12 +636,12 @@ const announceThinking = (send) => send({
  * The planning notes the phase plan reads, streamed to the creation screen. A
  * failed call loses the notes, not the run, unless it was a final refusal.
  */
-async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, lang, src, time }) {
+async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, asked, lang, src, time }) {
     try {
         startCall('thinking');
         // The panel shows the notes, never a trace in another language.
         const notes = await readPlanningNotes(
-            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src), time }),
+            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { asked }), time }),
             chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
         );
         endCall('thinking');
@@ -897,6 +900,9 @@ app.post('/api/ai/create-project', (req, res) => {
             name: learnerName, goal: learnerDescription, src, words, signal,
         });
         const shape = shapeByDate(sizeChoice, judged, time);
+        // Only the learner's own words can ask for part of the files: the
+        // description may be one the identity step wrote.
+        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
         send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
@@ -908,6 +914,7 @@ app.post('/api/ai/create-project', (req, res) => {
                     // the short course then names itself from its first source.
                     name: ownName,
                     goal: learnerDescription,
+                    asked,
                     color: projectColor,
                     icon: projectIcon,
                     // Resolved above; one left open was settled by the identity call.
@@ -931,7 +938,7 @@ app.post('/api/ai/create-project', (req, res) => {
             if (made) {
                 run.adopt(made.projectId, made.name);
                 markCreationFinished(made.projectId);
-                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics });
+                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics, leftOut: made.leftOut });
                 if (findPhotos) startPhotos(made.projectId);
                 // Its first lessons are written next, as a course in phases asks
                 // for its own (creationStages.js): the creation screen waits for one.
@@ -948,7 +955,7 @@ app.post('/api/ai/create-project', (req, res) => {
 
         announceThinking(send);
         await settleIdentity();
-        const thinkingText = await writePlanningNotes(run, { name, description, lang: creationLang, src, time });
+        const thinkingText = await writePlanningNotes(run, { name, description, asked, lang: creationLang, src, time });
 
         await checkModel(send);
 
@@ -979,6 +986,7 @@ app.post('/api/ai/create-project', (req, res) => {
             saveCreationContext(id, {
                 name: name.substring(0, 500),
                 goal: learnerGoal({ name, description }),
+                asked,
                 notes: thinkingText,
                 files: asSourceRows(stagedRows).map(row => ({
                     documentId: claimedDocs.get(row.id), kind: row.file_type, mark: hasText(row) ? textMark(row.content) : null, map: row.map,
@@ -1008,7 +1016,7 @@ app.post('/api/ai/create-project', (req, res) => {
         // the progress bar.
         const ctx = {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
-            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
+            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, asked, projectSummary, lang: creationLang, src,
             recordSources: sourceRecorder(src, documentIdOf, projectId),
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
@@ -1043,6 +1051,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 title: c.title,
                 description: c.description,
             })),
+            leftOut: ctx.leftOut,
             overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
         });
 
@@ -1230,7 +1239,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by FROM live_projects projects WHERE id = ?');
+    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by, left_out FROM live_projects projects WHERE id = ?');
     let project = readProject.get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
@@ -1306,10 +1315,17 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
+        // Without a record of what the learner typed, nothing is left out.
+        const asked = !kept ? '' : kept.goal === goal && kept.name === project.name ? kept.asked || ''
+            : wordsAfterEdit({
+                goal, name: project.name, wasName: kept.name, asked: kept.asked || '',
+                // With no goal the row's description was the summary's first words.
+                was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
+            });
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
-            projectId, name: project.name, description: goal,
+            projectId, name: project.name, description: goal, asked,
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
             // The Size row the course was made with (NULL = Auto).
             sizeChoice: readSizeChoice(project.size_choice),
@@ -1328,9 +1344,17 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             gaps: [],
             work: { done: 0, total: 1 },
         };
-        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: sectionsOf(r.id) });
+        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: taughtRefs(src, sectionsOf(r.id), ctx.taught) });
         const asTopic = (r) => ({ id: r.id, title: r.title, description: r.description || '', links: r.links });
         let phases = outline.phases.map(asItem);
+        // A course that leaves parts out goes on doing so.
+        if (project.left_out && hasSources(src)) {
+            const claims = phases.map(p => p.sections);
+            const held = asBefore ? claims : withoutTitled(src, claims, JSON.parse(project.left_out));
+            ctx.taught = held.flat();
+            // A phase with no part is written from the whole files.
+            phases.forEach((p, i) => { p.sections = held[i].length ? held[i] : ctx.taught; });
+        }
 
         resuming();
         setGeneratingFlag(projectId, true);
@@ -1360,7 +1384,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         ctx.work = { done, total: Math.max(1, total) };
 
         if (!phases.length) {
-            const about = { name: project.name, description: goal, lang: ctx.lang, src, time: ctx.time };
+            const about = { name: project.name, description: goal, asked, lang: ctx.lang, src, time: ctx.time };
             // Notes and summary were written for the name and goal of then.
             const changed = !!kept && (kept.name !== project.name || kept.goal !== goal);
             let thinkingText = changed ? '' : kept?.notes || '';
@@ -1368,7 +1392,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 announceThinking(send);
                 thinkingText = await writePlanningNotes(run, about);
                 if (changed) dropSummary(project, goal);
-                saveNotes(projectId, { name: project.name, goal, notes: thinkingText });
+                saveNotes(projectId, { name: project.name, goal, asked, notes: thinkingText });
             }
             if (!project.summary) {
                 ctx.projectSummary = await writeSummary(run, projectId, { ...about, stored: project.description });
@@ -1379,6 +1403,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             send({
                 phase: 'categories_generated',
                 categories: phases.map((c, i) => ({ index: i, title: c.title, description: c.description })),
+                leftOut: ctx.leftOut,
                 overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
             });
             await writePhases(ctx, phases);

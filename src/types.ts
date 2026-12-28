@@ -102,6 +102,9 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
+    /** Titles of the parts of its files the goal did not ask for, as a JSON
+     *  array (server/creationStages.js); null when none were left out. */
+    left_out?: string | null;
     /** Where a course made from a link, a file or a title came from, as JSON
      *  (server/shortCourses.js), never its text; NULL for every other course.
      *  Its card names the source (`projects/madeFrom.ts`). */
