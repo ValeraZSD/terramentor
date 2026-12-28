@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronRight, FileText, Plus, Timer, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Select } from '../ui/Select';
@@ -18,6 +19,7 @@ import { LoadFailed, useReloadOnReturn } from '../LoadFailed';
 import type { CourseListSitting, MockExamList, MockListSitting } from './mockExamTypes';
 import { mockClockSeconds, useDuration } from './mockFormat';
 import { runningSittings } from './courseMockState';
+import { failureText } from '../../utils/failureText';
 
 /**
  * Mock exam: a real past paper, written by hand with the app as the clock,
@@ -177,7 +179,7 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
         setBusy(true);
         api.startMock(paper.id, length === 'question' ? question : null)
             .then(r => onStarted(r.sitting.id))
-            .catch(e => onError(e.message))
+            .catch(e => onError(failureText(e, t("The mock exam didn't start. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -234,7 +236,7 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
             <p className="mt-4 rounded-xl bg-slate-100 dark:bg-slate-900/60 px-4 py-3 text-sm text-slate-700 dark:text-slate-300">
                 {t("Print the paper or open it on a second screen, and write on paper as you will on the day. The app keeps the clock. Afterwards you grade it against the worked solution.")}
             </p>
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <ActionLine end className="mt-4">
                 {paper.paperDocumentId != null && (
                     <ButtonLink href={api.documentOriginalUrl(paper.paperDocumentId)} target="_blank" rel="noopener" icon={<FileText className="w-4 h-4" aria-hidden="true" />}>
                         {t("Open the paper")}
@@ -243,7 +245,7 @@ function StartPanel({ data, onStarted, onChanged, onError }: {
                 <Button variant="primary" busy={busy} icon={<Timer className="w-4 h-4" aria-hidden="true" />} onClick={start}>
                     {seconds > 0 ? t("Start the clock") : t("Start")}
                 </Button>
-            </div>
+            </ActionLine>
             {editingNTerm && (
                 <NTermDialog paper={paper} onClose={() => setEditingNTerm(false)}
                     onSaved={() => { setEditingNTerm(false); onChanged(); }} />
@@ -291,7 +293,7 @@ function EarlierMocks({ data, onOpen, onChanged }: { data: MockExamList; onOpen:
             variant: 'danger',
         });
         if (!ok) return;
-        api.discardMock(id).then(onChanged).catch(e => addToast('error', e.message));
+        api.discardMock(id).then(onChanged).catch(e => addToast('error', failureText(e, t("It wasn't discarded. Try again."))));
     };
     const pending = (s: MockListSitting | CourseListSitting) => {
         if (s.status === 'marking') return t("Grade it");

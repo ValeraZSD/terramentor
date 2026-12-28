@@ -20,6 +20,7 @@ import { nextProjectPosition, projectFieldError } from './projectRows.js';
 import { routeTable } from './routeTable.js';
 import { apiError, clientError, keyed } from '../clientError.js';
 import { markLearnerEdit } from '../courseUpdate.js';
+import { forgetFailedCreation } from '../tasks.js';
 
 const app = routeTable('projects');
 
@@ -236,6 +237,8 @@ app.delete('/api/projects/:id', (req, res) => {
     const projectId = Number(req.params.id);
     const marked = softDelete('projects', projectId);
     if (!marked) return res.status(404).json(keyed('Course not found'));
+    // A failed creation of it has nothing left to continue.
+    forgetFailedCreation(projectId);
     // Its topics leave the topic index, as a deleted topic's do.
     scheduleNodeSync();
     // The answer to "where did my project go".

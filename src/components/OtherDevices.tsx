@@ -14,6 +14,7 @@ import { PasswordInput } from './ui/Field';
 import { GROUP_CAPTION, SettingRow } from './ui/SettingRow';
 import QrCode from './QrCode';
 import { Explain } from './ui/Disclosure';
+import { failureText } from '../utils/failureText';
 
 /** How often the open code asks whether a phone has used it yet. */
 const WATCH_MS = 2000;
@@ -103,14 +104,14 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const showCode = async () => {
         setBusy(true);
         try { const o = await api.pairDevice(authEnabled ? password : undefined); setOffer(o); if (o.url) setPassword(''); }
-        catch (e: any) { addToast('error', e?.message || t("Could not make a code.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not make a code."))); }
         finally { setBusy(false); }
     };
 
     const turnOnServe = async () => {
         setBusy(true);
         try { const o = await api.serveOnTailnet(authEnabled ? password : undefined); setOffer(o); if (o.url) { setPassword(''); load().catch(() => { }); } }
-        catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
         finally { setBusy(false); }
     };
 
@@ -132,7 +133,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 load().catch(() => { });
             }
             else setShared(prev => ({ command: o.command ?? null, problem: o.problem, attempt: (prev && 'attempt' in prev ? prev.attempt : 0) + 1 }));
-        } catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        } catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
         finally { setSharing(false); }
     };
     // The button goes once the share took; focus goes to the answer that
@@ -154,14 +155,14 @@ export default function OtherDevices({ active }: { active: boolean }) {
             await api.removeDevice(d.id);
             // This page is locked out from now on, and the courses kept on this device go with it.
             await (d.current ? logout() : load());
-        } catch (e: any) { addToast('error', e?.message || t("Could not remove the device.")); }
+        } catch (e: any) { addToast('error', failureText(e, t("Could not remove the device."))); }
     };
 
     const toggleTailscale = async (on: boolean) => {
         // A failure from an earlier share belongs to that press, not to the
         // row the switch brings back.
         try { const r = await api.setTailscaleTrust(on); setTailscale(prev => prev && { ...prev, on: r.on }); setShared(s => (s && 'command' in s ? null : s)); }
-        catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
     };
 
     // With a password set, showing a code asks for it again.

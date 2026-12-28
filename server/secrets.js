@@ -243,7 +243,7 @@ export function setSecrets(changes) {
         // Changing one now would leave the library's older copy to be moved
         // over it on the next start, or a deleted one to come back. Refused
         // until a start has moved them, which every start tries again.
-        throw Object.assign(new KeyedError('Saved keys cannot be changed right now: they could not be moved out of the library file on this start. Restart the app; see its log for why.'), { status: 503 });
+        throw Object.assign(new KeyedError("Keys can't be changed right now. Restart Terramentor, then try again."), { status: 503 });
     }
     return writeChanges(changes);
 }
