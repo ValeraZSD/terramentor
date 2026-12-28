@@ -164,6 +164,12 @@ const DUTCH = Buffer.from([
 // ---- the stub model -------------------------------------------------------------
 const bodies = [];
 let identityMode = 'keep';
+const AI_GOAL = 'Learn only how to prepare the soil and how to harvest.';
+/** What the plan names in "left_out", by the start of its title; null: no such field. */
+let leaves = null;
+/** Once a plan leaves parts out, the later answers cite those too: Part II and what is in it. */
+let partTwo = [];
+const strays = () => (leaves ? partTwo : []);
 const stage = (system) =>
     system.includes('review the name and description') ? 'identity'
     : system.includes('You decide what shape a new course takes') ? 'shape'
@@ -185,6 +191,7 @@ function answer(st, system, user) {
         if (identityMode === 'name_from_files' && user.includes('"""(empty)"""')) {
             return JSON.stringify({ keep_name: false, name: 'Kitchen Gardening', keep_description: true, description: '', reason: 'named after the book' });
         }
+        if (identityMode === 'writes_goal') return JSON.stringify({ keep_name: true, name: '', keep_description: false, description: AI_GOAL, reason: 'none typed' });
         return JSON.stringify({ keep_name: true, name: '', keep_description: true, description: '', reason: 'both are good' });
     }
     if (st === 'thinking') return 'Plan: soil, then sowing, then harvest.';
@@ -197,10 +204,11 @@ function answer(st, system, user) {
         // book's "About this book" would become its first lessons).
         const t = tops(user);
         const part = (word) => t.find(x => x.title.startsWith(word))?.id;
+        partTwo = Array.from({ length: part('Part III') - part('Part II ') }, (_, i) => part('Part II ') + i);
         return JSON.stringify({ categories: [
             { title: 'Soil', description: 'What soil is', sections: [part('Part I ')] },
             { title: 'Harvest', description: 'Picking and storing', sections: [`§${part('Part III')}`] },
-        ], skip: [`§${part('Preface')}`] });
+        ], skip: [`§${part('Preface')}`], ...(leaves && { left_out: leaves.map(part) }) });
     }
     if (st === 'elements') {
         const chapters = sourced ? indented(user, 2) : [];
@@ -209,7 +217,7 @@ function answer(st, system, user) {
         // the block's marks: the stored title must not.
         // It also writes that chapter twice, the copy citing another part: once
         // the marks are gone the two are one title, and one is stored.
-        const els = chapters.map((c, i) => ({ title: i === 0 ? `${c.title} (§${c.id})` : c.title, description: `From ${c.title}`, sections: [c.id] }));
+        const els = chapters.map((c, i) => ({ title: i === 0 ? `${c.title} (§${c.id})` : c.title, description: `From ${c.title}`, sections: [c.id, ...strays()] }));
         if (chapters.length > 1) els.push({ title: `${chapters[0].title} (§${chapters[1].id})`, description: 'Again', sections: [chapters[0].id] });
         return JSON.stringify({ elements: els });
     }
@@ -226,7 +234,7 @@ function answer(st, system, user) {
                     // shape seen on a real book ("…structure of §1").
                     ? leaves.map(l => {
                         const name = l.title.replace(/^[\d.]+\s*/, '');
-                        return { title: name === 'Clay and sand' ? `${name} of §${l.id}` : name, description: `Learn ${l.title}`, sections: [l.id] };
+                        return { title: name === 'Clay and sand' ? `${name} of §${l.id}` : name, description: `Learn ${l.title}`, sections: [l.id, ...strays()] };
                     })
                     : [{ title: `${title}: the idea`, description: 'The idea' }, { title: `${title}: in practice`, description: 'Practice' }],
             };
@@ -334,6 +342,7 @@ if (NO_FILE_ONLY) {
 const { buildSourceMap, printedContents } = await import(`${B}sourceMap.js`);
 const { extractText } = await import(`${B}extract.js`);
 const material = await import(`${B}sourceMaterial.js`);
+const { topicsFrom } = await import(`${B}shortCourses.js`);
 const staged = await import(`${B}stagedDocuments.js`);
 const { retrieveLessonPassages } = await import(`${B}lessonSources.js`);
 
@@ -566,6 +575,35 @@ const fix = material.coverTopLevel(four, [[2], [4]], [1, 5]);
 ok('skipped parts are not placed; a part the model forgot still is', JSON.stringify(fix.claims) === '[[2,3],[4]]' && JSON.stringify(fix.placed) === '[3]', JSON.stringify(fix));
 ok('...and without a skip list the repair places everything, as before', JSON.stringify(material.coverTopLevel(four, [[2], [4]]).claims) === '[[1,2,3],[4,5]]');
 ok('a part a phase claimed stays claimed even if also listed in skip', JSON.stringify(material.coverTopLevel(four, [[1, 2], [4]], [1]).claims) === '[[1,2,3],[4,5]]');
+// Parts the goal does not ask for. `two`: two parts of two chapters each.
+const leave = (claims, out, skip = [1, 5]) => material.coverTopLevel(four, claims, skip, out);
+ok('a part the goal leaves out is placed in no phase, and is named', JSON.stringify(leave([[2]], [3, 4])) === '{"claims":[[2]],"placed":[],"leftOut":[3,4]}', JSON.stringify(leave([[2]], [3, 4])));
+ok('...one the model forgot to name is still taught', JSON.stringify(leave([[2]], [4]).claims) === '[[2,3]]');
+ok('...one a phase claimed is taught, and not called left out', JSON.stringify(leave([[2], [4]], [3, 4])) === '{"claims":[[2],[4]],"placed":[],"leftOut":[3]}');
+ok('...and with no phase claiming anything, the parts left out stay out', JSON.stringify(leave([[], []], [3, 4])) === '{"claims":[[2],[2]],"placed":[2],"leftOut":[3,4]}');
+ok('leaving out everything leaves out nothing', JSON.stringify(leave([[], []], [2, 3, 4])) === '{"claims":[[2,3,4],[]],"placed":[2,3,4],"leftOut":[]}');
+const two = material.creationSources([{ id: 't', title: 'T.md', file_type: 'text', content: 'x', page_count: null,
+    map: { title: 'T', method: 'headings', pages: null, sections: [0, 1, 1, 0, 1, 1].map((depth, i) => ({ depth, title: `S${i + 1}`, from: null, to: null, start: i, end: i + 1 })) } }]);
+const inTwo = (claims, out) => { const f = material.coverTopLevel(two, claims, [], out); return JSON.stringify([f.claims, f.leftOut]); };
+ok('a chapter left out of a claimed part: the phase keeps the rest of it', inTwo([[1], [4]], [3]) === '[[[2],[4]],[3]]', inTwo([[1], [4]], [3]));
+ok('a chapter claimed out of a part left out is taught, and its sibling named', ['[1,4,6]', '[1,4]'].every(o => inTwo([[5]], JSON.parse(o)) === '[[[5]],[1,6]]'), inTwo([[5]], [1, 4]));
+ok('the rest of a part no phase claimed is taught when a chapter of it is left out', inTwo([[4]], [2]) === '[[[3,4]],[2]]' && inTwo([[], []], [2, 5]) === '[[[3,6],[3,6]],[2,5]]', inTwo([[], []], [2, 5]));
+ok('a claimed part with every chapter left out is taught whole', inTwo([[1], [4]], [2, 3]) === '[[[1],[4]],[]]', inTwo([[1], [4]], [2, 3]));
+const inShort = (...sections) => { const t = topicsFrom({ topics: sections.map((s, i) => ({ title: `T${i}`, sections: s })), left_out: [3, 4] }, { src: two, proposed: [], narrowed: true }); return JSON.stringify([t.map(x => x.sections), t.leftOut]); };
+ok('a short course teaches no chapter it names as left out, wherever the topic that cites nothing stands', inShort([1], []) === '[[[2],[2]],[3,4]]' && inShort([], [1]) === inShort([1], []), inShort([], [1]));
+ok('a later answer that cites a part left out loses it, and one around it keeps what is taught', JSON.stringify([[3], [1], [2, 4], [5]].map(c => material.taughtRefs(two, c, [2, 4]))) === '[[],[2],[2,4],[5]]' && JSON.stringify(material.taughtRefs(two, [3], undefined)) === '[3]');
+ok('parts read back from shared pages lose what the course names as left out', JSON.stringify([
+    material.withoutTitled(two, [[1], [4]], ['S3']), material.withoutTitled(two, [[2, 3], [5]], ['S3', 'S6']), material.withoutTitled(two, [[1], [4]], ['Gone'])]) === '[[[2],[4]],[[2],[5]],[[1],[4]]]');
+// Soil (Clay, Practice), Sowing (Seeds, Practice): one title in two parts.
+const twice = material.creationSources([{ id: 'w', title: 'W.md', file_type: 'text', content: 'x', page_count: null,
+    map: { title: 'W', method: 'headings', pages: null, sections: ['Soil', 'Clay', 'Practice', 'Sowing', 'Seeds', 'Practice'].map((title, i) => ({ depth: i % 3 ? 1 : 0, title, from: null, to: null, start: i, end: i + 1 })) } }]);
+const untitled = (claims, titles) => JSON.stringify(material.withoutTitled(twice, claims, titles));
+ok('...and a taught part keeps the chapter that shares a title with one left out', untitled([[1], [5]], ['Practice']) === '[[1],[5]]' && untitled([[1], [5, 6]], ['Practice', 'Practice']) === '[[2],[5]]' && untitled([[1]], ['Sowing']) === '[[1]]', untitled([[1], [5]], ['Practice']));
+ok('a part and a chapter in it, both left out, are named once', inTwo([[4]], [1, 2]) === '[[[4]],[1]]', inTwo([[4]], [1, 2]));
+ok('a part with every chapter left out is named by its own title', inTwo([[4]], [2, 3]) === '[[[4]],[1]]', inTwo([[4]], [2, 3]));
+ok('the plan is told how a goal narrows the files only when there is a goal',
+    !/left_out/.test(material.planBlock(four).system) && /left_out/.test(material.planBlock(four, { asked: 'Only chapter 1' }).system)
+    && material.thinkBlock(four) !== material.thinkBlock(four, { asked: 'Only chapter 1' }));
 const strip = (t, src = four) => material.withoutSourceRefs(t, src);
 ok('a § mark of the block comes out of a title, with the word that led to it',
     strip("Reading the book's conventions and structure of §1") === "Reading the book's conventions and structure"
@@ -627,6 +665,35 @@ r = await create({ name: '', description: '', content_language: '', documentIds:
 // The files say what is studied, the learner's languages who studies it
 // (learning-language-gates.mjs §9).
 ok('with no name or description, a Dutch file under an English interface is explained in English', r.row?.content_language === 'en', r.row?.content_language);
+
+// ---- a goal that asks for part of the book --------------------------------------
+console.log('\n=== a goal that asks for part of the book ===');
+leaves = ['Part II '];
+const sowing = (id) => db.prepare('SELECT s.page_from AS a, s.page_to AS b FROM node_sources s JOIN nodes n ON n.id = s.node_id WHERE n.project_id = ?').all(id).some(x => x.a <= 8 && x.b >= 6);
+const made = async (description, name = 'Garden') => {
+    s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);
+    r = await create({ name, description, content_language: 'en', documentIds: [s.json.documents[0].id] });
+    return { sowing: sowing(r.row.id), stored: r.row.left_out, frame: r.frames.find(f => f.phase === 'categories_generated')?.leftOut };
+};
+let part2 = await made('Only the soil and the harvest, nothing else.');
+ok('no topic comes from the part left out; the course and the screen name it',
+    !!r.done && !part2.sowing && part2.stored === '["Part II Sowing"]' && JSON.stringify(part2.frame) === part2.stored, JSON.stringify(part2));
+ok('...and the notes and the plan were both told a goal may narrow the book',
+    ['thinking', 'categories'].every(st => r.bodies.filter(b => b.stage === st).some(b => /only a part of the subject/.test(b.system + b.user))));
+const rest = db.prepare('DELETE FROM nodes WHERE project_id = ? AND parent_id IS NOT NULL').run(r.row.id).changes;
+db.prepare('UPDATE projects SET creation_finished = 0 WHERE id = ?').run(r.row.id);
+await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: r.row.id }) })).text();
+const again2 = db.prepare('SELECT COUNT(*) c FROM nodes WHERE project_id = ? AND parent_id IS NOT NULL').get(r.row.id).c;
+ok('...and a course continued later still teaches none of it', rest > 0 && again2 > 0 && !sowing(r.row.id), JSON.stringify([rest, again2]));
+part2 = await made('');
+ok('with no goal to narrow it the whole book is taught, whatever the plan says', part2.sowing && part2.stored === null && !part2.frame?.length, JSON.stringify(part2));
+identityMode = 'writes_goal';
+part2 = await made('');
+ok('...nor does a goal the model wrote for the learner narrow it', r.row.description === AI_GOAL && part2.sowing && part2.stored === null, JSON.stringify([r.row.description, part2]));
+part2 = await made('', 'I want to learn only the soil and the harvest');
+ok('...but a wish typed as the name does', !part2.sowing && part2.stored === '["Part II Sowing"]', JSON.stringify(part2));
+identityMode = 'keep';
+leaves = null;
 
 await new Promise(r2 => server.close(r2));
 await new Promise(r2 => stub.close(r2));
