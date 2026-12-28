@@ -46,7 +46,7 @@ import { useConfirmDiscard } from '../hooks/useConfirmDiscard';
 import { hasPhysicalKeyboard } from '../utils/platform';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
-import { preloadCreationRunView } from './creation/CreationRunHost';
+import { preloadCreationRunView, prepareCreationGlobe } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
@@ -264,6 +264,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         preloadCreationRunView();
         return () => { mounted.current = false; };
     }, []);
+    // Only where a course is described for the AI: it asks the model for the map.
+    useEffect(() => {
+        if (createMode === 'ai' && !noModel) prepareCreationGlobe();
+    }, [createMode, noModel]);
     // The learner's profile (Settings → About you): the language it is written
     // in is one of the four that say which language they read best.
     const [profile, setProfile] = useState('');

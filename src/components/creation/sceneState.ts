@@ -34,7 +34,6 @@ export interface SceneTopic {
     i: number;
     n: number;
     title: string;
-    at: number;
     /** When it was written; null while it is not. */
     doneAt: number | null;
     doneDur: number;
@@ -44,7 +43,6 @@ export interface SceneSection {
     id: string;
     i: number;
     title: string;
-    at: number;
     topics: SceneTopic[];
 }
 
@@ -52,7 +50,6 @@ export interface ScenePhase {
     id: string;
     i: number;
     title: string;
-    at: number;
     /** A short course: its topics stand in one phase that has no name of its own. */
     plain: boolean;
     sections: SceneSection[];
@@ -115,14 +112,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): S
         && (prev.unread || run.attempt > 0 || (prev.end !== null && end !== null && t - endedAt > READ_S)));
     const stamp = met ? LONG_AGO : t;
 
-    const known = new Map<string, { title: string; at: number; doneAt?: number | null; doneDur?: number }>();
-    for (const p of prev?.tree ?? []) {
-        known.set(p.id, p);
-        for (const s of p.sections) {
-            known.set(s.id, s);
-            for (const x of s.topics) known.set(x.id, x);
-        }
-    }
+    const known = new Map((prev?.tree ?? []).flatMap(p => p.sections.flatMap(s => s.topics)).map(x => [x.id, x]));
 
     // The outline in the scene's own three levels. A short course has only its
     // topics; they stand in one phase.
@@ -144,7 +134,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): S
     // whose links it looks for as in work, and that is no news of its text.
     const doneOf = (id: string, x: LiveNode) => {
         const was = known.get(id);
-        return was && (written(x) || was.title === x.title) ? was.doneAt ?? null : null;
+        return was && (written(x) || was.title === x.title) ? was.doneAt : null;
     };
     let landing = 0;
     let lastDone = LONG_AGO;
@@ -156,16 +146,15 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): S
     const doneDur = landing > 1 ? CROWD_S : Math.min(CALM_S, Math.max(CROWD_S, t - lastDone));
 
     let n = 0;
-    const arrive = (id: string) => ({ id, at: known.get(id)?.at ?? stamp });
     const tree: ScenePhase[] = outline.map((p, pi) => ({
-        ...arrive(`p${pi}`), i: pi, title: p.title, plain,
+        id: `p${pi}`, i: pi, title: p.title, plain,
         sections: p.sections.map(({ si, ...s }, i) => ({
-            ...arrive(`p${pi}s${si}`), i, title: s.title,
+            id: `p${pi}s${si}`, i, title: s.title,
             topics: s.topics.map((x, ti) => {
                 const id = `p${pi}s${si}t${ti}`;
                 const before = doneOf(id, x);
                 return {
-                    ...arrive(id), i: ti, n: n++, title: x.title,
+                    id, i: ti, n: n++, title: x.title,
                     doneAt: before ?? (written(x) ? stamp : null),
                     doneDur: before === null ? doneDur : known.get(id)?.doneDur ?? doneDur,
                 };

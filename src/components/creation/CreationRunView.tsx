@@ -67,14 +67,25 @@ import {
 const loadGlobe = () => import('./CreationGlobe');
 const CreationGlobe = lazy(loadGlobe);
 
-/** Whether this computer gives topics their places by meaning, as it last said. */
-let givesPlaces: boolean | null = null;
-/** With `probe` the model itself is asked: one that does not answer would have the globe come only to go again. */
-const askForPlaces = (probe: boolean) => api.getEmbeddingStatus({ probe }).then(
-    s => { givesPlaces = s.config.enabled && s.config.vecAvailable && !s.refused && s.probe?.ok !== false; }, () => { });
+/** Whether this computer is set up to give topics their places by meaning, as it last said. */
+let setUp: boolean | null = null;
+/** Whether the model for it answered when it was last asked: one that does not would have the globe come only to go again. */
+let answered = true;
+/** Courses the globe has shown. One failed answer, while the model is busy, does not take it from them. */
+const shown = new Set<number>();
+const givesPlaces = (course: number | null) => setUp && (answered || (course !== null && shown.has(course)));
+let asking: Promise<void> | null = null;
+/** With `probe` the model itself is asked, by one request at a time. */
+const askForPlaces = (probe: boolean): Promise<void> => {
+    if (!probe) return api.getEmbeddingStatus({ probe }).then(s => { setUp = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
+    return asking ??= api.getEmbeddingStatus({ probe }).then(s => {
+        setUp = s.config.enabled && s.config.vecAvailable && !s.refused;
+        answered = s.probe?.ok !== false;
+    }, () => { answered = false; }).finally(() => { asking = null; });
+};
 /** Asked, and the globe's code fetched, while the form that opens this screen is on show. */
 export const prepareRunView = () => askForPlaces(false).then(() => {
-    if (!givesPlaces) return;
+    if (!setUp) return;
     void loadGlobe().catch(() => { });
     void askForPlaces(true);
 });
@@ -169,16 +180,22 @@ function RunScreen({ run }: { run: CreationRun }) {
     // ---- the learner's own globe, or the plain list
     const pageTint = useStore(s => s.pageTint);
     /** Whether the course can be shown on it. Null while it is being asked. */
-    const [mapped, setMapped] = useState(givesPlaces);
+    const [mapped, setMapped] = useState(() => givesPlaces(run.projectId));
     /** A globe is drawn, and not the list. */
     const onGlobe = useRef(false);
     /** The globe said there is no map after all. */
     const unmapped = useRef(false);
+    // Asked once, as the screen opens.
     useEffect(() => {
         let gone = false;
         // A globe that stands is told so by the server itself, and gives way to the list as it comes.
-        void askForPlaces(true).then(() => { if (!gone && !unmapped.current && (givesPlaces || !onGlobe.current)) setMapped(givesPlaces ?? false); });
+        const course = run.projectId;
+        void askForPlaces(course === null || !shown.has(course)).then(() => {
+            const gives = givesPlaces(course) ?? false;
+            if (!gone && !unmapped.current && (gives || !onGlobe.current)) setMapped(gives);
+        });
         return () => { gone = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const root = useRef<HTMLDivElement>(null);
@@ -329,11 +346,13 @@ function RunScreen({ run }: { run: CreationRun }) {
      *  list count a topic at moments of their own. */
     const follow = (now: SceneFrame) => {
         stood.current = onGlobe.current = true;
+        if (run.projectId !== null) shown.add(run.projectId);
         const { done, end } = memory.current!;
         setFrame(was => ({ begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)), said: now.said || (was.said && end === 'complete') }));
     };
     const noGlobe = () => {
         unmapped.current = true;
+        if (run.projectId !== null) shown.delete(run.projectId);
         setMapped(false);
         // One that never came is not missed: the list is the screen then.
         if (pictured && stood.current) addToast('info', t("The globe cannot be drawn right now."));

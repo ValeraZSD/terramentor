@@ -370,12 +370,12 @@ section('the picture shows the run the page counts: one tree, one moment');
     let m = fold(null, run({}), 0);
     check('before the plan there is nothing to show and no count', m.tree.length === 0 && m.total === null && m.done === 0);
     m = fold(m, run({ tree: course(0), track: about(18, false, 0) }), 40);
-    check('what the plan brings is stamped with the moment it came', topicsOf(m).every(x => x.at === 40 && x.doneAt === null) && m.tree[1].at === 40, JSON.stringify(m.tree[0]?.at));
+    check('what the plan brings is not written yet', topicsOf(m).length === 4 && topicsOf(m).every(x => x.doneAt === null));
     check('the first unwritten topic is the one in work', m.active?.title === 'Beat', String(m.active?.title));
     m = fold(m, run({ tree: course(1), track: about(18, false, 1) }), 60);
     m = fold(m, run({ tree: course(2), track: about(18, false, 2) }), 85);
     const [beat, tempo, pitch] = topicsOf(m);
-    check('a written topic keeps its own moment when the next one is written', beat.at === 40 && beat.doneAt === 60 && tempo.doneAt === 85 && pitch.doneAt === null,
+    check('a written topic keeps its own moment when the next one is written', beat.doneAt === 60 && tempo.doneAt === 85 && pitch.doneAt === null,
         JSON.stringify([beat, tempo].map(x => x?.doneAt)));
     check('the work has moved to the next section', m.active?.title === 'Pitch' && m.active.n === 2, String(m.active?.title));
 
@@ -385,18 +385,18 @@ section('the picture shows the run the page counts: one tree, one moment');
     check('the count is the topics the picture shows, not a number that came earlier', early.done === 1 && early.done === topicsOf(early).filter(x => x.doneAt !== null).length, String(early.done));
     check('the total is what the run expects, and never less than what is there',
         early.total?.n === 18 && early.total.exact === false && fold(null, run({ tree: course(1), track: about(3, true, 1) }), 0, 'return').total?.n === 4);
-    check('what was there when the screen opened does not arrive again', topicsOf(early).every(x => x.at < -900) && topicsOf(early)[0].doneAt < -900);
+    check('what was there when the screen opened does not arrive again', topicsOf(early)[0].doneAt < -900);
     let late = fold(null, run({ status: 'reattached', phase: 'resources_saved', outlineRead: false }), 0, 'return');
     late = fold(late, run({ status: 'reattached', tree: course(2) }), 1.2);
-    check('...nor when its outline is read a moment after', topicsOf(late).length === 4 && topicsOf(late).every(x => x.at < -900));
+    check('...nor when its outline is read a moment after', late.done === 2 && topicsOf(late).slice(0, 2).every(x => x.doneAt < -900));
     late = fold(late, run({ status: 'reattached', tree: course(3) }), 9);
     check('...but a topic written after that does', topicsOf(late)[2].doneAt === 9 && late.done === 3);
     const met = (o) => run({ status: 'reattached', ...o });
     let slow = fold(null, met({ outlineRead: false }), 0, 'return');
     slow = fold(fold(slow, met({ outlineRead: false }), 6), met({ outlineRead: true, tree: course(2) }), 8);
-    check('...however long that first read took', topicsOf(slow).length === 4 && topicsOf(slow).every(x => x.at < -900) && slow.done === 2, JSON.stringify(topicsOf(slow).map(x => x.at)));
+    check('...however long that first read took', slow.done === 2 && topicsOf(slow).slice(0, 2).every(x => x.doneAt < -900), JSON.stringify(topicsOf(slow).map(x => x.doneAt)));
     slow = fold(fold(null, met({ outlineRead: false }), 0, 'return'), met({ outlineRead: true }), 1);
-    check('...while a plan made after a read that found nothing arrives', topicsOf(fold(slow, met({ outlineRead: true, tree: course(0) }), 2))[0].at === 2);
+    check('...while a plan made after a read that found nothing arrives', topicsOf(fold(slow, met({ outlineRead: true, tree: course(1) }), 2))[0].doneAt === 2);
 
     // A reload looks for the links of topics that were written before it.
     const whole = fold(null, run({ tree: course(4) }), 0, 'return');
@@ -409,12 +409,12 @@ section('the picture shows the run the page counts: one tree, one moment');
     const stopped = fold(m, run({ status: 'cancelled', tree: course(2, 'cancelled') }), 100);
     check('a stop keeps the topic it stopped in', stopped.end === 'cancelled' && stopped.active?.title === 'Pitch' && stopped.done === 2);
     const on = fold(stopped, run({ status: 'starting', attempt: 1, tree: course(2, 'pending') }), 140);
-    check('carried on, nothing that stood there rises again', on.end === null && topicsOf(on)[0].doneAt === 60 && topicsOf(on)[2].at === 40);
+    check('carried on, nothing that stood there rises again', on.end === null && topicsOf(on)[0].doneAt === 60);
     check('a failure is told from a stop', fold(m, run({ status: 'error', tree: course(2, 'error') }), 100).end === 'error');
     let fresh = fold(null, run({ status: 'error', projectId: null }), 0, 'return');
     fresh = fold(fresh, run({ projectId: null, startedAt: 9000 }), 20);
-    fresh = fold(fresh, run({ tree: course(0) }), 60);
-    check('tried again from nothing, its plan arrives like a first one', fresh.end === null && fresh.tree[0].at === 60, String(fresh.tree[0]?.at));
+    fresh = fold(fresh, run({ tree: course(1) }), 60);
+    check('tried again from nothing, its plan arrives like a first one', fresh.end === null && topicsOf(fresh)[0].doneAt === 60, String(topicsOf(fresh)[0]?.doneAt));
 
     // The end.
     let end = fold(m, run({ tree: course(3) }), 100);
@@ -431,7 +431,7 @@ section('the picture shows the run the page counts: one tree, one moment');
     const flat = (status) => ['Starter', 'Dough', 'Baking'].map((title, i) => node(`cat-${i}`, title, 1, status));
     const short = fold(fold(null, run({ shape: 'short', name: 'Sourdough' }), 0, 'create'), run({ shape: 'short', name: 'Sourdough', status: 'complete', tree: flat('created') }), 41);
     check('a short course is one phase with all its topics, and no phase name', short.tree.length === 1 && short.tree[0].plain === true && topicsOf(short).length === 3 && short.done === 3);
-    check('...and its topics land before the page says ready', topicsOf(short).every(x => x.at === 41 && x.doneAt === 41) && at(short, 42).said === false && at(short, 43).said === true);
+    check('...and its topics land before the page says ready', topicsOf(short).every(x => x.doneAt === 41) && at(short, 42).said === false && at(short, 43).said === true);
     check('the phases of a full course have names', m.tree.every(p => p.plain === false));
 
     // The same phases in words, beside the picture and in its place.
@@ -492,7 +492,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: globalThis.__probe ?? null }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async (opts = {}) => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: opts.probe === false ? null : globalThis.__probe ?? { ok: true } }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it says back what a case tells it to, once a frame.
         CreationGlobe: `import { useEffect } from 'react';
             const g = globalThis;
@@ -669,8 +669,10 @@ if (!HEAD) {
     check('...and so for a connection that offers none', listed() && !toasts());
     globalThis.__refused = false;
     globalThis.__probe = { ok: false };
-    await show({ tree: course(3) });
+    await show({ tree: course(3), projectId: 8 });
     check('...and for a model that does not answer', listed() && !toasts());
+    await show({ tree: course(3) }, { landed: 3 });
+    check('...but a course that stood on the globe keeps it when the model fails to answer once', !listed() && !toasts());
     globalThis.__probe = null;
     await show({ tree: course(3) }, { landed: 2 });
     button('Outline').focus();

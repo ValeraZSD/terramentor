@@ -1242,7 +1242,6 @@ interface AppState {
      *  library as a planet. A preference, for the same reason the colour mode
      *  is one: a reader who thinks in the globe should get the globe tomorrow. */
     atlasSurface: AtlasSurface;
-    /** What the screen of a course being written shows it as. */
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
