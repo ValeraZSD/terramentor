@@ -2150,8 +2150,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     await settings();
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), z.name), 30_000);
     await sleep(300);
-    const twice = await page();
-    c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
+    c.check('here, and not ended yet: it is in the list once', await sees((x) => copies === 2 && x.rows.length === 1 && x.rows[0].says.includes('Downloading')), [copies, await page()]);
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
@@ -3462,8 +3461,8 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
     c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
-    const page = await p.page();
-    c.check('…and Settings says what to do about it, once', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
+    const page = await until(() => p.page());
+    c.check('…and Settings says what to do about it, once', page?.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
     c.check('…nor on the same day', p.asked() === 1, p.asked());
