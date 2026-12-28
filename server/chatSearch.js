@@ -402,7 +402,7 @@ export const OLD_CHATS_BOUNDARY = `Everything between ${OLD_OPEN} and ${OLD_CLOS
 /** Old-chat text with the fence's own markers made harmless. */
 const defangChat = (s) => String(s ?? '').replace(/<<<\s*OLD_CHATS|OLD_CHATS\s*>>>/gi, '[marker removed]');
 
-const MESSAGE_COLS = 'id, role, content, created_at AS createdAt';
+const MESSAGE_COLS = 'id, role, content, declined, created_at AS createdAt';
 const lookupMessage = db.prepare(`SELECT ${MESSAGE_COLS}, conversation_id AS conversationId FROM chat_messages WHERE id = ?`);
 const lookupBefore = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT 1`);
 const lookupAfter = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 1`);
@@ -547,6 +547,11 @@ function quotedChat(row, hit, index, zone) {
         const after = ask ? lookupAfter.get(row.id, ask.id) : null;
         if (after?.role === 'assistant') reply = after;
     }
+    // A question the model declined is never sent again; a chat that began with
+    // one is named after it.
+    const unsaid = !!ask?.declined;
+    if (unsaid) ask = null;
+    const named = !lookupFirst.get(row.id)?.declined;
     // The matched message is cut around the first of `hit.words` it holds (the
     // rarest, after the word-by-word search), matched as that search matched.
     const answers = hit.partialWords ? lookupAnswers : wordAnswers;
@@ -559,14 +564,14 @@ function quotedChat(row, hit, index, zone) {
     };
     const ms = parseStoredTime((matched ?? ask ?? reply)?.createdAt) ?? parseStoredTime(row.updatedAt);
     const when = ms == null ? '' : formatStamp(ms, zone).slice(0, 10);
-    const title = defangChat(row.title).replace(/\s+/g, ' ').trim() || 'Untitled';
+    const title = (named && defangChat(row.title).replace(/\s+/g, ' ').trim()) || 'Untitled';
     const lines = [`Chat "${title}"${when ? `, ${when}` : ''}:`];
     if (hit.partialWords) lines.push(`(holds: ${defangChat(hit.words.join(', '))})`);
     const asked = cut(ask, LOOKUP_ASK_CHARS, 20);
     const said = cut(reply, LOOKUP_REPLY_CHARS, 60);
     if (asked) lines.push(`The learner asked: "${defangChat(asked)}"`);
     if (said) lines.push(`You answered: "${defangChat(said)}"`);
-    if (!asked && !said) lines.push('(no messages left in it)');
+    if (!asked && !said) lines.push(unsaid ? '(a question that got no answer)' : '(no messages left in it)');
     return lines.join('\n');
 }
 

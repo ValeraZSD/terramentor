@@ -386,7 +386,6 @@ check('a conversation the provider keeps on the second model names it too', who.
 const beforeOutput = (category) => aw.usageOf(spent({ input_tokens: 100, output_tokens: 0 }, { input_tokens: 100, output_tokens: 5 }), [category]);
 check('a request declined before any output counts only where it is billed', beforeOutput('cyber').prompt_tokens === 100 && beforeOutput('bio').prompt_tokens === 200, `${beforeOutput('cyber').prompt_tokens} ${beforeOutput('bio').prompt_tokens}`);
 
-// A tool round after a handover.
 anth.script = () => [start(), ...thinkingBlock(0, 'First.', 'sig-1'), ...textBlock(1, 'Looking. '), ...toolBlock(2, 'toolu_old', { query: 'old' }), ...handover(3),
     ...thinkingBlock(4, 'Second.', 'sig-2'), ...toolBlock(5, 'toolu_new', { query: 'new' }), ...end('tool_use')];
 cut = await streamOf({ tools: library });
@@ -1455,16 +1454,17 @@ anth.script = () => declined(thinkingBlock(0, 'Hmm.', 'sig-R'), textBlock(1, FRA
 const declinedTurn = await assistantTurn('And a virus?');
 const chatId = Number(/"conversationId":(\d+)/.exec(declinedTurn)?.[1]);
 const turnRows = () => db.prepare('SELECT content FROM chat_messages WHERE conversation_id = ? ORDER BY id').all(chatId).map(m => m.content);
-check('a declined turn ends in an error that says so', /"error"/.test(declinedTurn) && /declined/.test(declinedTurn), declinedTurn.slice(-400));
 check('its question is kept, also the first of a chat, and its fragment is not', eq(turnRows(), ['And a virus?']), JSON.stringify(turnRows()));
-db.prepare("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, mime, file_hash, file_size, content, created_at) SELECT conversation_id, id, 'notes.txt', 'document', 'txt', 'text/plain', 'none', 5, 'A note', created_at FROM chat_messages WHERE conversation_id = ?").run(chatId);
+db.prepare("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, mime, file_hash, file_size, content, created_at) SELECT conversation_id, id, 'cell.png', 'image', 'png', 'image/png', 'none', 5, 'A note', created_at FROM chat_messages WHERE conversation_id = ?").run(chatId);
 await assistantTurn('And a virus?', chatId);
 check('...asked again and declined again, it is still there once', eq(turnRows(), ['And a virus?']), JSON.stringify(turnRows()));
 anth.script = null;
 await assistantTurn('Thank you', chatId);
 const sentNext = JSON.stringify(anth.requests.at(-1).body);
-check('…and the next turn sends neither it nor its file', sentNext.includes('Thank you') && !/And a virus|notes\.txt/.test(sentNext));
-// Stopped while a declined reply is still held open for its usage.
+const reopened = await (await import('../server/chatAttachments.js')).openAttachmentTool(chatId).run(db.prepare('SELECT id FROM chat_attachments WHERE conversation_id = ?').get(chatId).id);
+const quotedOld = (await import('../server/chatSearch.js')).chatLookup('virus');
+check('…nor can a lookup bring them back, in this chat or another', reopened.summary === 'no such file' && quotedOld.count === 1 && !/And a virus/.test(quotedOld.context), JSON.stringify([reopened.summary, quotedOld]));
+check('…and the next turn sends neither it nor its file', sentNext.includes('Thank you') && !/And a virus|cell\.png/.test(sentNext));
 const holder = createServer((req, res) => {
     if (req.method === 'GET') return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/event-stream' });

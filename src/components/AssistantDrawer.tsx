@@ -1966,8 +1966,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
             // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
-            // One the model declined keeps its question there, whatever it wrote.
-            if (e?.turnEnded && e?.failure?.finishReason !== 'content_filter' && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
+            // One the model declined keeps its question there, whatever it wrote;
+            // files sent without words are handed back instead.
+            const refused = e?.failure?.finishReason === 'content_filter';
+            if (refused && !message) { full = ''; reasoned = false; }
+            if (e?.turnEnded && !(refused && message) && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),

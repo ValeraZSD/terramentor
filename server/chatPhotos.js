@@ -41,7 +41,7 @@ import { downloadPhoto, inVisionTurn, plainText, searchCommons, untilAborted } f
 import { markAsked } from './photoMarks.js';
 import { MAX_MARKS, askedParts, storedMarks } from './photoMarkShapes.js';
 import { webSearchEnabled, webSearchLeave } from './webContext.js';
-import { chatModelSees } from './chatAttachments.js';
+import { chatModelSees, onDeclinedQuestion } from './chatAttachments.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { CITATION_MARKER } from './citations.js';
 
@@ -226,7 +226,7 @@ export function photosGuide({ kept = [], tool = false, web = false, mark = false
  * (listed after the topic's) and the pictures the learner sent in it, `pending`
  * those of the question being answered (ids).
  */
-export function createPhotoTurn({ nodeId = null, conversationId = null, pending = [], signal, canSee = () => chatModelSees() } = {}) {
+export function createPhotoTurn({ nodeId = null, conversationId = null, question = null, pending = [], signal, canSee = () => chatModelSees() } = {}) {
     const list = [];
     const add = (e) => { e.n = list.length + 1; list.push(e); return e; };
     const kept = topicKeptPhotos(nodeId).map(add);
@@ -439,11 +439,11 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, pending 
 
     // ---- a part the learner asked to see (`mark_photo`)
     const sentRow = (id) => db.prepare("SELECT * FROM chat_attachments WHERE id = ? AND kind = 'image'").get(id);
-    const inConversation = (row) => !!row && (pending.map(Number).includes(row.id) || (Number.isInteger(conversationId) && row.conversation_id === conversationId));
+    const inConversation = (row) => !!row && !onDeclinedQuestion(row, question) && (pending.map(Number).includes(row.id) || (Number.isInteger(conversationId) && row.conversation_id === conversationId));
     const sentIds = [...new Set([
         ...pending.map(Number),
         ...(Number.isInteger(conversationId) ? db.prepare("SELECT id FROM chat_attachments WHERE conversation_id = ? AND kind = 'image' ORDER BY id DESC LIMIT ?").all(conversationId, EARLIER_PHOTOS).map(r => r.id) : []),
-    ])].filter(id => sentRow(id));
+    ])].filter(id => inConversation(sentRow(id)));
     const quoted = (s) => `“${plainText(s, 60).replace(/[“”"|]/g, '\'')}”`;
     /** The photos in reach, by what the model calls each: a number, or a sent picture's attachment id. */
     const inReach = () => [

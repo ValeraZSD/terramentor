@@ -461,7 +461,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // found while it may be sent pictures at all this turn.
     // Parts the learner asks about are marked on any of them, on one an earlier
     // answer showed and on a picture they sent.
-    const photoTurn = createPhotoTurn({ nodeId: page.nodeId ?? null, conversationId, pending: pending.map(r => r.id), signal, canSee: async () => sees && await chatModelSees() });
+    const photoTurn = createPhotoTurn({ nodeId: page.nodeId ?? null, conversationId, question: askedAgain, pending: pending.map(r => r.id), signal, canSee: async () => sees && await chatModelSees() });
     // This turn's own row, once it is written: what they typed before it is read without it.
     let questionRow = askedAgain;
     const typed = () => typedMessages({ conversationId, message, untyped, userMessageId: questionRow });
@@ -475,7 +475,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 ...settingsTools({ acceptLanguage }),
                 // One setting in full, which brings the way to change it.
                 ...settingActionTools({ acceptLanguage, signal, typed }),
-                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
+                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees, question: askedAgain })] : []),
                 ...(photoTurn.tool ? [photoTurn.tool] : []),
                 ...(photoTurn.markTool ? [photoTurn.markTool] : []),
             ],
@@ -630,8 +630,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         if (!fullResponse.trim() && !thinkingText.trim() && !changesMade().length) {
             // A question asked again is left as it was found, its files with
             // it: this retry did not write it, and the next one reuses it. One
-            // the model declined stays too, marked (`declined`).
-            if (askedAgain || declined) return null;
+            // the model declined stays too, marked (`declined`); files alone go
+            // back to the composer, since only words can be asked again in place.
+            if (askedAgain || (declined && message.trim())) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
