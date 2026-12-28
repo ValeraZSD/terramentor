@@ -2521,7 +2521,8 @@ export async function* streamProjectThinking(
  * its 2,000 characters.
  *
  * A stream that fails part-way rethrows with what was read so far on
- * `err.partial`, so the outline still gets the notes the learner saw.
+ * `err.partial`, so the outline still gets the notes the learner saw. A reply
+ * the model declined leaves none: the outline is planned without it.
  */
 export async function readPlanningNotes(parts, show) {
     let notes = '', trace = '', shown = 0;
@@ -2535,7 +2536,7 @@ export async function readPlanningNotes(parts, show) {
             }
         }
     } catch (err) {
-        if (err && typeof err === 'object') err.partial = notes.trim() ? notes : trace;
+        if (err && typeof err === 'object' && err.finishReason !== DECLINED) err.partial = notes.trim() ? notes : trace;
         throw err;
     }
     if (notes.trim()) return notes;

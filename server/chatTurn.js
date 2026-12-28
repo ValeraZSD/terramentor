@@ -207,8 +207,9 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  * the streaming path guards its tail, so a continuation asking for yet another
  * lookup is dropped (one continuation per turn).
  *
- * An abort propagates so the caller saves the partial. Any other failure is logged
- * and the reply stands without its continuation.
+ * An abort propagates so the caller saves the partial, and so does a continuation
+ * the model declined: the turn is declined with it. Any other failure is logged and
+ * the reply stands without its continuation.
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
@@ -253,7 +254,7 @@ async function runLateLookups({ tail, tools, calls, items, context, own = [], qu
     try {
         return await answer(cont.user, contHistory);
     } catch (e) {
-        if (signal?.aborted) throw e;
+        if (signal?.aborted || e?.finishReason === 'content_filter') throw e;
         console.error('[tools] continuation failed:', e.message);
         return '';
     }
