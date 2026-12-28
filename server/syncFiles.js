@@ -211,8 +211,9 @@ export function masterFilePut(db, stores, req, bytes, { allow = null } = {}) {
         return { refused: 'bad_value', detail: `a part is 1 to ${FILE_PART_BYTES} bytes inside the file` };
     }
     const store = stores[s];
-    if (store.exists(hash)) return { stored: true };
+    // Named first, as above.
     if (!namedHere(db, s, hash)) return { refused: 'not_named' };
+    if (store.exists(hash)) return { stored: true };
     const room = allow?.({ store: s, hash, size, device: req.device });
     if (room) return { refused: room };
     let have = store.partSize(hash);

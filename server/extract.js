@@ -394,7 +394,7 @@ function decodeXml(s) {
             const code = e[1] === 'x' || e[1] === 'X'
                 ? parseInt(e.slice(2), 16)
                 : parseInt(e.slice(1), 10);
-            return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+            return code <= 0x10ffff ? String.fromCodePoint(code) : _;
         }
         return XML_ENTITIES[e.toLowerCase()] ?? _;
     });

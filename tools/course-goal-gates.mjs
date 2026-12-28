@@ -392,6 +392,7 @@ ok('...and links on demand are still shown it', ['queries_topic', 'links'].every
 await everyStop('from numbered headings read again since', { name: 'English 6c3', description: TYPED_GOAL }, { files: 'numbered', meanwhile: readAgain, only: inElements });
 await everyStop('links', { name: 'English 6d', description: TYPED_GOAL }, { links: true, only: k => ['queries_section|Past tenses', 'links|Relative clauses: use'].includes(k) });
 await everyStop('no goal typed', { name: 'English grammar', description: '' });
+await everyStop('no goal typed, from a file', { name: 'English 6f', description: '' }, { files: true, only: k => /^(categories|summary)/.test(k) });
 unreadable = (st) => st === 'identity'; await everyStop('no goal at all', { name: 'English grammar', description: '' });
 unreadable = () => false;
 console.log('\n=== a phase half written: the batch for the rest names what the phase has ===');
@@ -411,7 +412,7 @@ ok('it names the section that is written, and its topic', /Future tenses: will a
 
 console.log('\n=== a name or goal edited after the stop: the notes and the summary are written for the new one ===');
 calls = []; stopAt = (c) => c.st === 'categories';
-frames = await stream('/api/ai/create-project', { name: 'English 8', description: TYPED_GOAL, content_language: 'en' });
+frames = await stream('/api/ai/create-project', { name: 'English 8', description: TYPED_GOAL, content_language: 'en', documentIds: stageBook() });
 const editedId = frames.findLast(f => f.projectId).projectId;
 db.prepare('UPDATE projects SET description = ? WHERE id = ?').run(EDITED_GOAL, editedId);
 // Stopped once more, between the new notes and the new summary.
@@ -421,7 +422,25 @@ calls = [];
 frames = await stream('/api/ai/continue-creation', { projectId: editedId });
 const plan8 = calls.find(c => c.st === 'categories')?.user || '';
 ok('the phase plan reads the notes and summary of the edited goal', [EDITED_GOAL, NEW_NOTES, NEW_SUMMARY].every(t => plan8.includes(t)) && !plan8.includes(NOTES), plan8);
+ok('...and the edited goal is what may ask for part of the files', plan8.includes(`THE LEARNER TYPED: """${EDITED_GOAL}"""`), plan8);
 ok('and the course completes', !!frames.find(f => f.phase === 'complete'), JSON.stringify(frames.at(-1)));
+unreadable = (st) => st === 'identity'; stopAt = (c) => c.st === 'categories';
+frames = await stream('/api/ai/create-project', { name: 'English 9', description: '', content_language: 'en', documentIds: stageBook() });
+const addedId = frames.findLast(f => f.projectId).projectId;
+db.prepare("UPDATE projects SET description = description || ' Zq-exam on 12 March.' WHERE id = ?").run(addedId);
+const summed = descriptionOf(addedId);
+calls = []; stopAt = null;
+await stream('/api/ai/continue-creation', { projectId: addedId });
+const plan9 = calls.find(c => c.st === 'categories')?.user || '';
+ok('a line added to the description the app wrote: only that line is the learner\'s', summed.length > 40 && plan9.includes('THE LEARNER TYPED: """Zq-exam on 12 March."""'), `${summed} | ${plan9}`);
+stopAt = (c) => c.st === 'categories';
+frames = await stream('/api/ai/create-project', { name: 'English 10', description: '', content_language: 'en', documentIds: stageBook() });
+const wishedId = frames.findLast(f => f.projectId).projectId;
+db.prepare("UPDATE projects SET name = 'I want to learn only the tenses' WHERE id = ?").run(wishedId);
+calls = []; stopAt = null;
+await stream('/api/ai/continue-creation', { projectId: wishedId });
+const plan10 = calls.find(c => c.st === 'categories')?.user || '';
+ok('a wish typed as the new name is the learner\'s too', plan10.includes('THE LEARNER TYPED: """I want to learn only the tenses"""'), plan10);
 unreadable = (st) => st === 'identity'; stopAt = (c) => c.st === 'summary';
 frames = await stream('/api/ai/create-project', { name: 'Zq-old name', description: '', content_language: 'en' });
 unreadable = () => false;
