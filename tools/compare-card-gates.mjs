@@ -587,7 +587,7 @@ section('the prompt');
     process.env.DATA_DIR = scratch;
     const { default: db } = await import('../server/database.js');
     const ai = await import('../server/ai.js');
-    const { AI_PROMPTS } = ai;
+    const { AI_PROMPTS, buildVisualsGuide, quizVisualsGuide } = ai;
     const COMPARE_GUIDE = typeof ai.COMPARE_GUIDE === 'string' ? ai.COMPARE_GUIDE : '';
     const assistant = AI_PROMPTS.assistant({}, 'How do I say this in Dutch?').system;
     check('the guide is exported and is in the assistant\'s prompt', COMPARE_GUIDE.length > 0 && assistant.includes(COMPARE_GUIDE));
@@ -596,6 +596,9 @@ section('the prompt');
     const example = COMPARE_GUIDE.match(/```compare\n([\s\S]*?)\n```(?!\w)/);
     check('its own example is a card the parser accepts', !!example && parseCompare(example[1].replace(/PROJECT_ID:NODE_ID/, '1:2')) !== null, example?.[1]);
     check('it is short (under 1,600 characters, paid on every chat turn)', COMPARE_GUIDE.length < 1600, `${COMPARE_GUIDE.length} characters`);
+    const lessons = [buildVisualsGuide(), quizVisualsGuide(), AI_PROMPTS.feed_lesson('Topic', [{ title: 'Part', focus: 'f' }], 1, 'context').system,
+        JSON.stringify(AI_PROMPTS.quiz_generator('context', 3, 'multiple_choice', null))];
+    check('neither lessons nor quizzes are taught it (a card there is dead source)', lessons.every(t => typeof t === 'string' && !/```compare/.test(t)));
     // Every other prompt, called with whatever it accepts: none carries it.
     const leaked = [];
     for (const [name, fn] of Object.entries(AI_PROMPTS)) {
