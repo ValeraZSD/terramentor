@@ -224,7 +224,7 @@ const CACHE_WAIT_MS = 2000;
 // With the computer away the copy is all there is, and a phone that has just
 // woken can need seconds to open its cache: given up on, it left the browser's
 // own error page in place of an app that was there.
-const ONLY_COPY_WAIT_MS = 15_000;
+const ONLY_COPY_WAIT_MS = 30_000;
 const fromCache = (key, ofCourses = false) => (
     ofCourses ? caches.match(key, { cacheName: OFFLINE, ignoreVary: true })
         : caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true }))

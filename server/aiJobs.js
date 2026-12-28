@@ -45,6 +45,7 @@ const JOB_OF_OPERATION = {
     structure: 'courses',
     project_identity: 'courses',
     course_shape: 'courses',
+    planning_notes: 'courses',
     search_words: 'courses',
     authoring: 'courses',
     instruments: 'courses',
