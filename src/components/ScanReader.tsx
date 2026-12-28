@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useAppNavigate } from '../hooks/useAppNavigate';
@@ -8,6 +8,10 @@ import { serverText } from '../utils/serverText';
 import ActionLine, { ACTION_LINE_TEXT } from './ui/ActionLine';
 import { Button } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
+import { cx } from './ui/vocabulary';
+
+/** On a narrow row the words take the whole line, so the button gets the next one. */
+const NARROW_WORDS = '[@container_(max-width:28rem)]:basis-full';
 
 /** Whether there is something to say about a file's scanned pages. */
 export const scanOpen = (scan?: FileScan | null) => !!scan && (!!scan.running || scan.unread + scan.unreadable > 0);
@@ -25,8 +29,10 @@ export function scanLeft(scan: FileScan) {
  * that starts it. Reading may cost money, so nothing starts by itself. Draws
  * nothing for a file whose pages are all read.
  */
-export default function ScanReader({ scan: given, onScan, onDone, mayLeave }: {
+export default function ScanReader({ scan: given, onScan, onDone, mayLeave, head }: {
     scan: FileScan;
+    /** The file's name, when the button stands beside the name and the count as one block. */
+    head?: ReactNode;
     /** Asked before the way to Settings, by a window holding work it would lose. */
     mayLeave?: () => Promise<boolean>;
     /** Each state read from the server, so the parent knows a run is on. */
@@ -75,13 +81,16 @@ export default function ScanReader({ scan: given, onScan, onDone, mayLeave }: {
         finally { setSending(false); }
     };
 
-    if (!scanOpen(scan)) return null;
+    if (!scanOpen(scan)) return head;
+    const row = cx('flex flex-wrap items-center gap-x-3 gap-y-2', !head && 'mt-2');
+    const words = cx(ACTION_LINE_TEXT, !!head && NARROW_WORDS);
     if (scan.running) {
         const { waiting, done, total, stopping } = scan.running;
         const at = waiting ? t("Waiting its turn") : t("Page {{page}} of {{total}}", { page: Math.min(done + 1, total), total });
         return (
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-                <div className={ACTION_LINE_TEXT}>
+            <div className={row}>
+                <div className={words}>
+                    {head}
                     <p className="mb-1 text-sm text-muted">{at}</p>
                     <ProgressBar label={at} value={done} max={total} size="sm" />
                 </div>
@@ -103,8 +112,9 @@ export default function ScanReader({ scan: given, onScan, onDone, mayLeave }: {
         if (!mayLeave || await mayLeave()) navigate(reader?.appOnly ? '/settings#jobs/pdf-math' : '/settings#ai/job-models');
     };
     return (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
+        <div className={row}>
+            <div className={cx(words, 'text-sm text-muted')}>
+                {head}
                 {waiting > 0 && <p>{t("{{count}} scanned pages are not read yet.", { count: waiting })}</p>}
                 {failed > 0 && <p>{t("{{count}} scanned pages could not be read.", { count: failed })}</p>}
                 <div role="status">{ending && <p className="text-warning">{serverText(ending)}</p>}</div>

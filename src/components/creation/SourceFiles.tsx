@@ -529,26 +529,34 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     const scanned = doc?.ok && doc.scan && scanOpen(doc.scan) ? doc.scan : null;
     const leftOut = !!(doc?.ok && doc.noText && !scanned);
     const name = rowName(file);
+    const about = (
+        <div>
+            {/* The words go around the way out in the corner of a narrow row. */}
+            {scanned && <span aria-hidden="true" className="float-end h-10 w-9 [@container_(min-width:28rem)]:hidden" />}
+            <div className="flex items-baseline gap-2">
+                <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
+                {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
+            </div>
+            {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
+            {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
+        </div>
+    );
     return (
         // Every row is the height of a two-line one, and a one-line row
         // CENTRES in it: rows of three heights in one list read as ragged.
-        <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', refused ? PROBLEM_BOX
+        <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', scanned && '[container-type:inline-size]', refused ? PROBLEM_BOX
             : 'border-slate-200 bg-slate-100/70 dark:border-transparent dark:bg-slate-700/40')}>
-            <div className={cx('flex min-h-10 gap-3', line || scanned ? 'items-start' : 'items-center')}>
-                <span className={cx((line || scanned) && 'mt-0.5')}>{icon}</span>
+            {/* A scan's button stands in the row's middle beside the way out; on a
+                narrow row it has the last line, and the way out the corner. */}
+            <div className={cx('relative flex min-h-10 gap-3', line || scanned ? 'items-start' : 'items-center', scanned && '[@container_(min-width:28rem)]:items-center')}>
+                <span className={cx((line || scanned) && 'mt-0.5', scanned && 'self-start')}>{icon}</span>
                 <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                        <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
-                        {failed && <span className="shrink-0 text-sm text-slate-600 dark:text-slate-400">{humanSize(file.size, fmt)}</span>}
-                    </div>
-                    {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
-                    {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
+                    {scanned ? (
+                        <ScanReader head={about} scan={scanned} mayLeave={fixes.mayLeave} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
+                    ) : about}
                     {fix && <div className="mt-2">{fix}</div>}
-                    {scanned && (
-                        <ScanReader scan={scanned} mayLeave={fixes.mayLeave} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
-                    )}
                 </div>
-                <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
+                <IconButton size="sm" className={cx(scanned && '[@container_(max-width:28rem)]:absolute [@container_(max-width:28rem)]:end-0 [@container_(max-width:28rem)]:top-0')} label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
             </div>
             {pasting && file.fail?.fix === 'transcript' && (
                 // The video's own words, copied from YouTube, in place of the
