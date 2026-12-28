@@ -551,7 +551,7 @@ function writeTopics(c, toWrite, editId) {
                 /** @type {any} */
                 const answered = {};
                 const prompt = AI_PROMPTS.short_course(promptTitle(c.project.name), /** @type {any} */ ({ topics: count, proposed: [], fromTopic: false, lang, sources }));
-                const text = await structureCall(prompt, /** @type {any} */ ({ signal, label: 'Short course', answered, callId: 'short.build' }));
+                const text = await structureCall(prompt, /** @type {any} */ ({ signal, label: 'Short course', answered, callId: 'short.parts' }));
                 const items = topicsFrom(parseCreationJson(text), { src, proposed: [], shown: sources.shown, most: count });
                 if (!items.length) throw new Error('The model wrote no topics for the parts put back.');
                 const rec = /** @type {{ after: string, undone_at: string | null } | undefined} */ (db.prepare('SELECT after, undone_at FROM assistant_edits WHERE id = ?').get(editId));
