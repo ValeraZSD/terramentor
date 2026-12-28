@@ -87,7 +87,7 @@ for (const [model, why] of [['v/down', 'a 5xx'], ['v/auth', 'a refused key (401)
 }
 {
     const r = await ask('v/auth');
-    check('the failure names what happened, without the key or the address', /HTTP 401/.test(r.body?.error ?? '') && !r.body.error.includes('127.0.0.1'), r.body?.error);
+    check('the failure names what happened, without the key or the address', /didn't accept the key/.test(r.body?.error ?? '') && !r.body.error.includes('127.0.0.1'), r.body?.error);
 }
 
 for (const srv of [appServer, stub]) { srv.close(); srv.closeAllConnections(); }

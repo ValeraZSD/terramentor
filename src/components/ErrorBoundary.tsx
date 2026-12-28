@@ -1,7 +1,8 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
-import { AlertTriangle, RefreshCw, ChevronRight } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
+import { Explain } from './ui/Disclosure';
 
 interface ErrorBoundaryProps {
     children: ReactNode;
@@ -66,7 +67,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
         return <DefaultErrorFallback
             error={this.state.error}
-            componentName={this.props.componentName}
             onReset={this.handleReset}
         />;
     }
@@ -74,62 +74,39 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
 interface DefaultErrorFallbackProps {
     error: Error;
-    componentName?: string;
     onReset: () => void;
+}
+
+/** What broke, for a bug report: closed, because the reader can only press the
+ *  button above it. */
+function CrashDetails({ error }: { error: Error }) {
+    const { t } = useTranslation();
+    return (
+        <Explain summary={t("Technical details")} className="mt-3 text-start">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-muted">{error.stack || error.message}</pre>
+        </Explain>
+    );
 }
 
 /** The error screen every boundary draws unless it was given another one.
  *  Exported because `RouteChunk` needs it for the half of its failures that are
  *  ordinary crashes, having taken over the other half. */
-export function DefaultErrorFallback({ error, componentName, onReset }: DefaultErrorFallbackProps) {
+export function DefaultErrorFallback({ error, onReset }: DefaultErrorFallbackProps) {
     const { t } = useTranslation();
-    const isDev = import.meta.env.DEV;
-
     return (
-        <div className="h-full flex items-center justify-center p-6 bg-slate-100 dark:bg-slate-900">
-            <div className="max-w-md w-full bg-white dark:bg-slate-800 rounded-lg shadow-lg border border-red-200 dark:border-red-900/50 p-6">
-                <div className="flex items-start gap-3 mb-4">
-                    <div className="shrink-0 w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
-                        <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />
-                    </div>
-                    <div className="flex-1">
-                        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                            {t("Something went wrong")}
-                        </h2>
-                        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                            {componentName
-                                // The section name is a `k()` key at the call site (App.tsx), so
-                                // it is translated here rather than shipped as an English word
-                                // inside an otherwise translated sentence.
-                                ? t("The {{componentName}} section encountered an unexpected error.", { componentName: t(componentName) })
-                                : t("An unexpected error occurred.")}
-                        </p>
+        <div className="h-full flex items-center justify-center p-6 page-canvas">
+            <div role="alert" className="max-w-md w-full bg-surface rounded-xl border border-line p-6">
+                <div className="flex items-start gap-3 mb-5">
+                    <AlertTriangle className="mt-1 w-5 h-5 shrink-0 text-warning" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                        <h2 className="text-lg font-semibold text-strong">{t("This screen stopped working")}</h2>
+                        <p className="mt-1 text-normal">{t("What you saved is safe. Press Try again, or reload the page if it comes back.")}</p>
                     </div>
                 </div>
-
-                {isDev && (
-                    <div className="mb-4 p-3 bg-slate-100 dark:bg-slate-900 rounded border border-slate-200 dark:border-slate-700">
-                        <p className="text-xs font-mono text-slate-700 dark:text-slate-300 break-words">
-                            {error.message}
-                        </p>
-                        {error.stack && (
-                            <details className="mt-2">
-                                {/* The app's own chevron, not the browser's ▸. */}
-                                <summary className="flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 cursor-pointer list-none hover:text-slate-700 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
-                                    <ChevronRight className="w-4 h-4 shrink-0 transition-transform [details[open]>summary>&]:rotate-90" aria-hidden="true" />
-                                    {t("Stack trace")}
-                                </summary>
-                                <pre className="mt-2 text-3xs text-slate-600 dark:text-slate-400 overflow-auto max-h-40">
-                                    {error.stack}
-                                </pre>
-                            </details>
-                        )}
-                    </div>
-                )}
-
                 <Button variant="primary" size="lg" block onClick={onReset} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
-                    {t("Try Again")}
+                    {t("Try again")}
                 </Button>
+                <CrashDetails error={error} />
             </div>
         </div>
     );
@@ -147,18 +124,19 @@ export function DefaultErrorFallback({ error, componentName, onReset }: DefaultE
 export function WorkspaceErrorFallback({ error, onReset }: { error: Error; onReset: () => void }) {
     const { t } = useTranslation();
     return (
-        <div className="h-full flex items-center justify-center p-6 bg-slate-100 dark:bg-slate-900">
-            <div className="max-w-sm w-full text-center">
-                <AlertTriangle className="w-10 h-10 text-red-500 mx-auto mb-3" />
-                <h3 className="text-base font-semibold text-slate-900 dark:text-white mb-1">
-                    {t("Workspace Error")}
+        <div className="h-full flex items-center justify-center p-6 page-canvas">
+            <div role="alert" className="max-w-sm w-full text-center">
+                <AlertTriangle className="w-10 h-10 text-warning mx-auto mb-3" aria-hidden="true" />
+                <h3 className="text-base font-semibold text-strong mb-1">
+                    {t("This screen stopped working")}
                 </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mb-3">
-                    {error.message || t("Could not load this view")}
+                <p className="text-normal mb-4">
+                    {t("What you saved is safe. Press Try again, or reload the page if it comes back.")}
                 </p>
                 <Button variant="primary" onClick={onReset}>
-                    {t("Retry")}
+                    {t("Try again")}
                 </Button>
+                <CrashDetails error={error} />
             </div>
         </div>
     );
