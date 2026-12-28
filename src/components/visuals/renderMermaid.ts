@@ -186,6 +186,13 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
 
     const svgEl = el.querySelector('svg');
     if (svgEl) {
+        // Mermaid centres a group's title, where the arrow into the group's
+        // first box comes down through the words: it starts at the left edge.
+        for (const group of Array.from(svgEl.querySelectorAll('.cluster'))) {
+            const box = group.querySelector('rect'), title = group.querySelector<SVGGElement>('.cluster-label');
+            const at = /translate\(\s*[-\d.]+[\s,]+([-\d.]+)/.exec(title?.getAttribute('transform') || '');
+            if (box && title && at) title.setAttribute('transform', `translate(${parseFloat(box.getAttribute('x') || '0') + 10}, ${at[1]})`);
+        }
         svgEl.style.height = 'auto';
         svgEl.style.display = 'block';
         svgEl.style.margin = '0 auto';

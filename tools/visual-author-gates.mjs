@@ -133,6 +133,12 @@ check('a zero-size box is ignored', fit.fitViewBox(frame, [{ x: 900, y: 0, w: 0,
 check('a label a whole frame away refuses to grow (scene broken another way)', fit.fitViewBox(frame, [{ x: 1000, y: 0, w: 50, h: 14 }]) === null);
 check('growth just under the cap is accepted', fit.fitViewBox(frame, [{ x: 600, y: 0, w: 300, h: 14 }]) !== null);
 
+// A German word card waited left of the frame: the phone scrolled past an empty margin.
+const slides = [{ x: -52, y: 160, w: 32, h: 20 }, { x: -10, y: 160, w: 32, h: 20 }, { x: 28, y: 160, w: 32, h: 20 }];
+check('a label that slides in from outside does not widen the frame', fit.fitViewBox(frame, fit.onStage(frame, slides)) === null);
+const rides = [{ x: 500, y: 100, w: 70, h: 14 }, { x: 560, y: 100, w: 70, h: 14 }];
+check('a label cut off where it stops still does', fit.fitViewBox(frame, fit.onStage(frame, rides))?.w === 636);
+
 section('parseClockSeconds — the values SMIL accepts');
 check('"2s" → 2', fit.parseClockSeconds('2s') === 2);
 check('"500ms" → 0.5', fit.parseClockSeconds('500ms') === 0.5);
@@ -245,6 +251,9 @@ let s5 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0;0.5;
 check('a matching keySplines is left alone', firstAnim(s5).getAttribute('keySplines') === '0.4 0 1 1; 0 0 1 1');
 let s6 = san.sanitizeAnimatedSvg(anim('values="0,0; 50,0; 90,0" keyTimes="0; 0.5; 1"'));
 check('a correct list survives byte-for-byte in meaning', firstAnim(s6).getAttribute('keyTimes') === '0;0.5;1' && firstAnim(s6).getAttribute('values') === '0,0;50,0;90,0');
+
+const squeezed = san.sanitizeAnimatedSvg(wrap('<g><text x="9" y="20" textLength="84" lengthAdjust="spacingAndGlyphs">Horizon line</text><animateTransform attributeName="transform" type="translate" values="0 0;9 0" dur="2s" repeatCount="indefinite"/></g>'));
+check('a word is never stretched to a guessed width', !/textLength|lengthAdjust/.test(squeezed.outerHTML), squeezed.outerHTML);
 
 section('the specialist names the defects the second batch of reports earned');
 for (const rule of ['CONTACT', 'GROUNDING', 'MESHING', 'TIMING LISTS', 'ANIMATEMOTION ORIGIN']) {

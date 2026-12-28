@@ -59,6 +59,23 @@ export function fitViewBox(frame: Box, labels: Box[], pad = LABEL_FIT_PAD): Box 
     return { x: x0, y: y0, w, h };
 }
 
+/**
+ * One label at each sampled instant, less its way on and off the stage. A word
+ * that waits outside the frame and slides in is not cut off: a frame grown to
+ * hold it there leaves an empty margin and makes a phone scroll. Only a label
+ * that is whole inside at one instant and has its middle outside at another
+ * counts as arriving; any other keeps every box.
+ */
+export function onStage(frame: Box, boxes: Box[]): Box[] {
+    const inside = boxes.filter(b => b.x >= frame.x && b.y >= frame.y
+        && b.x + b.w <= frame.x + frame.w && b.y + b.h <= frame.y + frame.h);
+    const waits = boxes.some(b => {
+        const x = b.x + b.w / 2, y = b.y + b.h / 2;
+        return x < frame.x || y < frame.y || x > frame.x + frame.w || y > frame.y + frame.h;
+    });
+    return waits && inside.length ? inside : boxes;
+}
+
 /** Clock values SMIL accepts: "2s", "500ms", "1.5", "0:03". */
 export function parseClockSeconds(raw: string | null | undefined): number | null {
     const s = String(raw ?? '').trim();
@@ -133,13 +150,11 @@ export function fitSvgLabels(svg: SVGSVGElement, samples = 5): Box | null {
     const loop = animated ? animationLoopSeconds(svg) : 0;
     const wasPaused = animated ? svg.animationsPaused() : false;
     const t0 = animated ? svg.getCurrentTime() : 0;
-    const boxes: Box[] = [];
-    const measure = () => {
-        for (const t of texts) {
-            const b = labelBoxInRoot(svg, t);
-            if (b) boxes.push(b);
-        }
-    };
+    const seen: Box[][] = texts.map(() => []);
+    const measure = () => texts.forEach((t, i) => {
+        const b = labelBoxInRoot(svg, t);
+        if (b) seen[i].push(b);
+    });
     if (animated) {
         svg.pauseAnimations();
         for (let i = 0; i < samples; i++) {
@@ -151,7 +166,7 @@ export function fitSvgLabels(svg: SVGSVGElement, samples = 5): Box | null {
     } else {
         measure();
     }
-    const next = fitViewBox(frame, boxes);
+    const next = fitViewBox(frame, seen.flatMap(boxes => onStage(frame, boxes)));
     if (!next) return null;
     const r = (n: number) => Math.round(n * 100) / 100;
     svg.setAttribute('viewBox', `${r(next.x)} ${r(next.y)} ${r(next.w)} ${r(next.h)}`);
