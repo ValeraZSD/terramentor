@@ -26,7 +26,7 @@ import SessionAnswers from './flashcards/SessionAnswers';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useMediaQuery } from '../hooks/useMediaQuery';
-import { KeptNote } from './ConnectionLine';
+import { KeptNote } from './AnswerNotes';
 
 interface Props {
     flashcards: Flashcard[];

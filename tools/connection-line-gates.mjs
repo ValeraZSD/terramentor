@@ -107,16 +107,25 @@ const dropped = () => new Response(new ReadableStream({ start(c) { c.enqueue(new
     { status: 200, headers: { 'Content-Type': 'application/json' } });
 // The API's own request timeout is 30 s; the gate runs it in 40 ms. While
 // `held.on`, the line's retry waits are not run but kept, with their delay,
-// for a case to read and fire by hand.
-const realSetTimeout = globalThis.setTimeout;
+// for a case to read and fire by hand. What the app puts off for ten seconds
+// (it sends then what another tab was given) can be asked for at once
+// (`finishLater`): on a slow machine it came in the middle of a later case.
+const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
+const LATER_MS = 10_000;
+const later = new Map();
 const RETRY_WAITS = new Set([2000, 4000, 8000, 15000]);
 const held = { on: false, timers: [] };
 const quick = (fn, ms, ...rest) => {
     if (held.on && RETRY_WAITS.has(ms)) { held.timers.push({ fn, ms }); return realSetTimeout(() => { }, 0); }
-    return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    if (ms !== LATER_MS) return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    const run = () => { later.delete(timer); fn(...rest); };
+    const timer = realSetTimeout(run, ms);
+    later.set(timer, run);
+    return timer;
 };
 globalThis.setTimeout = quick;
 window.setTimeout = quick;
+globalThis.clearTimeout = window.clearTimeout = (timer) => { later.delete(timer); realClearTimeout(timer); };
 
 // ---------------------------------------------------------------------------
 // The bundle: the real modules, from ROOT. Only the translator, the store,
@@ -158,6 +167,10 @@ const exportsOf = [
     `export { default as DrillPlayer } from ${spec('components/drills/DrillPlayer.tsx')};`,
     has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from ${spec('components/ConnectionLine.tsx')};` : '',
     has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
+    has('offline/answersSent.ts') ? `export { onAnswersSent } from ${spec('offline/answersSent.ts')};` : '',
+    has('offline/checks.ts') ? `export { useCheckSaid } from ${spec('offline/checks.ts')};` : '',
+    has('offline/answerStore.ts') ? `export { forgetAnswer, onFirstSend, writeAnswer } from ${spec('offline/answerStore.ts')};` : '',
+    has('offline/answerSender.ts') ? `export { sendNow, sendWaiting } from ${spec('offline/answerSender.ts')};` : '',
 ].join('\n');
 await esbuild.build({
     stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
@@ -187,6 +200,7 @@ const h = React.createElement;
 const act = (fn) => React.act(fn);
 const wait = (ms) => act(() => new Promise((r) => setTimeout(r, ms)));
 const settle = () => wait(60);
+const finishLater = async () => { act(() => { for (const [timer, run] of [...later]) { realClearTimeout(timer); run(); } }); await settle(); };
 /** Back to "the server is there" between cases: the line from one case must not carry into the next. */
 const fresh = () => act(() => { M.reach?.resetServerReach?.(); reset('up'); });
 
@@ -438,6 +452,237 @@ if (!M.ConnectionLine || !M.reach) {
             `line up before=${up} probes=${probes} down=${M.reach.serverDown()}`);
     }
     page.done();
+
+    // With a course on this device the same silence is a way to study, and no
+    // trouble. Both are in localStorage as the app writes them, and a page that
+    // is opened with them there is a copy of the bundle of its own.
+    if (!M.writeAnswer) check('the answers that wait can be asked for (src/offline/answerStore.ts)', false, `not in ${ROOT}`);
+    else {
+        const COURSE = { uuid: 'u-1', id: 1, name: 'Kept', tag: 't', size: 1000 };
+        let seq = 0;
+        const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: `/x/${id}`, body: {}, subject: id, ...more });
+        /** A mastery check of so many marked questions, and so many that were left out of its score. */
+        const checkOf = (id, marked, out = 0) => answer(id, 'check', { body: { review: Array(marked).fill({}), ...(out ? { unscored: Array(out).fill({}) } : {}) } });
+        const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
+        // They share one window and one storage: a page that is left open would go
+        // on sending what a later one keeps, each once more. So it is closed, its
+        // listeners and its timers with it, before the next is opened, and the
+        // last one when this is over.
+        const heard = [];
+        const code = readFileSync(out, 'utf8');
+        let page = null;
+        const own = [window, document].map(t => [t, t.addEventListener]);
+        for (const [t, add] of own) t.addEventListener = (...a) => { heard.push([t, a]); return add.apply(t, a); };
+        const closePage = () => {
+            for (const [t, a] of heard.splice(0)) t.removeEventListener(...a);
+            window.localStorage.clear();
+            page?.exports.reach.resetServerReach();
+            if (page) page.open = false;
+            page = null;
+        };
+        const opened = ({ courses = [COURSE], closed = '', answers = [] }) => {
+            closePage();
+            if (courses.length) window.localStorage.setItem('terramentor.courses', JSON.stringify(courses));
+            if (closed) window.localStorage.setItem('terramentor.coursesClosed', closed);
+            for (const a of answers) window.localStorage.setItem(`terramentor.answer.${a.id}`, JSON.stringify(a));
+            const mine = page = { open: true, exports: {} };
+            const later = (fn, ms, ...rest) => setTimeout(() => { if (mine.open) fn(...rest); }, ms);
+            new Function('module', 'exports', 'require', 'setTimeout', code)(mine, mine.exports, require, later);
+            return mine.exports;
+        };
+        const lineOf = async (P, mode = 'chrome') => {
+            reset(mode);
+            const p = mount(h(P.ConnectionLine));
+            await act(async () => { await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const read = () => ({ says: p.host.textContent.trim(), aloud: p.host.querySelector('[role="status"]')?.getAttribute('aria-live'), warns: /amber|warning/.test(p.host.querySelector('svg')?.getAttribute('class') ?? '') });
+            return { ...p, read };
+        };
+        const told = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+        /** What the page's one announcer (utils/a11y.ts) has been given to read out since the last look. */
+        const readOut = async () => { await wait(150); const all = [...document.querySelectorAll('[data-announcer]')].map(e => e.textContent).filter(Boolean); document.querySelectorAll('[data-announcer]').forEach(e => { e.textContent = ''; }); return all; };
+
+        fresh();
+        {
+            const P = opened({ answers: NOT_COUNTED });
+            await readOut();
+            const p = await lineOf(P);
+            check('a course is here: it can be studied, in no warning colour',
+                told(p.read(), { says: 'Offline. Downloaded courses still work.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            const first = await readOut();
+            check('…read out once', told(first, ['Offline. Downloaded courses still work.']), JSON.stringify(first));
+            await act(async () => { await P.writeAnswer(answer('one', 'feed')); await P.writeAnswer(answer('two', 'rating')); });
+            check('…how many answers wait, for the eye alone: what a learner would not call an answer is not counted',
+                told(p.read(), { says: 'Offline. 2 answers will be sent when your computer can be reached.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            await act(async () => { await P.forgetAnswer('two'); });
+            check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
+            const says = async (...given) => { await act(async () => { for (const a of given) await P.writeAnswer(a); }); return p.read().says; };
+            const eight = await says(checkOf('eight', 6, 2));
+            check('…a mastery check is as many as the questions answered in it, those left out of its score too', /^Offline\. 9 answers /.test(eight), eight);
+            const drill = await says(answer('round', 'drill', { body: { score: 3, total: 5 } }));
+            check('…and a drill as many as its round had', /^Offline\. 14 answers /.test(drill), drill);
+            const old = await says(answer('bare', 'check'), answer('bare-2', 'drill'), answer('none', 'drill', { body: { total: 0 } }));
+            check('…one kept without a list or a number of them is an answer still', /^Offline\. 17 answers /.test(old), old);
+            const since = await readOut();
+            check('…and nothing more is read out', told(since, []), JSON.stringify(since));
+            // A drill, the card review and the assistant lie over the page with a line of their own.
+            for (let i = 0; i < 2; i++) { const over = mount(h(P.ConnectionLine)); await settle(); over.done(); }
+            const over = mount(h(P.ConnectionLine));
+            await settle();
+            const again = await readOut();
+            check('…nor when a screen with a line of its own opens over the page', over.host.textContent.startsWith('Offline.') && told(again, []), JSON.stringify([over.host.textContent, again]));
+            await act(async () => { reset('up'); await P.api.getProjects(); });
+            await readOut();
+            await act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const next = await readOut();
+            check('…the computer back, and gone again: read out once more, whatever lies over the page', next.length === 1 && next[0].startsWith('Offline.'), JSON.stringify(next));
+            over.done();
+            p.done();
+        }
+        {
+            const P = opened({ answers: [answer('one', 'feed'), answer('two', 'rating')] });
+            await readOut();
+            const p = await lineOf(P);
+            const first = await readOut();
+            check('answers wait already as the computer goes: that it is gone is read out all the same', told(first, ['Offline. 2 answers will be sent when your computer can be reached.']), JSON.stringify([first, p.read()]));
+            p.done();
+        }
+        for (const [label, how] of [['no course is here', { courses: [] }], ['signed out here, so the courses are shut', { closed: '3 shut' }]]) {
+            const p = await lineOf(opened({ ...how, answers: [answer('one', 'feed')] }));
+            check(`${label}: the line says what to do, as before`, LINE.test(p.read().says) && !/Offline|answer/.test(p.read().says) && p.read().warns && p.read().aloud === 'polite', JSON.stringify(p.read()));
+            p.done();
+        }
+
+        // One word when they are with the computer.
+        if (!M.onAnswersSent) check('what waited is said to be sent (src/offline/answersSent.ts)', false, `not in ${ROOT}`);
+        else {
+            const sent = async (P) => { const counts = []; P.onAnswersSent(n => counts.push(n)); await settle(); return counts; };
+            const away = (P) => act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            const back = (P) => act(async () => { reset('up'); await P.api.getProjects(); await new Promise(r => setTimeout(r, 10)); });
+            // The computer takes these, and no others until it is asked to.
+            const gone = (P, ...ids) => act(async () => {
+                for (const id of ids) net.routes[`/api/x/${id}`] = () => json({});
+                P.sendNow();
+                await P.sendWaiting();
+                await new Promise(r => setTimeout(r, 10));
+            });
+            const undone = (P, ...ids) => act(async () => { for (const id of ids) await P.forgetAnswer(id); });
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const [id, kind] of [['a', 'feed'], ['b', 'rating'], ['t', 'study-time']]) await P.writeAnswer(answer(id, kind)); await P.writeAnswer(checkOf('c', 7, 1)); });
+                await back(P);
+                await gone(P, 'a', 'b');
+                check('two of three are sent: nothing is said yet', P.reach.serverDown() === false && told(counts, []), JSON.stringify(counts));
+                await gone(P, 'c');
+                check('…the last of them, a check of eight: said once, with all ten', told(counts, [10]), JSON.stringify(counts));
+                await gone(P, 't');
+                await act(async () => { await P.writeAnswer(answer('d', 'feed')); });
+                await gone(P, 'd');
+                check('…and not again for one given and sent with the computer there', told(counts, [10]), JSON.stringify(counts));
+            }
+            {
+                // The dialog of a check says of itself that it is saved, and a message lay over its title and its way out.
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('w', 'rating')); await P.writeAnswer(checkOf('x', 8)); });
+                const Dialog = () => { P.useCheckSaid('x'); return null; };
+                const dialog = mount(h(Dialog));
+                await back(P);
+                await gone(P, 'w', 'x');
+                check('while the result of a check is on the screen, nothing is said over it', told(counts, []), JSON.stringify(counts));
+                dialog.done();
+                await away(P);
+                await back(P);
+                check('…nor later, when it is closed', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('y', 'rating')); });
+                await back(P);
+                await gone(P, 'y');
+                check('…and those that wait after that are said on their own', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('h', 'check')); });
+                await back(P);
+                await gone(P, 'h');
+                check('a mastery check alone: what it came to is said, and this is not', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('i', 'feed')); });
+                await back(P);
+                await gone(P, 'i');
+                check('…nor is it counted in later', told(counts, [1]), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('j', 'check')); });
+                await back(P);
+                await gone(P, 'j');
+                check('…nor is one said that follows other answers', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                const e = answer('e', 'feed'), f = answer('f', 'rating');
+                await act(async () => { await P.writeAnswer(e); await P.writeAnswer(f); });
+                await back(P);
+                await gone(P, 'e');
+                await away(P);
+                await back(P);
+                await act(async () => { await P.writeAnswer({ ...f, refused: 'Not that card.' }); });
+                check('one of two sent, the other refused, the connection lost between: the one that is there is said', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('k', 'rating')); });
+                await back(P);
+                await away(P);
+                await undone(P, 'k');
+                check('taken back with the connection lost again: it was not sent, and nothing says so', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['m', 'n', 'o']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await undone(P, 'm');
+                check('one of three taken back, with the computer there and unable to save yet: nothing is said', told(counts, []), JSON.stringify(counts));
+                await gone(P, 'n');
+                await undone(P, 'o');
+                check('…nor counted with the one that was sent', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['u', 'v']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await gone(P, 'u');
+                await away(P);
+                await undone(P, 'v');
+                check('one sent, the other taken back with the connection lost again: nothing is said without the computer', told(counts, []), JSON.stringify(counts));
+                await back(P);
+                check('…and the one that was sent is said once it is back', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [] }), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('g', 'feed')); });
+                await back(P);
+                await gone(P, 'g');
+                check('no course here: its own card says it, nothing more', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [], answers: [answer('h', 'feed'), answer('i', 'rating')] }), counts = await sent(P);
+                await gone(P, 'h', 'i');
+                check('from before this page was opened: said, since no card of it does', told(counts, [2]), JSON.stringify(counts));
+            }
+        }
+        closePage();
+        for (const [t, add] of own) t.addEventListener = add;
+        // The first page read what those kept, and meant to send it.
+        await finishLater();
+    }
 
     // The exam in focus mode hides the header, which is what keeps the page
     // clear of a phone's notch and clock: the line, then the top of the

@@ -54,6 +54,8 @@ export function onCheckJudged(fn: (j: Judged) => void): () => void {
 }
 /** Is this check on the screen, whose dialog says itself what became of it? */
 export const checkOnScreen = (id: string): boolean => shown.has(id);
+/** Is any, with its result or the word that it is kept? */
+export const anyCheckOnScreen = (): boolean => shown.size > 0;
 
 function judged(id: string, { given: [projectId, nodeId], told }: Check, outcome: CheckOutcome | null): void {
     unheard.delete(id);

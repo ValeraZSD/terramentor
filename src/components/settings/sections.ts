@@ -33,7 +33,7 @@ export const SETTINGS_SECTIONS: {
     { id: 'ai', label: k("AI & Models"), summary: k("Connect an AI, choose its model"), icon: Cpu },
     { id: 'web', label: k("Web & research"), summary: k("Answers from the web, search links"), icon: Globe },
     { id: 'devices', label: k("Devices & security"), summary: k("Your phone, other devices, password lock"), icon: ShieldCheck },
-    { id: 'library', label: k("Library & about"), summary: k("Backup, import, version, updates"), icon: Library },
+    { id: 'library', label: k("Library & about"), summary: k("Backup, import, downloads, updates"), icon: Library },
 ];
 
 /**

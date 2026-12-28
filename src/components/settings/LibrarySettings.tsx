@@ -15,14 +15,17 @@ import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
+import DownloadsSection from './DownloadsSection';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
+import { useHeld } from '../../offline/downloads';
+import { sizeOf } from '../projects/download';
 import { failureText } from '../../utils/failureText';
 import { fileNotice } from '../../utils/serverText';
 
-/** Settings → Library & about: import and export, Anki, Recently deleted, where the library
- *  lives on this computer, the two local records, and the version. */
+/** Settings → Library & about: import and export, Anki, Recently deleted, what was
+ *  downloaded to this device, where the library lives on this computer, the two local records, and the version. */
 export default function LibrarySettings({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
     const openAnkiImport = useStore(s => s.openAnkiImport);
@@ -32,6 +35,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     const loadProjects = useStore(s => s.loadProjects);
     const showConfirm = useStore(s => s.showConfirm);
     const sub = useSubPage();
+    const held = useHeld();
     // Quit has been pressed (This computer) and the window is on its way out:
     // a screen waits for the server to be gone, and hands the app back if it is
     // still serving.
@@ -150,6 +154,14 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 </SettingGroup>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
 
+                <ListSection>
+                    <SubPageRow
+                        to="downloads"
+                        hint={tr("Courses that open without a connection")}
+                        value={held.length ? tr("{{count}} courses, {{size}}", { count: held.length, size: sizeOf(held) }) : undefined}
+                    />
+                </ListSection>
+
                 <ThisComputerSection active onQuit={() => setQuitting(true)} />
 
                 <AboutSection />
@@ -161,6 +173,10 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
             <SubPage id="deleted" active={active}>
                 <RecentlyDeletedSection active={active && sub === 'deleted'} />
+            </SubPage>
+
+            <SubPage id="downloads" active={active}>
+                <DownloadsSection active={active && sub === 'downloads'} />
             </SubPage>
 
             {/* The two local records of what the app did, each laid out as name
