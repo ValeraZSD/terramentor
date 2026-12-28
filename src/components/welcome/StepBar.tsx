@@ -52,11 +52,8 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  *
  * A window too short to give up a row (a phone on its side, a page zoomed far
  * in, a browser whose keyboard shrinks the page) leaves it at the card's
- * foot. `index.css` keeps a focused field clear of it, at the same window
- * height.
- *
- * The negative margins are the card's own padding: the row covers the card
- * from edge to edge (`!`: the step's `space-y` sets a bottom margin of its own).
+ * foot. `index.css` ([data-step-bar]) holds it, keeps a focused field clear of
+ * it at the same window height, and lets it cover the card from edge to edge.
  */
 export default function StepBar({ children }: { children: ReactNode }) {
     const foot = useRef<HTMLDivElement>(null);
@@ -73,7 +70,7 @@ export default function StepBar({ children }: { children: ReactNode }) {
         <>
             <div
                 data-step-bar=""
-                className="sticky bottom-0 z-10 -mx-5 !-mb-5 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface px-5 pt-2 safe-pb-5 sm:-mx-8 sm:!-mb-8 sm:px-8 sm:safe-pb-8 [@media(max-height:30rem)]:relative"
+                className="bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface"
             >
                 {lifted && (
                     <button

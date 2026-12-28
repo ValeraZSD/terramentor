@@ -269,10 +269,10 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                 On a card narrow for its text (the container's rem follows the
                 interface scale) that column left the labels one word a line,
                 so there the button goes under its label and fills the line, as
-                `ui/ActionLine` does. Every label's line is then as high as one
+                `ui/ActionLine` does (`.first-steps` in index.css). Every label's line is then as high as one
                 with a (?), so each button is as far from its own label. */}
             <div className="mt-2 [container-type:inline-size]">
-            <ol role="list" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2 [@container_(max-width:20rem)]:gap-y-2 [@container_(max-width:20rem)]:grid-cols-[auto_minmax(0,1fr)]">
+            <ol role="list" className="first-steps grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
                 {STEPS.map(step => {
                     const done = !!status.steps[step.key];
                     const act = done ? null : action(step.key);
@@ -289,13 +289,13 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                             >
                                 {done && <Check className="w-3 h-3" />}
                             </span>
-                            <span className={`${button ? '' : 'col-[2/-1]'} flex-1 min-w-0 flex items-center gap-1 min-h-9 touch:min-h-11 larger-ui:min-h-11`}>
+                            <span style={button ? undefined : { gridColumn: '2 / -1' }} className={`flex-1 min-w-0 flex items-center gap-1 min-h-9 touch:min-h-11 larger-ui:min-h-11`}>
                                 {/* The strike goes on the label, never on the row:
                                     text-decoration propagates to every child and is
                                     placed by the ancestor's font. */}
                                 <span
                                     id={labelId}
-                                    className={`text-sm font-medium ${note ? 'py-1 touch:py-2.5' : ''} ${done
+                                    className={`text-sm font-medium ${note ? 'py-1 touch:py-[0.6875rem]' : ''} ${done
                                         ? 'text-slate-600 dark:text-slate-400 line-through'
                                         : 'text-slate-800 dark:text-slate-100'}`}
                                 >
@@ -309,7 +309,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 )}
                             </span>
                             {button && (
-                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2">
+                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full">
                                     {button.text}
                                 </Button>
                             )}
@@ -321,7 +321,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 has the same padding, so one of two lines keeps
                                 clear of it. */}
                             {note && (
-                                <span className="col-start-2 col-end-[-1] -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
+                                <span style={{ gridColumnEnd: -1 }} className="col-start-2 -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
                                     {note}
                                 </span>
                             )}
