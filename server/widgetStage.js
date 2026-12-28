@@ -54,7 +54,7 @@ export function isStageBuild(html) {
 
 // `import x from '…'`, `import '…'` and `export … from '…'` where a statement
 // starts (so not in a comment's prose), and `import('…')` anywhere.
-const SPECIFIER = /((?<=(?:^|[;}\n])\s*)(?:import\b\s*(?:[\w$*{][^'"`;()]*?\bfrom\s*)?|export\s*(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*)|\bimport\s*\(\s*)(['"`])([^'"`\n]+)\2/g;
+const SPECIFIER = /((?<=(?:^|[;}\n])\s*)(?:import\b\s*(?:[\w$*{][^'"`;()]*?\bfrom\s*)?|export\s*(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*)|(?<![.\w$])import\s*\(\s*)(['"`])([^'"`\n]+)\2/g;
 
 /**
  * The bare name behind a CDN address or an alias a model writes from habit, or the name unchanged.
@@ -69,7 +69,7 @@ export function stageModuleName(specifier) {
     if (!cdn) return s;
     if (/^three(?:\.js)?(?:\/|$)/.test(s)) return 'three';
     if (/^d3(?:\/|$)/.test(s)) return 'd3';
-    if (/^katex(?:\/|$)/i.test(s)) return 'katex';
+    if (/^katex(?:\/|$)/i.test(s) && !/\/contrib\//.test(s)) return 'katex';
     if (/^matter-js(?:\/|$)/.test(s)) return 'matter-js';
     return specifier;
 }
@@ -81,9 +81,12 @@ export function stageModuleName(specifier) {
  */
 function inScripts(html, edit) {
     return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (/** @type {string} */ _all, /** @type {string} */ open, /** @type {string} */ body, /** @type {string} */ close) => {
+        // A shader or data kept in a script tag is not code of the page's.
+        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(open)?.[1] ?? '';
+        if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) return _all;
         const code = edit(body);
         // A script that imports runs only as a module, whether or not it says so.
-        const module = /(?:^|[;}\n])\s*import\b\s*[\w$*{'"]/.test(code) && !/\btype\s*=/i.test(open);
+        const module = /(?:^|[;}\n])\s*(?:import\b\s*[\w$*{'"]|export\b\s*[*{])/.test(code) && !type;
         return (module ? open.replace(/>$/, ' type="module">') : open) + code + close;
     });
 }

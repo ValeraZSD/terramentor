@@ -3549,10 +3549,12 @@ export function finalizeWidgetHtml(raw) {
     if (!/<script\b/i.test(text)) {
         throw new Error('the build has no <script> — an interactive widget needs inline JavaScript wiring its controls.');
     }
-    if (Buffer.byteLength(text, 'utf8') > WIDGET_HTML_MAX_BYTES) {
+    // Counted with its mark, so a stored build passes again when it is put back.
+    const page = markStageBuild(text);
+    if (Buffer.byteLength(page, 'utf8') > WIDGET_HTML_MAX_BYTES) {
         throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
     }
-    return markStageBuild(text);
+    return page;
 }
 
 // ── The specialist authoring pass (```animation and ```p5) ──────────────────
