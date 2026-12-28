@@ -13,7 +13,6 @@ import { Button } from '../ui/Button';
 import { api } from '../../api';
 import { refreshCourse, useStore } from '../../store';
 import { failureText } from '../../utils/failureText';
-import { listFormat } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import PartsList, { samePicked, startOpen } from './PartsList';
 import { continueCreationForProject, redrawFinishedRuns, useCreationRuns } from './creationRuns';
@@ -159,13 +158,13 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                     {data.undo != null && locked !== 'writing' && (
                         <div className="space-y-1.5">
                             <ActionLine><Button size="sm" disabled={changed || busy} onClick={() => { const { id } = data.undo!; setData(null); void undo(id).then(ok => (ok ? onClose() : read())); }}>{t("Undo the last change")}</Button></ActionLine>
-                            {data.undo.added.length > 0 && <p className="break-words text-help text-muted">{t("Added: {{titles}}", { titles: listFormat(data.undo.added) })}</p>}
-                            {data.undo.removed.length > 0 && <p className="break-words text-help text-muted">{t("Removed: {{titles}}", { titles: listFormat(data.undo.removed) })}</p>}
+                            {data.undo.added.length > 0 && <p className="break-words text-help text-muted">{t("Added: {{titles}}", { titles: data.undo.added.join(' · ') })}</p>}
+                            {data.undo.removed.length > 0 && <p className="break-words text-help text-muted">{t("Removed: {{titles}}", { titles: data.undo.removed.join(' · ') })}</p>}
                         </div>
                     )}
                     {!data.files.length && !locked && <p className="py-6 text-center text-body text-muted">{t("This course has no files to choose parts from.")}</p>}
                     <PartsList files={data.files} picked={picked} setPicked={setPicked} open={open} setOpen={setOpen} disabled={!!locked || busy}
-                        note={(part, opened) => (part.kept.length && !opened && !part.units.some(u => picked.has(u)) ? t("Kept: {{titles}}", { titles: listFormat(part.kept) }) : undefined)} />
+                        note={(part, opened) => (part.kept.length && !opened && !part.units.some(u => picked.has(u)) ? t("Kept: {{titles}}", { titles: part.kept.join(' · ') }) : undefined)} />
                     {data.missing.length > 0 && (
                         <p className="break-words text-help text-muted">{t("From a file no longer in the course: {{titles}}", { titles: data.missing.join(', ') })}</p>
                     )}
