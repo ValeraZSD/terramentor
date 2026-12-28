@@ -350,6 +350,10 @@ function RunScreen({ run }: { run: CreationRun }) {
         const { done, end } = memory.current!;
         setFrame(was => ({ begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)), said: now.said || (was.said && end === 'complete') }));
     };
+    // The planet can stand before the course has its number.
+    useEffect(() => {
+        if (run.projectId !== null && onGlobe.current) shown.add(run.projectId);
+    }, [run.projectId]);
     const noGlobe = () => {
         unmapped.current = true;
         if (run.projectId !== null) shown.delete(run.projectId);

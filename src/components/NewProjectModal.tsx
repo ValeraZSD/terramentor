@@ -266,8 +266,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     }, []);
     // Only where a course is described for the AI: it asks the model for the map.
     useEffect(() => {
-        if (createMode === 'ai' && !noModel) prepareCreationGlobe();
-    }, [createMode, noModel]);
+        if (createMode === 'ai' && !noModel && !paused) prepareCreationGlobe();
+    }, [createMode, noModel, paused]);
     // The learner's profile (Settings → About you): the language it is written
     // in is one of the four that say which language they read best.
     const [profile, setProfile] = useState('');
