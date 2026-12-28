@@ -452,10 +452,16 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
             if (m.end === null) whole.current = false;
-            else if (!whole.current && !holding.current && (complete.current === m.endedAt || moment.now - Math.max(0, m.endedAt) > UNANSWERED_S)) { readPlaces(true); whole.current = true; NAMED.set(memory, m.endedAt); g.redraw(); }
+            else if (!whole.current && !holding.current && (complete.current === m.endedAt || moment.now - Math.max(0, m.endedAt) > UNANSWERED_S)) {
+                readPlaces(true); whole.current = true; NAMED.set(memory, m.endedAt);
+                // What was put somewhere before, and is not seen now, is placed anew.
+                const pins = pinsOf(memory);
+                for (const [name, it] of pins) if (!it.on && !it.at) pins.delete(name);
+                g.redraw();
+            }
             // The planet draws itself in its new place a frame later: the lights wait for it.
             if (opening.current) { opening.current = false; return; }
-            if (m !== shown) { if (m.end !== shown?.end || m.front !== shown.front) g.redraw(); shown = m; shownAt = t; }
+            if (m !== shown) { if (m.end !== shown?.end) g.redraw(); shown = m; shownAt = t; }
             const quiet = m.end !== null && t - Math.max(shownAt, changedAt.current) > QUIET_MS;
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
@@ -504,9 +510,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         covered: () => covered,
         parts: () => {
             // The land that is seen has other places than the one that comes: its names wait for them.
-            const m = memory.current, front = !m || whole.current ? null : m.front ?? m.tree.reduce((at, p, i) => p.sections.some(s => s.topics.some(t => t.doneAt !== null)) ? i : at, 0);
-            const key = `${readings.current}|${m?.tree.length}|${projectId}|${front}`;
-            if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(m?.tree ?? [], front, places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
+            const m = memory.current;
+            const key = `${readings.current}|${m?.tree.length}|${projectId}|${whole.current}`;
+            if (parts.current.key !== key || parts.current.of !== regions) parts.current = { key, of: regions, list: namesOf(m?.tree ?? [], whole.current, places.current, projectId, regions ?? NONE, id => globe.current?.placeOf(id) ?? null) };
             return parts.current.list;
         },
         pins: pinsOf(memory),
