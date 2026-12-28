@@ -324,7 +324,7 @@ export function createTalkSession({
     /** What it says next is written on behind the words before it. */
     let joins = false;
     /** The tutor asked to end the talk: since when, and since when nothing is left to hear.
-     *  @type {{ at: number, quiet: number, heard: number, timer: ReturnType<typeof setTimeout> } | null} */
+     *  `over`: the turn it was said in has ended. @type {{ at: number, quiet: number, heard: number, over: boolean, timer: ReturnType<typeof setTimeout> } | null} */
     let leaving = null;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
@@ -436,7 +436,13 @@ export function createTalkSession({
         leaving.timer = later(leave, 200);
     }
     /** They have more to say: the talk goes on. */
-    function stay() { if (leaving) clearTimeout(leaving.timer); leaving = null; }
+    function stay() {
+        if (!leaving) return;
+        clearTimeout(leaving.timer);
+        leaving = null;
+        // Its goodbye may have gone past the limit: nothing more is spent before they say so.
+        queueMicrotask(() => { if (state === 'live' && !leaving && usage.usd >= limit) pause('limit'); });
+    }
 
     /** How much of the voice the learner has heard, in ms. */
     const heardMs = () => Math.min(sentMs, played.ms + Math.max(0, now() - played.at));
@@ -737,7 +743,7 @@ export function createTalkSession({
         const call = other ? { kind: /** @type {const} */ ('find'), query: reach?.asks(name, args) ?? '' } : readTalkCall(name, args);
         if ('kind' in call && call.kind === 'end') {
             stay();
-            leaving = { at: now(), quiet: Infinity, heard: -Infinity, timer: later(leave, 200) };
+            leaving = { at: now(), quiet: Infinity, heard: -Infinity, over: false, timer: later(leave, 200) };
             return engine.answer(callId, name, { result: 'The talk closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it goes on: answer them, and call this again if they only said goodbye.' }, 'SILENT');
         }
         if ('error' in call && name === 'show_source') return refuse(call.error, 'SILENT');
@@ -954,6 +960,8 @@ export function createTalkSession({
             case 'audio':
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
+                // Another answer after the goodbye, to words heard since: they had more to say.
+                if (!speaking && leaving?.over && leaving.heard >= leaving.at) stay();
                 if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
                 {
                     // The page has nothing left to play: this is heard as soon as it gets there.
@@ -1011,6 +1019,7 @@ export function createTalkSession({
             case 'turn':
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
+                if (leaving && speaking) leaving.over = true;
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
                 if (!speaking && !written && isHalf()) { openAgain(); return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
@@ -1069,7 +1078,7 @@ export function createTalkSession({
                     if (n < promptTokens * FORGOT) recapDue = true;
                     promptTokens = n;
                 }
-                // A talk about to close after its goodbye is let close; if it goes on, the next cost pauses it.
+                // A talk about to close after its goodbye is let close; if it goes on, it pauses then (`stay`).
                 if (state === 'live' && usage.usd >= limit && !leaving) return pause('limit');
                 recap();
                 return sayState();
@@ -1193,6 +1202,8 @@ export function createTalkSession({
             const words = text.trim();
             if (state !== 'live' || !words) return false;
             lastSound = now();
+            // Typed over a goodbye that went past the limit: it waits for their yes to more, unsent.
+            if (leaving && usage.usd >= limit) { pause('limit'); return false; }
             stay();
             cutOff();
             // Words said just before typing are a turn of their own, also those heard since an earlier typed one.
@@ -1214,6 +1225,7 @@ export function createTalkSession({
             if (state !== 'live') return;
             lastSound = now();
             const spoke = speaking;
+            stay();
             cutOff();
             // Asked to go on after a sound, it may not have begun yet.
             if (spoke && !dropping) owed = false;

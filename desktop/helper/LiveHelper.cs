@@ -550,6 +550,7 @@ namespace Terramentor.LiveHelper {
             string kind = J.Str(m, "kind") ?? "";
             if (!Native.IsWindow(Target)) { Reply(q, id, false, "the window was closed", null, null); return; }
             if (Native.IsIconic(Target)) { Reply(q, id, false, "the window is minimised", null, null); return; }
+            if (cap.Forgotten(n)) { Reply(q, id, false, "the window changed too much since", null, null); return; }
             Native.RECT ext = Native.Ext(Target);
             FrameGeo geo = cap.GeoFor(n);
             if (geo == null) geo = new FrameGeo { N = 0, OffX = 0, OffY = 0, W = ext.W, H = ext.H };
@@ -1432,6 +1433,9 @@ namespace Terramentor.LiveHelper {
 
         bool Hidden() { return Native.IsIconic(target) || !Native.IsWindowVisible(target); }
 
+        /** Whether picture `num` is so old that where it lay is forgotten: a place on it can no longer be told. */
+        public bool Forgotten(int num) { lock (geoLock) return num > 0 && geos.Count > 0 && num < geos[0].N; }
+
         public FrameGeo GeoFor(int num) {
             lock (geoLock) {
                 for (int i = geos.Count - 1; i >= 0; i--) if (geos[i].N == num) return geos[i];
@@ -1565,7 +1569,8 @@ namespace Terramentor.LiveHelper {
                 int num = ++n;
                 lock (geoLock) {
                     geos.Add(new FrameGeo { N = num, OffX = union.L - ext.L, OffY = union.T - ext.T, W = union.W, H = union.H });
-                    if (geos.Count > 16) geos.RemoveAt(0);
+                    // (A sketch may take 30 seconds.)
+                    if (geos.Count > 64) geos.RemoveAt(0);
                 }
                 Sent(thumb);
                 whole = false;

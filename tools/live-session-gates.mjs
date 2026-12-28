@@ -938,6 +938,18 @@ section('5c. the teacher ends the session itself');
     x = await start();
     x.f.emit(voice(500));
     await x.bye();
+    x.f.emit({ type: 'turn' });
+    x.pass(900);
+    x.f.emit({ type: 'heard', text: 'Wait' });
+    x.pass(700);
+    x.f.emit(voice(1000));
+    x.f.emit({ type: 'turn' });
+    x.pass(20_000);
+    ok('...and one word the teacher answers keeps it open too', x.s.state().state === 'live');
+    x.s.end('learner');
+    x = await start();
+    x.f.emit(voice(500));
+    await x.bye();
     x.pass(20_000);
     ok('a turn the engine never closes does not keep it open', x.s.state().state === 'ended');
     x = await start();
@@ -981,8 +993,8 @@ section('5d. the spending limit');
     spend(5);
     ok('a goodbye that goes past the limit still ends it, and asks for no more', s.state().state === 'live', s.state().why);
     f.emit({ type: 'interrupted' });
-    spend(0.01);
-    ok('...unless the learner speaks again: the next cost pauses it', s.state().why === 'limit');
+    await settle();
+    ok('...unless the learner speaks again: then it pauses there', s.state().why === 'limit');
     s.end('learner');
 }
 {
@@ -1542,7 +1554,7 @@ try {
         rec.add({ t: 4, ...ring('m3') });
         rec.save(900001);
         const order = readRecord(900001)?.entries.map(e => (e.kind === 'picture' ? e.n : e.mark.id));
-        ok('a mark is kept after the picture it was placed on, a new one only when the window changed', JSON.stringify(order) === '[1,"m1",2,"m2","m3"]' && !readRecord(900001).entries.some(e => e.jpeg), JSON.stringify(order));
+        ok('a mark is kept after the picture it was placed on, a new one only when the window changed', JSON.stringify(order) === '[1,"m1",2,"m2","m3"]' && JSON.stringify(readRecord(900001).entries.filter(e => e.mark).map(e => e.n ?? 0)) === '[1,2,0]' && !readRecord(900001).entries.some(e => e.jpeg), JSON.stringify(order));
         deleteRecord(900001);
     }
     await settle();

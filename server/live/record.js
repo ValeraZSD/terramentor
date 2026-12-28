@@ -70,9 +70,10 @@ export function createRecorder() {
             if (e.kind === 'mark') {
                 // The window may have changed since the reply began: the picture the mark was placed on goes before it.
                 const { jpeg, ...mark } = e;
-                const prev = pictures.at(-1);
-                if (jpeg && !(prev && (prev === jpeg || prev.equals(jpeg)))) this.add({ t: e.t, kind: 'picture', jpeg });
-                if (entries.length < MAX_ENTRIES) entries.push(mark);
+                const isLast = () => { const prev = pictures.at(-1); return !!prev && !!jpeg && (prev === jpeg || prev.equals(jpeg)); };
+                if (jpeg && !isLast()) this.add({ t: e.t, kind: 'picture', jpeg });
+                // `n`: the picture it belongs on. A picture there was no room for leaves the mark in words only.
+                if (entries.length < MAX_ENTRIES) entries.push(isLast() ? { ...mark, n: pictures.length } : mark);
                 return;
             }
             if (e.kind === 'turn') { entries.push({ t: e.t, kind: 'turn' }); return; }

@@ -199,7 +199,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const seeking = new Map();
     /** When the voice sent so far has played out, by the server's clock. */
     let voiceEnds = 0;
-    /** The teacher asked to end the session: since when, and whether its goodbye has begun. @type {{ at: number, said: boolean, stop: () => void } | null} */
+    /** The teacher asked to end the session: since when, and whether its goodbye has begun. `over`: the turn it was said in has ended. @type {{ at: number, said: boolean, over: boolean, stop: () => void } | null} */
     let closing = null;
     /** @type {string[]} */
     const notes = [];
@@ -298,7 +298,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** Something was paid for: the page is told, and at the limit the session pauses. */
     function spent() {
         // A session about to close by itself is let close: nothing more is billed, and a goodbye is not
-        // answered with a request to spend more. If it stays open after all, the next cost pauses it.
+        // answered with a request to spend more. If it stays open after all, it pauses then (`stayOpen`).
         if (state === 'live' && usage.usd >= limit && !closing) return pause('limit');
         if (state === 'ended') return;
         // Reached by what was still on its way when it was paused: going on now costs more, and says so.
@@ -319,7 +319,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         closing.stop = later(closeWhenHeard, Math.min(500, Math.max(50, due - t)));
     }
     /** The learner has more to say, or paused: the end the teacher asked for is off. */
-    const stayOpen = () => { closing?.stop(); closing = null; };
+    const stayOpen = () => {
+        if (!closing) return;
+        closing.stop();
+        closing = null;
+        // Its goodbye may have gone past the limit: nothing more is spent before they say so.
+        queueMicrotask(() => { if (state === 'live' && !closing && usage.usd >= limit) pause('limit'); });
+    };
 
     /** @param {{ id: string, name: string, args: unknown }} call */
     async function onTool({ id: callId, name, args }) {
@@ -351,7 +357,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         };
         if (call.kind === 'end') {
             closing?.stop();
-            closing = { at: now(), said: speaking || voiceEnds > now(), stop: () => { } };
+            closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), stop: () => { } };
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
             return closeWhenHeard();
         }
@@ -449,11 +455,14 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             case 'audio':
                 hearing = false;
                 voiceEnds = Math.max(voiceEnds, now()) + Buffer.byteLength(String(e.data ?? ''), 'base64') / VOICE_BYTES_PER_MS;
+                // Another reply after the goodbye, to words heard since: they had more to say.
+                if (closing?.over && lastHeard >= closing.at) stayOpen();
                 if (closing) closing.said = true;
                 // A reply begins: the record keeps the picture the teacher had last been sent.
                 if (!speaking) { speaking = true; help.turns++; if (lastSent) record({ kind: 'picture', jpeg: lastSent }); }
                 return send({ type: 'audio', data: e.data });
             case 'turn':
+                if (closing?.said) closing.over = true;
                 speaking = false;
                 hearing = false;
                 captionTurnOver = true;

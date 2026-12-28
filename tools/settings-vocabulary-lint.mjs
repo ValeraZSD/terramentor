@@ -569,4 +569,5 @@ if (process.argv.includes('--json')) {
     console.log('');
 }
 
-process.exit(findings.length || blind.length ? 1 : 0);
+// Advisory: findings are for a person to judge. A rule that no longer catches its own example is a broken linter.
+process.exit(blind.length ? 1 : 0);

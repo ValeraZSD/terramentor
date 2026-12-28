@@ -1124,7 +1124,9 @@ async function realHelper(exe, fixtureExe) {
         // (With no mark left the marks window is not painted again: its last picture stays.)
         const before = await overlayInk();
         r = await markHere({ kind: 'sketch', strokes: [[300, 300, 500, 200, 700, 300, 500, 700, 300, 300], [500, 200, 500, 700]], id: 'x3', why: 'a kite' });
-        const drawnInk = await overlayInk();
+        // (The helper answers before it writes the picture.)
+        let drawnInk = before;
+        await until(async () => (drawnInk = await overlayInk()) !== before, 5000);
         ok('a sketch is drawn, line by line', r?.shown === true && !r.element && drawnInk > 1000 && drawnInk !== before, `${JSON.stringify(r)} ${before} ${drawnInk}`);
         if (process.env.KEEP_SKETCH) writeFileSync(process.env.KEEP_SKETCH, readFileSync(join(snaps, 'overlay.png')));
         r = await markHere({ kind: 'sketch', strokes: [[300], 'x', [1, 'two', 3, 4]], id: 'x4', why: '' });

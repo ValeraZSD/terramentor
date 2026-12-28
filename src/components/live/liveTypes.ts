@@ -63,7 +63,8 @@ export interface LivePastSession {
 export type LiveRecordEntry =
     | { t: number; kind: 'you' | 'teacher' | 'note'; text: string }
     | { t: number; kind: 'picture'; n: number }
-    | { t: number; kind: 'mark'; mark: LiveMark }
+    /** `n`: the picture it was placed on, when that was kept. */
+    | { t: number; kind: 'mark'; mark: LiveMark; n?: number }
     | { t: number; kind: 'clear'; id: string | null }
     | { t: number; kind: 'look'; box: LiveBox }
     | { t: number; kind: 'missed'; what: string }

@@ -355,31 +355,43 @@ try {
         ok('no tool offered can record progress', JSON.stringify(TALK_TOOLS.map(x => x.name).sort()) === '["end_talk","find_in_files","show_source"]');
     }
     {
-        // The tutor ends the talk itself, in real time; the three run beside each other.
-        const goodbye = async () => {
-            const t = await makeTalk({ now: Date.now });
+        // The tutor ends the talk itself; the clock is the test's own.
+        mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+        const pass = async (ms) => { for (let left = ms; left > 0; left -= 100) { mock.timers.tick(100); await settle(1); } };
+        const goodbye = async (dear = false) => {
+            const t = await makeTalk({ now: () => Date.now() });
             heard(t.f, 'That is all for today, goodbye.');
             t.f.emit({ type: 'tool', id: 'bye', name: 'end_talk', args: {} });
             tells(t.f, 'Goodbye, ', 'well done.');
             t.f.emit({ type: 'turn' });
-            // Past its limit with the goodbye: it still ends, and does not ask for more.
-            t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
+            // Its goodbye goes past the limit.
+            if (dear) t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
             return t;
         };
-        const [t, more, wrote, soon] = await Promise.all([goodbye(), goodbye(), goodbye(), goodbye()]);
-        setTimeout(() => heard(soon.f, 'Wait,'), 900);
+        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), soon = await goodbye(), brief = await goodbye(), hushed = await goodbye(), dear = await goodbye(true), typedOn = await goodbye(true);
         const told = t.f.answers.at(-1);
-        await wait(1700);
+        hushed.s.hush();
+        await pass(1200);
+        heard(soon.f, 'Wait,');
+        await pass(500);
         ok('asked to end the talk, it is told the talk closes by itself, and the talk stays open while its goodbye is heard',
             told.id === 'bye' && !told.response.error && told.scheduling === 'SILENT' && !t.ended, told);
         heard(more.f, 'Wait, one more thing.');
         heard(soon.f, ' one more thing.');
+        heard(dear.f, 'Wait, one more thing.');
         wrote.s.say('One more question');
-        await wait(1800);
-        ok('...and ends once it has been, by the tutor', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
-        ok('the learner speaking first keeps it open, and so does typing', !more.ended && !wrote.ended, [more.ended, wrote.ended]);
-        ok('...and so do words begun right after the goodbye', !soon.ended, soon.ended);
-        more.s.end('learner'); wrote.s.end('learner'); soon.s.end('learner');
+        const taken = typedOn.s.say('One more question');
+        await pass(700);
+        heard(brief.f, 'Wait.');
+        await pass(600);
+        speaks(brief.f, 'Yes?'); brief.f.emit({ type: 'turn' });
+        await pass(6000);
+        ok('...and ends once it has been, by the tutor, also when it went past the limit', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
+        ok('the learner speaking first keeps it open, and so do typing and Stop', !more.ended && !wrote.ended && !hushed.ended, [more.ended, wrote.ended, hushed.ended]);
+        ok('...and so do words begun right after the goodbye, or one word the tutor answers', !soon.ended && !brief.ended, [soon.ended, brief.ended]);
+        ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
+        for (const x of [more, wrote, soon, brief, hushed, dear, typedOn]) x.s.end('learner');
+        mock.timers.reset();
     }
     {
         // Half a sentence, as the engine writes it: no full stop at its end. It answers it all the same.

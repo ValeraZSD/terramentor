@@ -34,13 +34,13 @@ function readable(e: unknown): e is LiveRecordEntry {
     }
 }
 
-/** The marks drawn on the picture at `i`: those made before the record's next picture. */
-function marksOn(entries: LiveRecordEntry[], i: number): LiveMark[] {
+/** The marks drawn on picture `n` at `i`: those made before the record's next picture that name it. One that names none (an older record, or a picture there was no room for) stays in words. */
+function marksOn(entries: LiveRecordEntry[], i: number, n: number): LiveMark[] {
     const marks: LiveMark[] = [];
     for (let k = i + 1; k < entries.length; k++) {
         const e = entries[k];
         if (e.kind === 'picture') break;
-        if (e.kind === 'mark') marks.push(e.mark);
+        if (e.kind === 'mark' && e.n === n) marks.push(e.mark);
     }
     return marks;
 }
@@ -116,7 +116,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
         switch (e.kind) {
             case 'you': return <p className="text-secondary"><span className="font-semibold">{t("You")}: </span>{e.text}</p>;
             case 'teacher': return <p className="text-strong"><span className="font-semibold">{t("Teacher")}: </span>{e.text}</p>;
-            case 'picture': return <RecordPicture src={api.liveRecordPicture(id, e.n)} marks={marksOn(all, i)} />;
+            case 'picture': return <RecordPicture src={api.liveRecordPicture(id, e.n)} marks={marksOn(all, i, e.n)} />;
             case 'missed': return <p className="text-muted">{t("Did not find: {{what}}", { what: e.what })}</p>;
             case 'cut': return <p className="text-muted">{t("Interrupted")}</p>;
             case 'mark': return <p className="text-normal">{e.mark.kind === 'sketch' ? t("Sketched: {{what}}", { what: e.mark.why || markName('sketch') }) : t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
