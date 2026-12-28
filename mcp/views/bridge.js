@@ -82,6 +82,8 @@ const TM = (() => {
         if (lean) return lean > 0 ? 'rtl' : 'ltr';
         return some || !String(text ?? '').trim() ? null : 'ltr';
     }
+    /** The `dir` of a box course text sits in, an option or a step: one with no words keeps the view's side. */
+    const boxDir = (text) => (wordsLean(text).some ? dirOf(text) : null);
     /** Course text inside a line of the view's own: isolated, so neither reorders the other. A <bdi> with no `dir` goes by its first letter, so a tie names the direction. */
     const own = (text, tie = document.documentElement.dir) => h('bdi', { dir: dirOf(text) || tie }, text);
 
@@ -313,5 +315,5 @@ const TM = (() => {
     }
 
     setLanguage(navigator.language);
-    return { h, icon, t, dirOf, own, mount, showError, textOf, callTool, tellModel, start, setAppLanguage };
+    return { h, icon, t, dirOf, boxDir, own, mount, showError, textOf, callTool, tellModel, start, setAppLanguage };
 })();

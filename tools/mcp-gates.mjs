@@ -1731,7 +1731,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
 
     const mixed = [
         { type: 'sequence', question: 'סדר את השלבים.', items: ['ראשון', 'שני'] },
-        { type: 'multiple_choice', question: 'Which one is first?', options: ['HTML או CSS כאן בדף', 'The second one'] },
+        { type: 'multiple_choice', question: 'Which one is first?', options: ['HTML או CSS כאן בדף', 'The second one', '3 + 4'] },
     ];
     const mixedCheck = async (name) => {
         if (name === 'check_questions') return answerWith({ topic: { title: 'HTML چیست؟' }, questions: mixed, passPct: 80 });
@@ -1748,7 +1748,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok('a Hebrew question and its steps read right to left', doc.querySelector('.stem')?.dir === 'rtl' && doc.querySelector('.step-text')?.dir === 'rtl', doc.querySelector('.question')?.outerHTML);
         await press('next');
         ok('an English question in a right-to-left view reads left to right, its question mark at its end', doc.querySelector('.stem')?.dir === 'ltr', doc.querySelector('.stem')?.outerHTML);
-        ok('an option is read by the language most of its words are in', [...doc.querySelectorAll('.option')].map(o => o.dir).join() === 'rtl,ltr', doc.querySelector('.options')?.outerHTML);
+        ok('an option takes the side of its words, and a sum keeps the view\'s side but reads left to right', [...doc.querySelectorAll('.option')].map(o => `${o.dir}/${o.querySelector('bdi')?.dir}`).join() === 'rtl/rtl,ltr/ltr,/ltr', doc.querySelector('.options')?.outerHTML);
         await press('option-1');
         await press('submit');
         await press('review');

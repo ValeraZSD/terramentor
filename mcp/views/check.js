@@ -5,7 +5,7 @@
 // answer. A pass marks the topic completed in that same write
 // (server/masteryCheck.js), so Continue is offered only when it did not.
 (() => {
-    const { h, icon, t, dirOf, own, mount, showError, textOf, callTool, tellModel } = TM;
+    const { h, icon, t, dirOf, boxDir, own, mount, showError, textOf, callTool, tellModel } = TM;
 
     const state = {
         sitting: null,
@@ -86,8 +86,8 @@
             options.map(([value, label], i) => h('button', {
                 type: 'button', role: 'radio', class: `option${a === value ? ' is-chosen' : ''}`,
                 'aria-checked': a === value ? 'true' : 'false', 'data-focus': `option-${i}`,
-                dir: dirOf(label), onClick: () => setAnswer(value, true),
-            }, label)));
+                dir: boxDir(label), onClick: () => setAnswer(value, true),
+            }, own(label))));
     }
 
     function textInput(q, a, { multiline = false, mono = false, placeholder }) {
@@ -114,7 +114,7 @@
         const key = (item, i) => `${item}-${a.slice(0, i).filter(x => x === item).length}`;
         return h('ol', { class: 'sequence', 'aria-label': t('Your order') }, a.map((item, i) => h('li', { class: 'step' },
             h('span', { class: 'step-n', 'aria-hidden': 'true' }, String(i + 1)),
-            h('span', { class: 'step-text', dir: dirOf(item) }, item),
+            h('span', { class: 'step-text', dir: boxDir(item) }, own(item)),
             h('span', { class: 'step-moves' },
                 h('button', { type: 'button', class: 'icon-button', 'aria-label': t('Move up'), title: t('Move up'), disabled: i === 0, 'data-focus': `up-${key(item, i)}`, onClick: () => move(i, -1) }, icon('up')),
                 h('button', { type: 'button', class: 'icon-button', 'aria-label': t('Move down'), title: t('Move down'), disabled: i === a.length - 1, 'data-focus': `down-${key(item, i)}`, onClick: () => move(i, 1) }, icon('down'))))));
