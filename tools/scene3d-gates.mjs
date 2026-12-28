@@ -328,10 +328,8 @@ const vase = solid(new THREE.LatheGeometry([[0, 0], [0.8, 0.1], [0.5, 1.4], [0.7
 const lamp = sphere({r: 0.3, at: [1.6, 1.6, 0], color: 'yellow', finish: 'glow'});
 const ghost = sphere({r: 0.5, at: [-1.6, 0.5, 0], finish: 'glass'});
 const hand = new THREE.Mesh(new THREE.BoxGeometry(3, 0.1, 3), new THREE.MeshStandardMaterial({color: 0x888888}));
-scene.add(hand);
-label(vase, 'Vase'); label(lamp, 'Lamp');
-onFrame((t) => {
-    lamp.position.y = 1.6 + Math.sin(t);
+scene.add(hand); label(vase, 'Vase'); label(lamp, 'Lamp');
+onFrame((t) => { lamp.position.y = 1.6 + Math.sin(t);
     caption([vase.material.clearcoat === 1, lamp.material.emissive.r > 0, ghost.material.opacity < 0.5, vase.castShadow, hand.receiveShadow, !ghost.castShadow].join());
 });
 views({'Front': [0, 0.4, 1], 'Above': [0, 1, 0.01]});`;
