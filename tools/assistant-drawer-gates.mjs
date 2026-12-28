@@ -1,8 +1,6 @@
 // tools/assistant-drawer-gates.mjs — the assistant drawer at the edges of a turn.
 //
-// Run:  node tools/assistant-drawer-gates.mjs                (the working tree)
-//       node tools/assistant-drawer-gates.mjs --base <rev>   (AssistantDrawer.tsx as it is at
-//                                                            <rev>, to watch the cases fail)
+// Run:  node tools/assistant-drawer-gates.mjs
 //
 // The REAL drawer and store are bundled into jsdom; `fetch` answers only when the gate says
 // so, and a stream is a ReadableStream the gate writes frames into. Cases:
@@ -27,10 +25,9 @@
 //  11. a change the tutor prepared in a talk is said at that control while nobody has seen it,
 //      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
-import { resolve, dirname, relative } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import { questionHash } from '../src/utils/questionHash.ts';
 
 const require = createRequire(import.meta.url);
@@ -39,7 +36,6 @@ const { JSDOM } = require('jsdom');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const BASE = process.argv.includes('--base') ? process.argv[process.argv.indexOf('--base') + 1] : null;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -48,34 +44,6 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-const baseFiles = {
-    name: 'base-files',
-    setup(build) {
-        if (!BASE) return;
-        build.onLoad({ filter: /[\\/]src[\\/]components[\\/]AssistantDrawer\.tsx$/ }, () => ({
-            contents: execFileSync('git', ['show', `${BASE}:src/components/AssistantDrawer.tsx`], { cwd: root, encoding: 'utf8' }),
-            loader: 'tsx',
-        }));
-        // What only the drawer of that revision imports comes from there too, with its neighbours in the
-        // same folder. Not talk.ts: it holds the talk itself, which the cases set and read.
-        const atBase = (path) => {
-            try { return execFileSync('git', ['show', `${BASE}:${path}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-            catch { return null; }
-        };
-        build.onResolve({ filter: /^\./ }, ({ path, resolveDir, namespace }) => {
-            const file = resolve(resolveDir, path);
-            const ends = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'];
-            const neighbour = namespace === 'base' && dirname(file) === resolveDir && !/[\\/]talk$/.test(file);
-            if (!neighbour && ends.some(end => existsSync(file + end) && statSync(file + end).isFile())) return;
-            const from = relative(root, file).replaceAll('\\', '/');
-            const end = ends.slice(1).find(e => atBase(from + e) !== null);
-            return end && { path: resolve(root, from + end), namespace: 'base' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'base' }, ({ path }) => ({
-            contents: atBase(relative(root, path).replaceAll('\\', '/')), loader: 'tsx', resolveDir: dirname(path),
-        }));
-    },
-};
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
@@ -111,7 +79,6 @@ const bundle = (await esbuild.build({
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' },
     loader: { '.css': 'empty', '.svg': 'dataurl' },
-    plugins: [baseFiles],
 })).outputFiles[0].text;
 
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
@@ -1655,7 +1622,7 @@ function heldFonts(p) {
     Object.defineProperty(p.w.document, 'fonts', { value: { load: () => held }, configurable: true });
     return async () => { await p.act(async () => { release([]); await settle(); }); };
 }
-if (!BASE) {
+{
     section('the assistant over a page, opened before its code is here');
     const p = page();
     const arrive = heldFonts(p);
@@ -1683,7 +1650,7 @@ if (!BASE) {
     check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
     o.close(); p.close();
 }
-if (!BASE) {
+{
     section('a question asked before the assistant is here is neither lost nor sent late');
     const Q = 'why does ice float?';
     const store = (p, f) => p.act(async () => { f(p.useStore.getState()); await settle(); });
@@ -1708,7 +1675,7 @@ if (!BASE) {
         o.close(); p.close();
     }
 }
-if (!BASE) {
+{
     section('a dialog pressed before its code is here says so and can be taken back');
     const p = page();
     const arrive = heldFonts(p);
@@ -1730,7 +1697,7 @@ if (!BASE) {
     await arrive();
     p.close();
 }
-if (!BASE) {
+{
     section('a selection made before Explain is here is not lost');
     const p = page();
     const arrive = heldFonts(p);

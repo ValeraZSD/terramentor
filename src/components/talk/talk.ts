@@ -107,7 +107,8 @@ export const talkRuns = (s: Pick<Talk, 'phase' | 'linkUp'>): boolean => s.phase 
 /** How long the talk has run by now, pauses left out. */
 export const talkMs = (s: Pick<Talk, 'phase' | 'linkUp' | 'liveMs' | 'liveAt'>): number => s.liveMs + (talkRuns(s) ? Date.now() - s.liveAt : 0);
 // Paused or cut off here before the server has said so: the clock stands still at once.
-useTalk.subscribe((s, was) => { if (s.liveAt === was.liveAt && talkRuns(s) !== talkRuns(was)) set({ liveMs: talkMs(was), liveAt: Date.now() }); });
+// A state from the server brings its own time, and may come in the same millisecond as the one before.
+useTalk.subscribe((s, was) => { if (s.liveAt === was.liveAt && s.liveMs === was.liveMs && talkRuns(s) !== talkRuns(was)) set({ liveMs: talkMs(was), liveAt: Date.now() }); });
 
 /** The tutor speaks 24 kHz. */
 const VOICE_RATE = 24000;
@@ -804,7 +805,7 @@ function pauseIfAway(): void {
 
 export async function pauseTalk(): Promise<void> {
     const r = run;
-    if (!r?.id || get().phase !== 'live') return;
+    if (!r?.id || get().phase !== 'live' || r.held === 'end') return;
     // Held from the press on, whether or not the server hears it at once.
     r.held = 'pause';
     r.pausedAt = playedMs(r);
