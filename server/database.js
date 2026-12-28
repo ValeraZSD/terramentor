@@ -2623,6 +2623,10 @@ addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
 addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of the learner's files their goal did not ask for, so the course
+// does not teach them (creationStages.js planPhases): a JSON array of titles,
+// shown beside the goal. NULL: nothing was left out.
+addColumnIfMissing('projects', 'left_out', 'TEXT DEFAULT NULL');
 // The parts of a learner's message they did not type themselves (text pasted
 // or dropped into the composer, a screen's prefilled question, an answer
 // tapped under the assistant's question), as a JSON array of those texts. Read

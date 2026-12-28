@@ -11,6 +11,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from '../../store';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
 import ScrollShade from '../ui/ScrollShade';
@@ -18,6 +19,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { Explain } from '../ui/Disclosure';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
+import LeftOutParts, { leftOutOf } from './LeftOutParts';
 import { containsKey, openingLeaf } from './liveTree';
 import { COURSE_DIALOG_SIZE, type CreationRun, isRunLive } from './creationRuns';
 
@@ -106,6 +108,7 @@ export default function RunDetails({ run, at = null, onClose }: { run: CreationR
 
 
     const summary = stripMarkdown(run.summary);
+    const stored = useStore(s => s.projects.find(p => p.id === run.projectId)?.left_out);
 
     // Both, always, in one order: the Outline with nothing in it yet is
     // disabled, never left out — arriving in front of the log it moved the
@@ -146,6 +149,7 @@ export default function RunDetails({ run, at = null, onClose }: { run: CreationR
                     <div className="space-y-4">
                         {summary && <p className="text-body text-secondary">{summary}</p>}
                         <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} from={from} live={live} />
+                        <LeftOutParts titles={run.leftOut ?? leftOutOf(stored)} className="border-t border-line pt-3" />
                     </div>
                 )}
                 {view === 'log' && (

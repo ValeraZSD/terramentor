@@ -184,26 +184,32 @@ function wholeBlock(src, budget) {
     return parts.join('\n\n');
 }
 
-/** For the phases (`generate_categories`). `{system, user}`, both '' without files. */
-export function planBlock(src) {
+/** What a goal has to say before a part of the files is left out of the course. */
+const ONLY_PART = 'says outright that they want only a part of the subject (it names the chapters or topics to be covered, says "only" or "just", or says what to leave out)';
+const NOT_ONLY_PART = 'A reason for learning, a date, a level, an exam on the whole subject, or a topic they find hard or want extra practice in is not that';
+
+/** For the phases (`generate_categories`). `{system, user}`, both '' without files. `goal`: may it ask for part of them? */
+export function planBlock(src, { goal = '' } = {}) {
     if (!hasSources(src)) return { system: '', user: '' };
     const many = src.docs.length > 1;
     return {
         system: `\n\nSOURCE MATERIAL: the learner uploaded ${many ? `${src.docs.length} files` : 'a file'} to build this course FROM, listed in the message between ${OPEN} and ${CLOSE}, every part numbered §1, §2, …
-1. The phases follow the order of the files' contents and together cover all of the SUBJECT they teach: every top-level part (a § line with no indent) that teaches the subject belongs to a phase.
-2. Front and back matter is not taught: a part about the book itself rather than its subject (preface, foreword, about this book, how to use it, conventions, the author, acknowledgements, contents, bibliography, index, answer keys) goes in NO phase. List its § numbers in "skip", beside "categories": { "categories": [ ... ], "skip": [1, 14] }. A part that teaches the subject is never skipped, whatever it is called.
+1. The phases follow the order of the files' contents and together cover all of the SUBJECT they teach: every top-level part (a § line with no indent) that teaches the subject belongs to a phase${goal ? ', unless rule 7 leaves it out' : ''}.
+2. Front and back matter is not taught: a part about the book itself rather than its subject (preface, foreword, about this book, how to use it, conventions, the author, acknowledgements, contents, bibliography, index, answer keys) goes in NO phase. List its § numbers in "skip", beside "categories": { "categories": [ ... ], "skip": [1, 14] }. A part that teaches the subject is never ${goal ? 'listed in "skip"' : 'skipped'}, whatever it is called.
 3. ${many ? 'Every file counts: with a textbook and past exams, or notes and a syllabus, the phases teach what all of them hold, in the order of the main text.' : 'Teach what the file holds, in its order; do not add unrelated material.'}
 4. Each phase also carries "sections": the § numbers of the parts it covers, in order, e.g. { "title": "...", "description": "...", "sections": [3, 4] }.
 5. Name each phase after what it teaches, in the files' own terms and notation. A § number is a reference for "sections" and "skip" only: never write one in a title or description.
-6. The "size" is what the files hold: one chapter or an exam sheet is "small", a whole book "full". Phases that would be more than the size allows take several parts each.`,
+6. The "size" is what the files hold: one chapter or an exam sheet is "small", a whole book "full". Phases that would be more than the size allows take several parts each.${goal ? `
+7. Leave parts out ONLY when the Description ${ONLY_PART}. Then the phases teach what it asks for, and any part that cannot be followed without; list the § numbers of every other part that teaches the subject in "left_out", beside "skip", and write no phase for them. ${NOT_ONLY_PART}: then "left_out" is []. When you are not sure about a part, teach it. A § number is not the book's own chapter number: find "chapter 8" by the number in its title, or, where titles carry none, by counting the chapters from the first that teaches the subject.
+So the whole answer is { "size": "...", "categories": [ { "title": "...", "description": "...", "sections": [3, 4] } ], "skip": [1, 14], "left_out": [] }, and every phase has its "sections".` : ''}`,
         user: `\n\nSOURCE MATERIAL:${wrap(wholeBlock(src, SOURCE_BUDGET.plan))}`,
     };
 }
 
 /** For the planning notes (`project_thinking`): one user-side block. */
-export function thinkBlock(src) {
+export function thinkBlock(src, { goal = '' } = {}) {
     if (!hasSources(src)) return '';
-    return `\n\nThe course is built FROM the learner's ${src.docs.length > 1 ? `${src.docs.length} files` : 'file'} below: plan phases that follow their contents in order and cover all of the subject they teach, note which parts belong together, and note which parts are about the book rather than its subject (preface, about this book, the author, index), which are not taught.${wrap(wholeBlock(src, SOURCE_BUDGET.think))}`;
+    return `\n\nThe course is built FROM the learner's ${src.docs.length > 1 ? `${src.docs.length} files` : 'file'} below: plan phases that follow their contents in order and cover all of the subject they teach, note which parts belong together, and note which parts are about the book rather than its subject (preface, about this book, the author, index), which are not taught.${goal ? ` If the description ${ONLY_PART}, plan those parts only and note which are left out. ${NOT_ONLY_PART}.` : ''}${wrap(wholeBlock(src, SOURCE_BUDGET.think))}`;
 }
 
 /** Titles and the top level only: for the name check and the summary. */
@@ -318,7 +324,7 @@ export function topicsBlock(src, elements = []) {
  * offsets is shown as the other blocks show it. When later parts are left out,
  * `shown` lists the § ids that made it in.
  */
-export function shortBlock(src) {
+export function shortBlock(src, { goal = '' } = {}) {
     if (!hasSources(src)) return { system: '', user: '' };
     const budget = SOURCE_BUDGET.short;
     const located = src.sections.every(s => s.start != null);
@@ -383,7 +389,8 @@ export function shortBlock(src) {
         }
     }
     return {
-        system: `\n\nSOURCE MATERIAL: the course is built FROM the source in the message between ${OPEN} and ${CLOSE}, every part numbered §1, §2, … Each topic carries "sections": the § numbers of the parts it teaches, e.g. { "title": "...", "description": "...", "sections": [2, 3] }. Together the topics cover what the source teaches, in its order; teach what it holds and add nothing it does not. ${FRONT_MATTER_RULE} Use the source's own terms and notation.`,
+        system: `\n\nSOURCE MATERIAL: the course is built FROM the source in the message between ${OPEN} and ${CLOSE}, every part numbered §1, §2, … Each topic carries "sections": the § numbers of the parts it teaches, e.g. { "title": "...", "description": "...", "sections": [2, 3] }. Together the topics cover what the source teaches, in its order${goal ? ', unless the GOAL narrows it' : ''}; teach what it holds and add nothing it does not. ${FRONT_MATTER_RULE} Use the source's own terms and notation.${goal ? `
+Leave parts out ONLY when the GOAL ${ONLY_PART}. Then the topics teach what it asks for, as few topics as that needs, and the § numbers of every other part that teaches the subject go in "left_out", beside "topics": { "name": "...", "description": "...", "topics": [ ... ], "left_out": [4, 5] }. ${NOT_ONLY_PART}: then "left_out" is []. When you are not sure about a part, teach it.` : ''}`,
         user: `\n\nSOURCE MATERIAL:${wrap(body)}`,
         ...(shown ? { shown } : {}),
     };
@@ -423,6 +430,12 @@ export function sectionRefs(raw, src) {
     return out;
 }
 
+const LEFT_OUT_MAX = 200;
+/** Parts left out of a course, by their own titles, as `projects.left_out` keeps them. */
+export function leftOutTitles(src, ids) {
+    return ids.slice(0, LEFT_OUT_MAX).map(id => src.byId.get(id).title.slice(0, 200));
+}
+
 /**
  * Every top-level part of every file that teaches the subject lands in some
  * phase. A part no phase claimed (nor any part under it) goes to the phase
@@ -430,11 +443,40 @@ export function sectionRefs(raw, src) {
  * phase that claimed anything — unless the model listed it in `skip` as front
  * or back matter, which is not taught. A part a phase DID claim stays claimed
  * whatever `skip` says: the claim is the more specific answer.
- * Returns the repaired claim lists and the ids it had to place.
+ *
+ * `leftOut` holds the parts the learner's goal does not ask for, at any depth:
+ * not taught either, and a claim on a part around one keeps the rest of it.
+ * When that would leave nothing to teach, they are taught.
+ *
+ * Returns the repaired claim lists, the ids it had to place, and the outermost
+ * ids that really stay out.
  */
-export function coverTopLevel(src, claims, skip = []) {
-    if (!hasSources(src) || !claims.length) return { claims, placed: [] };
-    const next = claims.map(c => [...c]);
+export function coverTopLevel(src, claims, skip = [], leftOut = []) {
+    if (!hasSources(src) || !claims.length) return { claims, placed: [], leftOut: [] };
+    const claimed = new Set(claims.flat());
+    const under = (id) => subtree(src, id).slice(1);
+    const chapters = (id) => {
+        const below = under(id);
+        const depth = Math.min(...below.map(x => src.byId.get(x).depth));
+        return below.filter(x => src.byId.get(x).depth === depth);
+    };
+    // A part with every chapter left out is left out whole: its title says
+    // more than theirs do.
+    const asked = new Set(leftOut);
+    for (const { id } of [...src.sections].reverse()) if (under(id).length && chapters(id).every(x => asked.has(x))) asked.add(id);
+    // Inside a claimed part only what the model named apart stays out; a part
+    // that is claimed itself, or holds a claimed one, does not.
+    const named = [...asked].filter(id => src.byId.has(id) && !subtree(src, id).some(x => claimed.has(x)));
+    const inside = new Set(named.flatMap(under));
+    let out = named.filter(id => !inside.has(id)).sort((a, b) => a - b);
+    if (!claimed.size && !src.sections.some(s => s.depth === 0 && !skip.includes(s.id) && !out.includes(s.id))) out = [];
+    const outTree = new Set(out.flatMap(id => subtree(src, id)));
+    const without = (id) => {
+        if (outTree.has(id)) return [];
+        return under(id).some(x => outTree.has(x)) ? chapters(id).flatMap(without) : [id];
+    };
+    const next = claims.map(c => c.flatMap(without));
+    skip = [...skip, ...out];
     const covered = new Set(next.flatMap(c => c.flatMap(id => subtree(src, id))));
     for (const id of skip) if (src.byId.has(id)) subtree(src, id).forEach(x => covered.add(x));
     const ownerOf = new Map();
@@ -452,7 +494,7 @@ export function coverTopLevel(src, claims, skip = []) {
         tree.forEach(id => covered.add(id));
         placed.push(sec.id);
     }
-    return { claims: next.map(c => [...new Set(c)].sort((a, b) => a - b)), placed };
+    return { claims: next.map(c => [...new Set(c)].sort((a, b) => a - b)), placed, leftOut: out };
 }
 
 /**

@@ -620,7 +620,7 @@ async function writePlanningNotes({ send, signal, startCall, endCall, tracker },
         startCall('thinking');
         // The panel shows the notes, never a trace in another language.
         const notes = await readPlanningNotes(
-            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src), time }),
+            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { goal: description }), time }),
             chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
         );
         endCall('thinking');
@@ -913,7 +913,7 @@ app.post('/api/ai/create-project', (req, res) => {
             if (made) {
                 run.adopt(made.projectId, made.name);
                 markCreationFinished(made.projectId);
-                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics });
+                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics, leftOut: made.leftOut });
                 if (findPhotos) startPhotos(made.projectId);
                 // Its first lessons are written next, as a course in phases asks
                 // for its own (creationStages.js): the creation screen waits for one.
@@ -1025,6 +1025,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 title: c.title,
                 description: c.description,
             })),
+            leftOut: ctx.leftOut,
             overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
         });
 
@@ -1361,6 +1362,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             send({
                 phase: 'categories_generated',
                 categories: phases.map((c, i) => ({ index: i, title: c.title, description: c.description })),
+                leftOut: ctx.leftOut,
                 overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
             });
             await writePhases(ctx, phases);

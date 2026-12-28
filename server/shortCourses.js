@@ -34,7 +34,7 @@ import { addProvenanceFields } from './projectIdentity.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { getSetting } from './settingsStore.js';
 import { askFirstLessons } from './feedGen.js';
-import { creationSources, hasSources, sectionRefs, shortBlock, sourceRanges, withoutSourceRefs } from './sourceMaterial.js';
+import { coverTopLevel, creationSources, hasSources, leftOutTitles, sectionRefs, shortBlock, sourceRanges, subtree, withoutSourceRefs } from './sourceMaterial.js';
 import { buildSourceMap, pageSpans, withoutPageMarks } from './sourceMap.js';
 import { claimStaged, discardStaged, loadStaged, stagedLanguage, stagedSummary, stageFile } from './stagedDocuments.js';
 import * as tasks from './tasks.js';
@@ -517,7 +517,8 @@ export function asSourceRows(rows = []) {
  * The one model call comes FIRST and the course is made only from its answer,
  * in one transaction: a failed or cancelled call leaves no half-made course,
  * only the staged material, which the window takes back on "Back".
- * Returns `{ projectId, name, topics: [{ title, description }] }`.
+ * Returns `{ projectId, name, topics: [{ title, description }], leftOut }`, the last
+ * being the parts of the files the goal did not ask for.
  */
 export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {}, time = null, fill = false } = {}) {
     const given = cleanLine(name, 500);
@@ -538,7 +539,7 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
         acceptLanguage,
         explicit: typeof explicit === 'string' ? explicit : '',
     });
-    const sources = withText ? shortBlock(src) : null;
+    const sources = withText ? shortBlock(src, { goal }) : null;
     const most = shortTopicsWithin(SHORT.maxTopics, time);
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         // With a date, no more than fit before it; `fill`: the subject is
@@ -549,7 +550,8 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
-    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most });
+    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most, narrowed: !!goal });
+    const leftOut = leftOutTitles(src, items.leftOut);
     // Under three topics is not a short course; the run builds it in phases.
     if (items.length < SHORT.minTopics) throw new Error(`The model wrote ${items.length} topics for this short course.`);
 
@@ -562,10 +564,10 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const afterCommit = [];
     db.transaction(() => {
         projectId = Number(db.prepare(`INSERT INTO projects
-            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, start_date, deadline, study_days)
-            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?)`)
+            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, left_out, start_date, deadline, study_days)
+            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?, ?)`)
             .run(startName, String(goal || '').trim().slice(0, 5000), projectColour(color) || '#3B82F6', projectIconName(icon) || 'book',
-                language.code, language.learning, JSON.stringify(madeFrom), ...windowOf(time)).lastInsertRowid);
+                language.code, language.learning, JSON.stringify(madeFrom), leftOut.length ? JSON.stringify(leftOut) : null, ...windowOf(time)).lastInsertRowid);
         // Every staged row goes into the course, a scan with no text included,
         // as a course in phases keeps them. One another creation claimed while
         // this one waited on the model throws, and the course is not written.
@@ -575,7 +577,7 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     })();
     for (const job of afterCommit) job();
     const finalName = db.prepare('SELECT name FROM live_projects WHERE id = ?').get(projectId)?.name || startName;
-    return { projectId, name: finalName, topics: items.map(t => ({ title: t.title, description: t.description })) };
+    return { projectId, name: finalName, topics: items.map(t => ({ title: t.title, description: t.description })), leftOut };
 }
 
 /**
@@ -691,7 +693,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
  *  A topic that compares others comes last and carries `compares`
  *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
-export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
+export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics, narrowed = false }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
     let items = raw.map((t, i) => ({
         n: i + 1,
@@ -725,13 +727,16 @@ export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopic
         });
     }
     const cited = new Set(items.flatMap(t => t.sections));
+    const leftOut = narrowed ? coverTopLevel(src, items.map(t => t.sections), [], sectionRefs(parsed?.left_out, src)).leftOut : [];
     items = placeComparison(items, most);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
-        // parts the model was shown, never ones its topics were written without.
+        // parts the model was shown, never ones its topics were written without
+        // or the goal left out.
         const seen = Array.isArray(shown) ? new Set(shown) : null;
-        const ids = src.sections.map(s => s.id).filter(id => !seen || seen.has(id));
+        const unasked = new Set(leftOut.flatMap(id => subtree(src, id)));
+        const ids = src.sections.map(s => s.id).filter(id => (!seen || seen.has(id)) && !unasked.has(id));
         items.forEach((t, i) => {
             if (t.sections.length) return;
             const a = Math.floor((i * ids.length) / items.length);
@@ -743,6 +748,8 @@ export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopic
         const last = items.findLast(t => !t.compares);
         if (last && cited.size) last.sections = [...last.sections, ...cited];
     }
+    // Rides on the list: the parts the learner's goal does not ask for.
+    items.leftOut = leftOut;
     return items;
 }
 

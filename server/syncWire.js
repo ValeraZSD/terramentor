@@ -190,7 +190,7 @@ const DECLARATION = {
         // shortCourses.js: a course made from a chat's attachment names it by number.
         made_from: json(TEXT, [site.dropped('$.attachment', 'chat_attachments')], isPlainObject),
         exam_on_screen: int(0, 1e6), exam_questions: int(0, 1e6), exam_minutes: int(0, 1e6), exam_pass: int(0, 1e6),
-        look_back_skipped_at: time(), size_choice: word(),
+        look_back_skipped_at: time(), size_choice: word(), left_out: json(TEXT, [], Array.isArray),
         deleted_at: time(), deleted_by: deletedBy(),
     },
     nodes: {
@@ -466,7 +466,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'a1d37b8d82d62dc76103d66296ab091d2f6b843f0edee50aca209639bc7b2222',
+    1: 'b9b494dc754378181933ef909aa2859e8a206664dbaa567ef2cbe3dcf787bd8d',
 });
 
 /**

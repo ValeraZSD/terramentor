@@ -106,6 +106,12 @@ const written = [
     { phase: 'resources_saved', categoryIndex: 0, elementIndex: 0, subElementIndex: 0, resourceCount: 1 },
 ];
 
+section('the parts a goal leaves out of the files are named with the phases');
+{
+    const run = await play([{ ...written[0], leftOut: ['Sound', 'Light'] }, ...written.slice(1), { phase: 'cancelled', runId: 'r1' }]);
+    check('the run holds them', JSON.stringify(run?.leftOut) === '["Sound","Light"]', JSON.stringify(run?.leftOut));
+}
+
 section('a run that was stopped keeps the topics it never started pending');
 {
     const run = await play([...written, { phase: 'cancelled', runId: 'r1' }]);

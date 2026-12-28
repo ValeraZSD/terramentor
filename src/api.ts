@@ -590,6 +590,8 @@ export interface AIProjectProgress {
 
     // Delta event fields
     categories?: Array<{ index: number; title: string; description: string }>;
+    /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
+    leftOut?: string[];
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic

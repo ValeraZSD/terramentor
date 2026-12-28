@@ -97,6 +97,7 @@ const DUTCH = Array.from({ length: 12 }, () => 'Een indexfonds koopt alle bedrij
 
 const calls = [];          // every model call: { kind, system, user }
 let shapeReply = 'short';  // 'short' | 'phased' | 'garbage' | 'fail'
+let shortLeaves = null;    // the short answer's "left_out"; null: no such field
 let shortReply = 'good';   // 'good' | 'garbage' | 'two' (two topics, under the floor)
 let onShape = null;        // run while the shape call is answered: another request's work meanwhile
 let identityReply = null;  // the identity call's answer; null = that call fails like the rest
@@ -131,7 +132,8 @@ const stub = createServer((req, res) => {
                 description: 'What an index fund is, why its low cost matters, and how to keep one balanced.',
                 topics: ['Why fees matter', 'What an index holds', 'Rebalancing once a year', 'Choosing a fund']
                     .slice(0, shortReply === 'two' ? 2 : 4)
-                    .map((title, i) => ({ title, description: `What ${title.toLowerCase()} means for a saver.`, sections: [Math.min(i + 1, 3)] })),
+                    .map((title, i) => ({ title, description: `What ${title.toLowerCase()} means for a saver.`, sections: [Math.min(i + 1, shortLeaves ? 2 : 3)] })),
+                ...(shortLeaves && { left_out: shortLeaves }),
             });
         }
         // Anything else (the phased pipeline's calls) fails: a run judged
@@ -372,6 +374,19 @@ shapeReply = 'short';
     const filled = await create({ name: 'Index funds', description: '', documentIds: [fileNamed?.id] });
     const filledName = db.prepare('SELECT name FROM projects WHERE id = ?').get(filled.done?.projectId ?? -1)?.name;
     ok('a name filled in from the file is not kept as the learner\'s', filled.done?.shape === 'short' && filledName === 'Index funds in a few days', [filled.done?.shape, filledName]);
+    // A goal that asks for only part of the file: the rest is named, not taught.
+    shortLeaves = [3];
+    const part = async (description) => {
+        const file = await stage('Index funds.txt', SMALL);
+        const r = await create({ name: 'Fees', description, documentIds: [file?.id] });
+        return { said: /left_out/.test(r.calls.find(c => c.kind === 'short')?.system), frame: r.frames.find(f => f.phase === 'topics_written')?.leftOut,
+            stored: db.prepare('SELECT left_out FROM projects WHERE id = ?').get(r.done?.projectId ?? -1)?.left_out };
+    };
+    const narrow = await part('Only fees and what an index holds.');
+    ok('a short course names the parts its goal leaves out, in the row and on the screen', narrow.said && narrow.stored === '["Rebalancing once a year"]' && JSON.stringify(narrow.frame) === narrow.stored, narrow);
+    const whole = await part('');
+    ok('...and with no goal it leaves out nothing, whatever the model says', !whole.said && whole.stored === null && !whole.frame?.length, whole);
+    shortLeaves = null;
     // Material in another language than the learner writes in leaves the
     // language open: the identity call settles it before the short course.
     const dutch = await stage('Indexfondsen.txt', `# Waarom kosten tellen\n\n${DUTCH}\n\n# Wat een index bevat\n\n${DUTCH}\n`);

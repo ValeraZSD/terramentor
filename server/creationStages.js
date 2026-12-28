@@ -20,7 +20,7 @@ import { findResourcesForSubElement, planSectionQueries } from './resourceSearch
 import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
 import {
-    coverTopLevel, creationSources, hasSources, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
+    coverTopLevel, creationSources, hasSources, leftOutTitles, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
     withoutSourceRefs,
 } from './sourceMaterial.js';
 
@@ -104,6 +104,8 @@ function validateCategories(data) {
     // Parts the model judged front or back matter (planBlock); rides on the
     // list through generateStructure.
     out.skip = Array.isArray(data) ? null : (data.skip ?? null);
+    // Parts the goal does not ask for (planBlock), the same way.
+    out.leftOut = Array.isArray(data) ? null : (data.left_out ?? null);
     // How big the plan judged the course (server/courseSize.js).
     out.size = Array.isArray(data) ? null : (data.size ?? null);
     return out;
@@ -434,7 +436,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     ctx.startCall('phases');
     const answered = {};
     let categories = await generateStructure(
-        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src), sizeChoice: ctx.sizeChoice, time: ctx.time }),
+        AI_PROMPTS.generate_categories(ctx.name, ctx.description || 'No description provided', thinkingText.substring(0, 2000), ctx.projectSummary, { lang: ctx.lang, sources: planBlock(src, { goal: ctx.description }), sizeChoice: ctx.sizeChoice, time: ctx.time }),
         validateCategories,
         { signal: ctx.signal, minItems: 1, label: 'Phases', answered, callId: 'create.phases' }
     );
@@ -453,22 +455,27 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     // picked in the form wins (courseSize.js), and one too big for the course's
     // date gives way to the largest that fits (courseTime.js).
     ctx.size = sizeByDate(ctx.sizeChoice, readCourseSize(categories.size), ctx.time);
-    const skipped = categories.skip;
+    const { skip: skipped, leftOut } = categories;
     // Titles lose their part numbers first, so "X §3" and "X §4" are one title.
     cleanSourceRefs(categories, src);
     categories = keepNew(categories, new Set(), shapeOf(ctx).phases[1]);
     ctx.plan = categories.map(c => ({ title: c.title }));
     if (hasSources(src)) {
         const skip = sectionRefs(skipped, src).filter(id => src.byId.get(id).depth === 0);
-        const { claims } = coverTopLevel(src, categories.map(c => sectionRefs(c.sections, src)), skip);
+        const { claims, leftOut: out } = coverTopLevel(src, categories.map(c => sectionRefs(c.sections, src)), skip,
+            ctx.description ? sectionRefs(leftOut, src) : []);
         categories.forEach((c, i) => { c.sections = claims[i]; });
+        ctx.leftOut = leftOutTitles(src, out);
     }
     return categories;
 }
 
-/** Write planned phases at the top of the project; sets each one's `id`. */
+const leftOutStmt = db.prepare('UPDATE projects SET left_out = ? WHERE id = ?');
+
+/** Write planned phases at the top of the project, and what they leave out of the files; sets each one's `id`. */
 export async function writePhases(ctx, categories) {
     insertLevel(ctx, null, categories);
+    leftOutStmt.run(ctx.leftOut?.length ? JSON.stringify(ctx.leftOut) : null, ctx.projectId);
     await tick();
 }
 
