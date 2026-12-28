@@ -143,8 +143,7 @@ check('the source element is untouched', svgT.querySelector('animate').getAttrib
 // has no page CSS, so every dot would print. The file copy drops them.
 const svgK = parseSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L10 10"/><g ${exp.SCREEN_ONLY_ATTR}=""><circle r="4"/></g></svg>`);
 check('a file copy leaves the screen-only layer out', exp.cloneForFile(svgK).querySelector('circle') === null && exp.cloneForFile(svgK).querySelector('path') !== null);
-svgK.style.setProperty('--w-fg', '#eeeeee');
-svgK.style.setProperty('width', '100%');
+svgK.style.setProperty('--w-fg', '#eeeeee'); svgK.style.setProperty('width', '100%');
 check('a file keeps the page colours a drawing names, and no other screen style',
     /style="--w-fg:\s*#eeeeee;?"/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
 check('…and so does each GIF frame', !/<circle/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
