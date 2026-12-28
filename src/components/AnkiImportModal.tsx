@@ -351,7 +351,9 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                     <div key={i} data-testid="anki-sample"
                                         className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-px overflow-hidden rounded-xl border border-line text-sm text-strong">
                                         {[false, true].map(flipped => (
-                                            <div key={String(flipped)} className={`min-w-0 px-3 pt-2.5 pb-3 outline outline-1 outline-line ${flipped ? 'bg-sunken' : 'bg-surface'}`}>
+                                            // `border-line`'s colour, in a style: a class used once would stand in the first load.
+                                            <div key={String(flipped)} style={{ outlineColor: 'rgb(var(--color-border-line) / var(--color-border-line-a, 1))' }}
+                                                className={`min-w-0 px-3 pt-2.5 pb-3 outline outline-1 ${flipped ? 'bg-sunken' : 'bg-surface'}`}>
                                                 <span className="mb-1.5 block text-xs font-semibold text-muted">{flipped ? t("Answer") : t("Question")}</span>
                                                 <CoverFace covers={s.covers!} picture={s.media.front[0]} heading={s.front} name={s.back} note={s.extra} flipped={flipped} size="feed" />
                                             </div>
