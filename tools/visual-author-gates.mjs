@@ -2,7 +2,7 @@
 //
 // Run:  node tools/visual-author-gates.mjs
 //
-// What it guards, and where each rule came from (the 36 "Fix this" reports of
+// What it guards, and where each rule came from (the 36 "Fix" reports of
 // 2026-09-04, read back from visual-feedback.jsonl):
 //   - A reader's words about a BRIEF-backed drawing must reach the DRAWER with
 //     the previous drawing, not only the brief: 14 reports revised the brief,
