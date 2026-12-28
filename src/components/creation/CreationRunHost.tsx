@@ -23,7 +23,7 @@ export function preloadCreationRunView(): () => void {
     let gone = false;
     let release: (() => void) | undefined;
     void Promise.all([load(), import('./CreationScene')])
-        .then(([, scene]) => { if (!gone) release = scene.prepareScene(); })
+        .then(([view, scene]) => { if (!gone) { void view.askForPlaces(); release = scene.prepareScene(); } })
         .catch(() => { });
     return () => { gone = true; release?.(); };
 }

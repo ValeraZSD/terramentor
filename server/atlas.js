@@ -1151,9 +1151,10 @@ let cache = { key: null, value: null };
 let edition = 0;
 let drawnSignatures = null;
 
-function unavailable(reason) {
+/** `off`: this computer makes no vectors at all, so waiting for the map to fill is no use. */
+function unavailable(reason, off = false) {
     return {
-        available: false, reason,
+        available: false, reason, ...(off && { off }),
         stats: { topics: 0, mapped: 0, projects: 0, regions: 0, proven: 0, learning: 0, untouched: 0 },
         regions: [], bridges: [],
     };
@@ -1273,8 +1274,8 @@ async function buildAtlasNow({
     if (!db.prepare('SELECT 1 FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.is_note = 0 LIMIT 1').get()) {
         return { ...unavailable('There is nothing to map yet.'), empty: true };
     }
-    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.');
-    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.');
+    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.', true);
+    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.', true);
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
     if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;

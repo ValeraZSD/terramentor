@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, CreationView, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -1242,6 +1242,9 @@ interface AppState {
      *  library as a planet. A preference, for the same reason the colour mode
      *  is one: a reader who thinks in the globe should get the globe tomorrow. */
     atlasSurface: AtlasSurface;
+    /** What the screen of a course being written shows it as. */
+    creationView: CreationView;
+    setCreationView: (view: CreationView) => Promise<void>;
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
@@ -1852,6 +1855,7 @@ export const useStore = create<AppState>((set, get) => ({
     keyShortcuts: true,
     atlasColorMode: 'course',
     atlasSurface: 'map',
+    creationView: 'islands',
     phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
     mapFullscreen: false,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
@@ -2442,6 +2446,12 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'atlas_surface', surface, before, surface, value => set({ atlasSurface: value }));
     },
 
+    setCreationView: async (view) => {
+        const before = get().creationView;
+        set({ creationView: view });
+        await saveSetting(get, 'creation_view', view, before, view, value => set({ creationView: value }));
+    },
+
     setPhoneNavIconsOnly: async (on) => {
         const before = get().phoneNavIconsOnly;
         const paint = (value: boolean) => { set({ phoneNavIconsOnly: value }); patchThemeCache({ phoneNavIconsOnly: value }); };
@@ -2551,6 +2561,7 @@ export const useStore = create<AppState>((set, get) => ({
             // atlas with no surface to draw on.
             const atlasSurface: AtlasSurface =
                 settings.atlas_surface === 'globe' ? 'globe' : 'map';
+            const creationView: CreationView = settings.creation_view === 'globe' ? 'globe' : 'islands';
             // Stored as JSON and normalised rather than trusted: an absent row,
             // a half-written one and one from a build that knew a fourth aspect
             // ratio all have to come out as something the map can draw.
@@ -2600,7 +2611,7 @@ export const useStore = create<AppState>((set, get) => ({
             // below). The accent is on the page before the store names it: a
             // widget reads its colours when the store changes.
             applyAccentVars(accentColor, get().theme, get().pageTint);
-            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, codeRunner, forgiveSpelling, welcome });
+            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, creationView, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, codeRunner, forgiveSpelling, welcome });
             // A downloaded course does not say: which model answers is the computer's to know.
             if (!here) set({ aiProvider, aiModel, aiWebSearch });
             // As in setCodeRunner: a library loaded with the runner off keeps

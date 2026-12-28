@@ -87,6 +87,8 @@ export interface SceneMemory {
     total: { n: number; exact: boolean } | null;
     end: SceneEnd | null;
     endedAt: number;
+    /** When a run that had ended went on. */
+    resumedAt: number;
     /** From when the page may say the course is ready. */
     readyAt: number;
 }
@@ -116,6 +118,7 @@ const marked = (n: LiveNode): boolean => n.status === 'generating' || n.status =
 export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, open: Opening = prev?.open ?? 'return'): SceneMemory {
     const end = endOf(run.status);
     const endedAt = end === null ? -1 : prev === null ? LONG_AGO : prev.end === end ? prev.endedAt : t;
+    const resumedAt = prev === null ? LONG_AGO : end === null && prev.end !== null ? t : prev.resumedAt;
     // An outline that was there all along, and only now got here: the first
     // read after opening, one a continued run starts from, or a late read of a
     // run that ended before.
@@ -200,7 +203,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
             : Math.max(endedAt, last) + (together > 3 || (plain && together > 0) ? LAND_MANY_S : LAND_ONE_S);
 
     return {
-        open, tree, short, sizedAt: prev && prev.short === short ? prev.sizedAt : t, wasShort, done: done.length, total, end, endedAt, readyAt,
+        open, tree, short, sizedAt: prev && prev.short === short ? prev.sizedAt : t, wasShort, done: done.length, total, end, endedAt, resumedAt, readyAt,
         active: topics.find(x => x.doneAt === null) ?? null,
         // The last one marked: a phase left with a gap keeps its mark while the run goes on.
         front: plain ? null : run.tree.reduce<number | null>((at, p, i) => marked(p) ? i : at, null),
