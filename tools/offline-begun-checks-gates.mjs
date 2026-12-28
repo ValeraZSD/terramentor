@@ -351,7 +351,7 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.click(p.buttons(c.body, 'Next')[0]);
         await p.click(p.buttons(c.body, '4')[0]);
         await c.submit();
-        check('one the computer will not take stays kept', /were not saved/.test(c.text()) && begun(disk).length === 1 && Object.keys(begun(disk)[0].answers).length === 5, c.text().slice(-300));
+        check('one the computer will not take stays kept', /weren't saved/.test(c.text()) && begun(disk).length === 1 && Object.keys(begun(disk)[0].answers).length === 5, c.text().slice(-300));
         p.net.routes[CHECK] = () => json(PASSED);
         await p.click(p.buttons(c.body, '3')[0]);
         await c.submit();

@@ -127,7 +127,7 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
         } catch (err) {
             // The extractor's own words, paths removed, with its key unless the
             // sentence had to be cut.
-            const reason = /no extractable text/i.test(String(err?.message)) ? 'no_text' : 'unsupported';
+            const reason = err?.noText ? 'no_text' : 'unsupported';
             if (!err?.message) return refuse(name, reason, k('This file could not be read.'));
             return { ok: false, name, reason, ...keptBody(err, keyed(k('This file could not be read.')), 300) };
         }
