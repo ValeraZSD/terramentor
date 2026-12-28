@@ -284,7 +284,7 @@ export function reportedLine(t: (s: string) => string, target: Pick<ItemReportTa
             : t("The card is removed and its ratings won't count. You can undo this.");
     }
     if (target.kind === 'answer') return t("The assistant won't build on this answer. You can undo this.");
-    if (target.kind === 'visual') return t("The drawing is hidden. You can undo this.");
+    if (target.kind === 'visual') return t("Reporting hides the drawing. You can undo this.");
     if (target.kind === 'lesson' || target.kind === 'paper') return t('It is taken off your feed. You can undo this.');
     return t("It won't count for or against you, and it won't be asked again. You can undo this.");
 }
