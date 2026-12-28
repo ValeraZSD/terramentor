@@ -294,8 +294,8 @@ const noSight = (model) => keyed('{{model}} could not read a test picture, so no
 const PROMPT = 'You transcribe a scanned page. Write out everything on it as clean GitHub-flavoured Markdown, in reading order.\n'
     + 'Rules:\n'
     + '- Write in the language and script of the page. Never translate, correct or complete it.\n'
-    + '- Put every mathematical expression in LaTeX: inline as $...$, displayed as $$...$$. Write tables as Markdown tables.\n'
-    + '- Where a word or a line cannot be read, write [illegible] in its place. Never guess what it might say.\n'
+    + '- Put every mathematical expression in LaTeX: inline as $...$, displayed as $$...$$. Write tables as Markdown tables, and worked steps one under another. No HTML.\n'
+    + '- Where a word or a line cannot be read, write [illegible] in place of that word only, and go on with the rest of the line. Never guess what it might say.\n'
     + '- Note a figure only as a short italic line, like *(figure: a leaf cut in half)*.\n'
     + '- If nothing on the page can be read, answer only [[unreadable]]. If the page is empty, answer only [[blank]].\n'
     + '- Output only the transcription: no preamble, no comment, no code fence around it.';
