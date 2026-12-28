@@ -69,7 +69,7 @@ app.get('/api/schedule/overview', (req, res) => {
         `).all().map(r => [r.pid, r]));
 
         // Cards, and how many have been met: the same pair, by the same rule,
-        // as `PROJECT_SUMMARY_SQL` (server/projectSummary.js). A card
+        // as `projectSummarySql` (server/projectSummary.js). A card
         // collection has no topics to count. Grouped in one pass: nodes ×
         // flashcards fans out when joined.
         const cardCounts = new Map(db.prepare(`
@@ -307,7 +307,7 @@ app.put('/api/nodes/:id/weight', (req, res) => {
     }
     try {
         const node = db.prepare('SELECT id FROM live_nodes nodes WHERE id = ?').get(id);
-        if (!node) return res.status(404).json(keyed('Node not found.'));
+        if (!node) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
         db.prepare(`UPDATE nodes SET estimated_weight = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(estimated_weight, id);
         const updated = db.prepare('SELECT * FROM live_nodes nodes WHERE id = ?').get(id);
         res.json(updated);

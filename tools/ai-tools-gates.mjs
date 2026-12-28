@@ -461,6 +461,13 @@ check('a reply that ends INSIDE a code fence never ends in a request',
     extractToolTail('```js\nsearch_web: inside', tailTools).calls.length === 0);
 check('a closed fence above the tail does not hide it',
     extractToolTail('```js\nlet x = 1;\n```\nsearch_web: after the fence', tailTools).calls.length === 1);
+{
+    // The line's last bracket is the call's own only when the argument did not open it.
+    const said = (line) => extractToolTail(`Answer.\n${line}`, tailTools).calls[0]?.arg;
+    check('a bracket the argument opened stays in it', said('search_web: sodium (chemistry)') === 'sodium (chemistry)' && said('search_web(sodium (chemistry))') === 'sodium (chemistry)'
+        && said('search_web(sodium)') === 'sodium' && said('search_web: sodium)') === 'sodium'
+        && parseToolCalls('search_web: sodium (chemistry)', tailTools)[0]?.arg === 'sodium (chemistry)', said('search_web: sodium (chemistry)'));
+}
 check('no tools means no tail', extractToolTail('search_web: x', []).calls.length === 0);
 check('an empty reply has no tail', extractToolTail('', tailTools).calls.length === 0 && extractToolTail(null, tailTools).calls.length === 0);
 
@@ -1162,6 +1169,12 @@ check('a library lookup for an echoed schema word is not a call',
 check('the native rule says a setting change needs no lookup',
     /change a setting[^.]*needs? no lookup/i.test(nativeToolRule(chatTools({ web: true }))));
 
+{
+    const opener = { name: 'open_setting', arg: 'one setting', why: 'x', brings: ['change_setting'] };
+    check('...unless it can open a setting: then only the ones with a set marker need none',
+        /has a set marker[^.]*needs? no lookup/i.test(nativeToolRule([...chatTools({ web: true }), opener])) && /open_setting/.test(nativeToolRule([opener])));
+}
+
 section('the assistant knows what the settings are, and what its own last change replaced');
 // "undo" answered with "I don't have an undo control myself — tap the button"
 // means the model was never told what any setting held, so it cannot put one
@@ -1663,6 +1676,32 @@ section('reading is bounded per TURN, not only per call');
     const { findTopic, findDocument } = await import('../server/libraryReads.js');
     check('"%" and "_" name no topic and no document',
         ['%', '_', '%%'].every(tt => findTopic({ title: tt }) === null && findDocument({ title: tt }) === null));
+    // Titles in every script, and two topics with one name: told, never guessed.
+    const { readTopic } = await import('../server/libraryReads.js');
+    const { noTopicText, topicFor } = await import('../server/agentReads.js');
+    const course = (name) => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+    const topicIn = (p, title, note = 0) => Number(db.prepare('INSERT INTO nodes (project_id, title, is_note) VALUES (?, ?, ?)').run(p, title, note).lastInsertRowid);
+    const [oneP, twoP] = [course('Tie course one'), course('Tie course two')];
+    const scripts = [['Глагольный вид', 'ГЛАГОЛЬНЫЙ ВИД'], ['İstanbul ışığı', 'istanbul IŞIĞI'], ['Élan vital', 'ÉLAN VITAL'], ['Résumé café', 'résumé café'.normalize('NFD').toUpperCase()], ['Οδός Ερμού', 'ΟΔΟΣ'], ['Große Straße', 'GROSSE STRASSE'], ['Weißer Fluß', 'WEIẞER FLUẞ'], ['Учёт времени', 'учет времени']]
+        .map(([title, asked]) => [topicIn(oneP, title), asked]);
+    const missed = scripts.filter(([id, asked]) => findTopic({ title: asked })?.id !== id).map(([, asked]) => asked);
+    check('a topic is found by its title in any case and script, with or without its accents', missed.length === 0, missed.join(', '));
+    const [, friends, , school] = ['Мой', 'Мои друзья', 'Año', 'El ano escolar'].map(t => topicIn(oneP, t));
+    check('...a letter is not an accent (й, и), and a near title never beats one that holds the words in silence',
+        findTopic({ title: 'Мои' })?.id === friends && findTopic({ title: 'ano' }) === null && readTopic('ano').context.includes(`nodeId ${school}`), readTopic('ano').context);
+    const [tieA, tieB] = [topicIn(oneP, 'Twin topic'), topicIn(twoP, 'twin Topic')];
+    const tie = readTopic('TWIN TOPIC');
+    check('two topics with one title: neither is read, both are named with their id and course',
+        tie.count === 0 && findTopic({ title: 'TWIN TOPIC' }) === null && [tieA, tieB].every(id => tie.context.includes(`nodeId ${id}`)) && /Tie course one/.test(tie.context) && /Tie course two/.test(tie.context), JSON.stringify(tie));
+    check('...an outside agent is told the same', topicFor('twin topic') === null && [tieA, tieB].every(id => noTopicText('twin topic').includes(`nodeId ${id}`)), noTopicText('twin topic'));
+    topicIn(twoP, 'Twin topic', 1);
+    check('...the exact spelling settles it, and Material never competes with a topic',
+        findTopic({ title: 'Twin topic' })?.id === tieA && findTopic({ title: 'twin Topic' })?.id === tieB, JSON.stringify(findTopic({ title: 'Twin topic' })));
+    // A near title and one that holds the words, a topic and a piece of Material, either way round.
+    const [, resumen, papa] = [['Résumen', 1], ['El resumen final'], ['Papá'], ['El papa viejo', 1], ['Ќош']].map(([t, note]) => topicIn(oneP, t, note));
+    check('...nor when only one of the two holds the very words; and ќ is a letter of its own',
+        findTopic({ title: 'resumen' })?.id === resumen && findTopic({ title: 'papa' })?.id === papa && findTopic({ title: 'кош' }) === null,
+        JSON.stringify(['resumen', 'papa', 'кош'].map(title => findTopic({ title })?.title)));
     check('the next turn starts with a fresh allowance', !!(await chatTools({ library: true }).find(t => t.name === 'read_document').run(String(notesId))).items);
 }
 
@@ -1774,8 +1813,10 @@ section('a stored turn keeps each row at its place in the STORED text');
         rows[0].at.content === moved && rows[0].at.reasoning === 200, JSON.stringify(rows[0]));
     check('a row with no position is stored as it came', !('at' in rows[1]));
     check('the turn stores and returns the moved rows, beside the stored text',
-        /finalActions = toolCalls\.length\s*\?\s*storedActions\(toolCalls, \{ raw: fullResponse, stored: finalContent/.test(serverSrc)
-        && /return \{ assistantMessageId, content: finalContent \|\| null, actions: finalActions \}/.test(serverSrc));
+        /actions: toolCalls\.length \? storedActions\(calls, \{ raw, stored: content/.test(serverSrc)
+        && /\(\{ content: finalContent, actions: finalActions, citations: finalCitations \} = stored\(photos\)\)/.test(serverSrc)
+        && /const terminal = \(\) => \(\{ content: finalContent \|\| null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations \}\);/.test(serverSrc)
+        && /return \{ assistantMessageId, \.\.\.terminal\(\) \}/.test(serverSrc));
     check('a late lookup is placed where the answer stopped', /at: \{ reasoning: thinkingText\.length, content: fullResponse\.length \}/.test(serverSrc));
     check('the text protocol\'s continuation opens a new paragraph too', /paragraphBreak\(tail\.head, chunkText\)/.test(serverSrc));
 }

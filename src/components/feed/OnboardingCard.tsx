@@ -3,6 +3,7 @@ import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useOpenMasteryCheck } from '../../hooks/useOpenMasteryCheck';
 import { useStore } from '../../store';
+import { useReloadWithAnswers } from '../LoadFailed';
 import { Check, Compass, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
@@ -73,10 +74,12 @@ const STEPS: { key: StepKey; label: string; help?: string }[] = [
  * finished during the visit stays, every row ticked, until the next visit;
  * one already finished, or dismissed, is not drawn at all.
  */
-export default function OnboardingCard({ targets, onShow }: {
+export default function OnboardingCard({ targets, onShow, atTop }: {
     targets: StepTargets;
     /** Bring Today's card with this key into view. */
     onShow: (key: string) => void;
+    /** Is the reader at the top of Today, where a card that comes late pushes nothing away? */
+    atTop: () => boolean;
 }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
@@ -110,7 +113,12 @@ export default function OnboardingCard({ targets, onShow }: {
         return api.getOnboarding()
             .then((s: OnboardingStatus) => {
                 if (n !== asked.current) return;
-                if (finishedOnArrival.current == null) finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
+                if (finishedOnArrival.current == null) {
+                    // It comes late, and the reader has gone on meanwhile.
+                    if (hidden && !atTop()) return;
+                    finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
+                    setHidden(false);
+                }
                 // Focus inside the card: a tick may take the focused button away.
                 const at = document.activeElement;
                 keepFocus.current = !!at && at !== sectionRef.current && !!sectionRef.current?.contains(at);
@@ -130,6 +138,11 @@ export default function OnboardingCard({ targets, onShow }: {
         const id = window.setTimeout(() => void load(), RECHECK_MS);
         return () => window.clearTimeout(id);
     }, [signal]);
+
+    // Opened without the computer, it had nothing to draw: it comes when that
+    // is back, and what was done meanwhile ticks once those answers are there.
+    const lost = hidden && finishedOnArrival.current == null;
+    useReloadWithAnswers(lost, false, () => { if (showing || (lost && atTop())) return load(); }, !hidden && !status);
 
     // A tick that takes away the focused button (the plan saved after its
     // dialog handed focus back to "Choose a date"): focus would fall to the
@@ -176,7 +189,7 @@ export default function OnboardingCard({ targets, onShow }: {
         try { await api.dismissOnboarding(); } catch {
             focusOnReturn.current = true;
             setHidden(false);
-            addToast('error', t("Could not save"));
+            addToast('error', t("That wasn't saved"));
             return;
         }
         addToast('info', t("Getting started is hidden."), undefined, {
@@ -252,8 +265,14 @@ export default function OnboardingCard({ targets, onShow }: {
             {/* One grid for the list and every row a subgrid of it, so the
                 buttons form one column of one width (the widest), their
                 edges lined up, whichever rows have one. role="list": Safari
-                drops a styled list's semantics without it. */}
-            <ol role="list" className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
+                drops a styled list's semantics without it.
+                On a card narrow for its text (the container's rem follows the
+                interface scale) that column left the labels one word a line,
+                so there the button goes under its label and fills the line, as
+                `ui/ActionLine` does (`.first-steps` in index.css). Every label's line is then as high as one
+                with a (?), so each button is as far from its own label. */}
+            <div className="mt-2 [container-type:inline-size]">
+            <ol role="list" className="first-steps grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2">
                 {STEPS.map(step => {
                     const done = !!status.steps[step.key];
                     const act = done ? null : action(step.key);
@@ -261,7 +280,7 @@ export default function OnboardingCard({ targets, onShow }: {
                     const button = act && 'run' in act ? act : null;
                     const labelId = `${ids}-${step.key}`;
                     return (
-                        <li key={step.key} className="col-span-3 grid grid-cols-subgrid items-center min-h-10 touch:min-h-11">
+                        <li key={step.key} className="col-span-full grid grid-cols-subgrid items-center min-h-10 touch:min-h-11">
                             <span
                                 aria-hidden="true"
                                 className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center ${done
@@ -270,13 +289,13 @@ export default function OnboardingCard({ targets, onShow }: {
                             >
                                 {done && <Check className="w-3 h-3" />}
                             </span>
-                            <span className="flex-1 min-w-0 flex items-center gap-1">
+                            <span style={button ? undefined : { gridColumn: '2 / -1' }} className={`flex-1 min-w-0 flex items-center gap-1 min-h-9 touch:min-h-11 larger-ui:min-h-11`}>
                                 {/* The strike goes on the label, never on the row:
                                     text-decoration propagates to every child and is
                                     placed by the ancestor's font. */}
                                 <span
                                     id={labelId}
-                                    className={`text-sm font-medium ${done
+                                    className={`text-sm font-medium ${note ? 'py-1 touch:py-[0.6875rem]' : ''} ${done
                                         ? 'text-slate-600 dark:text-slate-400 line-through'
                                         : 'text-slate-800 dark:text-slate-100'}`}
                                 >
@@ -295,12 +314,14 @@ export default function OnboardingCard({ targets, onShow }: {
                                 </Button>
                             )}
                             {/* Why the step has no button yet: a second row of
-                                the step, in the label's column, so the circle
+                                the step, from the label's column on, so the circle
                                 stays level with the label. The (?) beside the
                                 label is taller than its text (a finger's
-                                target), hence the pull up. */}
+                                target), hence the pull up; a label with a note
+                                has the same padding, so one of two lines keeps
+                                clear of it. */}
                             {note && (
-                                <span className="col-start-2 -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
+                                <span style={{ gridColumnEnd: -1 }} className="col-start-2 -mt-1 touch:-mt-2.5 pb-2 text-xs text-slate-600 dark:text-slate-400">
                                     {note}
                                 </span>
                             )}
@@ -308,6 +329,7 @@ export default function OnboardingCard({ targets, onShow }: {
                     );
                 })}
             </ol>
+            </div>
         </section>
     );
 }

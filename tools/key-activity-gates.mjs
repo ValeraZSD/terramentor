@@ -200,6 +200,9 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     expectRows('one key.added', [`ai key.added connection=${id} kind=custom`]);
     okStatus('PUT an empty key for an address not saved yet', await api('/api/ai/key', 'PUT', { apiKey: '', baseUrl: 'http://127.0.0.2:9/v1' }));
     expectRows('…removes nothing from the connection in use', []);
+    const kept = (await api('/api/ai/connections')).json;
+    check('…which still has it when the list is read', kept?.connections.find(c => c.id === id)?.hasKey === true, JSON.stringify(kept));
+    expectRows('…and reading it removes nothing either', []);
 
     // …and when that address lands, the connection made for it takes the key:
     // one row, naming it, and none for the connection it left.
@@ -210,6 +213,24 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     const now = moved.json?.activeId;
     check('the address made a connection of its own', Number.isInteger(now) && now !== id, JSON.stringify(moved.json));
     expectRows('once it lands, one key.added for that connection', [`ai key.added connection=${now} kind=custom`]);
+
+    // The address of the first connection again, and its key removed before
+    // anything has read the list: it is that key which goes.
+    put('ai_openai_base_url', STUB);
+    okStatus('DELETE the key at the address typed last', await api('/api/ai/key', 'DELETE'));
+    expectRows('...removes the key of the connection at that address, and no other', [`ai key.removed connection=${id} kind=custom`]);
+    const left = (await api('/api/ai/connections')).json;
+    check('...which stays without one, and the other keeps its own', left?.activeId === id && left.connections.find(c => c.id === id)?.hasKey === false && left.connections.find(c => c.id === now)?.hasKey === true, JSON.stringify(left));
+
+    // Another path on the server in use, its address still to come: the key is
+    // that path's own, and the connection in use keeps the one it has.
+    okStatus('PUT a key for the connection in use', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main1, baseUrl: STUB }));
+    expectRows('one key.added', [`ai key.added connection=${id} kind=custom`]);
+    okStatus('PUT a key for another path on that server', await api('/api/ai/key', 'PUT', { apiKey: KEYS.main2, baseUrl: `${STUB}/other` }));
+    const both = (await api('/api/ai/connections')).json;
+    const other = both.connections.find(c => ![id, now].includes(c.id));
+    expectRows('one key.added, for a connection of its own', [`ai key.added connection=${other?.id} kind=custom`]);
+    check('…and the connection in use is the same, with its own key', both.activeId === id && both.connections.find(c => c.id === id)?.keyHint !== other?.keyHint, JSON.stringify(both));
 }
 
 // ── the key "Connect OpenRouter" brings back ───────────────────────────────

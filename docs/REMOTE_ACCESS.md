@@ -2,8 +2,8 @@
 
 Terramentor serves a web app, so anything with a browser can use it, including
 the phone in your pocket, with the same library, the same review queue and the
-same schedule. Nothing is uploaded anywhere: your phone talks to *your computer*,
-directly.
+same schedule. Your phone talks to *your computer*, directly, and nothing is uploaded
+for it.
 
 The app binds to `127.0.0.1` on purpose, which means nothing outside the machine
 can reach it until you decide otherwise. This page is about deciding otherwise,
@@ -208,9 +208,9 @@ the page on the computer.
 
 ## What this does not change
 
-- Your data does not move. There is no sync, no account and no copy anywhere; the
-  phone is a window onto the computer, and when the computer is off there is
-  nothing to look at.
+- Your data does not move. Pairing a phone needs no Terramentor account and syncs
+  nothing; the phone is a window onto the computer, and when the computer is off
+  there is nothing to look at.
 - Nothing new is sent outbound. Tailscale carries your own traffic between your
   own devices; `SECURITY.md` lists everything the app itself ever calls.
 - Turning it off is one command (`tailscale serve reset`) and the app is back

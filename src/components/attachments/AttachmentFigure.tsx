@@ -19,6 +19,7 @@ export default function AttachmentFigure({ marker, attachment }: { marker: Image
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     if (!attachment || attachment.kind !== 'image') return null;
+    const marks = marker.box ? [{ box: marker.box, label: marker.label }] : undefined;
     return (
         // The figure is the container the picture is measured against: the
         // button shrink-wraps the picture, so a percentage inside it would be
@@ -36,8 +37,7 @@ export default function AttachmentFigure({ marker, attachment }: { marker: Image
                     src={api.attachmentFileUrl(attachment.id)}
                     width={attachment.width}
                     height={attachment.height}
-                    box={marker.box}
-                    label={marker.label ?? undefined}
+                    marks={marks}
                     // What the box says when the file is gone: the picture's name, not an empty frame.
                     alt={attachment.name}
                     maxWidth="calc(100cqw - 2px)"
@@ -46,10 +46,8 @@ export default function AttachmentFigure({ marker, attachment }: { marker: Image
             </button>
             <figcaption className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate"><OwnLine>{attachment.name}</OwnLine></figcaption>
             <ImageViewer
-                items={attachmentPictures([attachment])}
+                items={attachmentPictures([attachment]).map(p => ({ ...p, marks }))}
                 index={open ? 0 : null}
-                box={marker.box}
-                label={marker.label}
                 onClose={() => setOpen(false)}
             />
         </figure>

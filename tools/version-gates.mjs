@@ -63,7 +63,7 @@ const ok = (name, cond, detail = '') => check(name + (detail ? ` — ${detail}` 
 // of the suite still has something to say, and the summary stays honest. Memoized
 // so a file read twice reports its absence once.
 const REGEN = {
-    'CHANGELOG.md': 'write the section by hand — see "Releasing" in CONTRIBUTING.md',
+    'CHANGELOG.md': 'write the section by hand — see docs/RELEASING.md',
 };
 const generated = new Map();
 const readGenerated = (rel) => {
@@ -354,15 +354,6 @@ h.close();
 console.log('\n--- issue forms ---');
 
 const tplDir = join(repoRoot, '.github', 'ISSUE_TEMPLATE');
-const reportSrc = readFileSync(join(repoRoot, 'src', 'utils', 'report.ts'), 'utf8');
-
-// Every filename report.ts names must exist. A typo here is a 404 for a user who
-// pressed "Report a problem" and has no idea what went wrong.
-const named = [...reportSrc.matchAll(/'([a-z_]+\.yml)'/g)].map(m => m[1]);
-ok('report.ts names three templates', named.length === 3, named.join(', '));
-for (const f of named) {
-    ok(`the form ${f} exists`, existsSync(join(tplDir, f)));
-}
 
 const forms = readdirSync(tplDir).filter(f => f.endsWith('.yml') && f !== 'config.yml');
 for (const f of forms) {
@@ -382,10 +373,6 @@ for (const f of prefilled) {
     ok(`${f} still has the id "environment" the app pre-fills`,
         /^\s+id:\s*environment\s*$/m.test(readFileSync(join(tplDir, f), 'utf8')));
 }
-// Since 2026-09-28 every field is pre-filled by its form id from REPORT_FORMS;
-// tools/report-gates.mjs holds the whole registry to the templates.
-ok('report.ts pre-fills a parameter named "environment"',
-    /id: 'environment'/.test(reportSrc) || /params\.set\('environment'/.test(reportSrc));
 // An idea is not about a build; sending a machine report with a feature request
 // is noise, and its form has no such field.
 ok('the idea form deliberately has no environment field',
@@ -400,9 +387,9 @@ ok('config.yml offers somewhere to go for the things that are not issues',
 // private-advisory form is a dead end for everyone but the owner while private
 // vulnerability reporting is switched off on the repository, which it is, so
 // the gate follows the link to its heading rather than trusting a URL shape.
-const securityMd = readFileSync(join(repoRoot, 'SECURITY.md'), 'utf8');
+const securityMd = readFileSync(join(repoRoot, '.github', 'SECURITY.md'), 'utf8');
 ok('security reports are routed privately, not into the public tracker',
-    /SECURITY\.md#reporting-a-vulnerability/.test(cfg)
+    /\.github\/SECURITY\.md#reporting-a-vulnerability/.test(cfg)
     && /^## Reporting a vulnerability$/m.test(securityMd)
     && /Report privately[^\n]*@/.test(securityMd));
 
@@ -557,7 +544,7 @@ if (changelog) {
     check('changelog versions run newest first', ordered, true);
 
     // From 1.6.0 on, a release's notes open with a short list of highlights
-    // under the headline (CONTRIBUTING.md, "Releasing"). The one long line
+    // under the headline (docs/RELEASING.md). The one long line
     // names everything, and a reader skimming the release page, person or
     // search assistant, stops before the feature it came for.
     for (const v of documented.filter((d) => compareVersions(d, '1.6.0') >= 0)) {

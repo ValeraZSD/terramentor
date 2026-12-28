@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { api } from '../api';
 import type { BulkCandidate, BulkJobStatus, BulkKind } from '../types';
 import { todayStr } from '../utils/tree';
 import { durationParts } from '../utils/taskPlace';
 import { serverText } from '../utils/serverText';
+import { failureText, plainReason } from '../utils/failureText';
 import { useTapGuard } from '../hooks/useTapGuard';
 import {
     AlertTriangle, CheckCircle2, ChevronDown, Layers, Loader2, Pause, Search,
@@ -125,7 +127,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                     setSelected(prev => new Set([...prev].filter(id => missing.has(id))));
                 }
             })
-            .catch(e => { if (alive) setLoadError(e.message); });
+            .catch(e => { if (alive) setLoadError(failureText(e, t("That did not go through. Try again."))); });
         return () => { alive = false; };
     }, [projectId, reload]);
 
@@ -238,8 +240,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
             });
             setJob(status);
             wasRunning.current = status?.status === 'running';
-            addToast('info', t("Generating study material"),
-                t("It runs in the background and pauses whenever you use the assistant. You can close this."));
+            announce(t("Running…"));
         } catch (e: any) {
             addToast('error', t("Could not start"), e.message);
         } finally {
@@ -250,7 +251,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
     const cancel = async () => {
         try {
             await api.cancelBulkGeneration();
-            addToast('info', t("Stopped"), t("Everything generated so far is saved."));
+            announce(t("stopped — everything finished is saved"));
         } catch (e: any) {
             addToast('error', t("Could not stop it"), e.message);
         }
@@ -364,7 +365,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                     <div className="px-3 pb-2">
                         {loadError && (
                             <div role="alert" className="p-4 flex flex-wrap items-center gap-3">
-                                <p className="text-sm text-red-500">{loadError}</p>
+                                <p className="text-sm text-warning">{loadError}</p>
                                 <Button size="sm" onClick={() => { setLoadError(null); setReload(n => n + 1); }}>{t("Try again")}</Button>
                             </div>
                         )}
@@ -491,8 +492,8 @@ function RunPanel({ job, running, onCancel }: { job: BulkJobStatus; running: boo
                 <p className="mt-2 text-sm text-amber-600 dark:text-amber-400 flex items-start gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                     <span>
-                        {t("{{count}} topics failed and were skipped", { count: job.failed })}
-                        {job.failures[0] ? ` — ${job.failures[0].title}: ${serverText(job.failures[0])}` : ''}
+                        {t("Topics skipped: {{n}}", { n: job.failed })}
+                        {job.failures[0] && plainReason(serverText(job.failures[0])) ? ` — ${job.failures[0].title}: ${plainReason(serverText(job.failures[0]))}` : ''}
                     </span>
                 </p>
             )}

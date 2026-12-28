@@ -14,6 +14,7 @@ import { liftChangeTriggers, restoreChangeTriggers, syncIsOn } from './syncChang
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { bootMark } from './bootTimes.js';
 import { stampUnstampedLessons } from './topicSource.js';
+import { NOW_ISO, NOT_REPORTED } from './sqlText.js';
 import {
   BUILD_COPY, MIGRATE_WITHOUT_BACKUP, migrationCodeId, roomForCopy, schemaFingerprint, snapshotLabel, snapshotRefusal,
 } from './schemaGuard.js';
@@ -1117,6 +1118,45 @@ try {
   console.log('region_name_failures table already exists or error:', e.message);
 }
 
+// Where everything lies on the map (server/mapPlaces.js), so that adding a course moves
+// nothing. `map_regions`: a region's direction on the globe and `signature`, the hash of
+// the topics it STARTED with, under which `region_names` keeps its name while it grows.
+// `map_places`: a topic's region and its place inside it, in radii of that region.
+// `map_state` (one row): which vectors the places came from, how alike topics have to be
+// to share a region, and how many topics that was measured on. Derived from this device's own vectors, so never synced.
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS map_regions (
+      id INTEGER PRIMARY KEY,
+      signature TEXT NOT NULL UNIQUE,
+      ux REAL NOT NULL,
+      uy REAL NOT NULL,
+      uz REAL NOT NULL,
+      label_node_id INTEGER,
+      label_size INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS map_places (
+      node_id INTEGER PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+      region_id INTEGER NOT NULL REFERENCES map_regions(id) ON DELETE CASCADE,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      loose INTEGER NOT NULL DEFAULT 0,
+      text_hash TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_map_places_region ON map_places(region_id);
+    CREATE TABLE IF NOT EXISTS map_state (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      space TEXT,
+      dim INTEGER NOT NULL,
+      threshold REAL NOT NULL,
+      measured INTEGER NOT NULL,
+      seed_capped INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+} catch (e) {
+  console.log('map place tables already exist or error:', e.message);
+}
+
 // Learning-feed teaching cache. AI-generated lesson/question cards are
 // pre-generated here (server/feedGen.js) so the home feed scrolls instantly;
 // composition (server/feed.js) reads ready rows in seq order. One node's rows
@@ -1231,10 +1271,9 @@ try {
 // topic the part was written from (server/topicSource.js); a part from before
 // the stamp gets the topic as it was then (below), so it can only say "changed"
 // about an edit made after it was written.
-// At every start, lesson rows with no record get one (idempotent). `NOW_ISO` is
-// declared further down; its text is inlined.
+// At every start, lesson rows with no record get one (idempotent).
 try {
-  const LESSON_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+  const LESSON_NOW = NOW_ISO;
   // A meta field of the row `r`, or NULL when the meta is not JSON (a trigger
   // that failed on it would fail the write to the stream with it).
   const field = (r, key) => `json_extract(CASE WHEN json_valid(${r}.meta) THEN ${r}.meta END, '$.${key}')`;
@@ -1359,6 +1398,22 @@ try {
 } catch (e) {
   console.error('[Migration] lessons table (non-fatal):', e.message);
 }
+
+// A lesson text's rating (server/lessonRatings.js). `rating` NULL: taken back.
+// `lesson_id` is SET NULL, not CASCADE: a part keeps one earlier version, and
+// the rating of a text written over twice stays, with the model that wrote it.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lesson_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id INTEGER UNIQUE REFERENCES lessons(id) ON DELETE SET NULL,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    part_index INTEGER NOT NULL,
+    rating TEXT CHECK (rating IN ('good', 'not_good')),
+    generated_by TEXT,
+    rated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_lesson_ratings_node ON lesson_ratings(node_id);
+`);
 
 // Paper practice (work-it-on-paper exercises graded from a photo): one row per
 // submitted attempt. `image_hash` is in the vault's blob store (vaultStorage.js);
@@ -1693,7 +1748,7 @@ try {
 
 // Clear stale ai_generating flags on restart. A flag still set means the last
 // process ended mid-creation, which no catch reported; routes/createProject.js
-// writes those courses their 'AI generation failed' notice from this list.
+// writes those courses their "not finished" notice from this list.
 export let interruptedCreations = [];
 try {
   interruptedCreations = db.prepare('SELECT id FROM projects WHERE ai_generating = 1').all().map(r => r.id);
@@ -1786,31 +1841,15 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// The sentences an answer took from a source, each with the words that support
+// it (server/passageLinks.js). Null for a turn that cited nothing and for every
+// turn written before the column.
+addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
+// On a question: the model it was sent to, in the stamp's own shape. Its own
+// column, since `generated_by` on a person's words means a model wrote them.
+addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
 
-/**
- * `now` as a string that compares correctly against a stored ISO timestamp.
- *
- * **`datetime('now')` does not.** It renders `YYYY-MM-DD HH:MM:SS`, while
- * `Date.toISOString()`, which every writer stores, renders
- * `YYYY-MM-DDTHH:MM:SS.sssZ`. The comparison is a plain string compare and 'T'
- * sorts after ' ', so a card due earlier today read as not due until the next UTC
- * midnight.
- *
- * `strftime` with the ISO shape matches `toISOString()` and, unlike wrapping the
- * column in `datetime(...)`, keeps `idx_flashcards_next_review` usable.
- */
-export const NOW_ISO = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-
-/**
- * A feed row the learner reported as wrong (server/itemReports.js) is closed
- * with `result.reported` and stays in its slot so the topic's plan moves past
- * it. It is neither taught text nor a lesson read, so every reader of either
- * adds this clause. `json_valid` first, so a non-JSON result reads as
- * unreported. A declaration, so the startup sweep above can use it.
- */
-export function NOT_REPORTED(col = 'result') {
-  return `COALESCE(json_extract(CASE WHEN json_valid(${col}) THEN ${col} END, '$.reported'), 0) = 0`;
-}
+export { NOW_ISO, NOT_REPORTED };
 
 // `projects.hours_per_day` is dropped: it never reached a date (the allocator
 // multiplied by it and divided by it again). A column nothing writes still
@@ -2278,6 +2317,38 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_attachments_hash ON chat_attachments(file_hash);
 `);
 
+// Photos the assistant placed in an answer (server/chatPhotos.js): the bytes in
+// the blob store, the credit here, so the answer keeps its photo when the course
+// that held it goes. `uuid` is the photo's id in the answer's text and its
+// address (`GET /api/ai/photos/:uuid`). No FK on the message: a cascade would
+// remove a row before its `file_hash` is freed, so every path that removes chat
+// messages frees their photos itself (`deleteConversationPhotos`, or
+// `sweepChatPhotos` after a purge and at start). `created_at` is ISO, by JS.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS chat_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT,
+    conversation_id INTEGER,
+    message_id INTEGER,
+    file_hash TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    title TEXT NOT NULL DEFAULT '',
+    alt TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    licence TEXT,
+    licence_url TEXT,
+    source_url TEXT,
+    marks TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_message ON chat_photos(message_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_conversation ON chat_photos(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_photos_hash ON chat_photos(file_hash);
+`);
+addColumnIfMissing('chat_photos', 'marks', 'TEXT');
+
 // "This is wrong" (server/itemReports.js): a learner's report on an item that
 // tests them. `item_key` is the item's ref (`q:<uuid>`, `fi:<id>`, `card:<id>`,
 // `probe:<id>:<i>`, `drill:<node>:<drill>:<item>`); `item` is the item as it
@@ -2438,6 +2509,22 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// What a creation in phases read that its project does not hold, kept while the
+// course is unfinished so a continued run asks with the same context
+// (server/creationContext.js). `files` and `parts` are JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS creation_context (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    size TEXT,
+    phases INTEGER,
+    files TEXT,
+    parts TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+`);
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2488,6 +2575,14 @@ addColumnIfMissing('explain_backs', 'follow_ups', 'TEXT');
 addColumnIfMissing('projects', 'made_from', 'TEXT DEFAULT NULL');
 // The same, for a source Read staged before its course exists.
 addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
+// The page or video a document's text was read from, so a passage of it can be
+// opened where it lives (server/passageLinks.js). No row for a file. A table of
+// this computer's own rather than a column of `documents`: a column would be
+// sent to copies whose build refuses one it does not know (server/syncWire.js).
+db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    url TEXT NOT NULL
+)`);
 // A mock exam drawn from the course's own questions (server/mockExams.js) is a
 // question set in the past paper's tables, kept apart from any attempt at it:
 // `source` 'course' (a draw) or 'paper' (a past paper); `pass_right` the real
@@ -2496,6 +2591,9 @@ addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
 // sent before the mock is finished) and where it came from in the bank.
 addColumnIfMissing('exam_papers', 'source', "TEXT NOT NULL DEFAULT 'paper'");
 addColumnIfMissing('exam_papers', 'pass_right', 'INTEGER');
+// A Dutch central exam's published N-term (server/mockExams.js gradeRuleFor);
+// NULL on every other paper, whose grade is the straight line on its cover.
+addColumnIfMissing('exam_papers', 'n_term', 'REAL');
 addColumnIfMissing('exam_paper_parts', 'item', 'TEXT');
 addColumnIfMissing('exam_paper_parts', 'quiz_id', 'INTEGER');
 addColumnIfMissing('exam_paper_parts', 'question_index', 'INTEGER');
@@ -2630,6 +2728,12 @@ db.exec(`
 // that reads before it writes.
 addColumnIfMissing('flashcards', 'photo_uuid', 'TEXT DEFAULT NULL');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcards_photo_once ON flashcards(photo_uuid) WHERE photo_uuid IS NOT NULL');
+// A card that asks for one covered part of a picture (server/pictureCovers.js):
+// `covers` is the whole drawing with the number this card asks, as JSON, and
+// `cover_set` is the uuid the cards of one picture share (server/coverCards.js).
+addColumnIfMissing('flashcards', 'covers', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'cover_set', 'TEXT DEFAULT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_flashcards_cover_set ON flashcards(cover_set) WHERE cover_set IS NOT NULL');
 // When the photo's card was made. The photo keeps it, so a card the learner
 // deleted and then removed for good from Recently deleted is not made again.
 addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');

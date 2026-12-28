@@ -138,6 +138,10 @@ export interface Terrain {
      *  directly, so inside a swept speck (`SPECK`) it can name the owner the
      *  speck had — a few pixels of disagreement a pointer never finds. */
     ownerAt: (v: Vec3) => number;
+    /** The same, answered once per patch about `within` radians wide: for a
+     *  caller who asks about thousands of places on a turning planet, and to
+     *  whom a border a pixel or two over makes no difference. */
+    ownerNear: (v: Vec3, within: number) => number;
     /** The share of the planet that is land (by mesh vertex, which the
      *  icosphere spaces nearly evenly). */
     landShare: number;
@@ -408,6 +412,9 @@ export function lineOf(points: Vec3[], closed: boolean): SphereLine {
     return { pts, closed, centre, reach };
 }
 
+/** Past this many remembered patches (`ownerNear`) the memory starts over. */
+const PATCHES_MAX = 60_000;
+
 /**
  * Build the land.
  *
@@ -432,6 +439,24 @@ export function buildTerrain(seeds: TerritorySeed[], level = MESH_LEVEL): Terrai
         }
         if (best === OCEAN) return OCEAN;
         return bestScore < oceanScore(v) ? best : OCEAN;
+    };
+
+    const patches = new Map<number, number>();
+    const ownerNear = (v: Vec3, within: number): number => {
+        // Patches come in halving sizes, so a zoom keeps the ones it has.
+        const size = Math.max(4, Math.min(13, Math.ceil(-Math.log2(within))));
+        const n = 2 ** size;
+        const x = Math.round(v[0] * n), y = Math.round(v[1] * n), z = Math.round(v[2] * n);
+        const key = (((x + n) * 32768 + y + n) * 32768 + z + n) * 16 + size;
+        let id = patches.get(key);
+        if (id === undefined) {
+            if (patches.size >= PATCHES_MAX) patches.clear();
+            // The middle of the patch, not the place asked about: who asked
+            // first must not decide the answer.
+            id = ownerAt(unit3([x, y, z]));
+            patches.set(key, id);
+        }
+        return id;
     };
 
     const { verts, tris } = icosphere(level);
@@ -575,7 +600,7 @@ export function buildTerrain(seeds: TerritorySeed[], level = MESH_LEVEL): Terrai
         }
     }
 
-    return { territories, borders, coasts, waterlines, ownerAt, landShare: NV ? land / NV : 0 };
+    return { territories, borders, coasts, waterlines, ownerAt, ownerNear, landShare: NV ? land / NV : 0 };
 }
 
 /** How many waterlines, and how far apart, in radians. */

@@ -7,6 +7,7 @@ import type { AIStatus } from '../types';
 import Markdown from './Markdown';
 import MathText from './MathText';
 import AiDisclosure from './AiDisclosure';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { TextArea } from './ui/Field';
 import { SelectionSurface, endOutsidePress } from './ui/Popover';
@@ -236,6 +237,8 @@ export default function SelectionExplain() {
             if (!box || [...document.querySelectorAll('[aria-modal="true"]')].some(d => !box.contains(d) && !(region && d.contains(region)))) return;
             const inside = box.contains(document.activeElement);
             const at = document.activeElement;
+            // On the running talk's control, which Tab goes by on its way round this panel. Its own, open, takes its keys first.
+            const onTalk = !!at?.closest('[data-over-dialogs]') && !document.getElementById('talk-float-panel');
             // A key pressed in the selected text's region, on the dialog or
             // page around it, or with focus nowhere; one in a field or panel
             // elsewhere is that field's.
@@ -247,13 +250,13 @@ export default function SelectionExplain() {
             // the first press.
             const page = document.getElementById('root');
             const covered = !!region && (!!region.closest('[aria-modal="true"]') || (!!page && !page.contains(region)));
-            if (e.key === 'Tab' && inside && covered) {
+            if (e.key === 'Tab' && (inside || onTalk) && covered) {
                 trapTab(e, box);
                 e.stopPropagation();
                 return;
             }
             if (e.key === 'Escape') {
-                if (e.isComposing || (!inside && !fromLesson)) return;
+                if (e.isComposing || (!inside && !onTalk && !fromLesson)) return;
                 // One Escape closes the topmost thing only: this, not a dialog
                 // under it; claimed, so a page's own Escape does not also act.
                 e.preventDefault();
@@ -269,6 +272,8 @@ export default function SelectionExplain() {
         // click would otherwise turn the card or open the notes' editor.
         const onDown = (e: PointerEvent) => {
             if (phase === 'offer' || boxRef.current?.contains(e.target as Node)) return;
+            // The running talk's control floats over this too: pausing the talk leaves it open.
+            if ((e.target as Element | null)?.closest?.('[data-over-dialogs], [data-panel-popover]')) return;
             close();
             endOutsidePress(e);
         };
@@ -456,7 +461,7 @@ export default function SelectionExplain() {
                     : card.kind === 'added' && card.existed ? 'text-slate-600 dark:text-slate-300'
                     : 'text-emerald-700 dark:text-emerald-400'}`} role="status">{cardLine}</p>
             )}
-            <div className="flex flex-wrap justify-end gap-2">
+            <ActionLine end>
                 {phase === 'failed' && (
                     <Button size="sm" onClick={() => void explain()}>{t("Try again")}</Button>
                 )}
@@ -471,7 +476,7 @@ export default function SelectionExplain() {
                     </Button>
                 )}
                 <Button size="sm" variant="quiet" onClick={dismiss}>{t("Close")}</Button>
-            </div>
+            </ActionLine>
         </div>
     );
 

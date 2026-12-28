@@ -138,6 +138,7 @@ function seed(conn, tag) {
     const conv = one("INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES ('T', ?, '2026-11-01T10:00:00.000Z', '2026-11-01T10:00:00.000Z')", n);
     const m = one("INSERT INTO chat_messages (conversation_id, role, content, created_at) VALUES (?, 'user', 'hi', '2026-11-01T10:00:00.000Z')", conv);
     one("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, file_hash, file_size, created_at) VALUES (?, ?, 'a.txt', 'text', 'txt', 'h1', 1, '2026-11-01T10:00:00.000Z')", conv, m);
+    one("INSERT INTO chat_photos (conversation_id, message_id, file_hash, mime, title, created_at) VALUES (?, ?, 'h2', 'image/jpeg', 'A photo', '2026-11-01T10:00:00.000Z')", conv, m);
     const d = one("INSERT INTO documents (node_id, project_id, title, content, file_hash, created_at) VALUES (?, ?, 'Doc', 'text', 'dh', '2026-11-01 10:00:00')", n, p);
     one('INSERT INTO node_sources (node_id, document_id, page_from, page_to) VALUES (?, ?, 1, 2)', n, d);
     const compared = one('INSERT INTO nodes (project_id, title) VALUES (?, ?)', p, `Compared ${tag}`);
@@ -149,7 +150,8 @@ function seed(conn, tag) {
     one("INSERT INTO mastery_claims (node_id, source, correct, created_at) VALUES (?, 'mcp', 1, '2026-11-01T10:00:00.000Z')", n);
     one("INSERT INTO pre_questions (node_id, outcome, asked, answered, correct, items, created_at) VALUES (?, 'answered', 2, 2, 1, '[]', '2026-11-01T10:00:00.000Z')", n);
     one("INSERT INTO explain_backs (node_id, part_index, explanation, verdict, reason, created_at) VALUES (?, 1, 'mine', 'weak', 'why', '2026-11-01T10:00:00.000Z')", n);
-    one("INSERT INTO lessons (node_id, part_index, part_count, content, created_at) VALUES (?, 1, 1, 'a part', '2026-11-01T10:00:00.000Z')", n);
+    const lesson = one("INSERT INTO lessons (node_id, part_index, part_count, content, created_at) VALUES (?, 1, 1, 'a part', '2026-11-01T10:00:00.000Z')", n);
+    one("INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, 1, 'good', '2026-11-01T10:05:00.000Z')", lesson, n);
     one("INSERT INTO answer_attempts (surface, attempt_id, outcome, created_at) VALUES ('feed', ?, 'right', '2026-11-01 10:00:00')", `att-${tag}`);
     one("INSERT INTO answer_log (surface, attempt_id, node_id, verdict, day, created_at) VALUES ('feed', ?, ?, 'right', '2026-11-01', '2026-11-01T10:00:00.000Z')", `att-${tag}`, n);
     const ep = one("INSERT INTO exam_papers (project_id, title, minutes, created_at) VALUES (?, 'Paper', 180, '2026-11-01T10:00:00.000Z')", p);
@@ -288,9 +290,10 @@ copyFileSync(DB_PATH, OLD);
     old.pragma('foreign_keys = OFF');
     // The trigger that moves a claim's mark by uuid came after the columns.
     old.exec('DROP TRIGGER mastery_evidence_mark_ad');
-    for (const t of UUID_TABLES.filter(x => !FIRST_UUID_TABLES.includes(x))) {
-        old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP TRIGGER IF EXISTS ${t}_uuid_au; DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
-    }
+    // Triggers first: one that names a row by its parent's uuid reads another table's column.
+    const later = UUID_TABLES.filter(x => !FIRST_UUID_TABLES.includes(x));
+    for (const t of later) old.exec(`DROP TRIGGER IF EXISTS ${t}_uuid_ai; DROP TRIGGER IF EXISTS ${t}_uuid_au;`);
+    for (const t of later) old.exec(`DROP INDEX IF EXISTS idx_${t}_uuid; ALTER TABLE ${t} DROP COLUMN uuid;`);
     old.exec(`
         DELETE FROM study_time WHERE device <> '${LOCAL_DEVICE}';
         CREATE TABLE study_time_old (node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, hour TEXT NOT NULL,

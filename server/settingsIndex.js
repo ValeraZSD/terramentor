@@ -49,6 +49,7 @@
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.
 
+/** @param {string} key */
 const k = (key) => key;
 
 /** @typedef {'general' | 'sync' | 'accessibility' | 'learning' | 'ai' | 'web' | 'devices' | 'library'} SettingsPage */
@@ -143,6 +144,9 @@ export const SETTINGS_INDEX = [
     { id: 'mastery-numbers', page: 'learning', group: k("Proving a topic"), label: k("Fine-tune these numbers"), within: 'proving',
         words: k("pass mark, threshold, questions in a check, forgetting, decay"),
         keys: ['mastery_threshold', 'mastery_check_pass', 'mastery_check_size', 'decay_days'] },
+    { id: 'days-off', page: 'learning', group: k("Days off"), label: k("Days off"),
+        help: k("For all your courses. Nothing is planned, and reviews wait."),
+        words: k("holiday, vacation, break, time off, away, busy week"), keys: ['days_off'] },
     { id: 'feed-topics', page: 'learning', sub: 'feed', group: k("Your feed"), label: k("Topics taught at once"),
         help: k("The open topics your feed goes round."),
         words: k("how many topics, at the same time, per course"), keys: ['feed_focus_total', 'feed_focus_per_project'] },
@@ -211,6 +215,12 @@ export const SETTINGS_INDEX = [
     { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
         words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'],
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
+    { id: 'labs-talk', page: 'ai', group: k("Labs"), label: k("Talk with the tutor"),
+        words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'],
+        unlessRefused: ['labs_talk'] },
+    { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one talk"), within: 'labs-talk',
+        words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'],
+        unlessRefused: ['labs_talk'] },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',
@@ -222,7 +232,7 @@ export const SETTINGS_INDEX = [
     { id: 'advanced-search', page: 'web', group: k("Answering with the web"), label: k("Advanced search"), within: 'web-answers',
         words: k("own search engine, search server"), terms: ['SearXNG'], keys: ['searxng_url'] },
     { id: 'search-links', page: 'web', group: k("Search links"), label: k("Search links"),
-        words: k("search engines, look up a word, add a search site"), terms: ['Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
+        words: k("search engines, look up a word, add a search site"), terms: ['Google', 'Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
 
     // ---- Devices & security ---------------------------------------------------
     { id: 'connect-phone', page: 'devices', group: k("Other devices"), label: k("Connect a phone"),
@@ -278,12 +288,16 @@ export const NOT_INDEXED_KEYS = {
     atlas_surface: 'set on the Atlas screen',
     atlas_viewer: 'set on the Atlas screen',
     welcome_done: 'a first-run screen seen',
+    about_you_ask: 'whether Today still asks for About you',
     ai_setup_dismissed: 'a notice dismissed',
+    account_offer_dismissed: 'a notice dismissed',
     library_notice_dismissed: 'a notice dismissed',
     app_placement_notice_dismissed: 'a notice dismissed',
     onboarding_dismissed: 'a notice dismissed',
     celebrated_projects: 'a celebration shown once',
+    reopened_projects: 'a celebration shown once',
     placement_dismissed: 'a notice dismissed',
+    catch_up: 'how reviews that piled up are shared out, set on Today',
     photos_looked_for: 'photo runs done, bookkeeping',
     time_zone: 'taken from the page, never typed',
     deck_new_per_day: 'API only, no screen writes it',
@@ -308,7 +322,7 @@ export const NOT_INDEXED_KEYS = {
  * @type {{ page: SettingsPage, label: string, why: string }[]}
  */
 export const NOT_INDEXED_ROWS = [
-    { page: 'ai', label: 'Offer simulations and widgets to any model', why: 'under the kinds on Visuals, which is the entry' },
+    { page: 'ai', label: 'Leave out these three for small models', why: 'under the kinds on Visuals, which is the entry' },
     { page: 'library', label: 'When it starts with the computer', why: 'how Start when I sign in comes up, drawn under it; that row is the entry' },
     { page: 'library', label: 'Quit', why: 'a button that closes the app, not a setting' },
     { page: 'sync', label: 'Your library online', why: 'a link to the library online, drawn while sync is on; that switch is the entry' },
@@ -319,6 +333,8 @@ export const NOT_INDEXED_ROWS = [
     { page: 'sync', label: '{{count}} changes waiting to go up', why: 'what sync has left, not a setting' },
     { page: 'sync', label: 'Backup before syncing', why: 'where the last backup is, not a setting' },
     { page: 'sync', label: 'Could not load this list', why: 'a list that did not load, with Try again' },
+    { page: 'sync', label: 'Remove a computer', why: 'a link to the page that lists the computers, drawn while sync is on; that switch is the entry' },
+    { page: 'sync', label: 'Add another computer', why: 'how another computer joins, not a setting' },
 ];
 
 /**
@@ -328,7 +344,9 @@ export const NOT_INDEXED_ROWS = [
  * @type {{ file: string, why: string }[]}
  */
 export const STATE_ROW_FILES = [
-    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date) and the versions it kept' },
+    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date)' },
+    { file: 'src/components/settings/SyncKeptList.tsx', why: 'the versions sync kept on this computer' },
+    { file: 'src/components/settings/SyncComputers.tsx', why: 'the computers that sync, each by its name' },
 ];
 
 /**
@@ -337,12 +355,18 @@ export const STATE_ROW_FILES = [
  */
 export const NOT_INDEXED_GROUPS = [];
 
-/** The entry `id` names, or null. */
+/**
+ * The entry `id` names, or null.
+ * @param {string} id
+ */
 export function settingEntry(id) {
     return SETTINGS_INDEX.find(e => e.id === id) ?? null;
 }
 
-/** Where an entry opens: the page it is drawn on, then the row. */
+/**
+ * Where an entry opens: the page it is drawn on, then the row.
+ * @param {SettingsIndexEntry} entry
+ */
 export function settingHref(entry) {
     return `/settings#${entry.sub ?? entry.page}/${entry.id}`;
 }

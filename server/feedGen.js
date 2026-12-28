@@ -19,7 +19,9 @@ import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
 import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { groundingAsSent, lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { liftQuotes, returnQuotes } from './citations.js';
+import { citationsFor } from './passageLinks.js';
 import { awaitTopicPhotos, photoPartsTodo, photosForPart, placePhotoMarkers, spreadPhotos } from './topicPhotos.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
@@ -28,9 +30,12 @@ import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
 import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { topicSourceHash } from './topicSource.js';
-import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
+import { onRetake, onUnverifiedHeldBack, bankOf, bankPartLookup, neverAsked, ownShare } from './questionLog.js';
+import { getGateConfig } from './settingsStore.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
+import { keyOf } from './clientError.js';
+import { withAccountMark } from './spendLimit.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
 import { parseJsonText } from './jsonRepair.js';
 
@@ -62,6 +67,8 @@ const PRACTICE_SEQ = 100;
 // (MasteryGateModal), so a prepared and a waited-for check are the same
 // assessment.
 const MATERIAL_QUESTIONS = 10;
+// A topic holding this many questions gets no more written for a retake.
+const MAX_CHECK_BANK = 50;
 const LESSON_MAX_CHARS = 12000;  // DB growth cap per lesson card
 const LESSON_CONTEXT_CHARS = 4000; // lesson text fed back into question gen
 // Char budget for earlier parts' text fed into the next part (visuals stripped),
@@ -293,6 +300,8 @@ let backoffUntil = 0;
 // Why the last burst stopped and on which topic, for the page waiting on a
 // lesson it was writing: the facts `plainCause` reads on the client.
 let lastFailure = null;
+// The message as the page reads it.
+const failureLine = (err) => withAccountMark(err?.message || err, err?.responseBody, 200);
 // One pending kick for when the backoff ends, while a topic page waits on its
 // lesson. Armed from every burst that finds the backoff running, not only the
 // failing one: otherwise a topic opened inside the backoff waits with no writer
@@ -301,7 +310,7 @@ let backoffKick = null;
 function kickWhenBackoffEnds() {
     const now = Date.now();
     if (backoffKick || !(backoffUntil > now)) return;
-    if (![...requested.values()].some(until => until > now)) return;
+    if (![...requested.values(), ...retakes.values()].some(until => until > now)) return;
     backoffKick = setTimeout(() => { backoffKick = null; ensureBuffer(); }, backoffUntil - now + 50);
     backoffKick.unref?.();
 }
@@ -330,10 +339,16 @@ export function newVersionState(nodeId) {
 export function lessonWriteState(nodeId) {
     if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
-        const { nodeId: _, message, ...facts } = lastFailure;
-        return { nodeId, state: 'failed', reason: message, ...facts };
+        return failedWrite(nodeId);
     }
     return { nodeId, state: 'writing' };
+}
+
+/** The last burst's failure on this topic, as a page is told it; null when it was another's. */
+export function failedWrite(nodeId) {
+    if (lastFailure?.nodeId !== nodeId) return null;
+    const { nodeId: _, message, ...facts } = lastFailure;
+    return { nodeId, state: 'failed', reason: message, ...facts };
 }
 
 /**
@@ -449,6 +464,43 @@ onUnverifiedHeldBack((nodeId) => {
     ensureBuffer();
 });
 
+// Topics whose mastery check was failed or is being taken again (questionLog.js
+// `noteRetake`), with an expiry: the burst writes them questions not asked yet.
+const retakes = new Map();
+// A topic whose write failed, or added too little, is left alone this long:
+// opening its check again must not pay for the same failure again.
+const RETAKE_REST_MS = 3 * 60 * 60 * 1000;
+const RETAKE_TRIES = 4; // passing faults in a row, a step's own retry included
+const retakeRests = new Map(); // nodeId -> until
+const retakeFaults = new Map(); // nodeId -> passing faults in a row
+function restRetake(nodeId) {
+    retakes.delete(nodeId);
+    retakeFaults.delete(nodeId);
+    retakeRests.set(nodeId, Date.now() + RETAKE_REST_MS);
+}
+onRetake((nodeId) => {
+    if (!needsFreshCheck(nodeId)) return;
+    retakes.set(nodeId, Date.now() + REQUEST_TTL_MS);
+    ensureBuffer();
+});
+
+/**
+ * Would this topic's next mastery check mostly repeat an earlier one? True when
+ * fewer than half of the questions it draws from the topic's own bank were
+ * never asked. A bank of MAX_CHECK_BANK gets no more: its least recently asked
+ * ones are long ago by then. Not for a topic with too few questions for a check
+ * (opening it writes more), nor with the look-ahead's check switched off, nor
+ * while an attempt that failed is left to rest (`restRetake`).
+ */
+export function needsFreshCheck(nodeId) {
+    if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiConfigured()) return false;
+    if (!getFeedSettings().prepareCheck || !nodeIsTeachable(nodeId)) return false;
+    if (retakeRests.get(nodeId) > Date.now()) return false;
+    const owned = ownedQuestions(nodeId);
+    if (owned < MIN_GATE_QUESTIONS || owned >= MAX_CHECK_BANK) return false;
+    return neverAsked(nodeId) * 2 < ownShare(nodeId, getGateConfig().checkSize);
+}
+
 /**
  * The next question on this topic waiting for a second verdict, as a step:
  * `{ type: 'verify', entry }`, or null. Due only after its wait
@@ -462,15 +514,24 @@ export function pendingVerification(nodeId) {
     return entry ? { type: 'verify', entry } : null;
 }
 
-/** The held-back topics as burst targets (the focus window's shape). */
-function heldBackTargets() {
+/** The retaken topics as burst targets, an expired one dropped. */
+function retakeTargets() {
+    for (const [nodeId, until] of retakes) if (until < Date.now()) retakes.delete(nodeId);
+    return topicTargets(retakes);
+}
+
+/** The held-back topics as burst targets. */
+const heldBackTargets = () => topicTargets(heldBack);
+
+/** The topics a Set or Map is keyed by, in the focus window's shape; one that is gone leaves it. */
+function topicTargets(from) {
     const out = [];
-    for (const nodeId of heldBack) {
+    for (const nodeId of from.keys()) {
         const row = db.prepare(`
             SELECT n.id, n.title, n.project_id, p.name AS project_name, p.color AS project_color
             FROM live_nodes n LEFT JOIN live_projects p ON p.id = n.project_id WHERE n.id = ?
         `).get(nodeId);
-        if (!row) { heldBack.delete(nodeId); continue; }
+        if (!row) { from.delete(nodeId); continue; }
         out.push({ nodeId: row.id, title: row.title, projectId: row.project_id, projectName: row.project_name, projectColor: row.project_color });
     }
     return out;
@@ -538,7 +599,7 @@ async function reverifyOne(f, entry, signal) {
     // is then not sent the lesson a second time inside the material (vetQuiz).
     const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
     const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId, { lessons: !taught });
-    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
+    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught, locale: getNodeLanguage(entry.nodeId ?? f.nodeId)?.code });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
     // A bank from the lessons written while the verifier was away takes over
@@ -855,7 +916,7 @@ export function lessonChecksSource(nodeId, grounding, priorParts = []) {
     const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
     return {
         audit: { source: sourceFor(nodeId, { passages }).text, language },
-        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
+        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language, locale: getNodeLanguage(nodeId)?.code },
     };
 }
 
@@ -1487,13 +1548,14 @@ async function authorQuestion({ nodeId, title, label, plan, prompt, callId, mani
         // confidently wrong answer key, which no prompting reliably prevents. It
         // also reports how many options could be discarded without knowing the
         // subject.
-        let check = await verifyQuestion(title, candidate, { signal, source });
+        const locale = getNodeLanguage(nodeId)?.code;
+        let check = await verifyQuestion(title, candidate, { signal, source, locale });
         // No verdict is not a pass. One more ask; after that the question is
         // served stamped unverified on its content (questionTrust.js):
         // practice, never proof, until the re-verification tier confirms it.
         // Re-authoring would only give another question the same verifier
         // cannot answer.
-        if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source });
+        if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source, locale });
         if (strict && check.available === false) return { question: null, undecided: check.reason, away: check.away === true };
         if (!check.ok) {
             veto = check.reason;
@@ -1623,6 +1685,26 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
     }
     if (missing.type === 'reask') {
         await writeReask(f, missing.miss, signal, scopeMoved);
+        return;
+    }
+    // Other questions for a check about to be taken again.
+    if (missing.type === 'retake') {
+        try {
+            const { count } = await generateMaterial(f.nodeId, 'mastery_check', { questionCount: MATERIAL_QUESTIONS, retake: true, signal });
+            retakes.delete(f.nodeId);
+            retakeFaults.delete(f.nodeId);
+            if (needsFreshCheck(f.nodeId)) restRetake(f.nodeId);
+            console.log(`[FeedGen] Wrote ${count} new questions for the next check of "${f.title}"`);
+        } catch (err) {
+            // Kept only for a passing fault: the burst backs off and asks again.
+            if (!signal?.aborted) {
+                const faults = (retakeFaults.get(f.nodeId) ?? 0) + 1;
+                retakeFaults.set(f.nodeId, faults);
+                if (!isTransient(err, signal) || faults >= RETAKE_TRIES) restRetake(f.nodeId);
+            }
+            if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err;
+            console.warn(`[FeedGen] No new questions for the next check of "${f.title}": ${err.message}`);
+        }
         return;
     }
     // A stored lesson due the current checks.
@@ -1921,6 +2003,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
             budget: contextBudget('feed.lesson'),
         });
+        // What a sentence of it may rest on: the passages that fitted.
+        const read = groundingAsSent(grounding, { text: lessonContext, manifest });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
         // What this part's checks read: the material it was written from, with
         // passages among it. Built here so writer and checkers read one topic.
@@ -1955,6 +2039,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         let unaudited = null;  // the audit that could not run on the draft served
         let auditRead = false; // whether an auditor actually READ the draft served
         let writer = null;     // which model wrote the draft served (each attempt may fall over)
+        let quotes = new Map(); // the source words its markers copied, kept out of what the checks read
         for (let attempt = 0; attempt < LESSON_ATTEMPTS; attempt++) {
             auditRead = false;
             const { system, user } = AI_PROMPTS.feed_lesson(
@@ -1971,10 +2056,12 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                 },
             );
             const answered = {};
-            const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest })),
-                lang,
+            const draft = liftQuotes(
+                await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest }),
+                read.sources, read.passages.map(p => p.content),
             );
+            quotes = draft.quotes;
+            const candidate = stripSelfCertifyingCloser(clampLesson(draft.text), lang);
             writer = answered;
 
             const defects = lessonDefects(candidate, f.nodeId);
@@ -2040,10 +2127,13 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
         if (scopeMoved()) return;
-        const { text: cited_, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
+        const { text: cited_, cited, marks } = resolveLessonCitations(vetted ? vetted.markdown : md, read.sources);
         // `[[photo:N]]` becomes the photo's id on a line of its own; on a
         // topic learned by sight, an image the writer wrote itself goes.
         const { text: stored, placed } = placePhotoMarkers(cited_, photos);
+        // Each marked sentence with the words that support it, for the number
+        // after it to open.
+        const citations = citationsFor(returnQuotes(marks, quotes), read.passages);
         const rowMeta = {
             ...JSON.parse(partMeta),
             ...aiProvenanceFields({ job: 'courses', answered: writer }),
@@ -2053,11 +2143,12 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             // What was offered and cited, by document id and passage or page
             // address, for tools/feed-audit.mjs. Absent without documents or
             // links.
-            ...(grounding.passages.length ? {
-                sources: grounding.passages.map((p, i) => (p.url
+            ...(read.passages.length ? {
+                sources: read.passages.map((p, i) => (p.url
                     ? { n: i + 1, url: p.url }
                     : { n: i + 1, documentId: p.documentId, chunkIndex: p.chunkIndex })),
                 cited: cited.length,
+                ...(citations.length ? { citations } : {}),
             } : {}),
             ...(photos ? { photosOffered: photos.length, photosPlaced: placed.size } : {}),
             ...(vetted?.removed.length ? { visualsRemoved: vetted.removed } : {}),
@@ -2241,6 +2332,9 @@ async function runBurst() {
                 setTimeout(ensureBuffer, YIELD_RETRY_MS).unref();
                 break;
             }
+            // A check just failed or opened again: the learner is likely to
+            // take it within minutes, and its bank has little left to ask.
+            if (!hit) hit = pickTarget(retakeTargets(), f => (needsFreshCheck(f.nodeId) ? { type: 'retake' } : null), f => retakes.delete(f.nodeId));
             // Re-derive focus every iteration: nodes may complete mid-burst. A
             // cut stage has no material to teach from, so a lesson about it
             // would be invented documentation; it is excluded here so it also
@@ -2328,8 +2422,8 @@ async function runBurst() {
             if (!handle) {
                 handle = tasks.registerExternal({
                     kind: 'feed',
-                    label: 'Preparing feed lessons',
-                    labelKey: 'Preparing feed lessons',
+                    label: 'Your next lessons',
+                    labelKey: 'Your next lessons',
                     // Nobody pressed anything: the app is writing ahead of the
                     // reader. The topic it is on is added at each step below.
                     origin: { surface: 'app', job: 'feed' },
@@ -2347,6 +2441,7 @@ async function runBurst() {
                 : missing.type === 'widget' ? 'building widget'
                 : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : missing.kind === 'scene3d' ? 'drawing 3D model' : 'drawing animation')
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
+                : missing.type === 'retake' ? 'mastery check'
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
                 : missing.type === 'reask' ? 'a missed question again'
@@ -2401,17 +2496,22 @@ async function runBurst() {
         backOffLessons(Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1)));
         lastFailure = {
             nodeId: onTopic,
-            message: String(err?.message || err).slice(0, 200),
+            message: failureLine(err),
             // The Ollama client says it as `status_code` (as server/ai.js reads it).
             httpStatus: err?.httpStatus ?? err?.status_code ?? null,
             model: err?.model ?? null,
-            // The rest of what `plainCause` and `retryMayHelp` read, as a
+            // Who refused, or which address did not answer at all: the page
+            // names the provider and links its credits page.
+            endpoint: err?.endpoint ?? null,
+            // The rest of what `plainCause` and `failureFix` read, as a
             // task's failure record carries it (server/tasks.js).
             attempts: err?.attempts ?? null,
             looped: err?.looped === true ? true : null,
             emptyReply: err?.emptyReply === true ? true : null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
+            // The app's own sentence (a sign-in that ended, a connection removed).
+            ...keyOf(err),
             ...tasks.finalSentence(err),
         };
         // A topic page still waits on its lesson: retry when the backoff ends,

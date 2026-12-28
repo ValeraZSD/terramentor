@@ -163,7 +163,8 @@ Each of these is in the code on the date above.
   page in paper practice move by dragging or with the arrow keys, with no single-tap way.
 - On a primary (accent-coloured) button the keyboard focus ring is the button's own colour,
   so focus there shows only as a slightly larger button.
-- Notices and the task dock are fixed to the screen and can cover the control that has focus.
+- Notices, the task dock and the button of a running talk are fixed to the screen and can cover
+  the control that has focus. The button can be moved, by dragging or with the arrow keys.
 - Notices close after 4 seconds, or 8 for an error, unless hovered or focused. In a drill, a
   correct choice moves on to the next item after a short pause.
 - Few form errors are tied to their field for assistive technology; most are shown as text
@@ -205,7 +206,7 @@ what got in the way.
 A report is treated as a bug, whichever way it arrives. A report filed on GitHub is labelled
 `accessibility`. The tracker is public, so do not put private details in it.
 
-[SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
+[The security policy](../.github/SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
 not one; use the form or the email address above.
 
 ## How it is checked
@@ -217,7 +218,7 @@ a page that did not do the thing fails it.
 **axe in a real browser.** `tools/axe-gates.mjs` builds the app, opens it in headless Edge or
 Chrome on an invented course, and runs [axe-core](https://github.com/dequelabs/axe-core) with
 the WCAG 2.0, 2.1 and 2.2 A and AA rules plus Deque's best practices. It covers 19 screens:
-Today, Projects, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
+Today, Courses, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
 cards tab, a lesson, the course's files, the atlas, the front and back of a flashcard in review, the assistant, and the
 General, Accessibility, Learning, AI & Models and Web & research sections of Settings. Each is
 scanned in light and dark, at desktop width (1,280 px) and phone width (390 px): 76 scans. The
@@ -287,7 +288,7 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
 - `tolerant-grading-gates.mjs`: spelling slips are forgiven only when the setting is on, and
   the same way on the device and the server.
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
-  above their contrast floors in light and dark, and a project colour is darkened until white
+  above their contrast floors in light and dark, and a course colour is darkened until white
   text on it meets AA.
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Background pattern or photo)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
@@ -372,7 +373,7 @@ has nothing the criterion is about.
 
 | Criterion | Conformance level | Remarks |
 |---|---|---|
-| 1.2.4 Captions (Live) | Not applicable | The app has no live audio or video. |
+| 1.2.4 Captions (Live) | Not applicable | The app has no live video with sound. Talk with the tutor is a two-way call; both sides' words appear as text, and you can type instead of speaking. |
 | 1.2.5 Audio Description (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
 | 1.3.4 Orientation | Supports | Works in portrait and landscape; no orientation is locked. |
 | 1.3.5 Identify Input Purpose | Supports | Password and one-time code fields declare their purpose. |
@@ -386,13 +387,13 @@ has nothing the criterion is about.
 | 2.4.5 Multiple Ways | Supports | The header, search (Ctrl+K, or Cmd+K on a Mac) and the atlas index. |
 | 2.4.6 Headings and Labels | Supports | One main heading per screen; settings rows and fields are labelled. |
 | 2.4.7 Focus Visible | Partially supports | A ring shows keyboard focus; on an accent-coloured button it is the button's own colour. |
-| 2.4.11 Focus Not Obscured (Minimum) | Not evaluated | Pop-up notices and the task dock sit over the page and can cover part of the focused control; no state has been found yet where one hides it fully. On Today the course's name stays pinned at the top on one line and what scrolls into view stops a fixed 3.25rem below the top, clear of it; this has not been checked at the widest text spacing. |
-| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing, photo corners and moving a shape in your own page background need a drag. |
+| 2.4.11 Focus Not Obscured (Minimum) | Not evaluated | Pop-up notices, the task dock and the talk's floating button sit over the page and can cover part of the focused control; the floating button, put on a small control, can hide it fully until it is moved, by dragging or with the arrow keys. On Today the course's name stays pinned at the top on one line and what scrolls into view stops a fixed 3.25rem below the top, clear of it; this has not been checked at the widest text spacing. |
+| 2.5.7 Dragging Movements | Partially supports | Lists have Move earlier and Move later; panel resizing, photo corners, moving a shape in your own page background and moving the talk's floating button (which the arrow keys also move) need a drag. |
 | 2.5.8 Target Size (Minimum) | Supports | axe reports no target-size failure on the scanned screens (a smaller target passes it when spaced apart). |
 | 3.1.2 Language of Parts | Partially supports | Course text carries its course's language; assistant answers do not. |
 | 3.2.3 Consistent Navigation | Supports | The header and its tabs are the same on every screen. |
 | 3.2.4 Consistent Identification | Supports | One set of shared controls, held by `control-gates.mjs`. |
 | 3.3.3 Error Suggestion | Not evaluated | Not yet reviewed form by form. |
-| 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating and an assistant change can be undone. |
+| 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting something you study asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating, an assistant change and a removed search link can be undone. |
 | 3.3.8 Accessible Authentication (Minimum) | Supports | Password fields accept pasting and password managers; there is no puzzle. |
 | 4.1.3 Status Messages | Partially supports | Card answers on every card surface, feed and drill verdicts, drill and mastery check results, assistant answers and the notice that the computer cannot be reached are announced; a rating and Undo in a review session are not. |

@@ -57,7 +57,7 @@ check('the first press closes the surface’s floating card',
 check('the traced course is a layer, and clearing it stops the replay first',
     /layer === 'trace'\)\s*\{[^}]*?s\.stop\(\);\s*setTraceId\(null\)/.test(escapeBlock));
 check('the page root the rule measures focus against is the page itself',
-    /<div ref=\{rootRef\}/.test(atlasView));
+    /<div\s+ref=\{rootRef\}/.test(atlasView));
 for (const f of ['src/components/atlas/GlobeMap.tsx']) {
     const src = read(f);
     const acts = /const acts: Record<\w+, \(\) => void> = \{([\s\S]*?)\n {8}\};/.exec(src)?.[1] ?? '';
@@ -403,6 +403,9 @@ check('NOT in a textarea', !pageMayTakeEscape(esc(area), page, doc));
 check('NOT mid-composition (an IME owns the key)', !pageMayTakeEscape(esc(canvas, { isComposing: true }), page, doc));
 check('NOT when something already claimed it', !pageMayTakeEscape(esc(canvas, { defaultPrevented: true }), page, doc));
 check('NOT when focus is outside the page (the docked assistant beside it)', !pageMayTakeEscape(esc(drawerBtn), page, doc));
+drawer.setAttribute('data-over-dialogs', '');
+check('focus on what floats over every page: the key it leaves is the page’s', pageMayTakeEscape(esc(drawerBtn), page, doc));
+drawer.removeAttribute('data-over-dialogs');
 check('NOT another key', !pageMayTakeEscape({ key: 'Enter', defaultPrevented: false, target: canvas }, page, doc));
 const dialog = doc.createElement('div'); dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true');
 doc.body.append(dialog);

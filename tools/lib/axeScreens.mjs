@@ -16,7 +16,7 @@ export const READY = {
     'new-course-form': `document.querySelector('[role="dialog"] input, [role="dialog"] textarea')`,
     'course-dashboard': `document.querySelector('main [data-band]')`,
     outline: `document.querySelector('main [data-category-id]')`,
-    topic: `document.querySelector('[aria-label="Close detail panel"]')`,
+    topic: `document.querySelector('[data-close]')`,
     // The pressed tab wears the accent underline at once; its two lists stand
     // in their sections only once both have been read (a spinner until then).
     'topic-questions': `document.querySelector('[data-tab="questions"].border-accent') && document.querySelector('[data-section="questions"]') && document.querySelector('[data-section="cards"]')`,
@@ -24,7 +24,7 @@ export const READY = {
     vault: `document.body.innerText.includes('Drop files or click to upload')`,
     // A phone keeps the region list in a closed sheet: the count line is drawn
     // on both, and reads all zeros until the library has arrived.
-    atlas: `document.querySelector('[role="application"]') && /[1-9]/.test((document.body.innerText.match(/\\d+ proven · \\d+ in progress · \\d+ not started/) || [''])[0])`,
+    atlas: `document.querySelector('[role="application"]') && /[1-9]/.test((document.body.innerText.match(/\\d+ proven\\s+\\d+ in progress\\s+\\d+ not started/) || [''])[0])`,
     'card-front': `document.querySelector('[data-review-card]')`,
     'card-answer': `document.querySelector('[data-review-card]') && document.querySelector('[role="group"]:not([aria-hidden="true"]) [data-rating]')`,
     assistant: `document.querySelector('aside[aria-label="Assistant"] textarea')`,
@@ -38,7 +38,7 @@ export function readyFor(screen) {
 }
 
 /** Text an error boundary draws: a screen showing it is broken, not clean. */
-export const BROKEN = `/Something went wrong|An unexpected error occurred/.test(document.body.innerText)`;
+export const BROKEN = `/This screen stopped working/.test(document.body.innerText)`;
 
 /**
  * The allowlist --accept writes from what the screens show now (`counts`:

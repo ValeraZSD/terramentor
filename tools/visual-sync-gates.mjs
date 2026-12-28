@@ -174,9 +174,9 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     // question asked again under its stored row adds no bubble, but still
     // outdates the loads in flight before anything else.
     check('a send outdates the loads in flight and reads the conversation again after',
-        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:if \(!asksAgain\) )?setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
+        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:\/\/[^\n]*\s+)?const askedWith = chatModelRef\.current;\s+if \(asksAgain\) setMessages\(prev => prev\.map\([^\n]*\n\s+else setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
         && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
-        && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,300}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
+        && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,500}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
     // A reload for a change that failed must not mark the change read.
     check('a failed reload for a change leaves it unread',
         /chatChange\.at\[shown\] \?\? 0\) <= since\) return;\s+loadHistory\(\)\.catch\(\(\) => \{\s+handledChatChangeRef\.current = Math\.min\(handledChatChangeRef\.current, since\);/.test(drawer));
@@ -222,7 +222,7 @@ globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, key: 'wi
 
 const stubs = {
     store: `import * as React from 'react';
-            let state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+            let state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             const subs = new Set();
             export const useStore = (sel) => React.useSyncExternalStore(
                 (cb) => { subs.add(cb); return () => subs.delete(cb); },
@@ -352,7 +352,7 @@ console.log('\n--- the PC looked too early: the phone\'s build starts, then fini
 
     await act(async () => { globalThis.__author.finishJoin({ spec: svg, cached: false }); });
     await settle();
-    check('the finished drawing is shown, with no reload', drawn() && !/Ready to draw/.test(text()) && !button(/Draw it/) && !/Couldn't render/.test(text()), text());
+    check('the finished drawing is shown, with no reload', drawn() && !/Ready to draw/.test(text()) && !button(/Draw it/) && !/couldn't be drawn/.test(text()), text());
     m.unmount();
 }
 
@@ -379,7 +379,7 @@ console.log('\n--- the build failed on the phone ---');
     globalThis.__author.lookup = { spec: '', cached: false, lastError: 'the drawing has no <svg> root' };
     await tasksNow([task('t3', 'visual:k3', 'error')]);
     await settle();
-    check('the offer now says how it failed', /Its last build failed: the drawing has no <svg> root/.test(text()), text());
+    check('the offer now says how it failed', /didn't work last time/.test(text()) && /Technical details[\s\S]*the drawing has no <svg> root/.test(text()), text());
     check('…offers Try again, and built nothing itself', !!button(/Try again/) && built(globalThis.__author.calls).length === 0, opts(globalThis.__author.calls));
 
     // The same list again, and lists about OTHER builds: nothing to look at.
@@ -395,7 +395,7 @@ console.log('\n--- the build failed on the phone ---');
     globalThis.__author.lookup = { spec: svg, cached: true };
     await tasksNow([task('t3', 'visual:k3', 'error'), task('t4', 'visual:k3', 'done')]);
     await settle();
-    check('a retry that succeeded elsewhere replaces the failure here', drawn() && !/last build failed/.test(text()) && !button(/Try again/), text());
+    check('a retry that succeeded elsewhere replaces the failure here', drawn() && !/didn't work last time/.test(text()) && !button(/Try again/), text());
     m.unmount();
 }
 
@@ -436,7 +436,7 @@ console.log('\n--- a drawing ahead ends after the block lost its stream ---');
     check('the feed starts drawing it: the block joins with a lookup', globalThis.__author.calls.length === 2 && globalThis.__author.calls[1].opts.cacheOnly === true && /Drawing/.test(text()), `${opts(globalThis.__author.calls)}; ${text()}`);
     await act(async () => { globalThis.__author.failJoin(new TypeError('Failed to fetch')); });
     await settle();
-    check('…its stream drops, and it says so', /connection dropped/.test(text()), text());
+    check('…its stream drops, and it says so', /Still being drawn\. It appears here when you are back online/.test(text()), text());
     globalThis.__author.lookup = { spec: svg, cached: true };
     await tasksNow([task('f9', null, 'running', 'feed')]);
     await settle();
@@ -497,11 +497,11 @@ console.log('\n--- the PC joined the build and saw it fail; the phone tries agai
     await settle();
     await act(async () => { globalThis.__author.failJoin(new Error('the model returned no drawing')); });
     await settle();
-    check('the joined failure shows as the error card', /Couldn't render/.test(text()), text());
+    check('the joined failure shows as the error card', /couldn't be drawn/.test(text()), text());
     globalThis.__author.lookup = { spec: svg, cached: true };
     await tasksNow([task('t5', 'visual:k5', 'error'), task('t6', 'visual:k5', 'done')]);
     await settle();
-    check('the build that succeeded elsewhere replaces the error card', drawn() && !/Couldn't render/.test(text()), text());
+    check('the build that succeeded elsewhere replaces the error card', drawn() && !/couldn't be drawn/.test(text()), text());
     check('…with lookups only', built(globalThis.__author.calls).length === 0, opts(globalThis.__author.calls));
     m.unmount();
 }
@@ -514,7 +514,7 @@ console.log('\n--- the device that asked: a watched change never spends a model 
     const m = globalThis.__mount(host, { ...pc, autoRepair: true, autoBuild: true });
     await settle();
     const builds = built(globalThis.__author.calls).length;
-    check('declined: the offer, after one unasked request', builds === 1 && /last build failed/.test(text()), `${builds} builds; ${text()}`);
+    check('declined: the offer, after one unasked request', builds === 1 && /didn't work last time/.test(text()), `${builds} builds; ${text()}`);
     await tasksNow([task('t7', 'visual:k7', 'error')]);
     await settle();
     check('a task changing re-checks with a lookup, not a second build', built(globalThis.__author.calls).length === builds && globalThis.__author.calls.at(-1)?.opts.cacheOnly === true, opts(globalThis.__author.calls));
@@ -536,7 +536,7 @@ console.log('\n--- the device that asked: a watched change never spends a model 
     await tasksNow([task('t7', 'visual:k7', 'error'), task('t7b', 'visual:k7', 'error')]);
     await settle();
     check('a lookup that lost its connection says so, and built nothing',
-        /connection dropped/.test(text()) && built(globalThis.__author.calls).length === beforeDrop && globalThis.__author.calls.at(-1)?.opts.cacheOnly === true,
+        /Still being drawn\. It appears here when you are back online/.test(text()) && built(globalThis.__author.calls).length === beforeDrop && globalThis.__author.calls.at(-1)?.opts.cacheOnly === true,
         `${opts(globalThis.__author.calls)}; ${text()}`);
     // The resumed lookup MISSES: this block's own consent (autoBuild) is still
     // on, so only the lookup-only flag stands between the miss and a build.
@@ -564,7 +564,7 @@ console.log('\n--- a widget, on the same terms ---');
     await tasksNow([task('w', 'widget:w1', 'error', 'widget')]);
     await settle();
     check('a widget build failing elsewhere is looked up again', globalThis.__widget.calls.length === 2 && globalThis.__widget.calls[1].opts.cacheOnly === true, opts(globalThis.__widget.calls));
-    check('…and the offer names the failure', /Its last build failed: the build is not an HTML document/.test(text()), text());
+    check('…and the offer names the failure', /didn't work last time/.test(text()) && /Technical details[\s\S]*the build is not an HTML document/.test(text()), text());
     m.unmount();
 }
 

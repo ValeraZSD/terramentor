@@ -245,6 +245,11 @@ function openFolder(dir) {
     }
 }
 
+/** The app's own window has come in to this process (its launch, or a ping with
+ *  its cookie). The launcher asks after an update that left the window open (desktop/launcher.js). */
+export const ownWindowSeen = () => windowSeen;
+let windowSeen = false;
+
 /**
  * Build the desktop lifecycle for one server process.
  *
@@ -380,10 +385,12 @@ export function createDesktop({
     // Only the window's own pings count (fromWindow: its cookie), and not from a
     // page already there when it opened: a second window shares the first one's
     // cookie.
+    windowSeen = false;
     const watch = { openedAt: 0, started: false, warned: false, lastBuild: null, before: new Set() };
     const marker = profileDir ? join(profileDir, WINDOW_MARKER) : null;
     const secondsSince = (t) => Math.round((t - watch.openedAt) / 1000);
     function windowOpened() {
+        windowSeen = true;
         Object.assign(watch, { openedAt: now(), started: false, warned: false, lastBuild: null, before: new Set(state.clients.keys()) });
         if (marker) {
             try { rmSync(marker, { force: true }); } catch { /* the launcher reads it as missing or stale either way */ }
@@ -393,9 +400,13 @@ export function createDesktop({
         if (watch.before.has(clientId)) return;
         if (build) watch.lastBuild = build;
         const current = buildId();
-        if (!watch.openedAt || watch.started || !current || build !== current) return;
+        if (watch.started || !current || build !== current) return;
         watch.started = true;
-        console.log(`[window] The window started build ${current}, ${secondsSince(now())} s after it opened`);
+        // Never opened by this run: the window an update was asked in, which
+        // stays up and loads the new build itself.
+        console.log(watch.openedAt
+            ? `[window] The window started build ${current}, ${secondsSince(now())} s after it opened`
+            : `[window] The window that stayed open started build ${current}`);
         if (marker) {
             try { writeFileSync(marker, `${current}\n`); } catch { /* the next launch clears once more */ }
         }
@@ -444,7 +455,7 @@ export function createDesktop({
             const build = typeof req.body?.build === 'string' && /^[0-9a-f]{6,64}$/i.test(req.body.build) ? req.body.build : null;
             let mine = false;
             try { mine = fromWindow(req); } catch { /* the heartbeat itself must still answer */ }
-            if (mine) pagePinged(id, build);
+            if (mine) { windowSeen = true; pagePinged(id, build); }
         }
         res.json({ ok: true });
     });

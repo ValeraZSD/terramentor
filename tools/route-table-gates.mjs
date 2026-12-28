@@ -165,7 +165,7 @@ const PUBLIC = [
     // started.
     'POST /api/sync/hello', 'POST /api/sync/push', 'POST /api/sync/pull', 'POST /api/sync/files',
     'PUT /api/sync/file', 'GET /api/sync/file', 'GET /api/sync/summary', 'POST /api/sync/replace',
-    'GET /api/sync/news', 'GET /api/sync/account', 'POST /api/sync/disconnect', 'POST /api/sync/connect/claim',
+    'GET /api/sync/news', 'GET /api/sync/account', 'GET /api/sync/computers', 'POST /api/sync/disconnect', 'POST /api/sync/connect/claim',
     'GET /api/sync-client/return',
 ];
 const publicOf = (a) => {

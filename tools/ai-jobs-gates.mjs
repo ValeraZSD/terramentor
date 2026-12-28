@@ -845,6 +845,14 @@ section('what a job\'s own model did is what is said and stored');
     A.plan = [{ status: 503 }];
     const alone = await ai.probeAiReachable({ job: 'questions' });
     check('...while the only one on the list, down, still stops it', !alone.ok, JSON.stringify(alone));
+    reset();
+    A.plan = [{ status: 401 }];
+    const locked = await ai.probeAiReachable({ job: 'questions' });
+    check('...and a refused key keeps its status, which the button under the failure is picked by', !locked.ok && locked.httpStatus === 401 && !!locked.endpoint, JSON.stringify(locked));
+    reset();
+    A.plan = [{ status: 404 }];
+    const astray = await ai.probeAiReachable({ job: 'questions' });
+    check('...and a wrong address says to check the address, which leads to the settings', !astray.ok && /^The provider answered with an error\. Check the address and the key/.test(astray.messageKey ?? ''), JSON.stringify(astray));
     jobs.setJobRoute('questions', [{ connectionId: idA, model: 'model-a' }, { connectionId: idB, model: 'model-b' }]);
     reset();
     A.plan = [{ hang: true }];
@@ -1155,10 +1163,15 @@ section('every model call names its job');
     // The creation helpers that take their model call as an argument.
     const INJECTED = { 'server/projectIdentity.js': 'generate', 'server/courseShape.js': 'generate' };
     const PASS_ON = new Set(['server/creationCalls.js generateResponse', 'server/creationStages.js structureCall', 'server/feedGen.js generateResponse']);
+    // A spoken talk goes to its own engine, not through these calls: its row is named where its context is read.
+    const ENGINE = { 'server/routes/talk.js': /\bcall:\s*'(talk\.[a-z_]+)'/g };
     const unnamed = [], passed = [], unknownIds = [], wrongFile = [];
     const sites = new Map();
     for (const f of files) {
         const src = code(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+        for (const m of ENGINE[f] ? src.matchAll(ENGINE[f]) : []) {
+            if (Object.hasOwn(CONTRACT, m[1])) sites.set(m[1], [...(sites.get(m[1]) || []), f]); else unknownIds.push(`${f} ${m[1]}`);
+        }
         const callees = [...ENTRIES, ...(INJECTED[f] ? [INJECTED[f]] : [])];
         for (const name of callees) {
             for (const c of callsOf(src, name)) {

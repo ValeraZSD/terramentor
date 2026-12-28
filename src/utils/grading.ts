@@ -41,14 +41,18 @@ export interface GradedAnswer {
     helped?: boolean;
 }
 
-/**
- * Can this code question be graded by running it here, in the browser? Then a
- * lost computer does not stop its Check.
- */
-export function runsHere(question: QuizQuestion): boolean {
+/** Can this code question be graded by running it here, in the browser? */
+function runsHere(question: QuizQuestion): boolean {
     return question.type === 'code' && !!useStore.getState().codeRunner
         && !!runnableLanguage(question.language) && testsToGradeBy(question.tests).length > 0;
 }
+
+/**
+ * Only the computer can mark it: by a model, or by running code, for the page
+ * that runs it comes from there. The study engine's word for the opposite is
+ * `marksHere` (src/offline/engine/marks.js).
+ */
+export const needsComputer = (question: QuizQuestion): boolean => formatOf(question).grading !== 'local';
 
 /**
  * A code answer in a language the runner knows, on a question that carries

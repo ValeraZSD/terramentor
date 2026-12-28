@@ -3,6 +3,8 @@ import { answerIsKept, answerIso } from './answerTime.js';
 import { calculatePace, daysUntil } from './scheduling.js';
 import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 import { parseJsonText } from './jsonRepair.js';
+import { heldReading } from './paperReading.js';
+import { statementCache } from './statements.js';
 
 /** Capacity statuses that get no new work this week (server/capacity.js). */
 const HELD = new Set(['paused', 'waiting']);
@@ -22,7 +24,8 @@ import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
-import { getNewPerDay } from './decks.js';
+import { getNewPerDay, reviewDue } from './decks.js';
+import { newCardsWait, reviewGate } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
@@ -36,8 +39,11 @@ import { lookBackOffer } from './lookBack.js';
 import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
+import { ratingFields, ratingOf } from './lessonRatings.js';
 import { courseLeaves } from './courseContext.js';
+import { readCitations } from './passageLinks.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
+import { PARKED_UNTIL } from './itemReports.js';
 
 /** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
 const RECENT_CARDS_READ = 200;
@@ -557,6 +563,56 @@ function cardBase(f) {
     };
 }
 
+/** Asked once for each topic of a course until one has cards left. */
+const cardsLeftStmt = statementCache();
+
+/** Cards there that are new or due now. */
+const cardsOwed = (where, ids) => db.prepare(`
+    SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+    WHERE ${where} AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+`).get(...ids).c;
+
+/**
+ * The cards of the topics being studied, for what their page says once its
+ * stream is empty or at its end: `total` that can be practised, and `waiting`,
+ * the ones new or due that the day's limits kept off the page. A topic whose
+ * cards wait is neither finished nor without cards. `missed`: the cards answered
+ * Again today, to go through once more.
+ */
+function topicCardsLeft(nodeIds, onPage) {
+    const day = studyDay();
+    const rows = cardsLeftStmt(`
+        SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed,
+               EXISTS(SELECT 1 FROM review_log r WHERE r.card_id = f.id AND r.rating = 1 AND r.source = 'app' AND ${IN_DAY('r.reviewed_at')}) AS missed
+        FROM live_flashcards f
+        WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND (f.next_review IS NULL OR f.next_review < ?)
+    `).all(day.start, day.end, ...nodeIds, PARKED_UNTIL);
+    return {
+        nodeIds, total: rows.length,
+        waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length,
+        missed: rows.filter(r => r.missed).map(r => r.id),
+    };
+}
+
+/**
+ * The same for a course whose stream has nothing more today: its first topic
+ * with cards waiting, by name. One topic at a time, so the run stays as long as
+ * one topic and the next is offered after it. Null when none wait.
+ */
+function courseCardsLeft(projectId, focusIds, onPage) {
+    const owed = db.prepare(`
+        SELECT DISTINCT n.id, n.title FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        WHERE n.project_id = ? AND COALESCE(n.status, '') <> 'skipped' AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+        ORDER BY n.id
+    `).all(projectId);
+    const place = id => { const i = focusIds.indexOf(id); return i < 0 ? focusIds.length : i; };
+    for (const topic of owed.sort((a, b) => place(a.id) - place(b.id) || a.id - b.id)) {
+        const left = topicCardsLeft([topic.id], onPage);
+        if (left.waiting) return { ...left, title: topic.title };
+    }
+    return null;
+}
+
 /**
  * What the given projects hold, for saying why a stream came back empty.
  * `topics` are work leaves, `cards` every card, `open` the topics still to do,
@@ -581,10 +637,7 @@ function explainEmpty(projectIds) {
     const cards = db.prepare(
         `SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id IN (${marks}) AND ${NOT_PHOTO_CARD}`,
     ).get(...projectIds).c;
-    const cardsLeft = cards ? db.prepare(`
-        SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
-        WHERE n.project_id IN (${marks}) AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
-    `).get(...projectIds).c : 0;
+    const cardsLeft = cards ? cardsOwed(`n.project_id IN (${marks})`, projectIds) : 0;
     return { topics, cards, open, openTaught, cardsLeft, building };
 }
 
@@ -595,8 +648,8 @@ function explainEmpty(projectIds) {
  */
 export function readLessonParts(nodeId, beforePart, { withText = true } = {}) {
     return savedLessonParts(nodeId, { read: true, before: beforePart, withText })
-        .map(({ partIndex, partCount, partTitle, readAt, markdown }) => ({
-            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}),
+        .map(({ partIndex, partCount, partTitle, readAt, markdown, citations }) => ({
+            partIndex, partCount, partTitle, readAt, ...(withText ? { markdown } : {}), ...(citations?.length ? { citations } : {}),
         }));
 }
 
@@ -802,10 +855,12 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (excluded(key)) return;
             cards.push({
                 key, kind: 'lesson', feedItemId: p.feedItemId, ...cardBase(f),
+                lessonId: p.lessonId, rating: ratingOf(p.lessonId),
                 partIndex: p.partIndex,
                 partCount: p.partCount ?? parts.length,
                 partTitle: p.partTitle,
                 markdown: p.markdown,
+                ...(p.citations ? { citations: p.citations } : {}),
                 degraded: false,
                 source: 'generated',
                 saved: true,
@@ -986,12 +1041,16 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             ? preQuestionsFor(f.nodeId, ready, { exclude: heldSaved })
                             : null;
                         const previousTopic = partIndex === 1 ? previousTopicOf(f.nodeId, f.projectId, leavesOf) : null;
+                        const citations = readCitations(meta.citations);
                         cards.push({
                             key, kind: 'lesson', feedItemId: row.id, ...cardBase(f),
                             partIndex,
                             partCount: meta.partCount ?? 1,
                             partTitle: meta.partTitle || null,
                             markdown: row.content,
+                            ...ratingFields(f.nodeId, (row.seq + 1) / 2, row.content),
+                            // Each marked sentence and the words that support it (passageLinks.js).
+                            ...(citations ? { citations } : {}),
                             degraded: false,
                             source: 'generated',
                             // A topic learned by sight: the photos this part
@@ -1084,6 +1143,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         if (practiceRow) {
             const key = `fi-${practiceRow.id}`;
             const exercise = parseJsonText(practiceRow.content);
+            const reading = heldReading(practiceRow.meta);
             if (exercise && Array.isArray(exercise.rubric) && !excluded(key)) {
                 cards.push({
                     key, kind: 'practice', feedItemId: practiceRow.id, ...cardBase(f),
@@ -1096,6 +1156,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     // so a mark on it writes no evidence, and the card tells the learner
                     // before they start. A flag only: the stamp's reason is ours.
                     ...(exercise.unverified ? { unchecked: true } : {}),
+                    // What a photo of the work could not show (server/paperReading.js).
+                    ...(reading ? { unread: reading.open } : {}),
                 });
             }
         }
@@ -1138,7 +1200,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO} AND ${NOT_PHOTO_CARD}
+        WHERE ${reviewDue('f')} AND ${NOT_PHOTO_CARD}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1162,9 +1224,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // home feed and the project screen ration alike: the project's own setting,
     // else a default by origin (Anki's 20 for an import, the
     // `feed_new_per_project` dial for cards written here).
+    // None on a day off or while catching up (server/catchUp.js).
+    const newWait = newCardsWait({ now });
     const newBudgetFor = new Map();
     const newBudget = (pid) => {
-        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, newWait ? 0 : getNewPerDay(pid));
         return newBudgetFor.get(pid);
     };
     const candidates = focusIds.length ? db.prepare(`
@@ -1517,7 +1581,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     if (write || Object.keys(streamWrites).length) {
         // The page already says the lesson is being written, or why not.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
-        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
+        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'New lessons need an AI model. Everything already here keeps working.' });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
         // On Today only at the top: a later page's head lands inside the
         // course block the reader is in and would cut it in two.
@@ -1562,7 +1626,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     message: 'AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.',
                 });
             } else if (!aiModelChosen) {
-                items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
+                items.push({ key: 'notice-ai', kind: 'notice', message: 'New lessons need an AI model. Everything already here keeps working.' });
             } else if (firstPage && !building) {
                 // While a course is written, Today's 'Start here' card already
                 // says the first lesson is coming; this would say it twice.
@@ -1575,7 +1639,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Cards still owed that today's limits held back: a deck past its
             // new cards for the day is not a finished deck.
             if (!excluded('notice-today')) {
-                items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
+                items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
         } else if (open > 0) {
             // Open topics nobody will write lessons for (the course does not
@@ -1641,7 +1705,18 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+    const onPage = key => excludeKeys.has(key) || items.some(c => c.key === key);
+    const topicCards = scoped ? (focusIds.length ? topicCardsLeft(focusIds, onPage) : null)
+        : projectScope && exhausted ? courseCardsLeft(projectScope, focusIds, onPage) : null;
+
+    return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
+}
+
+/** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */
+function topicUuids(items) {
+    const uuidOf = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
+    const ids = new Set(items.map(i => i.nodeId ?? i.card?.node_id).filter(Boolean));
+    return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
@@ -1755,7 +1830,8 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
-    return { date: today, stats, catchUp, deadline };
+    // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
+    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
 }
 
 /**

@@ -280,15 +280,15 @@
         const pct = Math.round((r.score / r.total) * 100);
         const canComplete = r.passed && !state.topicCompleted && !r.completed;
         const line = r.passed
-            ? (state.topicCompleted ? t('You proved it again — the topic stays completed.')
-                : r.completed ? t('You proved it — this topic is marked completed.') : t('You proved it — this topic will be marked completed.'))
+            ? (state.topicCompleted ? t('You proved it again. The topic stays completed.')
+                : r.completed ? t('You proved it. This topic is marked completed.') : t('You proved it. This topic will be marked completed.'))
             : t('You need at least {{round}}% to pass this mastery check.', { round: r.passPct });
         return [
             header(),
             h('section', { class: `outcome ${r.passed ? 'is-pass' : 'is-fail'}`, tabindex: -1, 'data-autofocus': '' },
                 h('span', { class: 'outcome-mark', 'aria-hidden': 'true' }, icon(r.passed ? 'check' : 'cross')),
                 h('div', {},
-                    h('h2', { class: 'outcome-title' }, r.passed ? t('Mastery check passed') : t('Not Yet Mastered')),
+                    h('h2', { class: 'outcome-title' }, r.passed ? t('Mastery check passed') : t('Not yet mastered')),
                     h('p', {}, t('You scored {{score}}/{{total}} ({{round}}%)', { score: r.score, total: r.total, round: pct })),
                     h('p', { class: 'muted' }, line),
                     r.unmarked ? h('p', { class: 'muted' }, t('{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.', { count: r.unmarked })) : null)),

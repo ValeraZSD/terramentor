@@ -81,8 +81,11 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // A device in without the password may press nothing about updates
     // (server/app.js), so the header offers it nothing; Settings → About says why.
     if (status?.controls === false) return announce;
+    // Keyed, so it stays the same dialog when the button beside it comes or
+    // goes: one waiting for a restart has to be there to say why it failed.
+    const dialog = <UpdateDialog key="dialog" isOpen={open} onClose={() => setOpen(false)} />;
     if (view.kind === 'none' || failedHere || noButton) {
-        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}<UpdateDialog isOpen={open} onClose={() => setOpen(false)} /></>;
+        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}{dialog}</>;
     }
 
     const preparing = view.kind === 'downloading' && (view.checking || view.percent == null);
@@ -97,7 +100,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
                 variant: 'subtle' as const,
             }
             : view.kind === 'failed'
-                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("Update failed"), variant: 'subtle' as const }
+                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("The update didn't finish"), variant: 'subtle' as const }
                 // A down arrow: pressing it downloads. A release's number names
                 // it; a nightly's is a date stamp too long for a header, so that
                 // one just says an update is there.
@@ -129,7 +132,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
             <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant={variant} label={label} icon={narrowIcon} onClick={press} tooltip={false} {...hover.triggerProps} />
             <Button ref={wide} className={`hidden ${iconOnly ? '' : 'md:inline-flex'} whitespace-nowrap`} variant={variant} icon={icon} onClick={press} aria-label={label} {...hover.triggerProps}>{text}</Button>
             {hover.card}
-            <UpdateDialog isOpen={open} onClose={() => setOpen(false)} />
+            {dialog}
         </>
     );
 }

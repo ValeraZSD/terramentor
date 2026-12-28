@@ -698,9 +698,10 @@ export async function authorProbeQuestion(target, { signal, lang = null, index =
         if (!q) { priorFault = 'the question had no identifiable answer key'; continue; }
         if (q.rejected) { priorFault = q.rejected; continue; }
 
-        let verdict = await verifyQuestion(target.title, q, { signal, source });
+        const locale = getNodeLanguage(target.node_id)?.code;
+        let verdict = await verifyQuestion(target.title, q, { signal, source, locale });
         // No verdict is not a pass: ask once more, as the feed does.
-        if (verdict.available === false) verdict = await verifyQuestion(target.title, q, { signal, source });
+        if (verdict.available === false) verdict = await verifyQuestion(target.title, q, { signal, source, locale });
         if (verdict.ok === false) { priorFault = verdict.reason; continue; }
         if (verdict.available === false) {
             // A probe answer SEEDS a prior, so a question no verifier confirmed
@@ -762,7 +763,7 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
     }
     if (questions.length === 0) {
         failProbe(probe.id, 'no question could be written soundly');
-        throw new KeyedError('No probe question could be written soundly — the model may be unreachable. You can start studying without a placement; the feed works the same way.');
+        throw new KeyedError("The model couldn't write a good enough question. Try again, or start studying without a placement.");
     }
     setProbeQuestions(probe.id, questions);
     emit?.({ phase: 'ready', written: questions.length, total: probe.targets.length });

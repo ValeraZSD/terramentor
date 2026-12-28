@@ -54,8 +54,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const load = useCallback(async () => {
         try {
             const s = await api.getSettings();
-            setNums(prev => {
-                const next = { ...prev };
+            setNums(() => {
+                const next = { ...DEFAULT_NUMS };
                 for (const k of Object.keys(NUMBER_DEFAULTS) as NumberKey[]) {
                     // 0 is a real stored value where the lower bound is 0 (it turns that
                     // part of the feed off), so only a number that failed to parse falls
@@ -79,6 +79,9 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             setLoaded(true);
         } catch { /* keep the defaults on screen */ }
     }, []);
+    // Again when something other than this page wrote a setting.
+    const rev = useStore(s => s.settingsRev);
+    useEffect(() => { setLoaded(false); }, [rev]);
     useEffect(() => { if (active && !loaded) void load(); }, [active, loaded, load]);
 
     const setNumber = async (key: NumberKey, value: number) => {
@@ -88,7 +91,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         try {
             await api.setSetting(key, String(clamped));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
     /** What the field currently holds, as a number the buttons and the bounds can use. */
@@ -104,7 +107,7 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         try {
             await save(value, on => setBools(prev => ({ ...prev, [key]: on })), () => api.setSetting(key, value ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
     /** Puts back everything this page shows. */
@@ -118,9 +121,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                 ...numbers.map(key => api.setSetting(key, String(NUMBER_DEFAULTS[key]))),
                 ...switches.map(key => api.setSetting(key, 'true')),
             ]);
-            addToast('success', tr("Saved"), tr("Feed settings reset to their defaults."));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 

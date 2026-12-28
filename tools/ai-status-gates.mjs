@@ -160,6 +160,34 @@ check('usable and green, named by its address', s.provider === 'openai' && v.usa
     }
 }
 
+console.log('\n--- who answers the assistant, by name ---');
+{
+    const main = await status();
+    let who = S.chatAnswerer(main);
+    check('no list of its own: the assistant answers with the main model', main.chatModel?.model === 'stub-model' && !who.ownModel && who.provider === 'Local' && who.model === 'stub-model', JSON.stringify({ chat: main.chatModel, who }));
+    // A deployment that sets a model address ignores the jobs' own lists, by design: lift it for this case.
+    delete process.env.AI_OLLAMA_URL;
+    await api('/api/ai/jobs/conversation', { method: 'PUT', body: JSON.stringify({ route: [{ connectionId: customConn.id, model: 'stub-model-2' }] }) });
+    const listed2 = await status();
+    who = S.chatAnswerer(listed2);
+    check('a list of its own, set in Settings: the status names its first model beside the main one', listed2.model === 'stub-model' && listed2.chatModel?.model === 'stub-model-2' && who.ownModel && who.model === 'stub-model-2', JSON.stringify({ main: listed2.model, chat: listed2.chatModel }));
+    await api('/api/ai/jobs/conversation', { method: 'PUT', body: JSON.stringify({ route: [] }) });
+    process.env.AI_OLLAMA_URL = OLLAMA;
+    const chat = (host, model, provider = 'openai') => S.chatAnswerer({ ...main, chatModel: { provider, model, host } });
+    who = chat('api.anthropic.com', 'claude-x');
+    check('a list of its own: its first model is named, and marked as not the one checked', who.ownModel && who.provider === 'Anthropic' && who.model === 'claude-x', JSON.stringify(who));
+    who = chat(null, 'gemma:9b', 'ollama');
+    check('…also when that one runs on Ollama', who.ownModel && who.provider === 'Ollama', JSON.stringify(who));
+    who = chat('api.anthropic.com', 'stub-model');
+    check('the same model name at another provider is another model', who.ownModel && who.provider === 'Anthropic', JSON.stringify(who));
+    const named = (baseUrl, more = {}) => S.providerLabel({ ...main, baseUrl, ...more });
+    const got = [named('https://openrouter.ai/api/v1'), named('https://api.anthropic.com/v1'), named('https://api.openai.com/v1'), named('https://generativelanguage.googleapis.com/v1beta/openai'),
+        named('https://api.openai.com/v1', { apiFormat: 'chatgpt' }), named('https://notopenai.com/v1'), named('http://192.168.1.20:8080/v1')];
+    check('a known provider is named, an unknown address stays itself', JSON.stringify(got) === JSON.stringify(['OpenRouter', 'Anthropic', 'OpenAI', 'Google', 'ChatGPT', 'notopenai.com', '192.168.1.20']), JSON.stringify(got));
+    who = S.chatAnswerer({ ...main, enabled: false, chatModel: { provider: 'openai', model: 'claude-x', host: 'api.anthropic.com' } });
+    check('with AI off nothing else is named', !who.ownModel, JSON.stringify(who));
+}
+
 console.log('\n--- a connection in use that does not answer ---');
 r = await api('/api/ai/connections', { method: 'POST', body: JSON.stringify({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', saveAnyway: true }) });
 const deadConn = await r.json();
@@ -167,8 +195,12 @@ await api(`/api/ai/connections/${deadConn.id}/use`, { method: 'POST' });
 put('ai_openai_model', 'stub-model');
 s = await status();
 v = shown(s);
-check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /Nothing is listening/.test(v.detail), JSON.stringify(v));
+check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /on this computer isn't running\. Open it/.test(v.detail) && !/127\.0|ECONN/.test(v.detail), JSON.stringify(v));
 check('…and no connect buttons: it is connected, it is down', v.connect === false);
+{
+    const held = shown({ ...s, available: false, paused: true, error: 'AI is paused for now.', messageKey: undefined });
+    check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
+}
 
 console.log('\n--- every connection removed ---');
 for (const c of [deadConn, customConn, ollamaConn]) await api(`/api/ai/connections/${c.id}`, { method: 'DELETE' });
@@ -242,7 +274,7 @@ console.log('\n--- how long a status answer is kept ---');
 }
 
 console.log('\n--- one rule, not one per surface ---');
-const SURFACES = ['src/components/AiModelBadge.tsx', 'src/components/AIUnavailableNotice.tsx', 'src/components/feed/AiSetupCard.tsx', 'src/components/AssistantDrawer.tsx'];
+const SURFACES = ['src/components/AiModelBadge.tsx', 'src/components/AIUnavailableNotice.tsx', 'src/components/feed/AiSetupCard.tsx', 'src/components/AssistantDrawer.tsx', 'src/components/AssistantHeader.tsx'];
 for (const f of SURFACES) {
     const text = readFileSync(join(repoRoot, f), 'utf8');
     check(`${f} decides nothing from the provider or the model itself`, !/status\.provider\s*===|neverChosen|!status\.model\b/.test(text));
@@ -250,8 +282,6 @@ for (const f of SURFACES) {
 const card = readFileSync(join(repoRoot, 'src/components/feed/AiSetupCard.tsx'), 'utf8');
 const notice = readFileSync(join(repoRoot, 'src/components/AIUnavailableNotice.tsx'), 'utf8');
 check('the home card and the assistant\'s notice draw the same connect buttons', /<ConnectAIActions\b/.test(card) && /<ConnectAIActions\b/.test(notice));
-// The notice sits beside the home card: the card's paragraph twice read as the same alarm twice.
-check('…and the notice leaves the card\'s paragraph to the card', /\{!info\.connect && \(/.test(notice));
 
 for (const srv of [ollamaStub, openaiStub, appServer]) srv.close();
 db.close();

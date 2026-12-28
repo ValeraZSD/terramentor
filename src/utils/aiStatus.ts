@@ -1,5 +1,6 @@
 import type { AIStatus } from '../types';
 import i18n from '../i18n';
+import { hostName, providerName, sameModel, type ModelIdentity } from './modelNames';
 import { serverText } from './serverText';
 
 // Copy in a utility module cannot use the hook, so it reads `i18n.t` at call
@@ -9,21 +10,34 @@ const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts);
 
 // Friendly label for where the model runs, derived from the AI status. Ollama is
 // named directly; OpenAI-compatible backends (llama-swap, LM Studio, OpenRouter…)
-// are recognised by their base URL host, falling back to the bare hostname.
+// are recognised by their base URL host (`hostName`), falling back to it bare.
 // With nothing connected there is no provider to name: the stored defaults say
 // `ollama`, which nobody chose.
 export function providerLabel(status: AIStatus): string {
     if (isAINotConnected(status)) return t('No AI model');
     if (status.provider === 'ollama') return 'Ollama';
-    try {
-        const host = new URL(status.baseUrl).hostname;
-        if (host.includes('openrouter')) return 'OpenRouter';
-        if (host.includes('openai.com')) return 'OpenAI';
-        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return t('Local');
-        return host;
-    } catch {
-        return t('OpenAI-compatible');
-    }
+    const host = statusHost(status);
+    return host ? hostName(host) : t('OpenAI-compatible');
+}
+
+/** The host the main model answers at. A ChatGPT plan is stored under OpenAI's address and is not it. */
+function statusHost(status: AIStatus): string | null {
+    if (status.apiFormat === 'chatgpt') return 'chatgpt.com';
+    try { return new URL(status.baseUrl).hostname || null; } catch { return null; }
+}
+
+/**
+ * Who a message sent to the assistant goes to, by name. `ownModel` when the
+ * assistant's own list puts another model than the main one first: the status
+ * was checked for the main model only, so its health says nothing here.
+ */
+export function chatAnswerer(status: AIStatus): { provider: string | null; model: string; ownModel: boolean } {
+    const main: ModelIdentity = {
+        provider: status.provider, model: status.model, host: status.provider === 'ollama' ? null : statusHost(status),
+    };
+    const chat = status.chatModel;
+    if (status.enabled && chat && !sameModel(chat, main)) return { provider: providerName(chat), model: chat.model, ownModel: true };
+    return { provider: providerLabel(status), model: isAINotConnected(status) ? '' : status.model, ownModel: false };
 }
 
 // True when the AI is actually usable — the single, canonical check every
@@ -50,6 +64,20 @@ export function isAINotConnected(status: AIStatus | null): boolean {
 // (not asked yet, or the ask failed) offers nothing.
 export function offersSampleCourse(status: AIStatus | null): boolean {
     return !!status && (!isAIUsable(status) || status.coursesReady === false);
+}
+
+// A course can be started this minute: the course job has a model, and nothing
+// refuses it for now (a spent allowance). What invites the learner to start one
+// asks this; unknown is a no. The server's answer is about the course job's own
+// model, so the main one being down does not decide it.
+export function canStartCourse(status: AIStatus | null): boolean {
+    return !!status && status.enabled && (status.coursesNow ?? isAIUsable(status));
+}
+
+// The deck of a proposed word list can be made this minute, asked the same way.
+// Unknown is a yes: the offer came from a model that has just answered.
+export function canStartWordList(status: AIStatus | null): boolean {
+    return !status || (status.enabled && (status.wordsNow ?? isAIUsable(status)));
 }
 
 /**
@@ -90,11 +118,12 @@ export function aiHealth(status: AIStatus | null): AIHealthInfo {
     if (!status.model) {
         return { level: 'warning', label: t('No model'), detail: t('No model is selected. Choose one in Settings → AI & Models.') };
     }
+    if (status.paused) return { level: 'offline', label: t('Paused'), detail: serverText(status) || t('Paused') };
     if (!status.available) {
         return {
             level: 'error',
             label: t('Unreachable'),
-            detail: serverText(status) || t('Can’t reach {{provider}} — the model server may not be running.', { provider: providerLabel(status) }),
+            detail: serverText(status) || t('Your AI model isn’t answering. Check that it is running, or choose another.'),
         };
     }
     return { level: 'online', label: t('Online'), detail: t('{{provider}} · {{model}} is responding.', { provider: providerLabel(status), model: status.model }) };
@@ -105,11 +134,11 @@ export interface AIUnavailableInfo {
     headline: string;
     /** One-line explanation, provider-aware. Prefers the server's own error text. */
     detail: string;
-    /** Optional numbered setup steps (Ollama gets these; API providers don't). */
-    steps: string[];
     /** Nothing is connected: offer the one-press connect and the other ways
      *  (`ConnectAIActions`), the same way in on every surface. */
     connect?: boolean;
+    /** Held back for now, on purpose: nothing to repair, so no alarm and no Retry. */
+    paused?: boolean;
 }
 
 // The single source of truth for *why* the AI is unavailable and what to tell the
@@ -122,21 +151,18 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
         return {
             headline: t('AI status unavailable'),
             detail: t('Could not reach the app server to check AI status.'),
-            steps: [],
         };
     }
     if (!status.enabled) {
         return {
             headline: t('AI features are turned off'),
             detail: t('Enable them in Settings → AI & Models.'),
-            steps: [],
         };
     }
     if (isAINotConnected(status)) {
         return {
             headline: t('Connect an AI model to start learning'),
             detail: t('The model writes your lessons, questions and visuals and answers your questions. A hosted model through OpenRouter takes one press to connect; Settings has every other way.'),
-            steps: [],
             connect: true,
         };
     }
@@ -144,18 +170,13 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
         return {
             headline: t('No model selected'),
             detail: t('Choose a model in Settings → AI & Models.'),
-            steps: [],
         };
     }
+    if (status.paused) return { headline: serverText(status) || t('Paused'), detail: '', paused: true };
     if (status.provider === 'ollama') {
         return {
             headline: t('Can’t reach Ollama'),
-            detail: serverText(status) || t('Make sure Ollama is running on your system.'),
-            steps: [
-                t('Install Ollama from ollama.com'),
-                t('Run: ollama pull {{model}}', { model: status.model }),
-                t('Start: ollama serve'),
-            ],
+            detail: serverText(status) || t("Ollama isn't running. Open it, then try again."),
         };
     }
     // OpenAI-compatible endpoint (llama-swap / llama.cpp / LM Studio / OpenRouter…).
@@ -164,7 +185,6 @@ export function describeAIUnavailable(status: AIStatus | null): AIUnavailableInf
     const label = providerLabel(status);
     return {
         headline: t('Can’t reach {{provider}}', { provider: label }),
-        detail: serverText(status) || t('Make sure the model server at {{url}} is running.', { url: status.baseUrl }),
-        steps: [],
+        detail: serverText(status) || t('Your AI model isn’t answering. Check that it is running, or choose another.'),
     };
 }

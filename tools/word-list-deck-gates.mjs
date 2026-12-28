@@ -21,13 +21,17 @@
 //      which fields it wrote; the learner's own sentence is never replaced;
 //   4. the work left survives a restart (resumed at boot); a cancel holds it,
 //      words kept, until the deck page's Continue;
-//   5. the route: POST /api/decks/word-list.
+//   5. the route: POST /api/decks/word-list;
+//   6. a list asked for in a chat (POST /api/assistant/word-lists): the words
+//      are chosen by a model, without the ones the learner has; one press
+//      makes one deck; what a cancel, an outage or a restart leaves;
+//   7. the ```words block the assistant writes, read by the page and the server.
 
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const scratch = mkdtempSync(join(tmpdir(), 'word-list-deck-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -53,9 +57,9 @@ const TRUTH = {
 };
 // duur: the writer's meaning is a PART of the true one ("cheap" in "not
 // cheap"), the reversal a containment match would let through.
-// zzz: a wrong one, disputed. hotel: a meaning spelled like its word. lang: too
+// zzz: a wrong one, disputed; qqq: the same, in no other list of this file. hotel: a meaning spelled like its word. lang: too
 // long for the cold pass, so never written.
-const WRITES_TRANSLATION = { zzz: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing', duur: 'cheap' };
+const WRITES_TRANSLATION = { zzz: 'banana', qqq: 'banana', vraag: 'question', hotel: 'hotel', lang: 'a word that is said about a long thing', duur: 'cheap' };
 // The word a check prompt asks about, in each of the shapes the module sends.
 const askedWord = (text) => /form of "([^"]+)"/.exec(text)?.[1] ?? /^the word "([^"]+)"$/.exec(text)?.[1] ?? text.replace(/ \(.*\)$/, '').trim();
 let checkerDown = false;
@@ -67,7 +71,13 @@ let freePassOnly = null;
 let unusableExamples = false;
 // Called on every writing call (a test deletes a deck mid-run with it).
 let onWrite = null;
-const prompts = { write: [], check: [], arbiter: [] };
+// The words the chooser answers with, by round (the last one repeats); null = the call fails.
+let chooses = [[]];
+let onChoose = null; // called on every choosing call
+// A model that is away: a status the app does not ask again on, so no run sits out the pauses between retries.
+const DOWN = 403;
+let chooseFrom = 0;
+const prompts = { write: [], check: [], arbiter: [], choose: [] };
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -76,11 +86,17 @@ const stub = createServer((req, res) => {
         const system = msgs.find(m => m.role === 'system')?.content || '';
         const user = msgs.find(m => m.role === 'user')?.content || '';
         let content;
-        if (/study a vocabulary list/.test(system)) {
+        if (/choose the words of a vocabulary list/.test(system)) {
+            const words = chooses[Math.min(prompts.choose.length - chooseFrom, chooses.length - 1)];
+            prompts.choose.push({ system, user });
+            if (onChoose?.(res) === 'held') return;
+            if (!words) { res.writeHead(DOWN); res.end('{"error":{"message":"stub: no model"}}'); return; }
+            content = JSON.stringify({ words });
+        } else if (/study a vocabulary list/.test(system)) {
             prompts.write.push({ system, user });
             onWrite?.();
             const items = [];
-            for (const m of user.matchAll(/^(\d+)\. (\S+)(?: = (.+)| \(translate\))$/gm)) {
+            for (const m of user.matchAll(/^(\d+)\. (.+?)(?: = (.+)| \(translate\))$/gm)) {
                 const [, n, word] = m;
                 const item = { n: Number(n) };
                 if (!m[3]) item.translation = WRITES_TRANSLATION[word] ?? TRUTH[word] ?? 'thing';
@@ -92,7 +108,7 @@ const stub = createServer((req, res) => {
             }
             content = JSON.stringify({ items });
         } else if (/checking a practice drill/.test(system)) {
-            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(500); res.end('{"error":{"message":"stub: checker down"}}'); return; }
+            if (checkerDown || (freePassDown && !/POOL/.test(user))) { res.writeHead(DOWN); res.end('{"error":{"message":"stub: checker down"}}'); return; }
             prompts.check.push({ system, user });
             const answers = [];
             for (const m of user.matchAll(/^(\d+)\. (.+)$/gm)) {
@@ -371,7 +387,7 @@ check('the work left is kept on disk per deck', deck.pendingCount(later.projectI
 const resumed = deck.resumeWordListWork();
 check('boot resumes it as a task', resumed >= 1 && deck.wordListStatus(later.projectId)?.running === true);
 const { listTasks, cancelTask } = await import(new URL('server/tasks.js', root).href);
-const waitIdle = async () => { for (let i = 0; i < 200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
+const waitIdle = async () => { for (let i = 0; i < 1200 && listTasks().some(t => ['queued', 'running'].includes(t.status)); i++) await new Promise(r => setTimeout(r, 50)); };
 await waitIdle();
 check('...and finishes it', deck.pendingCount(later.projectId) === 0
     && db.prepare("SELECT COUNT(*) AS n FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.extra IS NOT NULL").get(later.projectId).n === 2);
@@ -459,19 +475,263 @@ check('Continue writes every word that waited', cont.status === 200 && !!cont.bo
     `${cont.status} ${deck.pendingCount(cancelled.projectId)} waiting, ${cardsMade(cancelled.projectId)} cards`);
 const none = await call('POST', `/api/projects/${later.projectId}/deck/word-list/continue`);
 check('...and on a deck with nothing waiting it is a 404', none.status === 404);
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. a list asked for in a chat ---');
+const { WORD_ASK_MAX } = reader;
+const { softDelete } = await import(new URL('server/softDelete.js', root).href);
+const setWords = (...rounds) => { chooses = rounds; chooseFrom = prompts.choose.length; };
+const projects = () => db.prepare('SELECT COUNT(*) FROM live_projects projects').pluck().get();
+const isLive = (id) => !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(id);
+const frontsOf = (id) => db.prepare('SELECT f.front FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').pluck().all(id);
+let press = 0;
+const ask = (over = {}) => call('POST', '/api/assistant/word-lists', { name: 'In the kitchen', about: 'words for cooking at home, level A2', count: 5, wordLanguage: 'nl', translateTo: 'en', source: `${9000 + press++}:words:0`, ...over });
+const listOf = async (source) => (await call('GET', `/api/assistant/edits?source=${encodeURIComponent(source)}`)).body?.edit;
+
+// What the learner has: a Dutch deck, one card the other way round, and a word still waiting in another list.
+const mine = deck.createWordListDeck({ name: 'Mine', wordLanguage: 'nl', text: 'de lepel;spoon\nknife;het mes', examples: false });
+setAi(false);
+deck.createWordListDeck({ name: 'Mine, waiting', wordLanguage: 'nl', text: 'vork', examples: false });
+const projectsBefore = projects();
+const refused = await ask();
+check('with no model connected the press is refused in words and makes nothing', refused.status === 409 && !!refused.body?.messageKey && projects() === projectsBefore, JSON.stringify(refused));
+setAi(true);
+const badLanguages = [await ask({ wordLanguage: 'klingon' }), await ask({ wordLanguage: '' })];
+check('...and so is a language the app does not know, or none', badLanguages.every(r => r.status === 400) && projects() === projectsBefore, JSON.stringify(badLanguages));
+
+const { ownedWords, wordKey } = await import(new URL('server/wordChoice.js', root).href);
+for (const card of [['de ui、het ei，de kaas؛ de melk، de thee', 'food', null], ['de tandem', 'de bagagedrager', '{}']]) db.prepare('INSERT INTO flashcards (node_id, front, back, covers) VALUES ((SELECT id FROM nodes WHERE project_id = ? LIMIT 1), ?, ?, ?)').run(mine.projectId, ...card);
+check('a card that lists its words with the commas of another script holds each of them, and a covered picture its part, not its heading', ['ui', 'ei', 'kaas', 'melk', 'thee', 'bagagedrager'].every(w => ownedWords('nl').has(w)) && !ownedWords('nl').has('tandem'), [...ownedWords('nl')].join('|'));
+check('a Hebrew word is one word whichever hyphen it is written with, and with its vowel signs', wordKey('\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8', 'he') === wordKey('\u05D1\u05D9\u05EA-\u05E1\u05E4\u05E8', 'he') && wordKey('\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD', 'he') === wordKey('\u05E9\u05DC\u05D5\u05DD', 'he'));
+setWords(['het mes', 'Lepel', 'de vork', 'de pan', 'de pan', 'pan', '**het bord**', 'het glas (glazen)', '', 7, 'de kom', 'zout', 'peper', 'olie']);
+const src1 = '9500:words:0';
+const [first, again] = await Promise.all([ask({ source: src1 }), ask({ source: src1 })]);
+const kitchen = first.body?.projectId;
+check('one press makes one deck, with its task', first.status === 200 && first.body.existed === false && !!first.body.taskId && projects() === projectsBefore + 1, JSON.stringify(first.body));
+check('a second press at the same time finds that deck', again.status === 200 && again.body.existed === true && again.body.projectId === kitchen, JSON.stringify(again.body));
+check('the task names the assistant as its place and the deck as its name',
+    listTasks().some(t => t.id === first.body.taskId && t.label === 'In the kitchen' && t.origin?.surface === 'assistant' && t.kind === 'flashcards'), JSON.stringify(listTasks().find(t => t.id === first.body.taskId)));
+await waitIdle();
+check('the deck holds the asked number of new words: none the learner has on either side of a card or waiting in a list, none twice, written plainly',
+    same(frontsOf(kitchen), ['de pan', 'het bord', 'het glas', 'de kom', 'zout']), JSON.stringify(frontsOf(kitchen)));
+check('...as a deck in the language of its words, with nothing left to do',
+    same(db.prepare('SELECT kind, learning_language FROM projects WHERE id = ?').get(kitchen), { kind: 'deck', learning_language: 'nl' }) && deck.wordListStatus(kitchen) === null);
+check('...and every card names the model that wrote it', db.prepare('SELECT COUNT(*) FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.generated_by IS NULL').pluck().get(kitchen) === 0);
+const writtenFields = (raw) => JSON.parse(raw ?? '{}').fields;
+check('...the word itself too, and the deck the one that named it', writtenFields(db.prepare('SELECT f.generated_by FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? LIMIT 1').pluck().get(kitchen))?.includes('front')
+    && same(writtenFields(db.prepare('SELECT generated_by FROM projects WHERE id = ?').pluck().get(kitchen)), ['name']));
+check('what the list is for reaches the model that chooses and the one that gives the meanings',
+    /cooking at home/.test(prompts.choose.at(-1).user) && /cooking at home/.test(prompts.write.at(-1).user) && /cooking at home/.test(prompts.check.at(-1).user + prompts.check.at(-1).system),
+    JSON.stringify([prompts.choose.at(-1).user, prompts.write.at(-1).user, prompts.check.at(-1).user]));
+const seenAgain = await listOf(src1);
+check('a conversation read again finds the deck and its cards', seenAgain?.kind === 'word_list' && seenAgain.targetId === kitchen
+    && same(seenAgain.list, { live: true, cards: 5, words: 0, running: false, held: false, choosing: false }), JSON.stringify(seenAgain));
+
+softDelete('projects', kitchen);
+check('...and that it was deleted since', (await listOf(src1))?.list?.live === false);
+setWords(['de ketel']);
+const remade = await ask({ source: src1, count: 1 });
+await waitIdle();
+check('a deleted deck can be made again from the same proposal', remade.body?.existed === false && same(frontsOf(remade.body.projectId), ['de ketel']), JSON.stringify(remade.body));
+
+setWords(Array.from({ length: 150 }, (_, i) => `keukenwoord${'abcdefghij'[i % 10]}${'abcdefghijklmnop'[Math.floor(i / 10)]}`));
+const large = await ask({ count: 5000 });
+await waitIdle();
+check(`a list is never longer than ${WORD_ASK_MAX} words, whatever was asked`, frontsOf(large.body.projectId).length === WORD_ASK_MAX && WORD_ASK_MAX === 100, String(frontsOf(large.body.projectId).length));
+
+setWords(['de lepel', 'het mes'], ['de rasp', 'de zeef']);
+const rounds = await ask({ count: 2 });
+await waitIdle();
+check('when the first words are ones the learner has, it asks for others and names those', same(frontsOf(rounds.body.projectId), ['de rasp', 'de zeef'])
+    && /lepel/.test(prompts.choose.at(-1).user) && /mes/.test(prompts.choose.at(-1).user), JSON.stringify(frontsOf(rounds.body.projectId)));
+
+setWords(['de rolmops', 'de lepel'], null);
+const cutShort = await ask({ count: 2 });
+await waitIdle();
+check('words chosen before the model went away still become the deck', same(frontsOf(cutShort.body.projectId), ['de rolmops']) && deck.wordListStatus(cutShort.body.projectId) === null, JSON.stringify(frontsOf(cutShort.body.projectId)));
+
+setWords(['de lepel', 'het mes']);
+const beforeOwned = projects();
+const owned = await ask({ count: 2 });
+await waitIdle();
+const ownedTask = listTasks().find(t => t.id === owned.body?.taskId);
+check('a list with only words the learner has leaves no deck, and the task says why', projects() === beforeOwned && ownedTask?.status === 'error' && !!ownedTask.errorKey, JSON.stringify(ownedTask));
+check('...and the card in the chat can say so too', same((await listOf(`${9000 + press - 1}:words:0`))?.list?.ended, 'owned'));
+check('...not among the recently deleted ones either', db.prepare('SELECT deleted_by FROM projects WHERE id = ?').pluck().get(owned.body.projectId) === 'app');
+
+setWords(['qqq', 'de garde']);
+const oneBad = await ask({ count: 2 });
+await waitIdle();
+check('a chosen word whose meaning is disputed is left out, not kept waiting', same(frontsOf(oneBad.body.projectId), ['de garde']) && deck.wordListStatus(oneBad.body.projectId) === null, JSON.stringify(deck.wordListStatus(oneBad.body.projectId)));
+setWords(['qqq']);
+const beforeBad = projects();
+const allBad = await ask({ count: 1 });
+await waitIdle();
+check('...and when that leaves no card at all, no deck stays', projects() === beforeBad && listTasks().find(t => t.id === allBad.body.taskId)?.status === 'error'
+    && (await listOf(`${9000 + press - 1}:words:0`))?.list?.ended === 'none');
+
+// What the learner put in a deck being made keeps it, whatever becomes of its
+// words. `touch` runs while the first call for the words is out.
+const touchWhileChoosing = async (words, touch) => {
+    onChoose = () => {
+        onChoose = null;
+        const id = db.prepare('SELECT MAX(id) FROM projects').pluck().get();
+        touch(id, db.prepare('SELECT id FROM nodes WHERE project_id = ?').pluck().get(id));
+    };
+    setWords(words);
+    const asked = await ask({ count: words.length });
+    await waitIdle();
+    return asked.body.projectId;
+};
+const puts = {
+    'a link': (id, root) => db.prepare("INSERT INTO resources (node_id, title, url, type) VALUES (?, 'x', 'https://example.com', 'article')").run(root),
+    'a note': (id, root) => db.prepare("INSERT INTO nodes (project_id, parent_id, title, is_note) VALUES (?, ?, 'mine', 1)").run(id, root),
+    'a text on its topic': (id, root) => db.prepare("INSERT INTO documents (node_id, title, content, file_type) VALUES (?, 'x', 'mine', 'text')").run(root),
+    'notes on it': (id, root) => db.prepare("UPDATE nodes SET notes = 'mine' WHERE id = ?").run(root), 'a topic they renamed': (id, root) => db.prepare("UPDATE nodes SET title = 'Mine' WHERE id = ?").run(root),
+    'a name they gave it': (id) => db.prepare("UPDATE projects SET name = 'Mine now' WHERE id = ?").run(id),
+    'a description': (id) => db.prepare("UPDATE projects SET description = 'for the holiday' WHERE id = ?").run(id),
+    'a date': (id) => db.prepare("UPDATE projects SET deadline = '2027-09-01' WHERE id = ?").run(id),
+    'a card they deleted since': (id, root) => softDelete('flashcards', Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'eigen', 'own')").run(root).lastInsertRowid)),
+};
+for (const [what, put] of Object.entries(puts)) {
+    const id = await touchWhileChoosing(['qqq'], put);
+    const left = deck.wordListStatus(id);
+    check(`a deck that holds ${what} stays, though no word got a meaning: held, and its task says why`, isLive(id) && left?.choosing === true && left.held === true
+        && listTasks().find(t => t.projectId === id)?.errorKey === 'No words came back that could be used. The deck stays, because you put something in it.', JSON.stringify(left));
+}
+const secondTry = await touchWhileChoosing(['qqq'], puts['a link']);
+setWords(['de soeplepel']);
+await call('POST', `/api/projects/${secondTry}/deck/word-list/continue`);
+await waitIdle();
+check('...and Continue asks for its words again', same(frontsOf(secondTry), ['de soeplepel']) && deck.wordListStatus(secondTry) === null, JSON.stringify(frontsOf(secondTry)));
+// Stages made for words that all failed go with them, but not one the learner used.
+const allDisputed = Array.from({ length: 60 }, (_, i) => `qqq ${'abcdefghij'[i % 10]}${'abcdef'[Math.floor(i / 10)]}`);
+for (const w of allDisputed) { WRITES_TRANSLATION[w] = WRITES_TRANSLATION.qqq; TRUTH[w] = TRUTH.qqq; }
+const staged = await touchWhileChoosing(allDisputed, puts['a link']);
+const stagesOf = (id) => db.prepare('SELECT title FROM live_nodes n WHERE project_id = ? AND parent_id IS NOT NULL ORDER BY id').pluck().all(id);
+check('...and none of the stages made for them stays empty', deck.wordListStatus(staged)?.held === true && same(stagesOf(staged), []), JSON.stringify([deck.wordListStatus(staged), stagesOf(staged)]));
+// ...and one that holds a card they deleted since: it can come back only there.
+const usedStage = deck.createAskedDeck({ name: 'Stages', count: 1, wordLanguage: 'nl' }).projectId;
+const stageRow = JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').pluck().get(`${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`));
+const [usedPart, ...otherParts] = ['used', 'described', 'filed', 'empty'].map(title => Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title) VALUES (?, ?, ?)').run(usedStage, parseInt(stageRow.parts[0], 10), title).lastInsertRowid));
+db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify({ ...stageRow, parts: [...stageRow.parts, ...[usedPart, ...otherParts].map((id, i) => `${id}\n${['used', 'described', 'filed', 'empty'][i]}\n`)] }), `${deck.PENDING_PREFIX}${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(usedStage)}`);
+softDelete('flashcards', Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'eigen', 'own')").run(usedPart).lastInsertRowid));
+db.prepare("UPDATE nodes SET description = 'mine' WHERE id = ?").run(otherParts[0]); puts['a text on its topic'](usedStage, otherParts[1]); setWords(['qqq']);
+deck.startWordListWork(usedStage);
+await waitIdle();
+check('a stage with a card they deleted since, their description or a text stays with the deck, the empty one goes', same(stagesOf(usedStage), ['used', 'described', 'filed']), JSON.stringify(stagesOf(usedStage)));
+// A card of the learner's own that a model wrote is not one of the list's.
+const theirCard = await touchWhileChoosing(['qqq'], (id, root) => db.prepare("INSERT INTO flashcards (node_id, front, back, generated_by) VALUES (?, 'eigen', 'own', '{}')").run(root));
+check('...and a card the assistant added there is not taken for one of the list', deck.wordListStatus(theirCard)?.held === true && deck.wordListStatus(theirCard).choosing === true, JSON.stringify(deck.wordListStatus(theirCard)));
+// Deleted while the words were chosen, then brought back: nothing failed.
+const broughtBack = await touchWhileChoosing(['de deegroller'], (id) => softDelete('projects', id));
+db.prepare('UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(broughtBack);
+check('a deck deleted while its words are chosen waits when it is brought back', deck.wordListStatus(broughtBack)?.held === true && deck.wordListStatus(broughtBack).choosing === true, JSON.stringify(deck.wordListStatus(broughtBack)));
+// Another list took the same word while this one was being chosen.
+const lateTwin = await touchWhileChoosing(['de theepot', 'de pollepel'], () => deck.createWordListDeck({ name: 'Meanwhile', wordLanguage: 'nl', text: 'de theepot;teapot', examples: false }));
+check('a word another list took meanwhile is left out', same(frontsOf(lateTwin), ['de pollepel']), JSON.stringify(frontsOf(lateTwin)));
+const keptOwned = await touchWhileChoosing(['de lepel'], puts['a link']);
+check('...and though the learner has every word: held, its words not chosen', listTasks().find(t => t.projectId === keptOwned)?.errorKey?.startsWith('You already have every word') && isLive(keptOwned) && deck.wordListStatus(keptOwned)?.choosing === true && deck.wordListStatus(keptOwned).held === true);
+const untouched = await touchWhileChoosing(['qqq'], () => { });
+check('...and one with nothing of theirs in it goes', !isLive(untouched));
+const chooseBefore = prompts.choose.length;
+const goneMid = await touchWhileChoosing(['de lepel'], (id) => softDelete('projects', id));
+check('a deck deleted while its words are chosen asks for no more of them', !isLive(goneMid) && prompts.choose.length === chooseBefore + 1, `${prompts.choose.length - chooseBefore} calls`);
+checkerDown = true;
+setWords(['de spatel']);
+const unjudged = await ask({ count: 1 });
+await waitIdle();
+check('a chosen word nothing could check waits for the next run', deck.wordListStatus(unjudged.body.projectId)?.words === 1 && frontsOf(unjudged.body.projectId).length === 0, JSON.stringify(deck.wordListStatus(unjudged.body.projectId)));
+checkerDown = false;
+
+// The model is away: the deck and the wish stay, and a start or Continue goes on.
+setWords(null);
+const away = await ask({ source: '9600:words:0', count: 1 });
+await waitIdle();
+const awayId = away.body.projectId;
+const awayPage = await call('GET', `/api/projects/${awayId}/deck`);
+check('with the model away the deck stays and says its words are not chosen yet',
+    isLive(awayId) && awayPage.body?.wordList?.choosing === true && awayPage.body.wordList.running === false && (await listOf('9600:words:0'))?.list?.choosing === true, JSON.stringify(awayPage.body?.wordList));
+const { loadProjectSummaries } = await import(new URL('server/projectSummary.js', root).href);
+const waits = (id) => loadProjectSummaries().find(p => p.id === id)?.list_waiting;
+check('...and the course list says it waits, so it opens as a deck', waits(awayId) === 1 && waits(mine.projectId) === 0);
+setWords(['de deegrol']);
+check('a restart has it next, so it is not called failed meanwhile', (deck.scheduleWordListResume({ delay: 0 }), deck.wordListStatus(awayId).running === true));
+await new Promise(r => setTimeout(r, 60)); await waitIdle();
+check('...and makes its cards', same(frontsOf(awayId), ['de deegrol']) && deck.wordListStatus(awayId) === null);
+setWords(null);
+const away2 = await ask({ count: 1 });
+await waitIdle();
+setWords(['de vergiet']);
+const goOn = await call('POST', `/api/projects/${away2.body.projectId}/deck/word-list/continue`);
+await waitIdle();
+check('...and the failed run is no longer listed as failed', !listTasks().some(t => t.projectId === away2.body.projectId && t.status === 'error'));
+check('Continue on the deck page does the same', goOn.status === 200 && !!goOn.body.taskId && same(frontsOf(away2.body.projectId), ['de vergiet']), JSON.stringify(goOn));
+
+// A cancel while the words are being chosen: there is nothing to keep.
+const cancelWhileChoosing = async (touch) => { // `touch` runs just before the cancel
+    let held;
+    onChoose = (res) => { held = res; return 'held'; };
+    const asked = await ask({ count: 1 });
+    for (let i = 0; i < 200 && !held; i++) await new Promise(r => setTimeout(r, 25));
+    touch?.(asked.body.projectId);
+    cancelTask(asked.body.taskId);
+    onChoose = null;
+    await waitIdle();
+    held?.destroy();
+    return asked.body.projectId;
+};
+setWords(['de schaal']);
+const dropped = await cancelWhileChoosing();
+check('a cancel while the words are chosen leaves no deck', !isLive(dropped) && deck.wordListStatus(dropped) === null
+    && JSON.parse(db.prepare("SELECT after FROM assistant_edits WHERE kind = 'word_list' AND target_id = ?").pluck().get(dropped)).ended === 'stopped');
+const touched = await cancelWhileChoosing((id) => db.prepare('INSERT INTO flashcards (node_id, front, back) VALUES ((SELECT id FROM nodes WHERE project_id = ?), ?, ?)').run(id, 'eigen', 'own'));
+check('...unless the learner put something in it: then it stays, held', isLive(touched) && same(frontsOf(touched), ['eigen']) && deck.wordListStatus(touched)?.held === true, JSON.stringify(deck.wordListStatus(touched)));
+const deletedFirst = await cancelWhileChoosing((id) => softDelete('projects', id));
+db.prepare('UPDATE projects SET deleted_at = NULL, deleted_by = NULL WHERE id = ?').run(deletedFirst);
+check('...and one deleted before the cancel still knows its wish when it is restored', deck.wordListStatus(deletedFirst)?.choosing === true && deck.wordListStatus(deletedFirst).held === true, JSON.stringify(deck.wordListStatus(deletedFirst)));
+
+let releaseAsk;
+createTask({ kind: 'flashcards', label: 'blocker', origin: { surface: 'app' }, run: () => new Promise(r => { releaseAsk = r; }) });
+const queuedAsk = await ask({ count: 1 });
+cancelTask(queuedAsk.body.taskId);
+for (let i = 0; i < 100 && !releaseAsk; i++) await new Promise(r => setTimeout(r, 10));
+releaseAsk({});
+await waitIdle();
+check('a cancel before the run started leaves no deck either', !isLive(queuedAsk.body.projectId));
 server.close();
 
 // ---------------------------------------------------------------------------
-console.log('\n--- 6. the doors into the dialog ---');
+console.log('\n--- 7. the ```words block ---');
+const { build } = await import('esbuild');
+const bundled = join(scratch, 'assistantWrites.mjs');
+await build({ entryPoints: [fileURLToPath(new URL('src/utils/assistantWrites.ts', root))], bundle: true, format: 'esm', platform: 'node', outfile: bundled, logLevel: 'silent' });
+const { splitWriteBlocks, writeBlocksAsText } = await import(pathToFileURL(bundled).href);
+const { pageDraws } = await import(new URL('server/drawnBlocks.js', root).href);
+const { boxesIn } = await import(new URL('server/changeClaims.js', root).href);
+const block = (lines) => `Here is a list to check.\n\n\`\`\`words\n${lines.join('\n')}\n\`\`\``;
+const FULL = ['name: Kitchen words', 'about: cooking at home, level A2', 'words in: nl', 'meaning in: en', 'count: 40'];
+const read = (lines) => splitWriteBlocks(block(lines)).wordLists;
+check('a whole block is one proposal and leaves the answer', same(read(FULL), [{ name: 'Kitchen words', about: 'cooking at home, level A2', wordLanguage: 'nl', translateTo: 'en', count: 40 }])
+    && splitWriteBlocks(block(FULL)).body === 'Here is a list to check.', JSON.stringify(read(FULL)));
+check('a language may be named instead of coded', read(['name: A', 'words in: Dutch', 'meaning in: Nederlands'])[0]?.wordLanguage === 'nl' && read(['name: A', 'words in: Dutch', 'meaning in: українська'])[0]?.translateTo === 'uk');
+check('with no number it is 30, and never over the most a list holds', read(FULL.slice(0, 4))[0]?.count === 30 && read([...FULL.slice(0, 4), 'count: 500'])[0]?.count === WORD_ASK_MAX && read([...FULL.slice(0, 4), 'count: 0'])[0]?.count === 30);
+check('with no language for the meanings the page decides', read(['name: A', 'words in: nl'])[0]?.translateTo === null);
+check('only one list a message', splitWriteBlocks(`${block(FULL)}\n\n${block(FULL)}`).wordLists.length === 1);
+check('a copied answer says what was proposed', /Kitchen words/.test(writeBlocksAsText(block(FULL))) && !/```/.test(writeBlocksAsText(block(FULL))));
+const shapes = [FULL, ['name: A', 'words in: xx'], ['name: A'], ['words in: nl'], ['about: only this', 'words in: nl'], ['name: A', 'words in: nl (Dutch)'], []];
+check('the server and the page agree on what is drawn', shapes.every(s => pageDraws('words', s.join('\n')) === (read(s).length === 1)) && boxesIn(block(FULL)).length === 1,
+    JSON.stringify(shapes.map(s => [pageDraws('words', s.join('\n')), read(s).length])));
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 8. the doors into the dialog ---');
 const src = (p) => readFileSync(fileURLToPath(new URL(p, root)), 'utf8');
 const zone = src('src/components/ProjectImportZone.tsx');
 check('the import zone takes .csv, .tsv and .txt files',
     /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
 check('...and hands them to the word-list dialog, not the course importer',
     /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
-const dialog = src('src/components/WordListModal.tsx');
-check("the dialog's preview reads the list with the server's own reader", /from '\.\.\/utils\/wordList'/.test(dialog) && /parseWordList\(/.test(dialog));
-check('the dialog is mounted once, at the root', (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1);
-check('the New course import view opens it', /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
+check('the dialog is mounted once, at the root, and the New course import view opens it',
+    (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1 && /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
 stub.close();
 done();

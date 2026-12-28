@@ -29,6 +29,8 @@ import { choicesAsText } from './assistantChoices';
 import { stripCitationMarkers } from './citations';
 import { splitImageMarkers } from './attachments';
 import { compareBlocksAsText } from './compareBlocks';
+import { stripPhotoMarkers } from './photoMarkers';
+import { withoutPhotoDrafts } from './chatPhotos';
 import type { AiAction } from '../types';
 
 /** English, deliberately: the same server-written voice as the `Sources:` line. */
@@ -53,9 +55,12 @@ export function readableAnswer(content: string, streaming = false, actions?: AiA
     // A picture the answer showed is the learner's own attachment, drawn by
     // this app; a paste has no picture to draw.
     const withoutPictures = splitImageMarkers(withoutChecks, streaming).body;
+    // So is a photo it placed (server/chatPhotos.js): its line goes, and a
+    // number not yet made a photo never shows.
+    const withoutPhotos = withoutPhotoDrafts(stripPhotoMarkers(withoutPictures), streaming);
     // A side-by-side card pastes as its two sides, each under its name;
     // answers offered as buttons are words the learner saw: a list in a paste.
-    const body = stripCitationMarkers(choicesAsText(writeBlocksAsText(compareBlocksAsText(withoutPictures)))).trim();
+    const body = stripCitationMarkers(choicesAsText(writeBlocksAsText(compareBlocksAsText(withoutPhotos)))).trim();
 
     // The web queries are shown in the conversation as rows, where they
     // happened — but a paste has no "inline", and this is the one thing in the

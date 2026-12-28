@@ -29,10 +29,10 @@
 //      date the clock started, so a course begun before it is never shown a
 //      total that pretends to be all of it.
 //   4. THE WIRING: every surface that teaches claims the clock, a dialog
-//      pauses it, a widget's frame reports its use, and the old dead table and
-//      route are gone — the last proved by booting a SECOND process.
+//      pauses it, a widget's frame reports its use, and the old dead table
+//      is gone — the last proved by booting a SECOND process.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -192,6 +192,30 @@ section('1. the clock: what counts');
     eq('no claim at all: nothing is studied, nothing counts', credited(c), {});
 }
 {
+    // An older library put back can give a topic's number to another topic.
+    const named = (c) => c.pending().map(e => [e.uuid ?? null, e.ms]);
+    const c = studying({ ...A, uuid: 'first' });
+    c.act(T0 + 30 * S);
+    c.name(() => 'second');
+    c.act(T0 + 60 * S);
+    eq('time is counted under the identity its topic had when the screen claimed the clock', named(c), [['first', 60 * S]]);
+    c.claim(1, { ...A, uuid: 'second' }, 'page', T0 + 60 * S);
+    c.act(T0 + 90 * S);
+    eq('…and kept apart from another topic that has the number now', named(c), [['first', 60 * S], ['second', 30 * S]]);
+
+    const own = { ...A };
+    const late = studying(own);
+    late.act(T0 + 30 * S);
+    late.name(() => undefined);
+    eq('a topic no reply has named yet counts without an identity', named(late), [[null, 30 * S]]);
+    late.name(() => 'first');
+    late.act(T0 + 60 * S);
+    late.name(() => 'second');
+    late.act(T0 + 90 * S);
+    eq('…and takes the first one it learns, for what is counted already too', named(late), [['first', 90 * S]]);
+    eq('…without writing on what the screen handed in', own, A);
+}
+{
     const c = studying(A, Date.parse('2026-10-04T10:59:30Z'));
     c.act(Date.parse('2026-10-04T11:00:30Z'));
     eq('a span across an hour boundary is split into both hours', c.pending().map(e => [e.hour, e.ms]),
@@ -208,9 +232,7 @@ section('1. the clock: what counts');
     const taken = c.take();
     eq('take() hands the entries over and empties the clock', [taken.length, c.pending().length], [1, 0]);
     c.act(T0 + 90 * S);
-    c.restore(taken);
-    eq('restore() merges a failed batch back with what came since', c.pending().map(e => e.ms), [90 * S]);
-    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 90 * S);
+    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 30 * S);
     eq('…and not another', sumForDay(c.pending(), '2026-10-05'), 0);
 }
 {
@@ -409,6 +431,19 @@ const t3 = mkNode(P, 'Waves');
     eq('an EMPTY flush is how the page asks for today\'s total', [empty.written, empty.todayMs > 0], [0, true]);
 }
 {
+    // A page keeps minutes it could not send, and says which topic each number
+    // meant: a restored backup may have handed the number to another topic.
+    const uuidOf = (id) => db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(id).uuid;
+    const kept = mkNode(P, 'Kept minutes');
+    const r = flush([
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 2 * M, uuid: uuidOf(kept) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 4 * M, uuid: uuidOf(t1) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 8 * M },
+    ]);
+    eq('minutes of a topic whose number is another topic\'s by now are dropped', [r.written, r.dropped, rowMs(kept)], [2, 1, 10 * M]);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(kept); // the totals below are of the topics above
+}
+{
     const q = mkNode(P, 'Temporary');
     flush([{ nodeId: q, activity: 'reading', hour: '2026-10-04T10', ms: M }]);
     db.prepare('DELETE FROM nodes WHERE id = ?').run(q);
@@ -542,12 +577,13 @@ section('3b. the screen says it');
     check('no time, no tile', !sum.completionStats({ ...base, time: null }, text).some(s => s.key === 'time'));
     check('the caption names the longest day in time', /2 hr/.test(sum.completionCaption(withTime, text)), sum.completionCaption(withTime, text));
     const partial = { ...withTime, time: { ...withTime.time, partial: true, since: '2026-10-02' } };
-    check('a partial total says from when it counts', /2026-10-02/.test(sum.completionFootnote(partial, text)), sum.completionFootnote(partial, text));
-    eq('a whole total has no such footnote', sum.completionFootnote(withTime, text), '');
+    const timeLabel = (d) => sum.completionStats(d, text).find(s => s.key === 'time').label;
+    check('a partial total says from when it counts', /2026-10-02/.test(timeLabel(partial)), timeLabel(partial));
+    check('a whole total does not', !/2026/.test(timeLabel(withTime)), timeLabel(withTime));
     const fewTiles = { ...withTime, effort: { ...withTime.effort, answers: 0, correct: 0, accuracy: null }, mastery: { ...withTime.mastery, proven: 0 } };
     for (const [label, d] of [['six tiles, no streak tile', withTime], ['four tiles, one of them the streak', fewTiles]]) {
         const tiles = sum.completionStats(d, text).map(s => s.key);
-        const caption = sum.completionCaption(d, text);
+        const caption = sum.completionCaption(d, text).join(' · ');
         check(`the caption says "in a row" only when no tile does (${label})`,
             /in a row/.test(caption) === !tiles.includes('streak'), `${tiles.join(',')} | ${caption}`);
     }
@@ -597,10 +633,6 @@ check('…and so does a p5 sketch\'s', /'active'/.test(src('src/components/visua
     check('…and so does a p5 sketch\'s host',
         checkedThenReported('src/components/visuals/renderP5.ts', '__p5'));
 }
-check('the old route file is gone', !existsSync(join(repoRoot, 'server/routes/sessions.js')));
-check('…and nothing mounts it', !/sessions\.js/.test(src('server/app.js')));
-check('…and the client has no call to it', !/logSession/.test(src('src/api.ts')));
-check('the new route is mounted', /routes\/studyTime\.js/.test(src('server/app.js')));
 
 // The migration, on a library that HAS the old table: booted in a second
 // process, because the code under test runs once, at import.

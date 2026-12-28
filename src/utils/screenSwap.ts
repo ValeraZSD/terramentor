@@ -38,10 +38,11 @@ let readSeq = 0;
  * Reads no screen waits on to look whole: anything that may go to a model
  * provider over the network (health probes, model lists, thinking levels,
  * serving endpoints: hundreds of ms to seconds), the update and build checks,
- * and the report marks on items, which add a small badge. Waiting on these
+ * the list of computers that sync, asked of the sync server, and the report
+ * marks on items, which add a small badge. Waiting on these
  * held every visit to the home page and to Settings to the cap.
  */
-const BACKGROUND_READ = /^\/api\/(?:ai\/(?:status|generation-status|models|endpoints|efforts|model-facts|connections\/\d+\/models)|embeddings\/(?:status|models)|media-descriptions\/status|updates|build|version|item-reports)(?:[/?]|$)/;
+const BACKGROUND_READ = /^\/api\/(?:ai\/(?:status|generation-status|models|endpoints|efforts|model-facts|connections\/\d+\/models)|embeddings\/(?:status|models)|media-descriptions\/status|updates|build|version|item-reports|sync-client\/computers)(?:[/?]|$)/;
 
 /** Count a read while it is open. Only GETs: a screen waits on what it reads. */
 export function trackRead<T>(work: Promise<T>, method?: string, url?: string): Promise<T> {
@@ -70,6 +71,16 @@ function screenBusy(within = 'main'): boolean {
 }
 
 let swapSeq = 0;
+/** The move whose old screen is on view now, or 0. */
+let holding = 0;
+export const holdingScreen = () => holding > 0;
+
+/** The move made now is drawn at once, holding nothing: it leaves the welcome,
+ *  which is not one of the app's screens. What would be held is Today, drawn
+ *  for a moment under the old address, or a picture of the water that covers
+ *  the page. For that one move, and only if it comes within the second. */
+let atOnceUntil = 0;
+export function moveAtOnce(): void { atOnceUntil = performance.now() + 1000; }
 
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
@@ -121,9 +132,17 @@ const LEAVE_SLACK_MS = 1000;
  * something drawn at all: before the app knows whether a password or the
  * welcome comes first it draws nothing. Then the drawing fades out and the app
  * in.
+ * Resolves when it is shown. `covered`: something opaque is over the whole page
+ * meanwhile (the film of an update, utils/updateMoment.ts, or the water of a
+ * reload, utils/reloadWater.ts). Then every read is waited for up to the cap,
+ * and nothing fades, since what covers the page reveals it. `cards`: the
+ * stream's cards too, so that a film never leaves to show a spinner; a reload
+ * does not keep anyone for a model that is writing them.
  */
-export function revealFirstScreen(): void {
+export function revealFirstScreen({ covered = false, cards = covered }: { covered?: boolean; cards?: boolean } = {}): Promise<void> {
     const root = document.documentElement;
+    let shown = () => {};
+    const promise = new Promise<void>((resolve) => { shown = resolve; });
     let leaving = false;
     const done = () => {
         leaving = false;
@@ -132,12 +151,13 @@ export function revealFirstScreen(): void {
         root.removeAttribute('data-first-screen');
         root.style.removeProperty('--start-from');
         root.style.removeProperty('--first-screen-ms');
+        shown();
     };
     // The fade's own end, not a timer of its length: a slow phone draws its
     // first frame late, and a timer would cut the fade short there.
     const ended = (e: Event) => { if (e.target === e.currentTarget) done(); };
     const reveal = () => {
-        if (root.getAttribute('data-motion') === 'reduce') return done();
+        if (covered || root.getAttribute('data-motion') === 'reduce') return done();
         // An app at opacity 0 has never been painted, and on a slow device its
         // first paint can take half the fade's length: a fade started now would
         // be seen from its middle. So it is painted first, too faint to see.
@@ -166,8 +186,8 @@ export function revealFirstScreen(): void {
         const waited = performance.now() - started;
         if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
-        const unfinished = waited < FIRST_SCREEN_READS_MS
-            ? readsOpenSince(0) > 0 || screenBusy('#root')
+        const unfinished = covered || waited < FIRST_SCREEN_READS_MS
+            ? readsOpenSince(0) > 0 || screenBusy('#root') || (cards && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
@@ -175,6 +195,7 @@ export function revealFirstScreen(): void {
     };
     root.setAttribute('data-first-screen', 'pending');
     setTimeout(check, CHECK_MS);
+    return promise;
 }
 
 type ViewTransitionStart = (update: () => Promise<void>) => {
@@ -184,13 +205,17 @@ type ViewTransitionStart = (update: () => Promise<void>) => {
 /**
  * Draw the next screen with `draw` (which must render it synchronously, e.g.
  * through `flushSync`), keeping the current one on view until the new one is
- * whole. `draw` always runs, exactly once, whatever the browser supports.
+ * whole. `draw` always runs, exactly once, whatever the browser supports; at
+ * once when the move asked for that (`moveAtOnce`).
  */
 export function swapScreen(draw: () => void): void {
     const seq = ++swapSeq;
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
-    if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
+    const atOnce = performance.now() < atOnceUntil;
+    atOnceUntil = 0;
+    if (atOnce || typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
+    holding = seq;
     try {
         const transition = start.call(document, async () => {
             const since = performance.now();
@@ -202,8 +227,10 @@ export function swapScreen(draw: () => void): void {
         // rejects these; the screen is drawn either way.
         transition.ready.catch(() => {});
         transition.finished.catch(() => {});
-        transition.updateCallbackDone.catch(() => {});
+        const release = () => { if (holding === seq) holding = 0; };
+        transition.updateCallbackDone.then(release, release);
     } catch {
+        holding = 0;
         if (!drawn) draw();
     }
 }

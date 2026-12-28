@@ -16,6 +16,7 @@ import { Project } from '../types';
 import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
+import TaskFailure from './TaskFailure';
 import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import { MaterialPassPanel } from './ExternalAuthoring';
 import ProjectFormFields from './ProjectFormFields';
@@ -26,8 +27,12 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
 import { CompactCard } from './projects/CompactCard';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
-import { countsInCards } from '../utils/projectShape';
+import { cardsOrWaiting, countsInCards } from '../utils/projectShape';
+import { failureFix } from '../utils/failureCause';
+import { isWrittenInPhases } from '../utils/tree';
+import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
+import { changedOf } from '../utils/changedOf';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 
@@ -49,13 +54,28 @@ export default function ProjectCard({ project }: { project: Project }) {
     // (`creation_state`, server/projectSummary.js): while it is, the card
     // says "Writing the topics…" in place of its progress and Study; if it
     // ended with no topics, it says so and offers Try again. A run in phases
-    // keeps its own button to the run's screen.
+    // keeps its own button to the run's screen, and one that stopped before
+    // its first topic is a course that failed too: Study would open nothing.
     const building = project.creation_state === 'building';
-    const failed = project.creation_state === 'failed';
-    const unwritten = building || failed;
     const isGenerating = !building && isProjectGenerating(project.id);
+    const stoppedEmpty = isWrittenInPhases(project) && !project.topic_count && !project.ai_generating && !isGenerating;
+    const failed = project.creation_state === 'failed' || stoppedEmpty;
+    const unwritten = building || failed;
     const source = sourceOf(project);
     const [retrying, setRetrying] = useState(false);
+    // Why its writing failed, when that is something to put right first (an
+    // empty account, a refused key): the card then leads to the reason and the
+    // button that helps, for the same call again would only fail again. The
+    // newest run of the course speaks; with no record left, Try again.
+    const why = useStore(s => {
+        if (!failed) return null;
+        const last = s.aiTasks
+            .filter(task => task.projectId === project.id && (task.kind === 'create_project' || task.kind === 'short_course'))
+            .reduce<typeof s.aiTasks[number] | null>((a, b) => (a && a.createdAt > b.createdAt ? a : b), null);
+        const failure = last?.status === 'error' ? last.failure : null;
+        return failure && ['credit', 'settings'].includes(failureFix(failure)) ? failure : null;
+    });
+    const [showWhy, setShowWhy] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);
 
     const [showMenu, setShowMenu] = useState(false);
@@ -68,10 +88,11 @@ export default function ProjectCard({ project }: { project: Project }) {
     const [editIcon, setEditIcon] = useState(project.icon);
     const [editLanguage, setEditLanguage] = useState(project.content_language || '');
     const [editSearchWords, setEditSearchWords] = useState(project.search_words ?? '');
-    // What the field held when the dialog opened: the model may write the
-    // words while it is open, and an untouched field must not then be sent as
-    // the learner's '' over them.
-    const [openedSearchWords, setOpenedSearchWords] = useState(project.search_words ?? '');
+    // The course as it was when the dialog opened: only what was changed since
+    // is sent. Another device may have renamed it meanwhile, and the model may
+    // have written its search words, which an untouched field must neither
+    // empty nor stamp as the learner's.
+    const editFrom = useRef(project);
 
     // A card just moved in Reorder mode lights up once it is back in the grid.
     const flash = useDropFlash(`project:${project.id}`);
@@ -84,7 +105,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // in cards however its teaching switch is set.
     const cards = project.card_count ?? 0;
     const topics = project.topic_count ?? 0;
-    const isDeck = countsInCards({ teaches: project.teaches, topics, cards });
+    const isDeck = countsInCards({ teaches: project.teaches, topics, cards: cardsOrWaiting(project) });
     // The bar is the one number the server computes for every surface
     // (`server/progress.js`): a topic closed by hand counts 1, a topic whose
     // content is cards counts the share of them met, and every topic weighs
@@ -93,7 +114,8 @@ export default function ProjectCard({ project }: { project: Project }) {
     // A taught import has both halves and both are true, so the card prints
     // both: the count of topics closed, and the cards underneath it.
     const alsoHasCards = !isDeck && cards > 0;
-    const cardsMet = t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count || 0), value2: num(cards) });
+    const noCards = isDeck && cards === 0;
+    const cardsMet = noCards ? t("No cards yet") : t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count || 0), value2: num(cards) });
 
     const handleDelete = async (e: React.MouseEvent) => {
         e.stopPropagation();
@@ -116,7 +138,7 @@ export default function ProjectCard({ project }: { project: Project }) {
         setEditIcon(project.icon);
         setEditLanguage(project.content_language || '');
         setEditSearchWords(project.search_words ?? '');
-        setOpenedSearchWords(project.search_words ?? '');
+        editFrom.current = project;
         setShowEdit(true);
         setShowMenu(false);
     };
@@ -158,8 +180,8 @@ export default function ProjectCard({ project }: { project: Project }) {
 
     // A course whose topics could not be written: the same call again, on the
     // input it was started with (the server kept it).
-    const retry = async (e: React.MouseEvent) => {
-        e.stopPropagation();
+    const retry = async () => {
+        if (stoppedEmpty) { continueCreationForProject(project.id, project.name, project.color); return; }
         setRetrying(true);
         try {
             await api.retryShortCourse(project.id);
@@ -175,16 +197,14 @@ export default function ProjectCard({ project }: { project: Project }) {
     const handleSaveEdit = async () => {
         // A refused edit (search words with markup, an empty name) keeps the
         // dialog open: closing it threw away every field the learner had typed.
-        const saved = await updateProject(project.id, {
+        const saved = await updateProject(project.id, changedOf(editFrom.current, {
             name: editName,
             description: editDescription,
             color: editColor,
             icon: editIcon,
             content_language: editLanguage,
-            // Sent only when changed: an untouched field must not stamp the
-            // model's words as the learner's, and a new name gets new ones.
-            ...(editSearchWords.trim() !== openedSearchWords.trim() ? { search_words: editSearchWords.trim() } : {}),
-        });
+            search_words: editSearchWords.trim(),
+        }));
         if (saved) setShowEdit(false);
     };
 
@@ -303,7 +323,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // action. Study goes straight into the course's stream; Try again for a
     // course whose writing failed; nothing while it is written. A course still
     // being written in phases keeps a way to watch that run.
-    const study = status === 'active' && (
+    const study = status === 'active' && !noCards && (
         <Button
             variant="neutral"
             className="shrink-0"
@@ -320,15 +340,25 @@ export default function ProjectCard({ project }: { project: Project }) {
     ) : failed ? (
         <div className="flex items-center gap-3 text-sm">
             <span className="flex-1 min-w-0">{meta}</span>
-            <Button
-                variant="neutral"
-                busy={retrying}
-                title={t("Try again: {{name}}", { name: project.name })}
-                onClick={e => { void retry(e); }}
-                icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-            >
-                {t("Try again")}
-            </Button>
+            {why && !retrying ? (
+                <Button
+                    variant="neutral"
+                    title={t("Why “{{label}}” was not finished", { label: project.name })}
+                    onClick={e => { e.stopPropagation(); setShowWhy(true); }}
+                >
+                    {t("See why")}
+                </Button>
+            ) : (
+                <Button
+                    variant="neutral"
+                    busy={retrying}
+                    title={t("Try again: {{name}}", { name: project.name })}
+                    onClick={e => { e.stopPropagation(); void retry(); }}
+                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                >
+                    {t("Try again")}
+                </Button>
+            )}
         </div>
     ) : (
         // How far along, said in words and drawn as the bar under them, then
@@ -385,7 +415,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                         searchWords={editSearchWords}
                         setSearchWords={setEditSearchWords}
                         searchWordsPending={project.search_words == null}
-                        descriptionRows={7}
+                        descriptionRows={9}
                         projectId={project.id}
                         namePlaceholder={project.name}
                         descriptionPlaceholder={project.description || t("No description")}
@@ -403,11 +433,14 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <MaterialPassPanel projectId={project.id} />
             </Modal>
 
-            <ExportProjectModal
-                isOpen={showExport}
+            {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={() => { setShowWhy(false); void retry(); }} />}
+
+            {/* Mounted per opening: a tick left on or off for one file must not decide the next. */}
+            {showExport && <ExportProjectModal
+                isOpen
                 onClose={() => setShowExport(false)}
                 initialProjectId={project.id}
-            />
+            />}
         </>
     );
 }

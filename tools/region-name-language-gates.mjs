@@ -105,4 +105,6 @@ await new Promise(r => stub.close(r));
 db.close();
 rmSync(scratch, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// Not `process.exit`: tearing down while the stub's sockets are still closing
+// trips a libuv assertion on Windows (UV_HANDLE_CLOSING).
+process.exitCode = fail ? 1 : 0;

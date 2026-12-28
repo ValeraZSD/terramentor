@@ -163,7 +163,8 @@ const SAME_BY_DESIGN = {
     // that are formatted before they get here, so no noun follows the count.
     // "Could not be read" and "not taken" carry no noun and no verb that
     // agrees with the count.
-    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
+    // Nor does "coming back".
+    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server', '{{count}} coming back'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
@@ -207,6 +208,7 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
         // "завдання", "питання": -ння neuters again.
+        'read about {{count}} settings',
         '{{count}} items$', 'feed questions'],
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];

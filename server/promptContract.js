@@ -100,6 +100,7 @@ export const CONTRACT = Object.freeze({
     'create.search_words': row('UTILITY', 'searchWords.js', 8192),
     'short.write_now': row('CREATE', 'shortCourses.js', 16384),
     'short.build': row('CREATE', 'shortCourses.js', 16384),
+    'wordlist.choose': row('CREATE', 'wordChoice.js', 8192),
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
     'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
@@ -133,6 +134,7 @@ export const CONTRACT = Object.freeze({
     'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
+    'verify.card_open': row('VERIFY', 'assistantChecks.js', 16384),
 
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     // Cards from the outline: written only while no part of the lesson is
@@ -167,10 +169,12 @@ export const CONTRACT = Object.freeze({
     // Photos for topics learned by sight (topicPhotos.js): the examples a
     // course's topics are shown by, the pick among the archive's search
     // results, and a look at the photo picked.
+    'covers.picture_searches': row('UTILITY', 'pictureSearches.js', 8192),
     'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
     'photos.mark': row('UTILITY', 'photoMarks.js placeMarks', 16384, { vision: true, pieces: { language: true } }),
+    'photos.mark_asked': row('UTILITY', 'photoMarks.js markAsked', 16384, { vision: true }),
     'photos.mark_check': row('UTILITY', 'photoMarks.js checkMarks', 16384, { vision: true }),
 
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),
@@ -189,10 +193,21 @@ export const CONTRACT = Object.freeze({
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
+    // What the tutor knows of the topic before a spoken talk (server/talk/): read again at every
+    // turn of it, so held smaller than a written answer's.
+    'talk.start': row('TEACH', 'routes/talk.js', 32768, { context: 6000 }),
+    // An answer that claimed a change nobody made, written once more with the facts.
+    'assistant.native_again': row('TEACH', 'chatTurn.js', 32768),
+    'assistant.again': row('TEACH', 'chatTurn.js', 32768),
     'assistant.lookup_decision': row('UTILITY', 'aiTools.js', 32768),
     // Which refused kinds one sentence offered for About you holds: the
     // sentence alone, never the profile it would join.
     'remember.check': row('UTILITY', 'rememberLine.js', 8192),
+    // Whether what the learner typed asks for one change to a setting: their
+    // typed words and the change, never a page, a file or an answer.
+    'settings.asked': row('UTILITY', 'askedFor.js', 8192),
+    // Whether an answer says a setting was changed in a turn that changed none.
+    'settings.claimed': row('UTILITY', 'changeClaims.js', 8192),
 });
 
 export const inContract = (id) => Object.hasOwn(CONTRACT, id);

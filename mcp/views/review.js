@@ -44,7 +44,9 @@
             // A rating's answer is the rating; the next card is asked for at once.
             if (tool === 'review_rate') view = await callTool('review_next', { sitting: state.sitting });
             if (tool === 'review_undo' && view.undone === false) {
-                state.notice = t('This card was reviewed again since, so that rating stays.');
+                state.notice = view.reason === 'deleted'
+                    ? t('This card has been deleted since, so that rating stays.')
+                    : t('This card was reviewed again since, so that rating stays.');
                 view = await callTool('review_next', { sitting: state.sitting });
             }
             state.view = view;

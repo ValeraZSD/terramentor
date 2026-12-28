@@ -38,6 +38,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { spawn } from 'node:child_process';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -122,8 +123,9 @@ if (argv[0] === '--client') {
         'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
         // Records what each render claimed, so a case can read it back.
         'studyClock': `export const useStudyClock = (target) => { globalThis.__clock = target ?? null; };`,
-        'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
-            let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
+        'api': `${CHECK_SENDER}
+            export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
+            let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq); export const EVIDENCE_CHANGED = 'evidence';`,
     };
     const stubPlugin = {
         name: 'stubs',
@@ -316,7 +318,7 @@ if (argv[0] === '--client') {
         check('...and the grading wait is not counted as time on the topic', globalThis.__clock === null, JSON.stringify(globalThis.__clock));
         await act(async () => { release({ passed: false, pass_threshold: 0.8 }); });
         await settle();
-        check('...and the result then takes the screen', /Not Yet Mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
+        check('...and the result then takes the screen', /Not yet mastered/.test(m.host.textContent) && !!closeButton(m.host) && !closeButton(m.host).disabled, m.host.textContent.slice(0, 200));
         check('...with nothing inert, and the clock back on the topic', !m.host.querySelector('[inert]') && globalThis.__clock?.nodeId === 3, JSON.stringify(globalThis.__clock));
         m.done();
     }
@@ -562,6 +564,15 @@ check('a submission naming no questions, for a bank holding a stamped one, prove
 r = await submit(mixed, 4, 5, [0, 1, 2, 3, 4].map(i => ({ quizId: mixedBank, index: i, uuid: mixedUuids[i], correct: i !== 3 })));
 check('a stamped question leaves the evidence: 3/4, not 4/5', JSON.stringify(evidenceOf(mixed)) === '[{"score":3,"total":4}]', JSON.stringify(evidenceOf(mixed)));
 check('...and the pass mark is judged on the same numbers (3/4 fails at 80%)', r.body?.passed === false && r.body?.raw_score_pct === 75, JSON.stringify(r.body));
+check('...and the reply names the four it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
+
+{
+    // Sent with the score alone: it is counted as sent, and no list says that none of its questions were.
+    const node = mkNode('Sent without its questions', 41);
+    mkBank(node, [mc('N1'), mc('N2'), mc('N3'), mc('N4')]);
+    r = await submit(node, 4, 4, []);
+    check('a check that names no questions counts as sent, and its reply names none', r.body?.passed === true && r.body?.proven_total === 4 && !('counted' in r.body), JSON.stringify(r.body));
+}
 
 const allStamped = mkNode('All stamped', 2);
 const stampedBank = mkBank(allStamped, [stamp(mc('S1')), stamp(mc('S2'))]);
@@ -632,6 +643,11 @@ check('a bank of three unstamped questions is too small too (3/3 is not a pass)'
 const four = mkNode('Four plain questions', 6);
 const fourBank = mkBank(four, [mc('U1'), mc('U2'), mc('U3'), mc('U4')]);
 r = await submit(four, 4, 4, uuidsOf(fourBank).map((uuid, i) => ({ quizId: fourBank, index: i, uuid, correct: true })));
+check('...and the reply names the answers it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
+const fifth = mkNode('A stamped question, then four plain ones', 8);
+const fifthBank = mkBank(fifth, [stamp(mc('W0')), mc('W1'), mc('W2'), mc('W3'), mc('W4')]);
+const fifthReply = await submit(fifth, 5, 5, uuidsOf(fifthBank).map((uuid, i) => ({ quizId: fifthBank, index: i, uuid, correct: true })));
+check('...by their places in what was sent, not among the counted ones', JSON.stringify(fifthReply.body?.counted) === '[1,2,3,4]' && fifthReply.body?.proven_total === 4, JSON.stringify(fifthReply.body));
 check('control: four proven answers, all right, pass', r.body?.passed === true && JSON.stringify(evidenceOf(four)) === '[{"score":4,"total":4}]', JSON.stringify(r.body));
 
 // ---- 1c. a veto between the draw and the submission -------------------------

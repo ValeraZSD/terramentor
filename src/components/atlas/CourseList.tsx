@@ -1,7 +1,7 @@
 import { KeyboardEvent, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Course } from './coursePaths';
-import { CourseSwatch } from './atlasColors';
+import type { CourseSwatch } from './cityLook';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import OwnLine from '../ui/OwnLine';
 
@@ -26,7 +26,7 @@ interface Props {
  * the map and the colour key under it. A colour key nobody can act on is
  * decoration, and a select of the same names says nothing about colour or
  * progress — one list does both, so each course is named once, beside the
- * colour the map paints it in and how much of it is finished.
+ * colour the map paints it in and how much of it is proven.
  *
  * A listbox, because that is what it is: one choice out of many, made by
  * pressing a row, with the arrow keys moving between rows and one tab stop for
@@ -93,7 +93,7 @@ export default function CourseList({ courses, value, onChange, swatches }: Props
                             {num(done)}/{num(c.topics)}
                         </span>
                         <span className="sr-only">
-                            {tr("{{done}} of {{count}} topics finished", { done: num(done), count: c.topics })}
+                            {tr("{{proven}} of {{count}} topics proven", { proven: num(done), count: c.topics })}
                         </span>
                     </li>
                 );

@@ -22,8 +22,6 @@ import { errorBody, keptBody, keyed } from './clientError.js';
 
 export const STAGED_TTL_MS = 24 * 60 * 60 * 1000;
 
-const NO_TEXT = /no extractable text/i;
-
 /**
  * Write one extracted document into the vault: the row, its chunks, then the
  * background indexing and (for a PDF) math recovery. The one way a document row
@@ -197,10 +195,8 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
         extracted = await extractText(buffer, originalname);
     } catch (err) {
         // The dialog shows `error`, so it is the learner's version of the
-        // message (a parser bug's own text reads the code back); the no-text
-        // test stays on the original words.
-        const raw = String(err?.message || 'Extraction failed');
-        return { ok: false, title, ...keptBody(err, keyed('Extraction failed')), reason: NO_TEXT.test(raw) ? 'no_text' : 'unreadable' };
+        // message (a parser bug's own text reads the code back).
+        return { ok: false, title, ...keptBody(err, keyed('Extraction failed')), reason: err?.noText ? 'no_text' : 'unreadable' };
     }
     const { text, kind, meta } = extracted;
     // A photo is accepted by the vault (kept as its original, shown as a
@@ -261,6 +257,7 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
     const take = db.transaction(() => {
         const rows = loadStaged(ids);
         if (all && rows.length !== new Set(ids.map(String)).size) throw new StagedClaimedError();
+        const keepAddress = db.prepare('INSERT INTO document_addresses (document_id, url) VALUES (?, ?)');
         for (const row of rows) {
             const gone = db.prepare('DELETE FROM staged_documents WHERE id = ?').run(row.id);
             if (!gone.changes) continue;
@@ -269,6 +266,8 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
                 VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`)
                 .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count);
             const docId = r.lastInsertRowid;
+            const address = pageOf(row.origin);
+            if (address) keepAddress.run(docId, address);
             const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
             chunkText(row.content).forEach((c, i) => insertChunk.run(docId, i, c));
             claimed.set(row.id, { docId: Number(docId), kind: row.file_type });
@@ -280,6 +279,12 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
         else afterPersist(docId, kind);
     }
     return new Map([...claimed].map(([k, v]) => [k, v.docId]));
+}
+
+/** The address of the page or video a staged text was read from; null for a file, a PDF behind a link among them. */
+function pageOf(origin) {
+    const source = linkSource(origin);
+    return source && ['page', 'video'].includes(source.kind) ? source.url : null;
 }
 
 /** A creation's staged files were claimed by another creation while it ran. */

@@ -70,7 +70,7 @@ async function withPlayer(body) {
     const stubs = {
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => (globalThis.__drillWords?.[k] ?? k).replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')) });
             export const initReactI18next = { type: '3rdParty', init() { } };`,
-        'api': 'export const api = {}; export const newAttemptId = () => "attempt";',
+        'api': 'export const api = {}; export const newAttemptId = () => "attempt"; export const setSignedOutHandler = () => {}; export const EVIDENCE_CHANGED = "evidence";',
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
         'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', null, content); }`,
         // The "This is wrong" flag pulls in the app store and Modal; the timer
@@ -468,7 +468,7 @@ section('A drill keeps its last full round');
     const launcher = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillLauncher.tsx', import.meta.url)), 'utf8');
     const modal = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillModal.tsx', import.meta.url)), 'utf8');
     check('the round is recorded WITH its key and its items', /drillKey: spec\.key/.test(modal) && /items: result\.items/.test(modal)
-        && /recordDrillResult\(nodeId, round\.score, round\.total, round\.drillKey, round\.items, round\.id[,)]/.test(modal));
+        && /giveAnswer\(\{\s*kind: 'drill'[\s\S]{0,300}?score: result\.correct, total: result\.total, attemptId: id,/.test(modal));
     check('the launcher reads the stored score back', /api\.getDrillScores\(spec\.nodeId\)/.test(launcher));
 }
 

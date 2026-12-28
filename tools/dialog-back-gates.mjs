@@ -74,6 +74,7 @@ const bundle = (await esbuild.build({
             import Modal from './src/components/Modal';
             import ConfirmDialog from './src/components/ConfirmDialog';
             import NewProjectModal from './src/components/NewProjectModal';
+            import CreationRunHost from './src/components/creation/CreationRunHost';
             import { useRouterStoreSync } from './src/hooks/useRouterStoreSync';
             import { Select } from './src/components/ui/Select';
             import { createElement as h, act, useState, StrictMode } from 'react';
@@ -101,6 +102,7 @@ const bundle = (await esbuild.build({
                         h('button', { type: 'button', id: 'go', onClick: () => { navigate('/atlas'); close(); } }, 'Go elsewhere'),
                         h('button', { type: 'button', id: 'stay', onClick: () => navigate('/atlas') }, 'Go elsewhere, staying open')),
                     h(NewProjectModal, { isOpen: spec.nc, draft: spec.draft, onClose: () => { log.push('nc-close'); set(s => ({ ...s, nc: false })); } }),
+                    h(CreationRunHost),
                     h(ConfirmDialog));
             }
             // StrictMode, as the app mounts: its development double-run of
@@ -123,6 +125,8 @@ w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
 w.IS_REACT_ACT_ENVIRONMENT = true;
 w.MessageChannel = MessageChannel;
+// Without one React listens for the webkit name of an animation's end.
+w.AnimationEvent = class extends w.Event { };
 w.HTMLElement.prototype.scrollIntoView = function () { };
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 const discarded = [];   // staged ids let go
@@ -452,6 +456,12 @@ await block(async () => {
 await block(async () => {
     await openTyped();
     await press('Create with AI');
+    // The form goes once the run's screen stands over it: here no picture comes,
+    // so plain water does, and jsdom plays no animation to its end.
+    for (let i = 0; i < 12 && !log.length; i++) {
+        await settle();
+        await act(async () => { body().querySelector('[data-creation-screen] > [data-plain-water]')?.dispatchEvent(new w.AnimationEvent('animationend', { bubbles: true })); });
+    }
     const createdLog = logged();
     check('Create with AI closes without asking', !asking() && createdLog === 'nc-close', { asking: !!asking(), log: createdLog });
     check('and the creation went out', created.some(c => c.name === 'Knots'), created.map(c => c.name));

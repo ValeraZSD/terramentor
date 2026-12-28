@@ -10,10 +10,12 @@ import { Button } from '../ui/Button';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Radio from '../ui/Radio';
 import SegmentedControl from '../ui/SegmentedControl';
+import { useSaidInView } from './StepBar';
 import ModelPicker from '../ModelPicker';
 import { DEFAULT_OLLAMA_URL } from '../settings/aiDefaults';
 import PrivacyNote from './PrivacyNote';
 import { isOpenRouter, isReady, keySavedFor, wayOf, type Way } from './modelWay';
+import { failureText } from '../../utils/failureText';
 
 /**
  * The welcome screen's model step: which model teaches, and how it is reached.
@@ -61,6 +63,7 @@ export default function ConnectModel({ onStatus }: {
     const [model, setModel] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const said = useSaidInView<HTMLParagraphElement>(error);
 
     // The "key" card's fields.
     const [baseUrl, setBaseUrl] = useState(OPENROUTER_URL);
@@ -118,7 +121,7 @@ export default function ConnectModel({ onStatus }: {
     const run = async (job: () => Promise<void>) => {
         setBusy(true);
         setError(null);
-        try { await job(); } catch (e: any) { setError(e?.message || t("Something went wrong")); } finally { setBusy(false); }
+        try { await job(); } catch (e: any) { setError(failureText(e, t("Something went wrong"))); } finally { setBusy(false); }
     };
 
     const connect = () => run(async () => {
@@ -167,8 +170,9 @@ export default function ConnectModel({ onStatus }: {
 
     const chooseModel = (id: string) => {
         setModel(id);
+        setError(null);
         const key = status?.provider === 'ollama' ? 'ai_model' : 'ai_openai_model';
-        api.setSetting(key, id).catch(e => setError(e?.message || t("Could not save the model")));
+        api.setSetting(key, id).catch(e => setError(failureText(e, t("Could not save the model"))));
     };
 
     if (!loaded) {
@@ -324,7 +328,7 @@ export default function ConnectModel({ onStatus }: {
             )}
 
             {error && (
-                <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
+                <p ref={said} role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
             )}
 
             {ready && (
@@ -354,12 +358,10 @@ export default function ConnectModel({ onStatus }: {
 
             <PrivacyNote>
                 {way === 'local'
-                    ? (webOn
-                        ? t("With a model on this computer, lessons and answers are written here.")
-                        : t("With a model on this computer, your studying does not leave it."))
+                    ? t("With a model on this computer, lessons and answers are written here.")
                     : t("Your key is stored on this computer and sent only to the address it was saved for. For each lesson, question or chat turn, the text the model needs (the topic, your profile, your question) goes to that provider, under their terms.")}
                 {/* Its own line, so it is not read as more of the same. */}
-                {webOn && <span className="block mt-1.5">{t("When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. If you prefer, you can switch this off at any time in Settings → Web & research.")}</span>}
+                {webOn && <span className="block mt-1.5">{t("When an answer needs something looked up, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub. If you prefer, you can switch this off at any time in Settings → Web & research. Photos for answers are looked up on Wikimedia Commons under the same switch.")}</span>}
             </PrivacyNote>
         </div>
     );

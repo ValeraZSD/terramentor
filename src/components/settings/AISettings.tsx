@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
+import { refreshTalk } from '../talk/talk';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
 import { Button } from '../ui/Button';
@@ -194,6 +195,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     // Shared with the Model jobs panel: a provider change re-probes it.
     const emb = useEmbeddingStatus();
     const { loadEmbStatus } = emb;
+    const snapshotTaken = useRef(false);
 
     // Initial load
     //
@@ -213,6 +215,13 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     useEffect(() => {
         if (!snapshot) return;
         if (!snapshot.ok) { setSettingsLoaded(true); return; }
+        // Read again, only the switch can have moved: the assistant never picks a model.
+        if (snapshotTaken.current) {
+            aiEnabledRef.current = (snapshot.values.ai_enabled ?? 'true') === 'true';
+            setAiEnabled(aiEnabledRef.current);
+            return;
+        }
+        snapshotTaken.current = true;
         loadAISettings(snapshot.values);
     }, [snapshot]);
 
@@ -449,8 +458,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const handleToggleAI = () => {
         const next = !aiEnabledRef.current;
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
-            .then(() => announceAI())
-            .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));
+            .then(() => { announceAI(); void refreshTalk(); })
+            .catch((e: any) => addToast('error', tr("That wasn't saved"), e?.message));
     };
 
     // The models list doubles as the picker for both providers; each provider
@@ -480,7 +489,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             for await (const progress of api.pullModel(modelToInstall)) {
                 setInstallProgress(progress);
                 if (progress.error) {
-                    setInstallError(serverText(progress) ?? progress.error);
+                    setInstallError(failureText(new Error(serverText(progress) ?? progress.error), tr("That did not go through. Try again.")));
                     break;
                 }
                 if (progress.done) {
@@ -505,8 +514,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 }
             }
         } catch (e: any) {
-            setInstallError(e.message);
-            addToast('error', tr("Failed to install model"), e.message);
+            setInstallError(failureText(e, tr("That did not go through. Try again.")));
+            addToast('error', tr("The model wasn't installed"), e.message);
         } finally {
             setInstalling(false);
             setInstallingModelId(null);
@@ -525,7 +534,6 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
         try {
             await api.deleteModel(modelName);
-            addToast('success', tr("Model \"{{modelName}}\" deleted", { modelName }));
             // The saved name of a model that is gone is kept by the reconcile
             // effect (it never invents a model), so the one in use is cleared
             // here: the field then asks for a model, and no call goes out
@@ -537,7 +545,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             }
             await loadModels();
         } catch (e: any) {
-            addToast('error', tr("Failed to delete model"), e.message);
+            addToast('error', tr("The model wasn't removed"), e.message);
         }
     };
 
@@ -578,7 +586,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         // most needs it. Folded, read once.
                         more={
                             <Explain summary={tr("Where your data goes")}>
-                        {tr("Whatever you connect here is the only place this app sends your studying. With a hosted model, the text a lesson or a chat turn needs (your learner profile included) goes to that company under your own key, and nowhere else; with a model on this machine, nothing leaves it.")}
+                        {tr("The model you connect here gets the text a lesson or a chat needs, including what you wrote in About you. A model on this computer keeps that text on it. Web searches send words from your topics and questions to search sites; you can turn them off. If you turn on sync, your library is also copied to the server you sync with.")}{' '}{tr("Talks with the tutor and the screen teacher go to Google through your Gemini key, even with a model on this machine. Both are off until you turn them on.")}
                             </Explain>
                         }
                     />
@@ -591,7 +599,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         {/* Where the server sets the model there is nothing to
                             head: the panel's one line stands alone. */}
                         {!modelFixed && (
-                            <div className="mb-stack px-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <div className="mb-stack flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                                 <h2 className="text-help font-semibold text-secondary">{tr("Connections")}</h2>
                                 <span id="ai-connection-state" role="status">{connectionState}</span>
                             </div>
@@ -761,7 +769,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         </div>
                                     )}
                                     {installError && !installingModelId && (
-                                        <p className="mt-2 px-3 py-2 rounded-lg bg-danger-soft border border-danger-line text-sm text-danger">
+                                        <p className="mt-2 px-3 py-2 rounded-lg bg-warning-soft border border-warning-line text-sm text-warning">
                                             {installError}
                                         </p>
                                     )}
@@ -791,7 +799,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             {/* Every kind the tutor may draw, with a switch each. */}
             <SubPage id="visuals" active={active}>
                 <section id={settingTargetId('visuals')}>
-                    <VisualKindsPanel active={active && sub === 'visuals'} />
+                    <VisualKindsPanel active={active && sub === 'visuals'} model={snapshot?.ok ? currentModel : ''} />
                 </section>
             </SubPage>
 

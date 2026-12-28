@@ -1,6 +1,9 @@
+import type { TimeLeft } from '../server/timeLeft.js';
+import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { ModelIdentity } from './utils/modelNames';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
@@ -8,17 +11,25 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
-import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
+import type { WaitingAnswer } from './offline/answerStore';
+import { readServerClock } from './offline/serverClock';
+import { noteTopic } from './offline/topicNames';
+import { noteSource } from './offline/fromDevice';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import type { Cover, FoundLabel, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
+import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
+import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
+import type { Citation, OpenedPassage } from './types';
 
 const BASE = '/api';
 
@@ -43,7 +54,15 @@ export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
     onReauthRequired = fn;
 }
 
+// Told of every such reply, whoever handles it: what this device keeps of the
+// courses is shut (src/offline/courses.ts).
+let onSignedOut: (() => void) | null = null;
+export function setSignedOutHandler(fn: () => void) {
+    onSignedOut = fn;
+}
+
 function authRequired(body: Record<string, unknown> | null | undefined) {
+    onSignedOut?.();
     // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
     if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
     onAuthRequired?.();
@@ -69,12 +88,22 @@ function clientTimeZone(): string | undefined {
 }
 
 /**
+ * Answers a read from a course kept on this device when the computer does not
+ * (src/offline/deviceReplies.ts registers it). Null: not one it could answer.
+ */
+type DeviceReplies = (url: string, init: RequestInit & { headers: Headers }, network: (signal?: AbortSignal) => Promise<Response>) => Promise<Response> | null;
+let onDevice: DeviceReplies | null = null;
+export function setDeviceReplies(fn: DeviceReplies | null) {
+    onDevice = fn;
+}
+
+/**
  * `fetch` for this app's API, carrying the device's zone (server/studyDay.js):
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
+function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -82,29 +111,36 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    return fetch(url, { ...init, headers }).then(
+    const network = (signal = init.signal) => fetch(url, { ...init, headers, signal }).then(
         (res) => {
-            if (answeredByServer(res)) noteAnswered();
+            if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
         (err) => {
-            if (!init.signal?.aborted) {
+            if (!signal?.aborted) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
             throw err;
         },
     );
+    return (init.own ? null : onDevice?.(url, { ...init, headers }, network)) ?? network();
 }
+
+/**
+ * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself.
+ * `own`: only the computer's word will do, not that of a course kept on this device.
+ */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown>; own?: boolean };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
-function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+function request<T>(url: string, options?: RequestOptions): Promise<T> {
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -135,6 +171,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
         // A proxy in front of the server answering for it (`answeredByServer`):
         // the same as no answer to every caller.
         if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
+        options?.seen?.(res);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -165,7 +202,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
 
         let body: T;
         try {
-            body = await res.json();
+            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -178,7 +215,9 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
             }
             throw err;
         }
-        noteEvidenceWrite(url, options?.method);
+        noteEvidenceWrite(url, options);
+        // Back while this device's reply was being read: no screen would ask the computer any more.
+        if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
     } finally {
         clearTimeout(timeoutId);
@@ -191,13 +230,15 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
  * answer given beside it shows without reopening the topic. A placement
  * probe's finish applies its seeds and a DELETE of the placement withdraws them.
  */
-const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
+const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|covered-pictures\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
+/** The event's detail, where this page wrote it: what was sent, and where. */
+export interface EvidenceWrite { path: string; body?: unknown }
 
 /** After a successful write: tell the evidence readers if it was evidence. */
-function noteEvidenceWrite(url: string, method?: string) {
-    const m = method?.toUpperCase();
-    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+function noteEvidenceWrite(url: string, options?: RequestInit) {
+    const m = options?.method?.toUpperCase();
+    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new CustomEvent<EvidenceWrite>(EVIDENCE_CHANGED, { detail: { path: url, body: options?.body } }));
 }
 
 /** How far a quiz being written and checked is, in questions. */
@@ -221,6 +262,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;
@@ -604,13 +647,20 @@ export interface CreationTrack {
     topicsTotal: number | null;
     topicsExact: boolean;
     linksOn: boolean;
-    /** Milliseconds left, or null while the run cannot yet say (never a guess). */
+    /** The number of topics to say: rounded and calm until it is exact. */
+    topicsAbout: { n: number; exact: boolean } | null;
+    /** The raw estimate, or null while the run cannot yet say (never a guess). It jumps; show `left`. */
     etaMs: number | null;
     /** What is left after the call in flight — a countdown never dips under it. */
     etaFloorMs: number | null;
+    /** What a person is shown: read with `leftAt`, `noteAt`, `lateAt` (server/timeLeft.js). Null while estimating. */
+    left: TimeLeft | null;
     etaMeasured: boolean;
-    fraction: number | null;
+    /** The part of the topics written, for the bar; never goes back. */
+    share: number | null;
     activeMs: number;
+    /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
+    carriedOn?: boolean;
     at: number;
 }
 
@@ -642,7 +692,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null; citations?: Citation[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -812,6 +862,11 @@ async function* streamChatSse(
                 cancelled: !!json.cancelled,
                 content: typeof json.content === 'string' ? json.content : null,
                 actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+                answeredBy: json.answeredBy ?? null,
+                settingsBefore: json.settingsBefore ?? null,
+                // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
+                photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
+                citations: Array.isArray(json.citations) ? json.citations as Citation[] : null,
             });
             return;
         }
@@ -897,9 +952,50 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
 // One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
 export { newAttemptId };
 
+function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
+    for (const c of cards) noteTopic(c.node_id, c.node_uuid);
+    return cards;
+}
+
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
+
+/** What the cover editor saves: the drawing, and what every card of the picture shares. */
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string; /** The one the edit was made on: a save on an older one is refused. */ revision?: string }
+/** A picture with covered parts and the card each part has. */
+export interface CoverSet extends CoverSetEdit {
+    set: string;
+    cardId: number;
+    nodeId: number;
+    projectId: number;
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
+    cards: { id: number; n: number; name: string; reviews: number }[];
+    /** The highest number the picture ever gave a part, removed ones included. */
+    highest: number;
+}
+
+/** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
+export interface FoundPicture {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    /** The archive's name. */
+    source: string;
+    credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
+    /** The topic has cards from it already. */
+    used: boolean;
+}
 
 export const api = {
     /** Selectable study languages. Served from server/language.js so the catalog
@@ -976,7 +1072,8 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
+    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+        .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
     /** A topic's Overview (a note's Material) and notes, which the outline leaves out. */
@@ -1019,7 +1116,9 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
+    // `stays`: this page waits for the new version and loads it, so the window
+    // it is in need not be closed and opened again.
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST', body: JSON.stringify({ stays: true }) }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 
@@ -1080,9 +1179,40 @@ export const api = {
         for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
     },
 
-    getSettings: () => request<Record<string, string>>('/settings'),
+    /** Talking with the tutor (Labs): its switch, whether a Gemini key is saved, the talk running. */
+    talkStatus: () => request<TalkStatus>('/talk'),
+    /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
+    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal, page: LearnerPage | null) =>
+        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId, page }), timeout: 45000, signal }),
+    /** The learner went to another page while the talk goes on. */
+    talkPage: (id: string, page: LearnerPage) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/page`, { method: 'POST', body: JSON.stringify({ page }) }),
+    /** `keepalive`: the end sent as the page goes away outlives the page. `heard`, here and below: how much of
+     *  the tutor's voice the page has played, in ms; null when it cannot tell. */
+    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false, heard: number | null = null) =>
+        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ heard }), keepalive }),
+    /** Ends the talk another page or device runs: the one the `busy` answer named, not one begun since. */
+    talkEndRunning: (talk: number | null) => request<{ ok: true }>('/talk/end', { method: 'POST', body: JSON.stringify({ talk }) }),
+    talkStop: (id: string, heard: number | null) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ heard }) }),
+    /** A turn typed instead of said. */
+    talkSay: (id: string, text: string, heard: number | null) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text, heard }) }),
+    /** Microphone sound (16 kHz 16-bit) captured in `epoch`; a lost piece is not sent again. */
+    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal, heard: number | null = null) =>
+        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}${heard === null ? '' : `&h=${heard}`}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
+    /** The talk's events, as `liveEvents` reads the screen teacher's. */
+    talkEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<TalkEvent> {
+        const res = await apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/events`, { signal }, true);
+        if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
+        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as TalkEvent;
+    },
+
+    /** As the computer has them: a form filled from an older copy would save that copy. `here`: a downloaded course's will do. */
+    getSettings: ({ here = false } = {}) => request<Record<string, string>>('/settings', { own: !here }),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
+
+    /** The background section is open: the server gets this photo's looks ready
+     *  to be redrawn in any colour (server/pagePhotoWorker.js). */
+    warmPagePhoto: (id: string, dark: boolean) => apiFetch(`${BASE}/page-photo/${id}/warm?dark=${dark ? 1 : 0}`, { method: 'POST' }),
 
     /** Your photo behind the page (Settings → Appearance → Background), sent
      *  already redrawn (`prepareImage`). Resolves with the id the setting
@@ -1174,8 +1304,13 @@ export const api = {
     syncNow: () => request<{ ok?: boolean; refused?: string }>('/sync-client/now', { method: 'POST' }),
     syncFocus: () => request<{ ok: boolean }>('/sync-client/focus', { method: 'POST' }),
     syncDisconnect: () => request<SyncState>('/sync-client/disconnect', { method: 'POST', timeout: 20000 }),
+    /** The computers that sync with the same account; the computer asks the server for each read. */
+    getSyncComputers: () => request<SyncComputers>('/sync-client/computers', { timeout: 15000 }),
     getSyncKept: () => request<{ kept: SyncKeptItem[] }>('/sync-client/kept'),
-    forgetSyncKept: (id: number) => request<{ ok: boolean }>(`/sync-client/kept/${id}`, { method: 'DELETE' }),
+    /** An entry is named by its number and its time: the computer uses a freed number again. */
+    forgetSyncKept: (item: SyncKeptItem) => request<{ ok: boolean }>(`/sync-client/kept/${item.id}?at=${encodeURIComponent(item.keptAt)}`, { method: 'DELETE' }),
+    restoreSyncKept: (item: SyncKeptItem) =>
+        request<SyncRestoreResult>(`/sync-client/kept/${item.id}/restore`, { method: 'POST', body: JSON.stringify({ keptAt: item.keptAt }) }),
     /** A server of the person's own (`/connect`): may a computer connect to this library. */
     getSyncConnectInfo: () => request<{ available: boolean; owner?: boolean; name: string }>('/sync/connect/info'),
     /** The owner pressed Connect: a one-time code for that computer, and where the browser takes it. */
@@ -1197,7 +1332,23 @@ export const api = {
     // server only assembles the prompt text and, later, merges the reply the
     // learner brings back.
     /** The study week and pace a new course with a deadline is sized with. */
-    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null }>('/pace/new-course'),
+    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null; daysOff: { first: string; last: string }[] }>('/pace/new-course'),
+
+    // Days off, and the reviews shared out after days away (server/routes/breaks.js).
+    // Every write answers with the whole view.
+    getBreaks: () => request<BreaksData>('/breaks'),
+    previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
+    /** `without`: ids taken out in the same write. With no dates, only that. */
+    addDaysOff: (first?: string, last?: string, without?: number[]) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last, without }) }),
+    /** `whole`: Undo. Otherwise the days of it that passed stay days off. */
+    removeDaysOff: (id: number, whole = false) => request<BreaksData>(`/breaks/${id}${whole ? '?whole=1' : ''}`, { method: 'DELETE' }),
+    endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),
+    studyOnDayOff: (id: number) => request<BreaksData>(`/breaks/${id}/study`, { method: 'POST' }),
+    previewSpread: (days: number) => request<CatchUpChoice | null>(`/breaks/spread?days=${days}`),
+    spreadReviews: (days: number) => request<BreaksData>('/breaks/spread', { method: 'POST', body: JSON.stringify({ days }) }),
+    /** Back to the plan stored before (`to`), while `from` is still the one in force. */
+    undoSpread: (from: string, to: string) => request<BreaksData>('/breaks/spread/undo', { method: 'POST', body: JSON.stringify({ from, to }) }),
+    reviewMoreToday: () => request<BreaksData>('/breaks/more', { method: 'POST' }),
     outlineBrief: (fields: OutlineBriefFields) =>
         request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
     authoringPhases: (projectId: number) =>
@@ -1233,8 +1384,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -1318,6 +1469,10 @@ export const api = {
     getProjectCompletion: (projectId: number) =>
         request<ProjectCompletion>(`/projects/${projectId}/completion`),
 
+    /** The course as a dated walk, for the globe on that screen. */
+    getCompletionScene: (projectId: number) =>
+        request<CompletionScene>(`/projects/${projectId}/completion/scene`),
+
     /** "I have seen the summary." Does NOT change the project's status — moving
      *  it to Completed is a separate decision, made with a separate button. */
     markCompletionSeen: (projectId: number) =>
@@ -1327,7 +1482,7 @@ export const api = {
         request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards`),
 
     getDueFlashcards: (projectId: number) =>
-        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`),
+        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`).then(noteCardTopics),
 
     // ---- deck projects ------------------------------------------------------
     //
@@ -1654,7 +1809,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { id: json.id, questions: json.questions };
         }
@@ -1675,7 +1830,13 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{
+            size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[];
+            /** The smallest check the server judges; an older one does not say. */
+            minQuestions?: number;
+            /** Drawn on this device: so many of the bank only the computer can mark, and they are left out. */
+            needsComputer?: number;
+        }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 
@@ -1729,6 +1890,23 @@ export const api = {
     /** `false` brings the checklist back (the Undo on its dismissal). */
     dismissOnboarding: (dismissed = true) =>
         request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
+
+    /**
+     * A card the learner wrote, with its files, in one request. `existed`: the
+     * topic had this very card already. Rejects with `same`, the card that is
+     * there, when only the answer differs; `again` adds it all the same.
+     */
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(card));
+        for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        if (res.ok) return res.json();
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
+        throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
+    },
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
@@ -1834,9 +2012,26 @@ export const api = {
     applyAssistantOutline: (body: { projectId: number; ops: OutlineOp[]; stamp: string; source?: string | null }) =>
         request<{ id: number; steps: OutlineStep[]; created: number[] }>('/assistant/outline', { method: 'POST', body: JSON.stringify(body) }),
 
+    /** Make a change to a setting or a search link the assistant prepared; one that no
+     *  longer fits what is there is a 409 with the change as it stands in `data.change`. */
+    applyAssistantSetting: (change: AssistantChange) =>
+        request<{ change: AssistantChange }>('/assistant/settings', { method: 'POST', body: JSON.stringify(change) }),
+
+    /** Apply was pressed on a setting an answer named and the server held back: what it replaced, kept with the message until it is `undone`. */
+    noteSettingPressed: (body: { messageId: number; key: string; was: string | number; undone?: boolean }) =>
+        request<{ noted: boolean }>('/assistant/settings/pressed', { method: 'POST', body: JSON.stringify(body) }),
+
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
+
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
 
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {
@@ -1878,25 +2073,6 @@ export const api = {
     findNodeResources: (nodeId: number) =>
         request<{ added: number; resources: Resource[] }>(`/ai/nodes/${nodeId}/find-resources`, {
             method: 'POST',
-        }),
-
-    // Record a completed practice-drill round as mastery evidence for the node.
-    // Tagged `drill` server-side: feeds the BKT retention estimate + decay timer
-    // but never the completion gate's raw-assessment clause (practice ≠ proof).
-    // `items` names each answer (`drillItemKey`), so a reported item can be
-    // taken out of this round again.
-    // `attemptId`: one per round, the same on a resend (a round kept on the
-    // device while the computer was gone), so the round is written once.
-    // `answers`: beside `items`, what each was answered and its answer clock (the answer record).
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string,
-        answers?: { responses?: string[]; timings?: (AnswerTiming | null)[] }) =>
-        request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
-            method: 'POST',
-            body: JSON.stringify({
-                score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}),
-                ...(items?.length && answers?.responses ? { responses: answers.responses } : {}),
-                ...(items?.length && answers?.timings ? { timings: answers.timings } : {}),
-            }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -2183,7 +2359,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { count: json.count, ids: json.ids };
         }
@@ -2192,10 +2368,9 @@ export const api = {
 
     getFlashcards: (nodeId: number) => request<Flashcard[]>(`/ai/flashcards/${nodeId}`),
 
-    // `rating`, `undo_review` and `undo_of` are not card columns: they tell the
-    // endpoint to append to, or take back from, the review log (see
-    // src/utils/srs.ts). A stale undo is refused with `data.conflict`.
-    updateFlashcard: (id: number, data: Partial<Flashcard> & { rating?: number; undo_review?: boolean; undo_of?: string }) =>
+    // What is on the card. A rating and its undo go to the same address as
+    // answers (`offline/ratings.ts`).
+    updateFlashcard: (id: number, data: Partial<Flashcard>) =>
         request<Flashcard>(`/ai/flashcards/${id}`, {
             method: 'PUT',
             body: JSON.stringify(data)
@@ -2214,6 +2389,45 @@ export const api = {
     resetMasteryParams: () => request<{ ok: boolean }>('/mastery/params', { method: 'DELETE' }),
 
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
+
+    // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
+    /** `attempt` names the picture on the page, so a save sent again makes no second set. */
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number; removedIds?: number[] }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { status: res.status });
+        }
+        return res.json();
+    },
+    findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+    foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
+    foundPicture: async (id: string): Promise<Blob> => {
+        const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
+        if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
+        return res.blob();
+    },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    /** The labels of a picture, found on this machine (server/labelFinder.js). */
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const form = new FormData();
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
+        return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
+    updateCoverSet: (cardId: number, data: CoverSetEdit) =>
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents
     uploadDocument: (data: { nodeId?: number; projectId?: number; title: string; content: string; fileType?: string }) =>
@@ -2306,6 +2520,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2351,6 +2568,9 @@ export const api = {
         for (const e of entries) q.append('entry', e);
         return request<CitedDocument[]>(`/documents/cited?${q}`);
     },
+    // The document a citation points at, open at its words.
+    openPassage: ({ doc, from = 0, to, text = '', begins = '' }: Citation) =>
+        request<OpenedPassage>('/documents/passage', { method: 'POST', body: JSON.stringify({ doc, from, to, text, begins }) }),
 
     deleteDocument: (id: number) => request<{ success: boolean }>(`/documents/${id}`, { method: 'DELETE' }),
 
@@ -2384,6 +2604,26 @@ export const api = {
      *  false when it publishes no such list (a local engine). */
     getEmbeddingModels: () =>
         request<{ provider: string; available: boolean; models: string[] }>('/embeddings/models'),
+
+    // Answers that may come late (src/offline/answerSender.ts, server/answerTime.js).
+    /** One answer under its own name. `said` gets the server's word on it, or null, even when the body does not arrive. */
+    sendAnswer: (answer: Pick<WaitingAnswer, 'method' | 'path' | 'body' | 'zone'>, name: string, said: (word: string | null) => void, keepalive = false) =>
+        request<unknown>(answer.path, {
+            method: answer.method,
+            headers: { 'Content-Type': 'application/json', 'X-Answer': name, ...(answer.zone ? { 'X-Time-Zone': answer.zone } : {}) },
+            body: JSON.stringify(answer.body),
+            seen: (res) => said(res.headers.get('X-Answer-Outcome')),
+            keepalive,
+        }),
+    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
+    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
+        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+            headers: tag ? { 'If-None-Match': tag } : {},
+            timeout: 120_000,
+            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+        }).catch((err) => { if (err?.status === 304) return null; throw err; }),
+    /** The build on the server's disk, and which late answers it can date. */
+    getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
 
     // The study clock (src/hooks/useStudyClock.ts, server/studyTime.js).
     /** One flush of counted time. `keepalive` lets it outlive the page that sent it. */
@@ -2495,14 +2735,18 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
     // Name a region by hand, or hand it back to the map. Addressed by the
-    // region's member-set signature, because a region has no id that survives a
-    // rebuild. Both invalidate the atlas server-side, so the next load draws it.
+    // region's signature, which it keeps while it grows. Both invalidate the
+    // atlas server-side, so the next load draws it.
     renameAtlasRegion: (signature: string, label: string, size?: number) =>
         request<{ label: string; labelSource: 'user' }>(`/atlas/regions/${signature}/name`, {
             method: 'PUT',
@@ -2533,7 +2777,10 @@ export const api = {
             params.set('practice', String(practice.nodeId));
             params.set('rounds', String(practice.rounds));
         }
-        return request<FeedResponse>(`/feed?${params.toString()}`);
+        return request<FeedResponse>(`/feed?${params.toString()}`).then((page) => {
+            for (const [id, uuid] of Object.entries(page.topics ?? {})) noteTopic(Number(id), uuid);
+            return page;
+        });
     },
 
     // The day's header without its stream: a plan changed from Today redraws its deadline.
@@ -2581,9 +2828,9 @@ export const api = {
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
 
-    // A topic's questions asked before its first part: recorded once, never evidence.
-    recordPreQuestions: (nodeId: number, body: { outcome: 'answered' | 'skipped'; items: { ref: string; correct: boolean | null }[] }) =>
-        request<{ ok: true; duplicate?: true }>(`/feed/nodes/${nodeId}/pre-questions`, { method: 'POST', body: JSON.stringify(body) }),
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
 
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
@@ -2619,23 +2866,6 @@ export const api = {
             body: JSON.stringify({ original, repaired }),
         }),
 
-    consumeFeedCard: (payload: {
-        key: string;
-        kind: 'lesson' | 'question' | 'recall' | 'reask';
-        feedItemId?: number | null;
-        nodeId?: number;
-        result?: FeedConsumeResult;
-        /** One per presentation of the card; the same again on a retry (`newAttemptId`). */
-        attemptId?: string;
-        /** A bank question's uuid: its key's position moves when the bank does. */
-        uuid?: string;
-        /** The answer clock, read when the answer was given. */
-        timing?: AnswerTiming;
-    }) => request<{ ok: boolean; duplicate?: boolean; stats: FeedStats }>('/feed/consume', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-    }),
-
     // PAPER PRACTICE (work by hand, photograph, get marked — server/paper.js)
 
     // Whether a vision model the server actually trusts is available. Asked
@@ -2664,7 +2894,7 @@ export const api = {
             throw new Error(msg);
         }
         const graded = await res.json();
-        noteEvidenceWrite(`/paper/${feedItemId}/grade`, 'POST');
+        noteEvidenceWrite(`/paper/${feedItemId}/grade`, { method: 'POST' });
         return graded;
     },
 
@@ -2677,7 +2907,7 @@ export const api = {
             { method: 'POST', body: JSON.stringify({ metCount, ...(timing ? { timing } : {}) }) },
         ),
 
-    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
+    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due').then(noteCardTopics),
 
     /** The ledger behind the feed header's chips — see server/today.js. */
     getTodayActivity: (date?: string) =>

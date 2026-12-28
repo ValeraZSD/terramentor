@@ -809,7 +809,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     const rstubs = {
         store: `export const themeKeyOf = (theme, tint) => theme + ':' + tint;
             export const useStore = Object.assign(() => undefined, {
-                getState: () => ({ theme: 'light', themeTint: '', accentColor: '#0e7490' }),
+                getState: () => ({ theme: 'light', themeTint: '', pageTint: '', accentColor: '#0e7490' }),
                 subscribe: () => () => { },
             });`,
         api: `export const api = {
@@ -898,7 +898,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     rebuild?.click();
     await tick(60);
     check('a rebuild that fails when it runs leaves the working widget on screen', stage.querySelector('iframe') === shown, 'the frame was replaced');
-    check('…and says why next to the button', /boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
+    check('…and says so next to the button, without the program\'s words', /couldn't be rebuilt, so the old one stays/.test(stage.textContent) && !/boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
     check('…and the button is usable again', rebuild && !rebuild.disabled);
     check('…and the server is told the stored build does not run, with the runtime error',
         reports.length === 1 && reports[0][0] === 'widget' && reports[0][1] === spec && /boom at runtime/.test(reports[0][2]),

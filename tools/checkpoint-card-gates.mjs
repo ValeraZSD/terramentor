@@ -18,7 +18,7 @@
 //   3. a drill round played above it is asked about once its write resolved;
 //   4. a card drawn again after another screen asks again, done or not.
 //
-// The paper exercise card beside it in the feed (Retake opens the file picker;
+// The paper exercise card beside it in the feed (Retake photo opens the file picker;
 // the worked solution stays on screen after a self-mark) is mounted the same
 // way. What the card says in each state: `finish-topic-gates.mjs`.
 //
@@ -26,7 +26,7 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -62,8 +62,13 @@ const stubs = {
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });
         export const initReactI18next = { type: '3rdParty', init() { } };`,
     // noteAnswerSaved as the real store has it: bump the topic's count, tell
-    // every subscriber (the card re-reads on the bump).
+    // every subscriber (the card re-reads on the bump), and its call for a
+    // drill the server has.
     'store': `import { useSyncExternalStore } from 'react';
+        import { onAnswerSettled } from './src/offline/answerSender';
+        onAnswerSettled(({ answer, outcome }) => {
+            if (outcome === 'recorded' && answer.kind === 'drill') useStore.getState().noteAnswerSaved(Number(answer.path.split('/')[2]));
+        });
         const g = globalThis;
         g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, setEndCardFilled() { }, openMasteryGate() { }, skipNode: async () => true,
             noteAnswerSaved(id) {
@@ -75,6 +80,7 @@ const stubs = {
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const setSignedOutHandler = () => { };
         export const EVIDENCE_CHANGED = 'evidence-changed';
         let attempts = 0; export const newAttemptId = () => 'a'.repeat(31) + (++attempts % 10);`,
     // The player plays one full round as soon as it mounts.
@@ -315,7 +321,8 @@ if (CheckpointCard && DrillModal) {
         practiceRight: 4, practiceTotal: 4, practiceLifted: true, eligible: false, borrowedEstimate: false, borrowedFrom: null, gateMode: 'enforced' };
     globalThis.__api = {
         getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve(afterDrill); },
-        recordDrillResult: () => new Promise(r => { saveDrill = r; }),
+        // The server's word that it has the round comes with its reply.
+        sendAnswer: (_answer, _name, said) => new Promise(r => { saveDrill = (reply) => { said('recorded'); r(reply); }; }),
     };
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -330,6 +337,8 @@ if (CheckpointCard && DrillModal) {
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
     await settle();
     ok('…once written, the card asks for its facts again', asked.includes(64), `${asked.length} request(s)`);
+    const onSettled = readFileSync(join(root, 'src', 'store.ts'), 'utf8').match(/onAnswerSettled\(([\s\S]*?)\n\}\);/)?.[1] ?? '';
+    ok('…which the store asks for when the server has the drill', /outcome === 'recorded'[\s\S]*?answer\.kind === 'drill'\) \{\s*useStore\.getState\(\)\.noteAnswerSaved\(/.test(onSettled), onSettled.slice(0, 200));
     ok('…and says what the practice says', said(host) === 'Your cards and drills are going well: pass the mastery check to prove you know this topic.', host.textContent.slice(0, 200));
     await act(() => r.unmount());
     host.remove();
@@ -361,8 +370,8 @@ if (PracticeCard) {
     let opened = 0;
     const pickerNow = host.querySelector('input[type=file]');
     if (pickerNow) pickerNow.click = () => { opened++; };
-    await act(() => button('Retake')?.click());
-    ok('"Retake" opens the file picker', !!pickerNow && opened === 1, pickerNow ? `${opened} click(s)` : 'no file input on the corner screen');
+    await act(() => button('Retake photo')?.click());
+    ok('"Retake photo" opens the file picker', !!pickerNow && opened === 1, pickerNow ? `${opened} click(s)` : 'no file input on the corner screen');
     await act(() => r.unmount());
     host.remove();
 

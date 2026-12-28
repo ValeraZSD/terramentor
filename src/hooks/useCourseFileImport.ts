@@ -55,7 +55,7 @@ export function useCourseFileImport() {
                 const text = await file.text();
                 const data = JSON.parse(text);
                 if (!data.project?.name || !Array.isArray(data.nodes)) {
-                    addToast('error', t("Invalid course file"), t("Must contain project.name and nodes array."));
+                    addToast('error', t("This isn't a course file"), t("Choose a file that was exported from Terramentor."));
                     return;
                 }
                 newProject = await api.importProject(data);
@@ -76,11 +76,10 @@ export function useCourseFileImport() {
                 if (noRoom) addToast('error', ...noRoom);
             } else if (warnings.length) {
                 addToast('info', t("Imported \"{{name}}\" with {{count}} notes", { name: newProject.name, count: warnings.length }), libraryNotes);
-            } else {
-                addToast('success', t("Course \"{{name}}\" imported successfully!", { name: newProject.name }));
             }
+            // One course that came whole needs no notice: it is the page now open.
         } catch (e: any) {
-            addToast('error', ...fileNotice(t("Import failed"), e));
+            addToast('error', ...fileNotice(t("The import didn't finish"), e));
         } finally {
             setImporting(false);
         }

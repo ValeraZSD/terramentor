@@ -22,8 +22,8 @@
  */
 import db, { NOW_ISO } from './database.js';
 import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
-import { reconcile, settingsForConnection } from './aiConnections.js';
-import { KeyedError, statusError } from './clientError.js';
+import { connectionInUse, reconcile, settingsForConnection } from './aiConnections.js';
+import { aiSentence, KeyedError, statusError } from './clientError.js';
 import { extension } from './extension.js';
 
 /** Every job, in the order the settings screen lists them. */
@@ -180,10 +180,12 @@ export function getFallbackNotes() {
 
 /** One list entry as the settings object a model call reads, or null when its
  *  connection is gone. An entry's own reasoning level replaces the stored one;
- *  '' is automatic (by operation, `effortFor`). */
-function entrySettings(entry) {
+ *  '' is automatic (by operation, `effortFor`). `inUse`: the connection in use
+ *  and its model now, for a read that must not file them (`chainOf`). */
+function entrySettings(entry, inUse = null) {
     if (entry.connectionId == null) return null;
-    const s = settingsForConnection(entry.connectionId, { model: entry.model || undefined });
+    const saved = entry.connectionId === inUse?.id ? inUse.model : undefined;
+    const s = settingsForConnection(entry.connectionId, { model: entry.model || saved });
     if (!s) return null;
     return { ...s, reasoningEffort: entry.effort || '' };
 }
@@ -216,17 +218,22 @@ export function chainFor(job, options = {}) {
     return Object.defineProperty([...changed], 'listsSet', { value: chain.listsSet, enumerable: false });
 }
 
-function chainOf(job, { model = null } = {}, extended = false) {
-    const main = getAISettings();
-    const first = model ? { ...main, model } : main;
-    if (aiEnvOverride()) return stamped([first], job, false);
+function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
     // An entry with no model of its own is "the connection's saved model", and
     // for the connection in use the model picker writes the active rows, not
-    // the row: let the row catch up before it is read.
-    reconcile();
+    // the row: let the row catch up before it is read. Before the settings are
+    // read too: an address typed a moment ago brings its saved key with it.
+    if (!quiet && !aiEnvOverride()) reconcile();
+    const main = getAISettings();
+    // A `quiet` read (the polled status) files nothing: it finds the connection
+    // in use, and the model picked for it, in the active rows themselves.
+    const inUse = quiet ? { id: connectionInUse(), model: main.model } : null;
+    const first = { ...main, ...(model && { model }), ...(inUse && { connectionId: inUse.id }) };
+    if (aiEnvOverride()) return stamped([first], job, false);
     const routes = getJobRoutes();
+    const read = (entry) => entrySettings(entry, inUse);
     const listed = routes[job] || [];
-    const own = listed.map(entrySettings).filter(Boolean);
+    const own = listed.map(read).filter(Boolean);
     if (own.length) return stamped(own, job, true);
     if (listed.length) {
         throw Object.assign(
@@ -236,7 +243,7 @@ function chainOf(job, { model = null } = {}, extended = false) {
             { jobRouteGone: true, job, expose: true },
         );
     }
-    const backups = routes[BACKUPS].map(entrySettings).filter(Boolean);
+    const backups = routes[BACKUPS].map(read).filter(Boolean);
     // Nothing connected: the main model's rows are defaults nobody chose, so
     // the backups alone serve, and with none there is no model to ask. An
     // extension that decides the chain decides this too.
@@ -266,21 +273,64 @@ export function jobReady(job) {
 
 /** The settings a job's first choice runs on: what a check made BEFORE the
  *  call (can it see pictures, does it take native tools) must ask about. */
-export function firstChoice(job, { model = null } = {}) {
+export function firstChoice(job, { model = null, quiet = false } = {}) {
     try {
-        return chainFor(job, { model })[0];
+        return chainFor(job, { model, quiet })[0];
     } catch (err) {
         // A list of removed connections: the call itself refuses with the
         // message; a capability check before it has nothing better to ask.
-        if (err?.jobRouteGone) return getAISettings();
+        // Marked, so nobody names it as the model that answers this job.
+        if (err?.jobRouteGone) return { ...getAISettings(), routeGone: true };
         // Nothing connected: the defaults, marked, never another model name.
         if (err?.noModel) return { ...getAISettings(), unavailable: true, noModel: true };
         // An extension refused every model for now (`unavailable`, or a
         // `final` refusal): the settings the job would use, marked, so a
         // probe answers "no model" instead of failing; the call itself is
         // still refused.
-        if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model }, true)[0], unavailable: true };
+        if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model, quiet }, true)[0], unavailable: true };
         throw err;
+    }
+}
+
+/**
+ * The refusal every call would get now, when an extension holds all models back
+ * (a spent allowance): its sentence, for the status. Null when a call goes out.
+ */
+export function heldBack() {
+    let refusal = null;
+    for (const job of ['conversation', 'courses']) {
+        try { chainFor(job, { quiet: true }); return null; }
+        catch (err) {
+            if (err?.final !== true || err.noModel) return null;
+            refusal = err;
+        }
+    }
+    return refusal && aiSentence(refusal);
+}
+
+/**
+ * Whether a call for `job` started now would be given a model. `jobReady` asks
+ * no extension, so it stays true for one that refuses every model for now (a
+ * spent allowance); this asks it, as the call would. `health` is the check
+ * of the main model's connection: a no decides only for a list with no other
+ * connection on it, since another one is not checked here. A run on one Ollama
+ * model that is not installed is refused before it starts (createProject.js).
+ */
+export function jobOpen(job, health) {
+    if (!jobReady(job)) return false;
+    try {
+        // The saved connection the rows describe now, as the list below reads it:
+        // the one they name can still be the last one used.
+        const main = { ...getAISettings(), connectionId: connectionInUse() };
+        const server = (s) => `${s.provider} ${s.provider === 'ollama' ? s.ollamaUrl : s.baseUrl}`;
+        // Two connections can share an address (a key and a plan), so the saved
+        // one is compared where both have it; an extension's entry may not.
+        const other = (s) => (s.connectionId && main.connectionId ? s.connectionId !== main.connectionId : server(s) !== server(main));
+        const chain = chainFor(job, { quiet: true });
+        const gone = chain.length === 1 && chain[0].provider === 'ollama' && !health.models?.some(m => m.name === chain[0].model);
+        return !!chain[0].model && ((health.available && !gone) || chain.some(other));
+    } catch {
+        return false;
     }
 }
 

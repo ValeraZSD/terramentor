@@ -129,13 +129,6 @@ export function identityOf(rows) {
     return { kind, base, configured: true };
 }
 
-/** The origin the active rows send a key to, or '' when they describe no
- *  hosted model. A key bound anywhere else is not this connection's yet. */
-export function activeKeyOrigin() {
-    const rows = activeRows();
-    return rows.ai_provider === 'openai' ? apiKeyOriginOf(identityOf(rows).base) : '';
-}
-
 /**
  * Has this library connected a model at all? Read from `getAISettings()` (env
  * overrides included). A new install's rows say `ollama` with no model only as
@@ -152,7 +145,8 @@ const sameAddress = (a, b) => {
     return normalizeOpenAIBaseUrl(a) === normalizeOpenAIBaseUrl(b);
 };
 function matches(row, ident) {
-    if (!row || row.kind !== ident.kind) return false;
+    // A service saved as "another server" is that service's (`reconcile` files it so).
+    if (!row || (row.kind === 'custom' ? kindOfHost(row.base_url) : row.kind) !== ident.kind) return false;
     if (row.kind === 'chatgpt') return true;
     return row.kind === 'ollama' ? String(row.base_url).replace(/\/+$/, '') === String(ident.base).replace(/\/+$/, '') : sameAddress(row.base_url, ident.base);
 }
@@ -199,6 +193,7 @@ function refOf(row) {
  *  names an origin for a key the file is still about to receive. */
 function storeKey(row, key, origin) {
     const before = row.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '';
+    const old = keyOf(row).key, oldOrigin = row.key_origin;
     const ref = refOf(row);
     const names = [connectionSecret(ref, 'api_key'), connectionSecret(ref, 'key_origin')];
     if (key) {
@@ -208,9 +203,23 @@ function storeKey(row, key, origin) {
         db.prepare("UPDATE ai_connections SET key_origin = '' WHERE id = ?").run(row.id);
         deleteSecrets(...names);
     }
+    if (key !== old) dropStaleCopy(row, old, oldOrigin);
     // Every key write passes here (`reconcile` copies keys saved via
     // /api/ai/key), so changes are logged only here.
     logKeyChange({ before, after: key, detail: keyDetail(row) });
+}
+
+/**
+ * The active rows still hold the key of the hosted connection last in use
+ * while Ollama answers. Once that key is replaced or removed on its own
+ * connection, the copy goes too, or it would come back with the address.
+ */
+function dropStaleCopy(row, key, origin) {
+    const active = activeKey();
+    if (!key || active.key !== key || active.origin !== origin) return;
+    const inUse = getRow(Number(activeRows().ai_active_connection) || null);
+    if (inUse && (inUse.id === row.id || (inUse.key_origin === origin && keyOf(inUse).key === key))) return;
+    saveActiveKey('', '');
 }
 
 /** Which connection, for the activity log: its id and kind, both closed. */
@@ -232,8 +241,16 @@ export function saveCredentials(id, creds) {
 function forgetSecrets(row) {
     if (!row?.secret_ref) return;
     const before = getSecret(connectionSecret(row.secret_ref, 'api_key'));
+    dropStaleCopy(row, keyOf(row).key, row.key_origin);
     deleteSecrets(...['api_key', 'key_origin', 'credentials'].map(f => connectionSecret(row.secret_ref, f)));
     logKeyChange({ before, after: '', detail: keyDetail(row) });
+}
+
+/** A connection made for an address the active rows name, or for a key typed
+ *  ahead of its address (not in use yet: `used` null). */
+function insertRow({ kind, base }, used = now()) {
+    return getRow(Number(db.prepare('INSERT INTO ai_connections (kind, base_url, created_at, used_at) VALUES (?, ?, ?, ?)')
+        .run(kind, base, now(), used).lastInsertRowid));
 }
 
 /**
@@ -254,12 +271,12 @@ export function reconcile() {
     const savedId = Number(rows.ai_active_connection) || null;
     let row = getRow(savedId);
     if (row && !matches(row, ident)) row = undefined;
+    let made = false;
     if (!row && ident.configured && ident.kind !== 'chatgpt') {
         row = allRows().find(r => matches(r, ident));
         if (!row) {
-            const id = Number(db.prepare('INSERT INTO ai_connections (kind, base_url, created_at, used_at) VALUES (?, ?, ?, ?)')
-                .run(ident.kind, ident.base, now(), now()).lastInsertRowid);
-            row = getRow(id);
+            row = insertRow(ident);
+            made = true;
         }
     }
     if (!row) {
@@ -270,18 +287,96 @@ export function reconcile() {
     const model = ident.kind === 'ollama' ? (rows.ai_model || '') : (rows.ai_openai_model || '');
     if (model !== row.model) db.prepare('UPDATE ai_connections SET model = ? WHERE id = ?').run(model, row.id);
     if (CONNECTION_KINDS[row.kind]?.key !== 'none') {
-        // Only a key the active rows can vouch for, or none, is news. A key the
-        // credentials file lacks is MISSING, not cleared: copying that over
-        // would stop the connection asking for it.
-        const active = activeKey();
-        if (!active.missing && (active.key || !active.stored)) {
-            const key = active.key && active.origin === apiKeyOriginOf(row.base_url) ? active.key : '';
-            const origin = key ? active.origin : '';
-            if (key !== keyOf(row).key || origin !== row.key_origin) storeKey(row, key, origin);
+        const active = activeKey(), own = keyOf(row).key;
+        // Two connections can share an origin (two paths of one server). The
+        // key another one holds is that one's, not a new key for this row.
+        const others = savedId !== row.id && !made && !!active.key
+            && allRows().some(r => r.id !== row.id && r.key_origin === active.origin && keyOf(r).key === active.key);
+        if (active.key && !others && active.origin === apiKeyOriginOf(row.base_url)) {
+            if (active.key !== own || active.origin !== row.key_origin) storeKey(row, active.key, active.origin);
+        } else if (savedId !== row.id) {
+            // Another connection's address, and no key for it yet: the row
+            // keeps the key it has, and that is the one in use now.
+            if (row.key_origin || others) saveActiveKey(own, row.key_origin);
+        } else if (!active.origin && !active.stored) {
+            // Removed from the connection in use. A key the credentials file
+            // lacks is MISSING, not removed, and one bound to another address
+            // is on its way there: neither is news about this row.
+            if (own || row.key_origin) storeKey(row, '', '');
         }
     }
-    if (savedId !== row.id) writeSetting('ai_active_connection', String(row.id));
+    if (savedId !== row.id) {
+        writeSetting('ai_active_connection', String(row.id));
+        db.prepare('UPDATE ai_connections SET used_at = ? WHERE id = ?').run(now(), row.id);
+    }
     return row.id;
+}
+
+/**
+ * The key typed for the address on screen ('' removes it). The page passes
+ * that address, because its save may still be in flight. With none, a new key is
+ * for the hosted address the rows name, and a removed one is the key the rows
+ * hold, also while Ollama answers. Returns the origin the key is bound to.
+ *
+ * The rows are filed first, so an address already written has its connection
+ * before the key is placed. A key for ANOTHER address never touches the
+ * connection in use: it goes to the connection saved there, or waits in the
+ * active rows, bound to its origin, until the address lands. An address set by
+ * the environment is no connection's, so its key stays in the active rows.
+ */
+export function saveKeyFor(key, baseUrl) {
+    const fromEnv = key || baseUrl ? process.env.AI_BASE_URL : '';
+    const base = fromEnv || baseUrl || identityOf({ ...activeRows(), ai_provider: 'openai' }).base;
+    const origin = apiKeyOriginOf(base);
+    if (key && !origin) return '';
+    const inUse = getRow(reconcile());
+    const rows = activeRows();
+    // A ChatGPT plan answers at OpenAI's address, but has no key: a key named
+    // for that address is the OpenAI connection's.
+    const here = rows.ai_provider === 'openai' && (!baseUrl || rows.ai_api_format !== 'chatgpt')
+        && sameAddress(identityOf(rows).base, base);
+    if (here || (fromEnv && key)) {
+        saveActiveKey(key, key ? origin : '');
+        if (here) reconcile();
+        return origin;
+    }
+    if (!fromEnv) {
+        // Without the wire format in use: writing an address clears it (settingsWriter.js).
+        const ident = identityOf({ ai_provider: 'openai', ai_openai_base_url: base });
+        const saved = allRows();
+        const held = activeKey();
+        // Connections may share one key: the one at the address the rows name is
+        // meant, and of two at that address the one used last.
+        const holders = key || baseUrl || !held.key ? [] : saved
+            .filter(r => r.key_origin === held.origin && keyOf(r).key === held.key)
+            .sort((a, b) => String(b.used_at || '').localeCompare(String(a.used_at || '')));
+        let row = key || baseUrl ? saved.find(r => matches(r, ident)) : holders.find(r => matches(r, ident)) || holders[0];
+        // On the origin of a saved connection an unfiled key would be taken for
+        // that one's, so its own connection is made now.
+        if (!row && key && saved.some(r => apiKeyOriginOf(r.base_url) === origin)) row = insertRow(ident, null);
+        if (row) {
+            storeKey(row, key, key ? origin : '');
+            return origin;
+        }
+    }
+    if (key) saveActiveKey(key, origin);
+    // Removed before its address landed: the connection in use has its own back.
+    else if (!baseUrl || activeKey().origin === origin) saveActiveKey(keyOf(inUse).key, inUse?.key_origin || '');
+    return origin;
+}
+
+/**
+ * The saved connection the active rows describe, as `reconcile()` would find
+ * it, or null. Writes nothing: for a read that is polled. Between the writes
+ * of a new address and its key the rows describe no whole connection yet.
+ */
+export function connectionInUse() {
+    const rows = activeRows();
+    const ident = identityOf(rows);
+    const saved = getRow(Number(rows.ai_active_connection) || null);
+    if (matches(saved, ident)) return saved.id;
+    if (!ident.configured || ident.kind === 'chatgpt') return null;
+    return allRows().find(r => matches(r, ident))?.id ?? null;
 }
 
 /**
@@ -393,6 +488,7 @@ export async function removeConnection(id) {
         cauth?.openAfterRemoval(id);
     }
     if (activeId === id) {
+        saveActiveKey('', '');   // Ollama taking over would leave the removed key there
         const next = db.prepare('SELECT id FROM ai_connections ORDER BY COALESCE(used_at, created_at) DESC, id DESC LIMIT 1').get();
         if (next) useConnection(next.id, { keepCurrent: false }); else clearActive();
     }

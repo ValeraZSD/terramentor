@@ -10,8 +10,11 @@ import { api } from '../../api';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useConfirmDiscard } from '../../hooks/useConfirmDiscard';
 import { serverText } from '../../utils/serverText';
+import { NTermField, useDutchExams } from './NTerm';
+import { MAX_N_TERM, NO_N_TERM, readNTerm, wholeNTerm } from './nTermText';
 import type { MockExamList } from './mockExamTypes';
 import { KEEP_ORIGINAL_BYTES } from '../../utils/uploadLimits';
+import { failureText } from '../../utils/failureText';
 
 interface PartDraft { key: number; question: string; part: string; points: number; nodeId: number | null }
 
@@ -50,6 +53,11 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
     const [gradeMin, setGradeMin] = useState(1);
     const [gradeMax, setGradeMax] = useState(10);
     const [passGrade, setPassGrade] = useState(5.5);
+    const [nTermText, setNTermText] = useState('');
+    const dutch = useDutchExams(projectId);
+    const nTerm = readNTerm(nTermText);
+    // The one scale an N-term is made for; typed text stays in view on any other, to be cleared.
+    const tenScale = gradeMin === 1 && gradeMax === 10;
     const [paperDoc, setPaperDoc] = useState<number | null>(null);
     const [solutionDoc, setSolutionDoc] = useState<number | null>(null);
     const [parts, setParts] = useState<PartDraft[]>([{ key: 0, question: '1', part: 'a', points: 8, nodeId: null }]);
@@ -75,23 +83,25 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
         setBusy(true);
         setError(null);
         api.addExamPaper(projectId, {
-            title, minutes, gradeMin, gradeMax, passGrade,
+            title, minutes, gradeMin, gradeMax, passGrade, nTerm: nTerm ?? null,
             paperDocumentId: paperDoc, solutionDocumentId: solutionDoc, printedTotal,
             parts: parts.map(({ question, part, points, nodeId }) => ({ question, part, points, nodeId })),
         })
             .then(onAdded)
-            .catch(e => setError(e.message))
+            .catch(e => setError(failureText(e, t("The paper wasn't added. Try again."))))
             .finally(() => setBusy(false));
     };
 
     // A points table can be long work: Escape, the backdrop or Cancel asks before it is thrown away.
     const confirmDiscard = useConfirmDiscard();
-    const [start] = useState(() => JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }));
-    const changed = JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, paperDoc, solutionDoc, parts, printed }) !== start;
+    const [start] = useState(() => JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, nTermText, paperDoc, solutionDoc, parts, printed }));
+    const changed = JSON.stringify({ title, minutes, gradeMin, gradeMax, passGrade, nTermText, paperDoc, solutionDoc, parts, printed }) !== start;
     // Why Add is held, said beside it: the first thing still to do.
     const held = !title.trim() ? t("Give the paper a name to add it.")
         : uploading > 0 ? t("Waiting for the upload to finish.")
         : printedBad || mismatch ? t("Make the questions add up to the printed total.")
+        : nTerm === undefined ? wholeNTerm(t("The N-term is a number from 0 to {{max}} with one decimal", { max: MAX_N_TERM }))
+        : nTerm != null && !tenScale ? wholeNTerm(t("An N-term goes with grades from 1 to 10"))
         : null;
     // An upload still running would land in the course with nothing pointing at it.
     const leave = async () => {
@@ -122,7 +132,7 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
             footer={(
                 <>
                     {held && (
-                        <span className="min-w-[12rem] flex-1 text-sm text-slate-500 dark:text-slate-400">{held}</span>
+                        <span className="min-w-[min(100%,12rem)] flex-1 text-sm text-slate-500 dark:text-slate-400">{held}</span>
                     )}
                     {/* One group, so a narrow footer wraps both buttons under the line, never one of them. */}
                     <div className="ms-auto flex gap-2">
@@ -151,11 +161,15 @@ export default function AddPaperDialog({ projectId, topics, documents, onClose, 
                             {id => <Stepper id={id} value={passGrade} min={gradeMin} max={gradeMax} step={0.5} onChange={setPassGrade} label={t("Pass grade")} />}
                         </Field>
                     </div>
-                    <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                        {t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
-                            span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
-                        })}
-                    </p>
+                    {dutch && (tenScale || nTermText.trim() !== '') && <div className="mt-4"><NTermField id="new-paper-n-term" value={nTermText} onChange={setNTermText} /></div>}
+                    {/* A Dutch central exam prints no formula: with none, or with 1.0 (which has no limits), the field's own words cover it. */}
+                    {!(dutch && tenScale && (nTerm == null || nTerm === NO_N_TERM)) && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                        {nTerm != null && tenScale
+                            ? wholeNTerm(t("With this N-term: grade = points / total × 9 + {{nTerm}}, with the official limits near 1 and 10.", { nTerm: fmt(nTerm, { decimals: 1 }) }))
+                            : t("As printed on the paper's cover: grade = points / total × {{span}} + {{min}}, from {{min}} to {{max}}.", {
+                                span: fmt(gradeMax - gradeMin), min: fmt(gradeMin), max: fmt(gradeMax),
+                            })}
+                    </p>}
                 </div>
                 <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(11rem,1fr))]">
                     <Field label={t("The paper")}>{id => docSelect(id, t("Upload the paper"), paperDoc, setPaperDoc)}</Field>
@@ -275,7 +289,7 @@ function UploadButton({ projectId, label, saving, onUploaded, onError, onBusy }:
             })
             .catch(e => {
                 if (timedOut) onError(t("The upload took too long. Try again."));
-                else if (!controller.signal.aborted) onError(e.message);
+                else if (!controller.signal.aborted) onError(failureText(e, t("The upload didn't finish")));
             })
             .finally(() => {
                 clearTimeout(limit);

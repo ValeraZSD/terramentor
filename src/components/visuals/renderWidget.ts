@@ -274,7 +274,7 @@ async function compileVerified(
             if (isAbort(e) || (e as { cancelled?: boolean })?.cancelled || isConnectionFailure(e) || attempt === 1) throw e;
             lastError = e instanceof Error ? e.message : String(e);
             opts = { error: lastError };
-            ctx.onProgress?.(i18n.t("Build failed — asking the builder to fix it…"));
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
             continue;
         }
         try {
@@ -293,19 +293,19 @@ async function compileVerified(
                 throw e;
             }
             opts = { error: lastError, previousHtml: html };
-            ctx.onProgress?.(i18n.t("Build failed at runtime — asking the builder to fix it…"));
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
         }
     }
     throw new Error(lastError || 'the widget build failed.');
 }
 
-type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'themeTint' | 'accentColor'>;
+type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a
 // cream one are both `light`) and the accent.
-const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.themeTint)}|${s.accentColor}`;
+const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.pageTint)}|${s.accentColor}`;
 const currentPalette = () => {
     const s = useStore.getState();
-    return readVisualPalette(themeKeyOf(s.theme, s.themeTint));
+    return readVisualPalette(themeKeyOf(s.theme, s.pageTint));
 };
 
 /**
@@ -465,7 +465,8 @@ function mountWidget(
             mountWidget(container, fresh, ctx, live, title, initialH, spec);
         } catch (e) {
             if (isAbort(e)) return;
-            status.textContent = `Rebuild failed: ${e instanceof Error ? e.message : String(e)}`;
+            console.error(e);
+            status.textContent = i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
             rebuild.disabled = false;
             rebuild.classList.remove('opacity-50');
         }

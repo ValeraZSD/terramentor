@@ -41,6 +41,11 @@ export const GEMINI_KEY_ORIGIN = 'https://generativelanguage.googleapis.com';
  *  generateContent (https://ai.google.dev/gemini-api/docs/models and
  *  https://ai.google.dev/gemini-api/docs/deprecations). */
 export const GEMINI_LIVE_MODEL = 'models/gemini-4-live';
+/** Gemini Live 1, for a spoken talk (server/talk/): generally available since 16 December 2026 on the
+ *  same socket and at the same prices, with what it still has cached at a twentieth. It takes no
+ *  history at setup and forgets a session an hour after its last socket closed
+ *  (https://ai.google.dev/gemini-api/docs/models/gemini-live-1, read 23 December 2026). */
+export const GEMINI_TALK_MODEL = 'models/gemini-live-1';
 /** The context window's cap. A turn is billed for the whole window; at one
  *  sharp frame a second (280 tokens) and speech (25 a second) the trigger is
  *  about 80 seconds of sound and pictures, the target about 40. The teacher's
@@ -49,12 +54,21 @@ export const CONTEXT_CAP = Object.freeze({ triggerTokens: 24000, targetTokens: 1
 /** The learner's audio held while a socket is replaced: three seconds. */
 const HOLD_AUDIO_BYTES = 3 * 16000 * 2;
 const SETUP_TIMEOUT_MS = 20000;
+/** Kept of the time the engine leaves before it closes a link, to open the next one in. */
+const GO_MARGIN_MS = 2000;
+/** A turn's cost follows its end within a few milliseconds. */
+const USAGE_WAIT_MS = 500;
 /** How long a paused session keeps its resumption handle: under the two hours Google gives one. */
 const HANDLE_TTL_MS = 110 * 60_000;
+/** The same for a talk, whose engine keeps a session one hour. */
+const TALK_HANDLE_TTL_MS = 55 * 60_000;
 
 /**
  * @typedef {{ name: string, description: string, parameters: object }} ToolSpec
- * @typedef {{ instructions: string, tools: readonly ToolSpec[], proactiveVideo: boolean }} EngineConfig
+ * @typedef {{ triggerTokens: number, targetTokens: number, silenceMs?: number }} VoiceOnly
+ *   A session with no pictures (server/talk/): its own context cap, and how long the learner may
+ *   fall silent before the engine takes the turn as over.
+ * @typedef {{ instructions: string, tools: readonly ToolSpec[], proactiveVideo: boolean, voiceOnly?: VoiceOnly }} EngineConfig
  * @typedef {Error & { kind?: string }} EngineError
  */
 
@@ -65,26 +79,37 @@ const instructionsMessage = (text) => JSON.stringify({ contextUpdate: { systemIn
  * The `setup` message for one connection.
  * @param {EngineConfig & { handle?: string }} c
  */
-export function geminiSetup({ instructions, tools, proactiveVideo, handle }) {
+export function geminiSetup({ instructions, tools, proactiveVideo, voiceOnly, handle }) {
+    const cap = voiceOnly ?? CONTEXT_CAP;
     return {
         setup: {
-            model: GEMINI_LIVE_MODEL,
+            model: voiceOnly ? GEMINI_TALK_MODEL : GEMINI_LIVE_MODEL,
             generationConfig: {
                 responseModalities: ['AUDIO'],
                 // Small interface text needs the sharp setting (280 tokens a
                 // frame against 70).
-                mediaResolution: 'MEDIA_RESOLUTION_HIGH',
+                ...(voiceOnly ? {} : { mediaResolution: 'MEDIA_RESOLUTION_HIGH' }),
             },
             systemInstruction: { parts: [{ text: instructions }] },
             // Non-blocking: the teacher keeps talking while a mark is drawn.
             // No thinking level is set: tool-answer scheduling works only
             // without one or at MINIMAL.
             tools: [{ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, behavior: 'NON_BLOCKING' })) }],
-            realtimeInputConfig: { turnCoverage: 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO' },
-            proactivity: { proactiveAudio: true, proactiveVideo: !!proactiveVideo },
+            // Voice only: silence is not part of a turn, so it is neither remembered nor billed again,
+            // and the learner gets time to think in the middle of a sentence.
+            realtimeInputConfig: voiceOnly
+                ? {
+                    turnCoverage: 'TURN_INCLUDES_ONLY_ACTIVITY',
+                    automaticActivityDetection: {
+                        endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+                        ...(voiceOnly.silenceMs ? { silenceDurationMs: voiceOnly.silenceMs } : {}),
+                    },
+                }
+                : { turnCoverage: 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO' },
+            proactivity: voiceOnly ? { proactiveAudio: true } : { proactiveAudio: true, proactiveVideo: !!proactiveVideo },
             contextWindowCompression: {
-                triggerTokens: String(CONTEXT_CAP.triggerTokens),
-                slidingWindow: { targetTokens: String(CONTEXT_CAP.targetTokens) },
+                triggerTokens: String(cap.triggerTokens),
+                slidingWindow: { targetTokens: String(cap.targetTokens) },
             },
             sessionResumption: handle ? { handle } : {},
             inputAudioTranscription: {},
@@ -143,6 +168,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let ws = null;
     let ready = false;
     let everReady = false;
+    /** A resume that starts a new session, not yet up: nothing is lost by trying again. */
+    let afresh = false;
     /** @type {'open' | 'paused' | 'closed'} */
     let wanted = 'open';
     let attempts = 0;
@@ -164,9 +191,15 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let starting = null;
     /** @type {NodeJS.Timeout | null} */
     let setupTimer = null;
+    /** The model is giving an answer; and a change of link that waits for its end. */
+    let answering = false;
+    /** @type {NodeJS.Timeout | null} */
+    let replaceTimer = null;
+    /** The moment the link must have changed by, and whether only the last answer's usage is waited for. */
+    let replaceBy = 0, usageAwaited = false;
 
     const emit = (/** @type {any} */ e) => { try { onEvent(e); } catch (err) { console.error('[live] event handler failed:', /** @type {Error} */ (err)?.message); } };
-    const linkDown = (planned = false) => { if (ready) { ready = false; emit(planned ? { type: 'link', up: false, planned: true } : { type: 'link', up: false }); } };
+    const linkDown = (planned = false) => { clearReplace(); answering = false; if (ready) { ready = false; emit(planned ? { type: 'link', up: false, planned: true } : { type: 'link', up: false }); } };
     const clearSetupTimer = () => { if (setupTimer) { clearTimeout(setupTimer); setupTimer = null; } };
 
     /** @param {EngineError} [error] */
@@ -235,7 +268,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     /** @param {EngineError} error */
     function retryOr(error) {
         if (wanted !== 'open') return;
-        if (!handle || attempts >= retryDelaysMs.length) return sayClosed(error);
+        if ((!handle && !afresh) || attempts >= retryDelaysMs.length) return sayClosed(error);
         const delay = retryDelaysMs[attempts++];
         if (!delay) { connect(); return; }
         setTimeout(() => { if (wanted === 'open' && !ws) connect(); }, delay).unref?.();
@@ -250,6 +283,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             clearSetupTimer();
             ready = true;
             everReady = true;
+            afresh = false;
             attempts = 0;
             // Instructions changed after the setup went out (a new level, a note) are not in it.
             if (config.instructions !== givenInstructions) sendNow(instructionsMessage(config.instructions));
@@ -259,6 +293,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         }
         const sc = m.serverContent;
         if (sc) {
+            if (sc.modelTurn) answering = true;
             for (const part of sc.modelTurn?.parts || []) {
                 const d = part.inlineData;
                 if (d?.data && String(d.mimeType || '').startsWith('audio/pcm')) emit({ type: 'audio', data: d.data });
@@ -267,7 +302,10 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (sc.outputTranscription?.text) emit({ type: 'said', text: sc.outputTranscription.text });
             if (sc.interrupted) emit({ type: 'interrupted' });
             if (sc.turnComplete) emit({ type: 'turn' });
+            if (sc.turnComplete || sc.interrupted) answering = false;
         }
+        const voice = String(m.voiceActivity?.type ?? '');
+        if (voice.endsWith('_START') || voice.endsWith('_END')) emit({ type: 'voice', on: voice.endsWith('_START') });
         for (const c of m.toolCall?.functionCalls || []) {
             emit({ type: 'tool', id: String(c.id ?? ''), name: String(c.name ?? ''), args: c.args ?? {} });
         }
@@ -275,7 +313,13 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         const r = m.sessionResumptionUpdate;
         if (r?.resumable && r.newHandle) handle = String(r.newHandle);
         if (m.usageMetadata) emit({ type: 'usage', usage: m.usageMetadata });
-        if (m.goAway) replace();
+        // The answer a change of link waited for is over; what it cost may come in a message of its own.
+        if (replaceTimer && !answering) {
+            if (m.usageMetadata) replace();
+            // Once: what is said meanwhile does not put the change off again.
+            else if (sc && !usageAwaited) { replaceIn(Math.min(USAGE_WAIT_MS, Math.max(0, replaceBy - Date.now()))); usageAwaited = true; }
+        } else if (usageAwaited && answering) replaceIn(Math.max(0, replaceBy - Date.now()));
+        if (m.goAway) replaceSoon(m.goAway.timeLeft);
     }
 
     /** @param {number} code @param {string} reason */
@@ -293,8 +337,22 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
         retryOr(error);
     }
 
+    /** The engine is about to close this link. In a talk, an answer being given is let finish first, as far as
+     *  the time it leaves allows: cut off, the rest of it never comes. @param {unknown} timeLeft such as "9.5s" */
+    function replaceSoon(timeLeft) {
+        const left = parseFloat(String(timeLeft ?? '')) * 1000 - GO_MARGIN_MS;
+        if (!config.voiceOnly || !answering || !(left > 0)) return replace();
+        if (replaceTimer) return;
+        replaceBy = Date.now() + Math.min(left, 30_000);
+        replaceIn(replaceBy - Date.now());
+    }
+    const clearReplace = () => { if (replaceTimer) { clearTimeout(replaceTimer); replaceTimer = null; } usageAwaited = false; };
+    /** @param {number} ms */
+    const replaceIn = (ms) => { clearReplace(); replaceTimer = setTimeout(replace, ms); replaceTimer.unref?.(); };
+
     /** Close this socket and open the next with the newest handle. */
     function replace() {
+        clearReplace();
         if (wanted !== 'open') return;
         const old = ws;
         ws = null;
@@ -324,6 +382,20 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             while (heldAudioBytes > HOLD_AUDIO_BYTES && heldAudio.length > 1) {
                 heldAudioBytes -= heldAudio.shift()?.bytes ?? 0;
             }
+        },
+        /** Words from the app to the engine, taken as the learner's turn: it answers them aloud. @param {string} text */
+        prompt(text) {
+            if (wanted !== 'open') return;
+            const msg = JSON.stringify({ realtimeInput: { text } });
+            if (ready && sendNow(msg)) return;
+            heldAnswers.push(msg);
+        },
+        /** Something for the engine to know, not to answer: it breaks into nothing. @param {string} text */
+        note(text) {
+            if (wanted !== 'open') return;
+            const msg = JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: false } });
+            if (ready && sendNow(msg)) return;
+            heldAnswers.push(msg);
         },
         /** @param {Buffer} jpeg */
         frame(jpeg) {
@@ -372,11 +444,12 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             if (wanted !== 'paused') return;
             wanted = 'open';
             attempts = 0;
-            // A handle lasts two hours: after a longer pause a new session starts, with the notes in its
+            // A handle lasts two hours (one in a talk): after a longer pause a new session starts, with the notes in its
             // instructions, and answers to the old session's calls would name calls it never made.
             // The same holds for a pause before the engine gave any handle: the resume starts afresh.
-            if (now() - pausedAt > HANDLE_TTL_MS) handle = '';
-            if (!handle) heldAnswers = [];
+            if (now() - pausedAt > (config.voiceOnly ? TALK_HANDLE_TTL_MS : HANDLE_TTL_MS)) handle = '';
+            afresh = !handle;
+            if (afresh) heldAnswers = [];
             connect();
         },
         close() {

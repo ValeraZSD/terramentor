@@ -27,7 +27,8 @@
 //   3. a continued creation: the topics an earlier run wrote are taught while
 //      the continuation fetches their links, and a section still waiting for
 //      its topics is not;
-//   4. a short course: its first topic is taught as soon as it lands.
+//   4. a short course: its first topic is taught as soon as it lands, started
+//      from a topic or made in the New course window.
 //   5. a course deleted mid-lesson backs off no other course.
 //   6. the creation screen's question (GET /api/feed/projects/:id/first-lesson):
 //      which topic the course's Study opens on and whether its lesson is
@@ -447,6 +448,15 @@ console.log('\n--- 4. a short course is taught as soon as it lands ---');
     const t = firstTopic();
     ok('its first topic is taught without anyone opening it', !!t && await until(() => taught(t.id), 20000),
         t && JSON.stringify({ plan: planParts(t.id), lessons: rowsOf(t.id, 'lesson') }));
+
+    // The same course made in the New course window: its size chosen there, or by
+    // the model, the run writes a short course itself and must ask as well.
+    const frames = await stream('/api/ai/create-project', { name: 'Waves in water', description: '', color: '#0ea5e9', size: 'short' }).done;
+    const done = frames.find(f => f.phase === 'complete');
+    ok('the New course window makes a short course', done?.shape === 'short' && Number.isInteger(done?.projectId), JSON.stringify(frames.slice(-2)));
+    const made = done?.projectId ? leavesOf(done.projectId)[0] : null;
+    ok('...and its first topic is taught without anyone opening it', !!made && await until(() => taught(made.id), 20000),
+        made && JSON.stringify({ plan: planParts(made.id), lessons: rowsOf(made.id, 'lesson') }));
     creation.finish();
 }
 

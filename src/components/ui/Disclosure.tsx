@@ -141,7 +141,8 @@ export function Explain({ id, summary, children, className = '', onToggle, defau
     className?: string;
     /** No outline when open: for a body that is one picture with its line (a
      *  code to scan), where the outline drew a frame round a frame inside the
-     *  card. The body still hangs under the summary's text. */
+     *  card, or for one that is all its card holds below the name. The body
+     *  still hangs under the summary's text. */
     bare?: boolean;
     /** Fired on open AND on close, like the DOM event. A body that has to be
      *  fetched loads here rather than on mount. */

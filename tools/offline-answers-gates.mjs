@@ -1,200 +1,46 @@
 #!/usr/bin/env node
 /**
- * tools/offline-answers-gates.mjs — what a learner answers while the computer
- * cannot be reached is kept, or held back before it is lost; never dropped.
+ * tools/offline-answers-gates.mjs — what the screens show and send when a
+ * learner answers while the computer cannot be reached.
  *
  *   node tools/offline-answers-gates.mjs [--root DIR]
  *
  * A phone keeps its page after the computer behind it went to sleep. The line
  * under the header (connection-line-gates.mjs) says why every request fails;
- * this suite is about the answers given meanwhile:
+ * this suite is about the answers given meanwhile, as the screens show them.
+ * How they are kept and sent is waiting-answers-gates.mjs. Rating a card has
+ * offline-cards-gates.mjs, the mastery check offline-checks-gates.mjs; how a
+ * feed that loads shows rated cards is here.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by
- *   itself, with the attempt id of its first send, once the computer answers
- *   (and on the next start);
- * - flashcard ratings are greyed out (no toast per press), and a rating whose
- *   write failed is sent again unchanged, so a review that did land is not
- *   counted twice; the full-screen review and the drill say why themselves,
- *   since they cover the header;
- * - a drill round whose save got no answer is kept and sent later, with one
- *   id, and a typed drill answer is not sent to a checker that is gone;
- * - a mastery check whose save got no reply keeps that sitting (same attempt
- *   id, answers as sent) until a reply comes;
+ *   itself, once, under one name, when the computer answers (and on the next
+ *   start); one the server will not take is said, and never given up in silence;
+ * - a drill round is kept and sent later, with one id, and a typed drill
+ *   answer is not sent to a checker that is gone; the drill says why itself,
+ *   since it covers the header;
  * - an update's reload waits while answers are open on a screen;
  * - code questions, the explain-back check and the assistant's Send are
  *   greyed out while the computer is gone; a scoped stream does not say there
  *   is nothing to study.
  *
- * Every case mounts the real components with the real store, `api.ts` and
- * i18n in a jsdom page of its own; only `fetch` is replaced, by a server that
- * answers or a computer that is gone (Chrome's "Failed to fetch"). What counts
- * is read from what is on screen and what reached the network. A reload is a
- * new page holding the same localStorage.
- *
- * --root runs the same cases against another checkout's sources (a worktree
- * of the base branch): before the fix the keeping, greying and resending
- * cases fail.
+ * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
-import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+    finish, ROOT, check, json, gone, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, UNCHECKED,
+    MCQ, QCARD, LCARD, CONSUME, STATS, diskOf, page, feedCard, KEPT_KEY, keptFeed
+} from './lib/answerPage.mjs';
 
-const argv = process.argv.slice(2);
-const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
-const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const ROOT = resolve(argOf('--root') || repo);
-const has = (p) => existsSync(join(ROOT, 'src', p));
-
-const require = createRequire(import.meta.url);
-const esbuild = require('esbuild');
-const { JSDOM } = require('jsdom');
-
-let pass = 0, fail = 0;
-const check = (name, ok, detail = '') => {
-    ok ? pass++ : fail++;
-    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok || !detail ? '' : `  (${detail})`}`);
-};
-
-// ---------------------------------------------------------------------------
-// One bundle of the real modules; each case evaluates it in a page of its own.
-const bundle = (await esbuild.build({
-    stdin: {
-        contents: `
-            import * as React from 'react';
-            import { act } from 'react';
-            import { createRoot } from 'react-dom/client';
-            import { MemoryRouter } from 'react-router-dom';
-            import { useStore } from './src/store';
-            import QuestionCard from './src/components/feed/QuestionCard';
-            import LessonCard from './src/components/feed/LessonCard';
-            import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
-            import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
-            import DrillModal from './src/components/drills/DrillModal';
-            import MasteryGateModal from './src/components/MasteryGateModal';
-            import InlineQuestion from './src/components/feed/InlineQuestion';
-            import { ExplainBack } from './src/components/feed/LessonPrompts';
-            import FeedView from './src/components/feed/FeedView';
-            import { CourseMockScreen } from './src/components/mockExam/CourseMock';
-            import AssistantDrawer from './src/components/AssistantDrawer';
-            import { canReloadNow } from './src/utils/freshness';
-            import * as reach from './src/utils/serverReach';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, reach, M: {
-                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, DrillModal, MasteryGateModal,
-                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
-        resolveDir: ROOT, loader: 'tsx',
-    },
-    bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
-    loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
-    // --root may name a bare copy of src/ with no packages of its own.
-    nodePaths: [join(repo, 'node_modules')],
-})).outputFiles[0].text;
-
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-const gone = () => { throw new TypeError('Failed to fetch'); };
-
-/**
- * A fresh page. `net.mode`: 'up' (the server answers: `net.routes[path]`, else
- * {}) or 'gone' (every request rejects as Chrome does). `net.log` holds every
- * request with its method and parsed body. `storage` seeds localStorage, as a
- * reload of the same browser would find it.
- */
-function page({ storage = {}, routes = {}, mode = 'up' } = {}) {
-    const d = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
-    const w = d.window;
-    for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
-    w.matchMedia = (q) => ({ matches: q === '(pointer: fine)', media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
-    w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
-    w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } takeRecords() { return []; } };
-    w.scrollTo = () => { };
-    w.HTMLElement.prototype.scrollIntoView = function () { };
-    w.HTMLElement.prototype.scrollBy = function () { };
-    w.HTMLElement.prototype.scrollTo = function () { };
-    // CodeMirror (code questions) measures text ranges, which jsdom does not lay out.
-    w.Range.prototype.getClientRects = function () { return []; };
-    w.Range.prototype.getBoundingClientRect = function () { return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; };
-    w.IS_REACT_ACT_ENVIRONMENT = true;
-    w.MessageChannel = MessageChannel;
-    const net = { mode, routes, log: [] };
-    w.fetch = async (url, init = {}) => {
-        const path = new URL(String(typeof url === 'string' ? url : url.url), 'http://localhost/').pathname;
-        let body = null;
-        try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
-        net.log.push({ path, method: (init.method || 'GET').toUpperCase(), body });
-        if (net.mode === 'gone') gone();
-        const route = net.routes[path];
-        if (route) return route(init, body);
-        // The course list is asked for again when the computer answers after
-        // being gone: answer it as a server would, with the list the page holds.
-        if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
-        return json({});
-    };
-    w.eval(bundle);
-    const g = w.__gate;
-    const h = g.React.createElement;
-    const wait = (ms = 120) => g.act(() => new Promise(r => w.setTimeout(r, ms)));
-    const roots = [];
-    const mount = (el) => {
-        const host = w.document.createElement('div');
-        w.document.body.append(host);
-        const root = g.createRoot(host);
-        g.act(() => root.render(h(g.MemoryRouter, null, el)));
-        const m = { host, root, done: () => { g.act(() => root.unmount()); host.remove(); } };
-        roots.push(m);
-        return m;
-    };
-    /** The computer stops answering, and the probe confirms it: the line goes up. */
-    const goAway = async () => {
-        net.mode = 'gone';
-        await g.act(async () => { await g.reach.confirmUnreachable(); });
-        await wait(30);
-    };
-    /** The computer answers again; the browser's `online` event asks at once. */
-    const comeBack = async (ms = 400) => {
-        net.mode = 'up';
-        await g.act(async () => { w.dispatchEvent(new w.Event('online')); });
-        await wait(ms);
-    };
-    const toasts = () => g.useStore.getState().toasts.map(t => t.message);
-    const sent = (path, method = 'POST') => net.log.filter(r => r.path === path && r.method === method);
-    const close = () => { for (const r of roots) { try { r.done(); } catch { /* already gone */ } } w.close(); };
-    const storageCopy = () => Object.fromEntries(Object.keys(w.localStorage).map(k => [k, w.localStorage.getItem(k)]));
-    const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
-    const click = async (el) => { await g.act(async () => { el?.click(); }); };
-    const typeInto = (el, value) => {
-        const proto = el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
-        g.act(() => {
-            Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
-            el.dispatchEvent(new w.Event('input', { bubbles: true }));
-        });
-    };
-    return { w, g, h, net, wait, mount, goAway, comeBack, toasts, sent, close, storageCopy, buttons, click, typeInto };
-}
-
-// Our own words for the states.
-const KEPT = /not saved yet/i;
-const LINE = /can'?t reach .*computer/i;
-const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
-const RATE_LATER = /rate this card once your computer can be reached/i;
-
-const MCQ = (i = 0) => ({ type: 'multiple_choice', question: `What is two and two (${i})?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a000000${i}-0000-4000-8000-000000000000` });
-const COMMON = { nodeId: 5, nodeTitle: 'Word order', projectId: 1, projectName: 'Dutch', projectColor: '#3b82f6' };
-const QCARD = { ...COMMON, key: 'question:11', kind: 'question', feedItemId: 11, source: 'generated', question: MCQ(0) };
-const LCARD = { ...COMMON, key: 'lesson:12', kind: 'lesson', feedItemId: 12, partIndex: 1, partCount: 1, partTitle: 'Inversion', markdown: 'After a fronted time phrase the verb comes second.', degraded: false, source: 'generated' };
-const CONSUME = '/api/feed/consume';
-const STATS = { itemsDoneToday: 1, cardsReviewedToday: 0, newCardsIntroducedToday: 0 };
-
-/** A feed card as the stream mounts it: `done` from the store. */
-function feedCard(p, Card, card) {
-    return function FeedCard() {
-        const done = p.g.useStore(s => !!s.feedDone[card.key]);
-        return p.h(Card, { card, done, onDone() { }, inChapter: true });
-    };
-}
+/** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
+export const SOURCES = [
+    'src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/utils/itemReportStore.ts', 'src/utils/scrollWithin.ts',
+    'src/offline/answerSender.ts', 'src/components/ui/Popover.tsx',
+];
 
 // ---------------------------------------------------------------------------
 console.log('--- a feed question answered while the computer is gone ---');
@@ -205,9 +51,9 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
-    const first = p.sent(CONSUME)[0];
-    check('fixture: the answer was sent once, with an attempt id', !!first?.body?.attemptId, JSON.stringify(p.net.log.map(r => r.path)));
-    check('the card says the answer is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    const first = p.kept()[0];
+    check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
+    check('the card says where the answer is kept, that the page can be closed, and that the computer has to be on', MAY_CLOSE_GONE.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
     c.done();
@@ -216,11 +62,11 @@ console.log('--- a feed question answered while the computer is gone ---');
     check('mounted again, the card still shows the answer as not saved yet', KEPT.test(again.host.textContent), again.host.textContent.slice(0, 200));
     const beforeBack = p.storageCopy();
     await p.comeBack();
-    const resent = p.sent(CONSUME).slice(1);
-    check('the computer answers again: the answer is sent by itself, with the same attempt id',
-        resent.length === 1 && resent[0].body?.attemptId === first?.body?.attemptId && resent[0].body?.key === QCARD.key,
+    const resent = p.sent(CONSUME);
+    check('the computer answers again: the answer is sent by itself, once, with that attempt id',
+        resent.length === 1 && !!first && resent[0].body?.attemptId === first.id && resent[0].body?.key === QCARD.key && p.kept().length === 0,
         resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
-    check('...and the card no longer says it is not saved', !KEPT.test(again.host.textContent), again.host.textContent.slice(0, 200));
+    check('...and the card says that it is saved, in place of that it is not', !KEPT.test(again.host.textContent) && SAVED.test(again.host.textContent), again.host.textContent.slice(0, 200));
     p.close();
 
     // A reload while the computer is gone: a new page with the same storage.
@@ -238,7 +84,7 @@ console.log('--- a feed question answered while the computer is gone ---');
         await r.wait(300);
         const boot = r.sent(CONSUME);
         check('the next start with the computer there sends the kept answer, with its attempt id',
-            boot.length === 1 && boot[0].body?.attemptId === first?.body?.attemptId, boot.map(b => b.body?.attemptId).join(', ') || 'nothing sent');
+            boot.length === 1 && !!first && boot[0].body?.attemptId === first.id, boot.map(b => b.body?.attemptId).join(', ') || 'nothing sent');
         const after = r.storageCopy();
         r.close();
         const r2 = page({ storage: after, routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
@@ -247,17 +93,138 @@ console.log('--- a feed question answered while the computer is gone ---');
         r2.close();
     }
 }
+for (const second of ['refused', 'slow']) {
+    // Saved after it had waited, and later served again under the same key (a
+    // question brought back): what was said of the first answer is not said of
+    // the next.
+    let says = () => json({ ok: true, stats: STATS }), free;
+    const p = page({ routes: { [CONSUME]: () => says() } });
+    const card = { ...QCARD, key: 'savedq-7-0', feedItemId: null };
+    await p.goAway();
+    const first = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, card)));
+    await p.wait();
+    await p.click(p.buttons(first.host, '4')[0]);
+    await p.wait(300);
+    await p.comeBack();
+    check('fixture: a question answered offline is saved, and the card says so', p.kept().length === 0 && SAVED.test(first.host.textContent), first.host.textContent.slice(-200));
+    first.done();
+    p.g.act(() => p.g.useStore.setState({ feedDone: {} }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, card)));
+    await p.wait();
+    says = second === 'refused' ? () => json({ error: 'Card not found' }, 404) : () => new Promise((ok) => { free = () => ok(json({ ok: true, stats: STATS })); });
+    await p.click(p.buttons(c.host, '3')[0]);
+    await p.wait(300);
+    if (second === 'refused') check('...served again, and that answer refused: it does not look saved, and can be sent again', p.toasts().includes("Your progress wasn't saved") && !SAVED.test(c.host.textContent) && p.buttons(c.host, 'Continue').length === 1, c.host.textContent.slice(-200));
+    else {
+        check('...served again, and that answer still on its way: it is not called saved', p.kept().length === 1 && !SAVED.test(c.host.textContent), c.host.textContent.slice(-200));
+        await p.wait(2_600);
+        check('...it is kept once that takes long, and saved when the word comes', KEPT.test(c.host.textContent) && !SAVED.test(c.host.textContent), c.host.textContent.slice(-200));
+        free();
+        await p.wait(300);
+        check('...and then it says so again', SAVED.test(c.host.textContent) && p.kept().length === 0, c.host.textContent.slice(-200));
+    }
+    p.close();
+}
+{
+    // Another tab of the app sends what was answered in this one: the last card
+    // its topic teaches, so the topic's checkpoint is there to be had.
+    const COUNTED = { ...STATS, itemsDoneToday: 7 };
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }), '/api/feed/header': () => json({ stats: COUNTED }) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: [QCARD], feedHeader: { stats: { ...STATS, itemsDoneToday: 0 } } }));
+    await p.goAway();
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    const other = page({ storage: p.storageCopy(), routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    // What that tab writes and removes, as a browser tells this one.
+    const told = [];
+    const proto = other.w.Storage.prototype, set = proto.setItem, remove = proto.removeItem;
+    proto.setItem = function (key, value) { set.call(this, key, value); told.push([key, String(value)]); };
+    proto.removeItem = function (key) { remove.call(this, key); told.push([key, null]); };
+    await other.wait(400);
+    check('fixture: the other tab sends the answer', other.sent(CONSUME).length === 1 && other.kept().length === 0 && told.length > 0, `${other.sent(CONSUME).length} sent`);
+    // It is there for this tab too, which has not asked again yet.
+    p.net.mode = 'up';
+    for (const [key, value] of told) {
+        if (value === null) p.w.localStorage.removeItem(key); else p.w.localStorage.setItem(key, value);
+        await p.g.act(async () => { p.w.dispatchEvent(new p.w.StorageEvent('storage', { key, newValue: value })); });
+    }
+    await p.wait(300);
+    check('sent by another tab: the card here says that it is saved', SAVED.test(c.host.textContent) && !KEPT.test(c.host.textContent) && p.sent(CONSUME).length === 0, c.host.textContent.slice(-200));
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+    await p.wait(300);
+    check('...its topic hears of it here as well, and the topic\'s next card is asked for', p.g.useStore.getState().feedSavedByNode[QCARD.nodeId] === 1 && p.sent('/api/feed', 'GET').length === 1,
+        `${p.g.useStore.getState().feedSavedByNode[QCARD.nodeId]} told, ${p.sent('/api/feed', 'GET').length} asked`);
+    check('...and what was done today is counted here too', p.g.useStore.getState().feedHeader.stats.itemsDoneToday === 7, JSON.stringify(p.g.useStore.getState().feedHeader.stats));
+    other.close();
+    p.close();
+}
+{
+    // The app is locked while an answer waits, and unlocked on the same page.
+    let locked = true;
+    const p = page({ routes: { [CONSUME]: () => (locked ? json({ error: 'Sign in', authRequired: true }, 401) : json({ ok: true, stats: STATS })), '/api/auth/login': () => { locked = false; return json({ ok: true }); } } });
+    p.g.act(() => p.g.useStore.setState({ authEnabled: true }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    const before = p.sent(CONSUME).length;
+    p.g.act(() => p.g.useStore.setState({ authenticated: false }));
+    check('fixture: an answer met by the lock waits', before > 0 && p.kept().length === 1, `${before} sent, ${p.kept().length} kept`);
+    await p.g.act(async () => { await p.g.useStore.getState().login('open'); });
+    await p.wait(300);
+    check('unlocked: it is sent at once, not at the end of its pause', p.sent(CONSUME).length === before + 1 && p.kept().length === 0 && SAVED.test(c.host.textContent), `${p.sent(CONSUME).length - before} sent, ${p.kept().length} kept`);
+    p.close();
+}
 {
     // Control: the server is there and refuses the save. It says so, and the
     // card opens again to be sent again; nothing is kept.
-    const p = page({ routes: { [CONSUME]: () => json({ error: 'database is locked' }, 500) } });
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('control: a save the server refuses toasts, offers Continue, and says nothing about later',
-        p.toasts().includes('Failed to save your progress') && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent),
+        p.toasts().includes("Your progress wasn't saved") && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
         `${p.toasts().join(' | ')} :: ${c.host.textContent.slice(0, 160)}`);
+    p.close();
+}
+{
+    // The server is there and cannot write just now: that is not a refusal.
+    const p = page({ routes: { [CONSUME]: () => json({ error: 'database is locked' }, 500) } });
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    check('a save the server could not write just now is kept, and the card says so, with no toast',
+        p.kept().length === 1 && KEPT.test(c.host.textContent) && p.toasts().length === 0, `${p.kept().length} kept; ${p.toasts().join(' | ')}`);
+    check('...and that the page can be closed, not that the computer cannot be reached, which it can', MAY_CLOSE.test(c.host.textContent) && !LINE.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
+    await p.comeBack();
+    const names = new Set(p.sent(CONSUME).map(r => r.name));
+    check('...and goes later under the same name', p.sent(CONSUME).length >= 2 && names.size === 1 && p.kept().length === 0 && !KEPT.test(c.host.textContent),
+        `${p.sent(CONSUME).length} sent, ${names.size} names, ${p.kept().length} kept`);
+    p.close();
+}
+
+{
+    // A browser that stores nothing for this app: the answer lives in the page.
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    p.w.Storage.prototype.setItem = () => { throw new p.w.DOMException('no room', 'QuotaExceededError'); };
+    await p.goAway();
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    const before = p.g.canReloadNow();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    check('a device that cannot store the answer: the card asks to keep the page open, and promises nothing else',
+        p.kept().length === 0 && KEEP_OPEN.test(c.host.textContent) && !KEPT.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('...and one toast says why', p.toasts().length === 1 && /couldn't store your answer.*keep this page open/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    const held = !p.g.canReloadNow();
+    await p.comeBack();
+    check('...the page still open, it is sent once and the card says nothing more', p.sent(CONSUME).length === 1 && !KEPT.test(c.host.textContent), `${p.sent(CONSUME).length} sent`);
+    check('...and the app does not reload itself onto a new build in between', before && held && p.g.canReloadNow(), `${before}, held ${held}, after ${p.g.canReloadNow()}`);
     p.close();
 }
 
@@ -270,46 +237,70 @@ console.log('--- a lesson part marked read while the computer is gone ---');
     await p.wait();
     await p.click(p.buttons(c.host, 'Got it, continue')[0]);
     await p.wait(300);
-    const first = p.sent(CONSUME)[0];
-    check('fixture: "Got it" sent the read once', !!first?.body?.attemptId, p.net.log.map(r => r.path).join(' '));
+    const first = p.kept()[0];
+    check('"Got it" keeps the read on this device', p.kept().length === 1 && !!first?.body?.attemptId, JSON.stringify(p.kept()));
     check('the part says it is not saved yet', KEPT.test(c.host.textContent), c.host.textContent.slice(-200));
     check('...with no toast', p.toasts().length === 0, p.toasts().join(' | '));
     await p.comeBack();
-    const resent = p.sent(CONSUME).slice(1);
-    check('the computer answers again: the read is sent by itself, same attempt id',
-        resent.length === 1 && resent[0].body?.attemptId === first?.body?.attemptId, resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
+    const resent = p.sent(CONSUME);
+    check('the computer answers again: the read is sent by itself, once, with that attempt id',
+        resent.length === 1 && !!first && resent[0].body?.attemptId === first.id, resent.map(r => r.body?.attemptId).join(', ') || 'nothing sent');
     p.close();
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- sending what was kept ---');
-const KEPT_KEY = 'terramentor.keptAnswers';
-const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'question', feedItemId: 21, nodeId: 5, result: { correct: true }, attemptId: id } });
-const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
+console.log('--- sending what was kept, by this build or the one before ---');
 {
     // The first kept answer fails on the server (its topic deleted on the
     // computer meanwhile, say); the one behind it still goes.
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('stuck1', 'question:21'), keptFeed('fine1', 'question:22')]) };
     const p = page({ storage, routes: { [CONSUME]: (_, body) => (body?.key === 'question:21' ? json({ error: 'FOREIGN KEY constraint failed' }, 500) : json({ ok: true, stats: STATS })) } });
     await p.wait(300);
-    const left = keptList(p);
+    const left = p.kept();
     check('an answer the server fails to write does not hold up the ones kept after it',
         p.sent(CONSUME).some(r => r.body?.attemptId === 'fine1') && left.length === 1 && left[0].id === 'stuck1',
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
-    // A checkout without the sender fails the check below instead of stopping the run.
-    for (let i = 0; i < 4; i++) await p.g.act(async () => { await p.g.useStore.getState().sendKeptAnswers?.(); });
-    check('...but not forever: after five failed sends it is let go, and said', keptList(p).length === 0 && p.toasts().includes('Failed to save your progress'),
-        `${keptList(p).length} left; ${p.toasts().join(' | ')}`);
+    // Said in few letters, as in some languages: how long it stays does not go by its length.
+    const STUCK = "Your computer can't save your answers right now. They're saved on this device and sent when the app is open and your computer can save them.";
+    p.g.i18n.addResource('en', 'translation', STUCK, "Held here for now. Can't be saved yet.");
+    const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
+    p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };
+    for (let i = 0; i < 7; i++) await p.comeBack(60);
+    p.w.setTimeout = realTimeout;
+    const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
+    check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1,
+        `${tries} tries, ${p.kept().length} left`);
+    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /held here for now.*can't be saved yet/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    check('...and stays as long as an error does, eight seconds', timers.includes(8_000), [...new Set(timers)].join(', '));
+    p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
+    await p.comeBack(100);
+    check('...until the server can write it', p.kept().length === 0, `${p.kept().length} left`);
     p.close();
 }
 {
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('gone1', 'question:23')]) };
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     await p.wait(300);
-    check('a kept answer the server refuses for good (its card is gone) is let go at once, and said',
-        keptList(p).length === 0 && p.toasts().includes('Failed to save your progress'), `${keptList(p).length} left; ${p.toasts().join(' | ')}`);
+    check('a kept answer the server refuses (its card is gone) is said, and stays here with the reason',
+        p.toasts().includes("Your progress wasn't saved") && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
+        `${JSON.stringify(p.kept().map(a => a.refused))}; ${p.toasts().join(' | ')}`);
+    for (let i = 0; i < 4; i++) await p.comeBack(60);
+    check('...it is not sent again on every occasion, nor said twice', p.sent(CONSUME).length === 1 && p.toasts().length === 1,
+        `${p.sent(CONSUME).length} sent; ${p.toasts().join(' | ')}`);
+    const later = p.storageCopy();
     p.close();
+    // Its card may have come back out of the bin: each start asks once.
+    const r = page({ storage: later, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    await r.wait(300);
+    for (let i = 0; i < 2; i++) await r.comeBack(60);
+    check('...the next start asks once more, and says nothing when the reply is the same', r.sent(CONSUME).length === 1 && r.toasts().length === 0 && r.kept().length === 1,
+        `${r.sent(CONSUME).length} sent; ${r.toasts().join(' | ')}; ${r.kept().length} kept`);
+    r.close();
+    const back = page({ storage: later, routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    await back.wait(300);
+    check('...and one the server takes by then is saved', back.sent(CONSUME).length === 1 && back.kept().length === 0, `${back.sent(CONSUME).length} sent, ${back.kept().length} kept`);
+    back.close();
 }
 {
     // The app is locked (it asks for its password first): every send gets a
@@ -317,11 +308,11 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
     const storage = { [KEPT_KEY]: JSON.stringify([keptFeed('locked1', 'question:24')]) };
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Sign in first', authRequired: true }, 401) } });
     await p.wait(300);
-    for (let i = 0; i < 6; i++) await p.g.act(async () => { await p.g.useStore.getState().sendKeptAnswers?.(); });
-    const left = keptList(p);
-    check('a locked app\'s refusal costs no try: after seven sends the answer is still kept, with no toast',
-        p.sent(CONSUME).length >= 7 && left.length === 1 && !left[0].tries && p.toasts().length === 0,
-        `${p.sent(CONSUME).length} sent; left ${JSON.stringify(left.map(a => [a.id, a.tries]))}; ${p.toasts().join(' | ')}`);
+    for (let i = 0; i < 6; i++) await p.comeBack(60);
+    const left = p.kept();
+    check('a locked app is no refusal: after seven sends the answer is still kept, with no toast',
+        p.sent(CONSUME).length >= 7 && left.length === 1 && left[0].refused === undefined && p.toasts().length === 0,
+        `${p.sent(CONSUME).length} sent; left ${JSON.stringify(left.map(a => [a.id, a.refused]))}; ${p.toasts().join(' | ')}`);
     p.close();
 }
 {
@@ -356,17 +347,19 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
     p.close();
 }
 {
-    // The start's send of a kept answer and a feed load run at once. The
-    // stream was composed before the send landed, so it serves the card again.
-    const race = async (status) => {
+    // The send of an answer, one kept from before or one given now, and a feed
+    // load run at once. The stream was composed before the send landed, so it
+    // serves the card again.
+    const race = async (status, now = false) => {
         let answerSend, answerFeed;
         const routes = {
             [CONSUME]: () => new Promise(r => { answerSend = () => r(status === 200 ? json({ ok: true, stats: STATS }) : json({ error: 'Card not found' }, status)); }),
             '/api/feed': () => new Promise(r => { answerFeed = () => r(json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true })); }),
         };
-        const p = page({ storage: { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
+        const p = page({ storage: now ? {} : { [KEPT_KEY]: JSON.stringify([keptFeed('race1', QCARD.key)]) }, routes });
         await p.wait(50);
         let loading;
+        if (now) await p.g.act(async () => { void p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('race2', QCARD.key).payload); });
         await p.g.act(async () => { loading = p.g.useStore.getState().loadFeed(); });
         await p.wait(30);
         await p.g.act(async () => { answerSend?.(); });
@@ -379,102 +372,79 @@ const keptList = (p) => JSON.parse(p.w.localStorage.getItem(KEPT_KEY) || '[]');
         return { done, fired };
     };
     const refused = await race(404);
-    check('a kept answer refused for good while the feed loads leaves its card open, not done',
+    check('a kept answer refused while the feed loads leaves its card open, not done',
         refused.fired && !refused.done, JSON.stringify(refused));
+    const gone = await race(404, true);
+    check('...and so does one given now, which is not kept after its refusal', gone.fired && !gone.done, JSON.stringify(gone));
     const saved = await race(200);
     check('control: one saved while the feed loads is done on the stream composed before it landed',
         saved.fired && saved.done, JSON.stringify(saved));
 }
+{
+    // What is on the disk when the page opens, and the stream that serves its card.
+    const waits = { id: 'disk1', seq: 1, kind: 'feed', method: 'POST', path: '/feed/consume', body: { ...keptFeed('disk1', QCARD.key).payload }, subject: `feed:${QCARD.key}`, shown: { correct: true, answer: '4' } };
+    const routes = { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'busy' }, 500) };
+    const load = async (disk) => {
+        const p = page({ disk, routes });
+        await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+        const done = !!p.g.useStore.getState().feedDone[QCARD.key];
+        p.close();
+        return done;
+    };
+    check('an answer that is on the disk alone: a feed loaded before the disk was read shows its card done', await load(diskOf([waits], 300)));
+    check('...and one the computer has refused leaves its card open after a reload', !await load(diskOf([{ ...waits, refused: 'Card not found', refusedAt: Date.now() }], 0)));
+    check('control: with nothing on the disk the card is open', !await load(diskOf([], 300)));
+}
+{
+    // Refused, then given once more on the same card, and kept this time.
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD], exhausted: true }), [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    const give = () => p.g.act(async () => { await p.g.useStore.getState().consumeFeedCard(QCARD.key, keptFeed('twice1', QCARD.key).payload); });
+    await give();
+    check('refused while the learner is there: nothing is kept', p.kept().length === 0 && !p.g.useStore.getState().feedDone[QCARD.key]);
+    p.net.routes[CONSUME] = () => json({ error: 'busy' }, 500);
+    await give();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    check('...given again under the same name and kept: a stream loaded since shows the card done', p.kept().length === 1 && !!p.g.useStore.getState().feedDone[QCARD.key], `${p.kept().length} kept`);
+    p.close();
+}
 
 // ---------------------------------------------------------------------------
-console.log('--- flashcards ---');
-const FC = {
-    id: 9, front: 'de fiets', back: 'the bicycle', project_id: 1, node_id: 5, project_name: 'Dutch', project_color: '#3b82f6', node_title: 'Words',
-    ease_factor: 2.5, interval_days: 3, repetitions: 2, next_review: '2026-12-01T00:00:00.000Z', last_reviewed: '2026-11-28T00:00:00.000Z',
-    stability: 3, difficulty: 5, state: 2, lapses: 0, media: null,
-};
-const FCARD = { key: 'flashcard:9', kind: 'flashcard', isNew: false, card: FC };
-const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')];
+console.log('--- a feed composed before the answers that wait here ---');
 {
-    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
-    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
-    await p.wait();
-    await p.goAway();
-    await p.click(c.host.querySelector('[data-card-plate]'));
-    await p.wait();
-    const rates = ratingButtons(c.host);
-    check('fixture: the feed flashcard flips to its four ratings', rates.length === 4, `${rates.length} ratings`);
-    check('computer gone: the feed card\'s ratings are greyed out', rates.length > 0 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
-    check('...the reason under them', RATE_LATER.test(c.host.querySelector('[data-rate-later]')?.textContent ?? ''), c.host.textContent.slice(-200));
-    for (const b of rates) await p.click(b);
-    await p.wait(200);
-    check('...pressing them sends nothing and toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
-    await p.comeBack();
-    check('...and they come back when the computer does', ratingButtons(c.host).every(b => !b.disabled));
-    check('...the reason goes with it', !c.host.querySelector('[data-rate-later]'));
-    p.close();
-}
-{
-    // A rating write lost while the computer is there (a blip), then pressed
-    // again: the same write goes, same review stamp, so the server can tell
-    // a review that already landed from a second one.
-    let calls = 0;
-    const p = page({ routes: { '/api/ai/flashcards/9': () => { calls++; if (calls === 1) gone(); return json(FC); } } });
-    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
-    await p.wait();
-    await p.click(c.host.querySelector('[data-card-plate]'));
-    await p.wait();
-    const good = () => ratingButtons(c.host).find(b => /Good/.test(b.textContent));
-    await p.click(good());
-    await p.wait(300);
-    await p.click(good());
-    await p.wait(300);
-    const puts = p.sent('/api/ai/flashcards/9', 'PUT');
-    check('a feed rating pressed again after a failed write resends the same review (same stamp)',
-        puts.length === 2 && !!puts[0].body?.last_reviewed && puts[0].body.last_reviewed === puts[1].body?.last_reviewed,
-        puts.map(r => r.body?.last_reviewed).join(' vs '));
-    p.close();
-}
-{
-    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
-    p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC], onClose() { } }));
-    await p.wait(300);
-    await p.goAway();
-    const surface = p.w.document.querySelector('[role="region"]');
-    check('fixture: the full-screen review is up', !!surface && /de fiets/.test(surface.textContent), surface?.textContent.slice(0, 120) ?? 'no surface');
-    check('computer gone: the full-screen review says why itself (it covers the header)', LINE.test(surface?.textContent ?? ''), surface?.textContent.slice(0, 200));
-    await p.click(p.buttons(p.w.document.body, 'Reveal answer')[0]);
-    await p.wait();
-    const rates = ratingButtons(p.w.document.body);
-    check('...its ratings are greyed out', rates.length === 4 && rates.every(b => b.disabled), rates.map(b => b.disabled).join(','));
-    check('...the reason where the question stood', RATE_LATER.test(surface?.textContent ?? '') && !/How well did you know this/.test(surface?.textContent ?? ''), surface?.textContent.slice(-200));
-    await p.g.act(async () => { p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: '3', bubbles: true })); });
-    await p.wait(200);
-    check('...and a rating key sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length} sent; ${p.toasts().join(' | ')}`);
-    p.close();
-}
-{
-    // One card rated with the computer there; then it goes. Undo writes the
-    // old schedule back, so it is greyed out like the ratings.
-    const FC2 = { ...FC, id: 10, front: 'de stoel', back: 'the chair' };
-    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC), '/api/ai/flashcards/10': () => json(FC2) } });
-    p.mount(p.h(p.g.M.GlobalFlashcardReview, { fetchCards: async () => [FC, FC2], onClose() { } }));
-    await p.wait(300);
-    await p.click(p.buttons(p.w.document.body, 'Reveal answer')[0]);
-    await p.wait();
-    await p.click(ratingButtons(p.w.document.body)[2]);
-    await p.wait(300);
-    const undo = () => p.buttons(p.w.document.body, 'Undo the last rating')[0];
-    check('fixture: after a rating with the computer there, Undo is offered', !!undo() && !undo().disabled, `undo=${!!undo()} disabled=${undo()?.disabled}`);
-    await p.goAway();
-    check('computer gone: Undo is greyed out too', !!undo()?.disabled, `disabled=${undo()?.disabled}`);
-    const before = p.sent('/api/ai/flashcards/9', 'PUT').length;
-    await p.click(undo());
-    await p.wait(200);
-    check('...and pressing it sends nothing, toasts nothing', p.sent('/api/ai/flashcards/9', 'PUT').length === before && p.toasts().length === 0,
-        `${p.sent('/api/ai/flashcards/9', 'PUT').length - before} sent; ${p.toasts().join(' | ')}`);
+    // The computer answers, and cannot write just now: what was given stays here
+    // while the stream comes in as it was without it.
+    const busy = () => json({ error: 'database is locked' }, 500);
+    const HOUR = 3600e3;
+    const iso = (t) => new Date(t).toISOString();
+    const flash = (id) => ({ key: `flashcard:${id}`, kind: 'flashcard', isNew: false, card: { id, front: 'f', back: 'b', project_id: 1, node_id: 5, state: 2, review_count: 2, stability: 3, next_review: iso(Date.now() - 48 * HOUR), last_reviewed: iso(Date.now() - 96 * HOUR) } });
+    const rated = (id, seq, next) => ({ id: `rating${id}`, seq, kind: 'rating', method: 'PUT', path: `/ai/flashcards/${id}`, subject: `card:${id}`, at: Date.now() - HOUR, body: { rating: 3 },
+        shown: { state: 2, stability: 9, review_count: 3, last_reviewed: iso(Date.now() - HOUR), next_review: next } });
+    const later = iso(Date.now() + 72 * HOUR), sooner = iso(Date.now() - 50 * 60e3);
+    const waiting = [
+        { id: 'asked1', seq: 1, kind: 'pre-questions', method: 'POST', path: '/feed/nodes/5/pre-questions', subject: 'pre-questions:5', body: { outcome: 'answered', items: [] } },
+        rated(31, 2, later), rated(32, 3, sooner),
+    ];
+    const preQuestions = [{ question: MCQ(0), ref: null }];
+    const items = [{ ...LCARD, preQuestions }, { ...LCARD, key: 'lesson:13', feedItemId: 13, nodeId: 6, preQuestions }, flash(31), flash(32), flash(33)];
+    const p = page({
+        storage: Object.fromEntries(waiting.map(a => [`terramentor.answer.${a.id}`, JSON.stringify(a)])),
+        routes: {
+            '/api/feed/nodes/5/pre-questions': busy, '/api/ai/flashcards/31': busy, '/api/ai/flashcards/32': busy,
+            '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items, exhausted: true }),
+        },
+    });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    const { feedCards, feedDone } = p.g.useStore.getState();
+    const of = (key) => feedCards.find(c => c.key === key);
+    check('fixture: the answers wait and the whole stream is in', p.kept().length === 3 && feedCards.length === items.length, `${p.kept().length} kept, ${feedCards.length} cards`);
+    check('opening questions answered here are not asked again', of('lesson:12') && !of('lesson:12').preQuestions, JSON.stringify(of('lesson:12')?.preQuestions));
+    check('control: another topic still asks its own', of('lesson:13')?.preQuestions?.length === 1, JSON.stringify(of('lesson:13')?.preQuestions));
+    check('a card rated here onto a later day is done, with the date of its rating', feedDone['flashcard:31'] && of('flashcard:31')?.card.next_review === later && of('flashcard:31').card.review_count === 3,
+        `${!!feedDone['flashcard:31']} ${of('flashcard:31')?.card.next_review}`);
+    check('a card rated here that is due again is asked again, from where its rating left it', !feedDone['flashcard:32'] && of('flashcard:32')?.card.next_review === sooner && of('flashcard:32').card.stability === 9,
+        `${!!feedDone['flashcard:32']} ${of('flashcard:32')?.card.next_review}`);
+    check('control: a card not rated here is as the computer sent it', !feedDone['flashcard:33'] && of('flashcard:33')?.card.review_count === 2, JSON.stringify(of('flashcard:33')?.card));
     p.close();
 }
 
@@ -506,14 +476,18 @@ async function playRound(p, host) {
     const dialog = p.w.document.querySelector('[role="dialog"]');
     check('computer gone: the drill says why itself (it covers the header)', LINE.test(dialog?.textContent ?? ''), dialog?.textContent.slice(0, 200));
     await playRound(p, m.host);
-    const first = p.sent(DRILL)[0];
-    check('fixture: the round finished and its save was sent once', !!first, `${p.net.log.map(r => r.path).join(' ')} :: ${m.host.textContent.slice(0, 200)}`);
+    const first = p.kept()[0];
+    check('the finished round is kept on this device', p.kept().length === 1 && first?.kind === 'drill', `${JSON.stringify(p.kept())} :: ${m.host.textContent.slice(0, 200)}`);
+    /** How often the topic's cards were told that an answer of it is saved, and so read their numbers again. */
+    const told = () => p.g.useStore.getState().feedSavedByNode[SPEC.nodeId] ?? 0;
+    check('...and no card of the topic is told that it is saved', told() === 0, `${told()}`);
     await p.comeBack();
-    const resent = p.sent(DRILL).slice(1);
-    check('a round whose save got no answer is sent again once the computer answers',
+    const resent = p.sent(DRILL);
+    check('...and sent once the computer answers',
         resent.length === 1 && resent[0].body?.score === 2 && resent[0].body?.total === 2, resent.map(r => JSON.stringify(r.body)).join(' | ') || 'nothing sent');
-    check('...with one id for the round, the same both times, so it is written once',
-        !!first?.body?.attemptId && resent[0]?.body?.attemptId === first.body.attemptId, `${first?.body?.attemptId} vs ${resent[0]?.body?.attemptId}`);
+    check('...with the round\'s own id, so it is written once',
+        !!first?.body?.attemptId && resent[0]?.body?.attemptId === first.body.attemptId && resent[0]?.name === first.id, `${first?.body?.attemptId} vs ${resent[0]?.body?.attemptId}`);
+    check('...and the topic\'s cards are told, once', told() === 1, `${told()}`);
     p.close();
 }
 {
@@ -547,45 +521,35 @@ async function playRound(p, host) {
     await p.wait(300);
     const posts = p.sent(DRILL);
     check('a round whose save was lost in a blip is sent again at once, with the same id',
-        posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && keptList(p).length === 0,
-        `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${keptList(p).length} kept`);
+        posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && p.kept().length === 0,
+        `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${p.kept().length} kept`);
     p.close();
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- the mastery check: a save with no reply keeps its sitting ---');
+console.log('--- each kind of answer says which topic its number stood for ---');
 {
-    const questions = [0, 1, 2, 3].map(MCQ);
-    const p = page({ routes: {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/projects/1/mastery/mastery-check': () => json({ passed: true, pass_threshold: 0.8, completed: true }),
-    } });
-    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    // Only the reply that brought the stream says it (`topics`): a number alone
+    // can stand for another topic once an older copy of the library is put back.
+    const asking = { ...LCARD, preQuestions: [{ feedItemId: 21, question: MCQ(1) }] };
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD, asking], exhausted: true, topics: { [SPEC.nodeId]: 'topic-5' } }) } });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    await p.goAway();
+    const question = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(question.host, '4')[0]);
     await p.wait(300);
-    const body = p.w.document.body;
-    for (let i = 0; i < 4; i++) {
-        await p.click(p.buttons(body, '4')[0]);
-        if (i < 3) await p.click(p.buttons(body, 'Next')[0]);
-    }
-    p.net.mode = 'gone';
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
+    const part = p.mount(p.h(feedCard(p, p.g.M.LessonCard, asking)));
+    await p.wait();
+    await p.click(p.buttons(part.host, 'Skip to the part')[0]);
     await p.wait(300);
-    const first = p.sent('/api/projects/1/mastery/mastery-check')[0];
-    check('fixture: the sitting was sent and got no reply', !!first?.body?.attemptId && /weren'?t saved|can'?t be checked/.test(body.textContent), `id=${first?.body?.attemptId} :: ${body.textContent.slice(-300)}`);
-    // The learner tries to change the last answer before the computer is back.
-    const options = ['3', '4', '5', '6'].map(o => p.buttons(body, o)[0]).filter(Boolean);
-    check('while no reply has come, the answers sent are locked', options.length === 4 && options.every(b => b.disabled), options.map(b => b.disabled).join(','));
-    await p.click(p.buttons(body, '3')[0]);
-    await p.comeBack();
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const second = p.sent('/api/projects/1/mastery/mastery-check')[1];
-    check('sent again, it is the same sitting: same attempt id, same score',
-        !!second && second.body?.attemptId === first?.body?.attemptId && second.body?.score === first?.body?.score,
-        `${first?.body?.attemptId} ${first?.body?.score} vs ${second?.body?.attemptId} ${second?.body?.score}`);
-    check('...and the answers on screen are the ones sent (not editable until a reply)',
-        second?.body?.review?.[3]?.answer === '4', JSON.stringify(second?.body?.review?.[3]?.answer));
-    m.done();
+    const drill = p.mount(p.h(p.g.M.DrillModal, { spec: SPEC, onClose() { } }));
+    await p.wait();
+    await playRound(p, drill.host);
+    const named = (kind) => p.kept().filter(a => a.kind === kind).map(a => a.node);
+    for (const [kind, what] of [['feed', 'a question of the stream'], ['pre-questions', 'the opening questions of a part'], ['drill', 'a drill round']])
+        check(`${what}: kept with the topic's own name`, JSON.stringify(named(kind)) === '[[5,"topic-5"]]', `${JSON.stringify(named(kind))} of ${p.kept().map(a => a.kind).join(' ')}`);
     p.close();
 }
 
@@ -693,14 +657,14 @@ console.log('--- greyed out while the computer is gone ---');
 {
     // The server refused the course stream: no cards, and the store toasts
     // nothing with none on screen, so the page must say it.
-    const p = page({ routes: { '/api/feed': () => json({ error: 'database is locked' }, 500) } });
+    const p = page({ routes: { '/api/feed': () => json({ error: 'The library is being restored' }, 500) } });
     p.g.useStore.setState({ feedCards: [], feedLoading: false, feedHeader: { stats: STATS }, feedScope: { kind: 'project', id: 1 }, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], currentProjectId: 1 });
     await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'project', id: 1 }); });
     const f = p.mount(p.h(p.g.M.FeedView, { studyProjectId: 1 }));
     await p.wait();
     check('a course stream the server refused says it could not load, with the reason, not "Nothing to study"',
         !/Nothing to study/.test(f.host.textContent) && /Couldn't load your feed/.test(f.host.textContent)
-        && /database is locked/.test(f.host.textContent), f.host.textContent.slice(0, 200));
+        && /The library is being restored/.test(f.host.textContent), f.host.textContent.slice(0, 200));
     f.done();
     p.close();
 }
@@ -796,5 +760,4 @@ console.log('--- the drill route writes a round once, however often it is sent -
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+finish();

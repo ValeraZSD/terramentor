@@ -60,22 +60,15 @@ window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, 
 globalThis.requestAnimationFrame ??= (cb) => setTimeout(() => cb(Date.now()), 0);
 globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
 
-// jsdom lays nothing out, so the two widths the toolbar folds on are set here:
-// the block's own (`clientWidth` of `.visual-block`) and the toolbar row's
-// natural width (the bounding box of its hidden measure). 0 is "not measured".
-// A resize is announced with window's `resize`, which the block listens to.
-globalThis.__widths = { block: 0, row: 0 };
+// jsdom lays nothing out, so the block's own width (`clientWidth` of
+// `.visual-block`) is set here; 0 is "not measured". A resize is announced
+// with window's `resize`, which the block listens to.
+globalThis.__widths = { block: 0 };
 const clientWidth = Object.getOwnPropertyDescriptor(window.Element.prototype, 'clientWidth');
 Object.defineProperty(window.Element.prototype, 'clientWidth', {
     configurable: true,
     get() { return this.classList?.contains('visual-block') ? globalThis.__widths.block : clientWidth.get.call(this); },
 });
-const boundingRect = window.Element.prototype.getBoundingClientRect;
-window.Element.prototype.getBoundingClientRect = function () {
-    if (!this.hasAttribute?.('data-toolbar-measure')) return boundingRect.call(this);
-    const w = globalThis.__widths.row;
-    return { x: 0, y: 0, left: 0, top: 0, width: w, right: w, height: 32, bottom: 32, toJSON() { return this; } };
-};
 
 // What the stubbed api records and answers with.
 globalThis.__author = { calls: [], answer: null };
@@ -87,7 +80,7 @@ globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, build: '
 globalThis.__repair = { calls: [], answers: [] };
 
 const stubs = {
-    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490' });
+    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490' });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
     api: `export const api = {
@@ -193,10 +186,11 @@ const check = (label, cond, extra = '') => {
 };
 const settle = async (ms = 500) => { await act(async () => { await new Promise(r => setTimeout(r, ms)); }); };
 const text = () => host.textContent.replace(/\s+/g, ' ').trim();
-// Only what is on screen: the toolbar's hidden measure holds copies of its
-// buttons, inert, which nobody can see or press.
-const button = (re) => [...host.querySelectorAll('button')].find(b => !b.closest('[inert]') && re.test(b.textContent || ''));
+const button = (re) => [...host.querySelectorAll('button')].find(b => re.test(b.textContent || ''));
+const more = () => host.querySelector('button[aria-label="More"]');
+const items = () => [...window.document.querySelectorAll('[role="menu"] [role="menuitem"]')];
 const click = async (el) => { await act(async () => { el.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); }); };
+const inMore = async () => { await click(more()); const names = items().map(b => b.textContent.trim()).join(', '); await click(more()); return names; };
 
 const brief = 'Shows: how a query vector scores every key.\nDraw: a Query token and a row of Key tokens.\nMoves: the Query projects onto each Key.\nNotice: the longest projection wins.';
 const base = { kind: 'animation', language: 'animation', code: brief, surface: 'assistant' };
@@ -208,7 +202,7 @@ console.log('\n--- a brief while the reply is still streaming ---');
     await settle(600);
     check('says the scene is described and drawn once the reply finishes', /drawn once the reply finishes/.test(text()), text());
     check('shows what the picture will be about', /how a query vector scores every key/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/couldn't be drawn|Fix with AI/.test(text()), text());
     check('looks nothing up while the words are still changing', globalThis.__author.calls.length === 0, `${globalThis.__author.calls.length} calls`);
     check('offers no Draw button yet', !button(/Draw it/));
 
@@ -230,16 +224,18 @@ console.log('\n--- a brief from history: an offer, not an error ---');
     await settle(600);
     check('exactly one cache lookup, nothing built', globalThis.__author.calls.length === 1 && globalThis.__author.calls[0].opts.cacheOnly === true, JSON.stringify(globalThis.__author.calls.map(c => c.opts)));
     check('offers to draw it from its description', /Ready to draw from this description/.test(text()), text());
-    check('is not an error card', !/Couldn't render|Fix with AI/.test(text()), text());
+    check('is not an error card', !/couldn't be drawn|Fix with AI/.test(text()), text());
     const draw = button(/Draw it/);
     check('offers Draw it', !!draw);
     // "Code", not "Source": the answer's own Sources line sits under the block.
-    check('the toolbar still offers Code and Fix this', !!button(/^Code$/) && !!button(/Fix this/));
+    check('the toolbar still offers Fix this, and More', !!button(/Fix this/) && !!more());
     globalThis.__author.answer = '<svg viewBox="0 0 10 10"><circle r="1"/></svg>';
     await click(draw);
     await settle(600);
     const after = globalThis.__author.calls.slice(1);
     check('pressing it is the consent: an authoring call WITHOUT cacheOnly', after.some(c => !c.opts.cacheOnly), JSON.stringify(after.map(c => c.opts)));
+    const listed = await inMore();
+    check('"More" on a brief says Copy, not Copy code: a brief is words', listed === 'Copy', listed);
     m.unmount();
 }
 
@@ -249,7 +245,7 @@ console.log('\n--- a real failure keeps the error card ---');
     globalThis.__author.answer = new Error('No model selected — choose or install one in Settings → AI & Models');
     const m = globalThis.__mount(host, { ...base, live: false, autoRepair: false, autoBuild: true });
     await settle(600);
-    check('the model being unreachable is reported as an error', /Couldn't render/.test(text()) && /No model selected/.test(text()), text());
+    check('no model to ask is said as that, not as a drawing to fix', /No AI model is chosen yet/.test(text()) && !/couldn't be drawn/.test(text()), text());
     check('with Fix with AI on offer', !!button(/Fix with AI/));
     m.unmount();
 }
@@ -315,8 +311,8 @@ console.log('\n--- an unasked build the server declines ---');
     const m = globalThis.__mount(host, { ...widgetBase, live: false, autoRepair: true, autoBuild: true });
     await settle(600);
     check('a build this model already failed is not run again', globalThis.__widget.calls.filter(c => !c.opts.cacheOnly).length === 1);
-    check('…the offer says how it failed last time', /Its last build failed: the build is not an HTML document/.test(text()), text());
-    check('…and offers to try again, not an error card', !!button(/Try again/) && !/Couldn't render/.test(text()), text());
+    check('…the offer says how it failed last time', /didn't work last time/.test(text()) && /Technical details[\s\S]*the build is not an HTML document/.test(text()), text());
+    check('…and offers to try again, not an error card', !!button(/Try again/) && !/couldn't be drawn/.test(text()), text());
     m.unmount();
 
     globalThis.__widget.calls = [];
@@ -328,34 +324,20 @@ console.log('\n--- an unasked build the server declines ---');
     globalThis.__widget.build = 'pending';
 }
 
-console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its row does not fit ---');
+console.log('\n--- the toolbar: Fix this in the row, Save, Code and Copy under "More" ---');
 {
     const SPEC = '{"data":[{"fn":"x^2"}]}';
-    const plot = { kind: 'plot', language: 'plot', code: SPEC, live: false, surface: 'assistant' };
-    const more = () => [...host.querySelectorAll('button[aria-label="More"]')].find(b => !b.closest('[inert]'));
-    const items = () => [...window.document.querySelectorAll('[role="menu"] [role="menuitem"]')];
     const names = () => items().map(b => b.textContent.trim());
-    const all = (labels) => labels.every(l => !!button(new RegExp(`^${l}$`)));
+    const press = async (el) => { if (el) await click(el); };
 
-    // A PC: the block is wider than the whole row.
-    globalThis.__widths = { block: 640, row: 420 };
-    let m = globalThis.__mount(host, plot);
+    const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: SPEC, live: false, surface: 'assistant' });
     await settle(600);
     check('the graph is drawn (Save is offered only once something rendered)', !!host.querySelector('svg[data-drawn]'), text());
-    check('where the row fits: Fix this, Save, Code and Copy in the row, no "More"', all(['Fix this', 'Save', 'Code', 'Copy']) && !more(), text());
-    m.unmount();
-
-    // A phone: the same row is wider than the block.
-    globalThis.__widths = { block: 330, row: 420 };
-    m = globalThis.__mount(host, plot);
-    await settle(600);
-    check('where it does not fit: Fix this stays in the row, beside a "More" button', !!button(/^Fix this$/) && !!more(), text());
-    check('…and Save, Code and Copy leave the row', !button(/^Save$/) && !button(/^Code$/) && !button(/^Copy$/), text());
+    check('Fix this is in the row, beside a "More" button', !!button(/^Fix this$/) && !!more(), text());
+    check('…and Save, Code and Copy are not', !button(/^Save/) && !button(/code$/i) && !button(/^Copy/), text());
     check('the menu is shut until "More" is pressed', items().length === 0, JSON.stringify(names()));
-    // Pressed only if there: on a row that never folds this reports, not crashes.
-    const press = async (el) => { if (el) await click(el); };
     await press(more());
-    check('"More" lists Save, Code and Copy, in the row\'s order', JSON.stringify(names()) === '["Save","Code","Copy"]', JSON.stringify(names()));
+    check('"More" lists Save, Code and Copy', JSON.stringify(names()) === '["Save as image","Code","Copy code"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
     const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
@@ -363,29 +345,15 @@ console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its r
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy"]', JSON.stringify(names()));
-
-    // The phone turned sideways with the menu open: now the row fits.
-    const resize = async (block) => {
-        globalThis.__widths = { block, row: 420 };
-        await act(async () => { window.dispatchEvent(new window.Event('resize')); });
-        await settle(100);
-    };
-    await resize(640);
-    check('a block that grows past the row unfolds it, and the open menu goes', all(['Fix this', 'Save', 'Hide code', 'Copy']) && !more() && items().length === 0, `${text()} | menu ${JSON.stringify(names())}`);
-    await resize(330);
-    check('…and turned back it folds again with the menu shut, not sprung open', !!more() && items().length === 0, `menu ${JSON.stringify(names())}, focus ${focused()}`);
-
-    const measure = host.querySelector('[data-toolbar-measure]');
-    check('the hidden measure is inert and carries both labels of Code and of Copy (the wider is measured)',
-        !!measure?.closest('[inert]') && ['Hide code', 'Copied!'].every(s => measure.textContent.includes(s)), measure?.textContent);
-    m.unmount();
-
-    // Not measured yet (0): the row as it always was, never a guess.
-    globalThis.__widths = { block: 0, row: 0 };
-    m = globalThis.__mount(host, plot);
-    await settle(400);
-    check('before anything is measured the row is unfolded', all(['Fix this', 'Save', 'Code', 'Copy']) && !more(), text());
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save as image","Hide code","Copy code"]', JSON.stringify(names()));
+    globalThis.__copied = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { globalThis.__copied.push(t); } } });
+    await press(items().find(b => b.textContent.trim() === 'Copy code'));
+    await settle(200);
+    check('Copy from the menu copies the code and says so to a screen reader',
+        globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
+        `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
+    check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
     m.unmount();
 }
 
@@ -399,7 +367,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     // past the window and the feed's next "continue" scrolled the app's header
     // away. The card is `overflow-hidden`; it clips the twin once it is also
     // the box the twin is placed against.
-    globalThis.__widths = { block: 640, row: 420 };
+    globalThis.__widths = { block: 640 };
     const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'assistant' });
     await settle(600);
     const twin = host.querySelector('[data-text-twin]');
@@ -425,7 +393,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     const plotBase = { kind: 'plot', language: 'plot', live: false, surface: 'assistant' };
     const stage = () => host.querySelector('.visual-block-stage');
     const stageShown = () => !!stage() && !stage().classList.contains('hidden') && !!stage().querySelector('svg[data-drawn]');
-    const errorCard = () => /Couldn't render/.test(text());
+    const errorCard = () => /couldn't be drawn/.test(text());
     const footer = () => text().match(/(Rebuilding|Repairing) graph/)?.[1] ?? null;
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
@@ -441,7 +409,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
         await click(button(/^Save and rebuild$/));
         await settle(200);
     };
-    globalThis.__widths = { block: 640, row: 420 };
+    globalThis.__widths = { block: 640 };
 
     console.log('\n--- a rebuild of a good drawing, cancelled ---');
     globalThis.__repair = { calls: [], answers: ['pending'] };
@@ -535,7 +503,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
     check('Escape closes the panel', !host.querySelector('textarea'));
     const active = window.document.activeElement;
     check('…and focus is on Fix this (the one in the row), not the page',
-        active === button(/^Fix this$/) && !active.closest('[data-toolbar-measure], [inert]'), name());
+        active === button(/^Fix this$/), name());
     await click(button(/^Fix this$/));
     await click(button(/^Cancel$/));
     check('Cancel does the same', !host.querySelector('textarea') && window.document.activeElement === button(/^Fix this$/), name());
@@ -545,7 +513,7 @@ console.log('\n--- the hidden text twin stays inside the card that clips it ---'
 // ---- a widget lays itself out: a resize never redraws it -------------------------
 console.log('\n--- a resize redraws a graph, never a widget ---');
 {
-    globalThis.__widths = { block: 640, row: 420 };
+    globalThis.__widths = { block: 640 };
     const resize = async (block) => {
         globalThis.__widths = { ...globalThis.__widths, block };
         await act(async () => { globalThis.__resizeAll(); });
@@ -561,7 +529,7 @@ console.log('\n--- a resize redraws a graph, never a widget ---');
 
     globalThis.__widget.calls = [];
     globalThis.__widget.lookup = { html: '', cached: false };
-    globalThis.__widths = { block: 640, row: 420 };
+    globalThis.__widths = { block: 640 };
     m = globalThis.__mount(host, { ...widgetBase, live: false, autoRepair: false, autoBuild: false });
     await settle(400);
     const lookups = globalThis.__widget.calls.length;

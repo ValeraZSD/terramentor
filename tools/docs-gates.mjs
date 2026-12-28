@@ -52,7 +52,7 @@ const en = JSON.parse(readFileSync(join(ROOT, 'src', 'locales', 'en.json'), 'utf
 const LABELS = new Set(Object.values(en).filter((v) => typeof v === 'string').map((v) => v.trim()));
 
 /** The shipped documents a reader follows: the README, the guides in docs/, contributing and security. */
-const DOCS = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md',
+const DOCS = ['README.md', 'CONTRIBUTING.md', '.github/SECURITY.md',
     ...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)];
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
@@ -93,6 +93,9 @@ function interfacePaths(markdown) {
             if (LABELS.has(words)) first = words;
         }
         if (!first) continue;
+        // "Open Settings → …" is an instruction and a path, though a button is called "Open Settings" too.
+        const place = first.replace(/^(Open|Press|Pick) /, '');
+        if (LABELS.has(place)) first = place;
         const steps = [first];
         let rest = text.slice(m.index + 3);
         for (;;) {
@@ -257,7 +260,7 @@ ok('a square white picture passes', strayCorners(made((g) => { g.fillStyle = '#f
 ok('a picture whose edges differ from each other at a corner (a sidebar beside a header) passes',
     strayCorners(made((g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 400, 300); g.fillStyle = '#223'; g.fillRect(0, 0, 60, 300); })).length === 0);
 ok('a crop cut to the box itself clears the corners (docs-shots.mjs)', /margin > 0 \? png : roundCorners\(png,/.test(shotsSource));
-const RASTER = /\.(png|webp|jpe?g|gif)$/i;
+const RASTER = /\.(png|webp|avif|jpe?g|gif)$/i;
 const shown = new Set(files.filter((f) => RASTER.test(f)).map((f) => `docs/screenshots/${f}`));
 for (const rel of DOCS) {
     for (const m of read(rel).matchAll(/(?:\]\(|src(?:set)?=")([^)"\s]+)/g)) {

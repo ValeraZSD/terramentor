@@ -7,12 +7,23 @@ import { logScheduleEvent, writesSchedule } from './softDelete.js';
 import { appReviewsOf, hasAppReview, logReview, normalizeRating, reviewBefore, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
 import { cameSince, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
-import { cardEdited, parkedByReport } from './itemReports.js';
+import { cardEdited, parkedByReport, takenByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
 import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
+
+/**
+ * The refusal for a card that is not in the library. `conflict` names what can
+ * never be written, so an undo of it is let go. One a report took can come back
+ * with the report's Undo: that is `reported`.
+ */
+export function cardGone(id) {
+    return takenByReport(id)
+        ? { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } }
+        : { status: 404, json: { ...keyed('Flashcard not found'), conflict: 'deleted' } };
+}
 
 /**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
@@ -25,7 +36,12 @@ export function writeCard(id, body = {}, { evidence = true } = {}) {
         stability, stability_fast, fsrs_difficulty, state, lapses, learning_steps, review_count, rating, undo_review, undo_of } = body;
     // The row as it was: the review log needs the pre-update state.
     const before = db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(id);
-    if (!before) return { status: 404, json: keyed('Flashcard not found') };
+    if (!before) {
+        // Only an undo is told about the report: it can wait for the card to come
+        // back. A session that rates the card goes on past it, as past a deleted one.
+        const undoes = rating === undefined && (!!undo_review || undo_of !== undefined || writesSchedule(body));
+        return undoes ? cardGone(id) : { status: 404, json: keyed('Flashcard not found') };
+    }
     // The two traces are one memory state: a fast trace written beside a slow
     // one from another review would describe neither. The scheduler and the
     // undo snapshot always send both.

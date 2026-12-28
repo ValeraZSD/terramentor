@@ -169,9 +169,10 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     w.MessageChannel = MessageChannel;
     const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
     let current = lib;
-    const asked = [];
+    const asked = [], saved = [];
     w.fetch = (url, init = {}) => {
         const u = String(url);
+        if (init.method === 'PUT') saved.push([u.replace(/^https?:\/\/[^/]+/, ''), JSON.parse(init.body)]);
         asked.push(`${(init.method || 'GET').toUpperCase()} ${u.replace(/^https?:\/\/[^/]+/, '')}`);
         if (/\/api\/projects(\?|$)/.test(u)) return json(current);
         if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && !p.phase_count && p.status !== 'archived').map(rowOf) });
@@ -200,9 +201,12 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     const card = (name) => [...(grid()?.children ?? [])].find(c => c.querySelector(`button[aria-label="Open ${name}"]`)) ?? null;
     const press = async (node) => { await act(async () => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }); await settle(act); };
     return {
-        text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
+        text, radios, radio, find, fill, el, grid, card, press, asked, saved, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
+        /** The list comes back from the server: what is on screen is then known. */
+        load: async () => { await act(async () => { await useStore.getState().loadProjects(); }); await settle(act); },
+        setTasks: async (tasks) => { await act(async () => { useStore.setState({ aiTasks: tasks }); }); await settle(act); },
         setLoaded: async (yes) => { await act(async () => { useStore.setState({ projectsLoaded: yes }); }); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
@@ -303,6 +307,29 @@ section('the card says what the course holds, how far along, and its one action'
     check('its menu opens the source', breadLinks.length === 1 && breadLinks[0] === 'https://example.org/bread', breadLinks.join(' | ') || 'no "Open the source"');
     const fileLinks = await menuOf('Tide pools');
     check('…and has no such item when there is no address to open', fileLinks.length === 0, fileLinks.join(' | '));
+    pg.close();
+}
+
+section('a course that stopped before its first topic says so, and offers to go on');
+{
+    const stopped = P(30, 'Suspension bridges', { phase_count: 0, node_count: 0, topic_count: 0, completed_topic_count: 0, progress: 0, creation_finished: 0, ai_generating: 0 });
+    const buttonsOf = (pg, name) => [...(pg.card(name)?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()).filter(Boolean);
+    let pg = await page('/projects', [stopped]);
+    check('it says its topics are missing, not "0 / 0 topics"', /could not be written/.test(pg.card(stopped.name)?.textContent ?? '') && !/0 \/ 0/.test(pg.card(stopped.name)?.textContent ?? ''), pg.card(stopped.name)?.textContent);
+    check('…and offers Try again, never Study', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('Study'), buttonsOf(pg, stopped.name).join(', '));
+    // The newest run of the course says why, and whether trying again can help.
+    const run = (id, createdAt, httpStatus) => ({ id, kind: 'create_project', label: stopped.name, projectId: stopped.id, projectName: stopped.name, projectColor: '#8B5CF6', nodeId: null, status: 'error', createdAt, startedAt: null, finishedAt: createdAt, progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' }, error: 'x', failure: { kind: 'create_project', label: stopped.name, projectId: stopped.id, at: createdAt, message: 'x', httpStatus, causes: [] } });
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 401), run('b', '2026-10-01T11:00:00.000Z', 500)]);
+    check('…and keeps Try again when the newest run failed by chance', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('See why'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 500), run('b', '2026-10-01T11:00:00.000Z', 401)]);
+    check('a cause to put right first is one press away, in place of a try that must fail', buttonsOf(pg, stopped.name).includes('See why') && !buttonsOf(pg, stopped.name).includes('Try again'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.press([...pg.card(stopped.name).querySelectorAll('button')].find(b => b.textContent.trim() === 'See why'));
+    const said = pg.doc.querySelector('[role="dialog"]');
+    const ways = [...(said?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim());
+    check('…and says it with the AI settings and Try again', /didn't accept your key/.test(said?.querySelector('[data-failure-reason]')?.textContent ?? '') && ways.includes('Open AI settings') && ways.includes('Try again'), ways.join(', ') || 'no dialog');
+    pg.close();
+    pg = await page('/projects', [{ ...stopped, ai_generating: 1 }]);
+    check('one still being written is no failure', !/could not be written/.test(pg.card(stopped.name)?.textContent ?? 'could not be written'), pg.card(stopped.name)?.textContent);
     pg.close();
 }
 
@@ -686,6 +713,10 @@ section('the page stays usable when the library changes under it');
     // CSS in the second count's start padding, clipped when that count starts
     // a line, so a wrap never leaves "·" hanging at a line's end (Dutch at
     // laptop width did).
+    const empty = await page('/projects', [P(32, 'In the kitchen', { topic_count: 1, completed_topic_count: 0, phase_count: 0, card_count: 0, list_waiting: 1, teaches: false })]);
+    const waits = empty.card('In the kitchen');
+    check('a deck whose words are not there yet says "No cards yet" and offers no Study', /No cards yet/.test(waits?.textContent ?? '') && !waits.querySelector('button[title^="Study"]'), waits?.textContent ?? 'no card');
+    empty.close();
     const both = [...LIB, P(31, 'Dutch verbs', { topic_count: 41, completed_topic_count: 6, card_count: 297, seen_card_count: 63, teaches: true })];
     const pg = await page('/projects', both);
     const row = pg.card('Dutch verbs')?.querySelector('[data-row="counts"]');
@@ -713,6 +744,19 @@ section('the page stays usable when the library changes under it');
     const rule = css.match(/@container \(min-width: 40rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
     check('the description is hidden unless the grid is few and at least 40rem wide (index.css)',
         !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\]\[data-few\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
+}
+{
+    // The fields of Edit are as old as the moment it opened, and the course can change under them.
+    const pg = await page('/projects');
+    const button = (name, within = pg.doc) => [...within.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute('aria-label') || b.textContent).trim() === name);
+    await pg.press(button('Course options', pg.card('Linear algebra')));
+    await pg.press(button('Edit'));
+    await pg.setLib(LIB.map(p => (p.id === 2 ? { ...p, description: 'Written on a phone.', color: '#112233', search_words: 'matrix, vector' } : p)));
+    const name = [...pg.doc.querySelectorAll('[role="dialog"] input')].find(i => i.value === 'Linear algebra');
+    await pg.fill(name, 'Matrices');
+    await pg.press(button('Save Changes'));
+    check('Edit saves what was changed in it, and leaves what another device wrote meanwhile', same(pg.saved.map(s => JSON.stringify(s)), ['["/api/projects/2",{"name":"Matrices"}]']), JSON.stringify(pg.saved));
+    pg.close();
 }
 {
     // An imported course can carry any string as a date.
@@ -746,6 +790,20 @@ section('the page stays usable when the library changes under it');
         check(`${locale}: "${label}" breaks once, after its separator`,
             breaks.length === 1 && ['–', '—', '~', '～', '-'].includes(before) && same, JSON.stringify(wrapped));
     }
+}
+
+// ---- an empty library ----------------------------------------------------------
+section('No courses yet: New course stands where the reader is told so');
+{
+    const pg = await page('/projects', []);
+    const creates = () => [...pg.el.querySelectorAll('button')].filter(b => b.textContent.trim() === 'New course');
+    check('before the list has come, New course keeps its place unseen', creates().length === 1 && creates()[0].classList.contains('invisible'), creates()[0]?.className);
+    await pg.load();
+    const line = [...pg.el.querySelectorAll('p')].find(p => p.textContent === 'No courses yet');
+    check('the empty page has one New course button, under "No courses yet"', creates().length === 1 && !!line?.parentElement.contains(creates()[0]), `${creates().length} buttons`);
+    await pg.setLib([LIB[0]]);
+    check('…and with a course, one again, in the heading row', creates().length === 1 && !/No courses yet/.test(pg.text()), `${creates().length} buttons`);
+    pg.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed${BASE ? ` (the page and its cards at ${BASE})` : ''}`);

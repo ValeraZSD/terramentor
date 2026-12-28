@@ -229,7 +229,7 @@ export default function JobModelsSection({ active, onRetry }: {
     if (!opened && !anyChosen && conns.length < 2) {
         return (
             <section>
-                <SettingNote className="mb-stack px-1">
+                <SettingNote className="mb-stack">
                     {tr("Every job uses the main model.")}
                 </SettingNote>
                 <Panel>
@@ -382,7 +382,7 @@ export default function JobModelsSection({ active, onRetry }: {
     const backupList = drafts[backupsName] ?? [];
     return (
         <section>
-            <SettingNote className="mb-stack px-1">
+            <SettingNote className="mb-stack">
                 {tr("A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.")}
             </SettingNote>
             <Panel flush className="divide-y divide-line">
@@ -502,8 +502,8 @@ function FallbackNoteText({ note }: { note: AIFallbackNote }) {
         key: tr("{{when}}: {{model}} refused the key, so the next model was tried.", v),
         credit: tr("{{when}}: {{model}} was out of credit, so the next model was tried.", v),
         limit: tr("{{when}}: {{model}} reached a spending limit set at its provider, so the next model was tried.", v),
-        notFound: tr("{{when}}: {{model}} was not found (HTTP 404), so the next model was tried.", v),
-        refused: tr("{{when}}: {{model}} refused the request (HTTP {{status}}), so the next model was tried.", v),
+        notFound: tr("{{when}}: {{model}} was not found, so the next model was tried.", v),
+        refused: tr("{{when}}: {{model}} refused the request, so the next model was tried.", v),
         unreachable: tr("{{when}}: {{model}} could not be reached, so the next model was tried.", v),
         empty: tr("{{when}}: {{model}} sent an empty reply, so the next model was tried.", v),
         other: tr("{{when}}: {{model}} failed, so the next model was tried.", v),

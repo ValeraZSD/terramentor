@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
+import { createElement, useCallback, useEffect, useRef, useState } from 'react';
+import { Monitor, Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../utils/settingTarget';
 import { api } from '../api';
@@ -13,6 +13,7 @@ import { PasswordInput } from './ui/Field';
 import { GROUP_CAPTION, SettingRow } from './ui/SettingRow';
 import QrCode from './QrCode';
 import { Explain } from './ui/Disclosure';
+import { failureText } from '../utils/failureText';
 
 const REMOTE_ACCESS_GUIDE = 'https://github.com/ValeraZSD/terramentor/blob/main/docs/REMOTE_ACCESS.md';
 /** How often the open code asks whether a phone has used it yet. */
@@ -30,6 +31,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const { t } = useTranslation();
     const showConfirm = useStore(s => s.showConfirm);
     const addToast = useStore(s => s.addToast);
+    const logout = useStore(s => s.logout);
     const [devices, setDevices] = useState<ConnectedDevice[] | null>(null);
     const [tailscale, setTailscale] = useState<{ login: string | null; on: boolean; served: boolean } | null>(null);
     const [offer, setOffer] = useState<PairingOffer | null>(null);
@@ -102,14 +104,14 @@ export default function OtherDevices({ active }: { active: boolean }) {
     const showCode = async () => {
         setBusy(true);
         try { const o = await api.pairDevice(authEnabled ? password : undefined); setOffer(o); if (o.url) setPassword(''); }
-        catch (e: any) { addToast('error', e?.message || t("Could not make a code.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not make a code."))); }
         finally { setBusy(false); }
     };
 
     const turnOnServe = async () => {
         setBusy(true);
         try { const o = await api.serveOnTailnet(authEnabled ? password : undefined); setOffer(o); if (o.url) { setPassword(''); load().catch(() => { }); } }
-        catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
         finally { setBusy(false); }
     };
 
@@ -131,7 +133,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                 load().catch(() => { });
             }
             else setShared(prev => ({ command: o.command ?? null, problem: o.problem, attempt: (prev && 'attempt' in prev ? prev.attempt : 0) + 1 }));
-        } catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        } catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
         finally { setSharing(false); }
     };
     // The button goes once the share took; focus goes to the answer that
@@ -151,15 +153,16 @@ export default function OtherDevices({ active }: { active: boolean }) {
         if (!confirmed) return;
         try {
             await api.removeDevice(d.id);
-            await load();
-        } catch (e: any) { addToast('error', e?.message || t("Could not remove the device.")); }
+            // This page is locked out from now on, and the courses kept on this device go with it.
+            await (d.current ? logout() : load());
+        } catch (e: any) { addToast('error', failureText(e, t("Could not remove the device."))); }
     };
 
     const toggleTailscale = async (on: boolean) => {
         // A failure from an earlier share belongs to that press, not to the
         // row the switch brings back.
         try { const r = await api.setTailscaleTrust(on); setTailscale(prev => prev && { ...prev, on: r.on }); setShared(s => (s && 'command' in s ? null : s)); }
-        catch (e: any) { addToast('error', e?.message || t("Could not change the setting.")); }
+        catch (e: any) { addToast('error', failureText(e, t("Could not change the setting."))); }
     };
 
     // With a password set, showing a code asks for it again.
@@ -316,7 +319,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     <ul className="divide-y divide-hairline" aria-label={t("Connected devices")}>
                         {devices.map(d => (
                             <li key={d.id} className="p-4 flex items-center gap-3">
-                                <Smartphone className="w-5 h-5 shrink-0 text-faint" aria-hidden="true" />
+                                {createElement(d.via === 'sync' ? Monitor : Smartphone, { className: 'w-5 h-5 shrink-0 text-faint', 'aria-hidden': true })}
                                 <div className="min-w-0 flex-1">
                                     <p className="font-medium text-strong truncate">
                                         {d.name}

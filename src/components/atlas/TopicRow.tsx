@@ -4,14 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { AtlasTopic } from '../../types';
 import { k } from '../../i18n';
 import { topicDotStatus } from './topicStatus';
+import TopicMark from './TopicMark';
 import OwnLine from '../ui/OwnLine';
-
-const STATUS_DOT: Record<string, string> = {
-    completed: 'bg-emerald-500',
-    in_progress: 'bg-amber-500',
-    skipped: 'bg-slate-400',
-    not_started: 'bg-slate-300 dark:bg-slate-600',
-};
 
 /** The dot's words: a colour alone says nothing to a screen reader or to a
  *  reader who cannot tell emerald from amber. */
@@ -58,10 +52,7 @@ export default function TopicRow({ topic, detail, onOpen, studies = false }: {
             // `relative`: the row's `sr-only` words stay inside the list's scroller.
             className="group relative w-full flex items-center gap-2 px-2 py-1.5 min-h-11 rounded-lg text-start can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700/60 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         >
-            <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full shrink-0 ${STATUS_DOT[dot] || STATUS_DOT.not_started}`}
-            />
+            <TopicMark status={dot as 'completed'} className="text-slate-500 dark:text-slate-400" />
             <span id={statusId} aria-hidden={studies || undefined} className="sr-only">{tr(STATUS_WORD[dot] || STATUS_WORD.not_started)}</span>
             {studies && <span className="sr-only">{tr("Study {{title}}", { title: topic.title })}</span>}
             <span className="min-w-0 flex-1" aria-hidden={studies || undefined}>

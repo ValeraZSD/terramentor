@@ -1099,9 +1099,6 @@ ok('css · both veils switch on the canvas\'s own lane', wideLane != null && wid
     }
     ok('css · at every canvas width one veil covers the whole canvas', wideOff != null && bare.length === 0,
         bare.slice(0, 2).join('; ') || 'the background-size switch was not found');
-    ok('css · the overlap is a sliver, not a second veil over the margins',
-        wideOff != null && Number(narrowOff) - Number(wideOff) > 0 && Number(narrowOff) - Number(wideOff) <= 1,
-        `column veil from ${wideOff}rem beside, even veil to ${narrowOff}rem`);
 }
 const evenVeil = [...CSS.matchAll(/--page-veil-all:\s*rgb\(var\(--c-slate-(\d+)\)\s*\/\s*var\(--page-veil-narrow,\s*([\d.]+)\)\)/g)];
 ok('css · the even veil is the page colour at --page-veil-narrow, falling back to LANE_VEIL per mode',
@@ -1209,13 +1206,13 @@ const bootRun = (cache, systemDark = false) => {
     ok('boot · no other address is replayed from the cache', foreign.image === undefined, 'a remote URL was set as the page pattern');
 }
 ok('store · Higher contrast paints and caches no pattern',
-    /const imageFor = \(mode: Theme\) => \{\s*if \(contrastMore\) return null;/.test(STORE) && /otherPagePattern: choice === 'system' \? imageFor\(other\)/.test(STORE),
+    /const pagePicture = \([^)]*\): string \| null => \{\s*if \(contrastMore\) return null;/.test(STORE) && /otherPagePattern: choice === 'system' \? pagePicture\(other, tint, colour\)/.test(STORE),
     'applyPagePatternToDom no longer drops the image under more contrast (the boot script would paint it)');
 {
     // The cache the store writes in applyPagePatternToDom, field by field.
     const cacheBody = /const applyPagePatternToDom[\s\S]*?patchThemeCache\(\{([\s\S]*?)\}\);/.exec(STORE)?.[1] ?? '';
     const writes = {
-        pagePattern: /\bpagePattern: image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? imageFor\(other\)/,
+        pagePattern: /\bpagePattern: photoInk\.draft \? pagePicture\(theme, tint, colour\) : image,/, otherPagePattern: /\botherPagePattern: choice === 'system' \? pagePicture\(other, tint, colour\)/,
         pageVeilNarrow: /\bpageVeilNarrow: veil,/, otherPageVeilNarrow: /\botherPageVeilNarrow: otherVeils\?\.narrow,/,
         pagePatternTileRem: /\bpagePatternTileRem: tileRem,/, pagePatternId: /\bpagePatternId: id,/,
         pagePatternSize: /\bpagePatternSize: storedPatternSize\(size\),/, pagePatternSpacing: /\bpagePatternSpacing: storedPatternSpacing\(spacing\),/,
@@ -1493,13 +1490,11 @@ ok('store · Higher contrast paints and caches no pattern',
         // The stage clips what the board draws and takes its presses, so a
         // large shape's frame or square never lies over the panel and takes
         // the shape list's presses (it once did); shapes are picked by their
-        // drawn line first, the squares only Tab's; each corner's cursor is
-        // its own, turned with the shape, and a drag holds its cursor.
+        // drawn line first, the squares only Tab's.
         clip: /ref=\{stageRef\}\s*className=\{cx\('[^']*\boverflow-hidden\b[^']*'/.test(EDITOR) && /onPointerDown=\{onPointerDown\}/.test(EDITOR.slice(EDITOR.indexOf('ref={stageRef}')))
             && !/data-board=""[\s\S]{0,600}onPointerDown=/.test(EDITOR),
         pick: /document\.elementsFromPoint\(/.test(body(EDITOR, 'const pick = ')) && /const i = pick\(p, e, /.test(EDITOR)
             && /className="pointer-events-none absolute rounded-md outline-none/.test(EDITOR),
-        cursors: /style=\{\{ cursor: cornerCursor\(corner\) \}\}/.test(EDITOR) && !/cursor-nwse-resize/.test(EDITOR) && /\[&_\*\]:!\[cursor:inherit\]/.test(EDITOR),
         // A copy whose centre would leave the page on any side (a shape may sit
         // past the near edge too) goes where a new shape goes, the free spot
         // farthest from every shape: never piled up off

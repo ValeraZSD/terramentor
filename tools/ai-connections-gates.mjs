@@ -180,7 +180,8 @@ const del = (...ks) => db.prepare(`DELETE FROM settings WHERE key IN (${ks.map((
 const row = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
 // Keys and sign-ins are kept in the credentials file beside the library
 // (server/secrets.js), so the gate reads and writes them there.
-const { getSecret, connectionSecret } = await import('../server/secrets.js');
+const { ACTIVE_KEY, getSecret, connectionSecret, deleteSecrets } = await import('../server/secrets.js');
+const { chainFor } = await import('../server/aiJobs.js');
 const connKey = (row) => (row?.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '');
 const creds = (id) => conns.credentialsOf(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id));
 const ANTH_BASE = `http://127.0.0.1:${ANTH_PORT}/v1`;
@@ -808,6 +809,36 @@ check('an ID token for another client or an expired one does not verify', ['othe
         !verifiesWith(jwt({ ...good, iat: PINNED_NOW + 3600 }), [JWK]) && verifiesWith(jwt({ ...good, iat: PINNED_NOW + 60 }), [JWK]));
 }
 
+// A new sign-in saved while a renewal of the old one is out: it stays, whatever
+// the renewal's answer is, and the caller gets its token.
+for (const [why, status, body] of [
+    ['granted', 200, { access_token: 'access-old', refresh_token: 'refresh-old', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' }],
+    ['refused', 400, { error: 'invalid_grant' }],
+]) {
+    conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+    const fresh = { ...after, access_token: 'access-fresh', refresh_token: 'refresh-fresh', expires_at: Date.now() + 3600_000, saved_at: new Date().toISOString() };
+    auth.refreshScript = (json) => { conns.saveCredentials(chat.id, fresh); return json(status, body); };
+    const token = await cauth.accessTokenFor(chat.id).catch(e => e.message);
+    check(`a renewal ${why} after a new sign-in leaves the new one alone`, token === 'access-fresh' && creds(chat.id).refresh_token === 'refresh-fresh', JSON.stringify([token, creds(chat.id).refresh_token]));
+}
+// ...but one that does not allow plan usage is not spent, and is kept too.
+conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+auth.refreshScript = (json) => {
+    conns.saveCredentials(chat.id, { ...after, access_token: 'access-noplan', refresh_token: 'refresh-noplan', scopes: ['openid'], saved_at: new Date().toISOString() });
+    return json(200, { access_token: 'access-old', refresh_token: 'refresh-old', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' });
+};
+const unspent = await cauth.accessTokenFor(chat.id).catch(e => e.message);
+check('...and one without plan usage is kept, and not used', /did not allow plan usage/.test(unspent) && creds(chat.id).refresh_token === 'refresh-noplan', JSON.stringify([unspent, creds(chat.id).refresh_token]));
+// The record being renewed, saved again meanwhile (one that was held in memory), is no new sign-in.
+conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
+auth.refreshScript = (json) => {
+    conns.saveCredentials(chat.id, { ...after, expires_at: 2 });
+    return json(200, { access_token: 'access-next', refresh_token: 'refresh-next', expires_in: 3600, scope: auth.scope, token_type: 'Bearer' });
+};
+const renewed = await cauth.accessTokenFor(chat.id);
+check('...and the record under renewal, saved meanwhile, does not cost the renewal', renewed === 'access-next' && creds(chat.id).refresh_token === 'refresh-next', JSON.stringify([renewed, creds(chat.id).refresh_token]));
+auth.refreshScript = null;
+
 // A refresh OpenAI refuses ends the sign-in but keeps the account.
 conns.saveCredentials(chat.id, { ...after, expires_at: 1 });
 auth.refreshScript = (json) => json(400, { error: 'invalid_grant' });
@@ -952,7 +983,7 @@ check('every region has its own https key page (keys are made per console)',
 check('every lab region links the lab\'s own page of model names (the typed model has to come from somewhere)',
     ['zai', 'qwen', 'kimi'].every(k => Object.values(K[k]?.regions || { none: {} }).every(r => /^https:\/\//.test(r.modelsUrl || ''))) && /^https:\/\//.test(K.deepseek?.modelsUrl || ''));
 check('no kind names a model as a default', Object.values(K).every(v => !('model' in v) && !('defaultModel' in v)));
-const securityMd = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+const securityMd = readFileSync(new URL('../docs/SECURITY.md', import.meta.url), 'utf8');
 const unlisted = [...new Set(everyAddress.map(([, u]) => { try { return new URL(u).hostname; } catch { return String(u); } }))].filter(h => !securityMd.includes(`\`${h}\``));
 check('SECURITY.md names every lab host the app can reach', everyAddress.length > 4 && unlisted.length === 0, unlisted.join(', '));
 
@@ -986,6 +1017,128 @@ check('a lab saved earlier as "Another server" becomes its lab\'s connection, no
 db.prepare('DELETE FROM ai_connections').run();
 del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection');
 ai.clearActiveKey();
+
+// The address of another saved connection is typed in. The page writes the
+// address first and the key after it, and anything may read in between.
+{
+    const DS = 'https://api.deepseek.com/v1', OA = 'https://api.openai.com/v1', X = 'https://nobody.example/v1';
+    // Two connections on one server, at two paths: one origin, two keys.
+    const A = 'https://two.example/a', B = 'https://two.example/b', C = 'https://two.example/c';
+    const rowOf = (id) => db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id);
+    const add = (kind, apiKey, baseUrl) => conns.addConnection({ kind, apiKey, baseUrl, model: 'm' });
+    const addPlan = () => Number(db.prepare(`INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('chatgpt', '${OA}', 'm', '2026-01-01')`).run().lastInsertRowid);
+    const usedAt = (id, year) => db.prepare('UPDATE ai_connections SET used_at = ? WHERE id = ?').run(`${year}-01-01T00:00:00.000Z`, id);
+    const type = (address) => put('ai_openai_base_url', address);
+    const local = () => { const id = add('ollama'); conns.useConnection(id); return id; };
+    const clear = () => {
+        db.prepare('DELETE FROM ai_connections').run();
+        ai.clearActiveKey();
+        del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_model', 'ai_ollama_url');
+    };
+    /** Saves connections of [kind, key, address] and puts the last one in use. */
+    const start = (...list) => { clear(); const ids = list.map((c) => add(...c)); conns.useConnection(ids.at(-1)); return ids; };
+    const two = () => start(['deepseek', 'ds-key'], ['openrouter', 'or-key']);
+    const pair = (bKey = 'b-key') => start(['custom', bKey, B], ['custom', 'a-key', A]);
+    const withNew = (ids) => { conns.listConnections(); return [...ids, db.prepare('SELECT MAX(id) id FROM ai_connections').get().id]; };
+    /** Each connection has its key; the one at index `at` is in use, with that key bound to its own address. */
+    const holds = (name, ids, keys, at) => {
+        const id = conns.listConnections().activeId, live = ai.activeKey(), got = ids.map((c) => connKey(rowOf(c)));
+        const inUse = at === undefined || (id === ids[at] && live.key === keys[at] && (!live.key || live.origin === new URL(rowOf(id).base_url).origin));
+        check(name, inUse && new Set(ids).size === ids.length && got.join() === keys.join(), JSON.stringify([got, ids.indexOf(id), live.origin]));
+    };
+    const lose = (id, ...more) => deleteSecrets(connectionSecret(rowOf(id).secret_ref, 'api_key'), ...more);
+    const asks = (name, id) => { conns.listConnections(); const c = conns.listConnections().connections.find((r) => r.id === id); check(name, c.keyMissing === true && c.active, JSON.stringify(c)); };
+    let ids;
+
+    for (const [why, orKey] of [['with a key', 'or-key'], ['without one', '']]) {
+        ids = two(); if (!orKey) { ai.clearActiveKey(); conns.reconcile(); }
+        type(DS);
+        holds(`the address of a saved connection, typed over one ${why}: each keeps its own key`, ids, ['ds-key', orKey], 0);
+        ai.saveActiveKey('ds-new', new URL(DS).origin);
+        holds('...until the new key comes, which it takes', ids, ['ds-new', orKey], 0);
+    }
+    ids = two(); ai.saveActiveKey('ds-new', new URL(DS).origin);
+    holds('a key that comes before its address takes none from the connection in use', [ids[1]], ['or-key']);
+    type(DS); holds('...and is the other one\'s once the address is there', ids, ['ds-new', 'or-key'], 0);
+    ids = two(); ai.clearActiveKey();
+    holds('a key removed from the connection in use is gone from it, and only from it', ids, ['ds-key', ''], 1);
+    ids = two(); lose(ids[0]); type(DS);
+    asks('a connection whose key was lost still asks for it when its address is typed', ids[0]);
+    ids = two(); lose(ids[1], ACTIVE_KEY);
+    asks('...and so does the one in use', ids[1]);
+    ids = two(); type(DS);
+    check('the first call after a saved address is typed carries its key', chainFor('conversation')[0].apiKey === 'ds-key');
+
+    ids = pair(); type(B);
+    holds('two connections on one server: the address of the other one brings its own key', ids, ['b-key', 'a-key'], 0);
+    conns.saveKeyFor('b-new', B); check('...and a key typed there is filed at once', connKey(rowOf(ids[0])) === 'b-new');
+    holds('...as the other one\'s', ids, ['b-new', 'a-key'], 0);
+    ids = pair('a-key'); conns.updateConnection(ids[0], { apiKey: 'b-new' });
+    holds('two that share one key: replaced on the other one, the one in use keeps it', ids, ['b-new', 'a-key'], 1);
+    ids = pair(''); type(B); holds('...the other one has none: it is not given the first one\'s', ids, ['', 'a-key'], 0);
+    ids = pair(); conns.saveKeyFor('b-new', B);
+    holds('a key for the other one, before its address: the one in use stays in use with its own', ids, ['b-new', 'a-key'], 1);
+    type(B); holds('...and the new one is in use once its address lands', ids, ['b-new', 'a-key'], 0);
+    ids = pair(); conns.saveKeyFor('c-key', C);
+    holds('a key for a path with no connection yet leaves the one in use its own', ids, ['b-key', 'a-key'], 1);
+    type(C); holds('...and is there when that address lands', withNew(ids), ['b-key', 'a-key', 'c-key'], 2);
+    ids = pair(); type(C); holds('a new path typed over the one in use takes its key along', withNew(ids), ['b-key', 'a-key', 'a-key'], 2);
+
+    // An empty key names the address on screen as well.
+    ids = two(); conns.saveKeyFor('', DS); holds('a key removed at another connection\'s address is that one\'s', ids, ['', 'or-key'], 1);
+    ids = two(); type(DS); conns.saveKeyFor('', DS); holds('...also when nothing has read the list since that address was typed', ids, ['', 'or-key'], 0);
+    ids = two(); conns.saveKeyFor('x-key', X); conns.saveKeyFor('', X);
+    holds('a key put and removed at an address nothing is saved at: the one in use has its own again', ids, ['ds-key', 'or-key'], 1);
+    ids = two(); type(DS); conns.saveKeyFor('x-key', X); conns.listConnections(); type(X);
+    holds('a key typed for a third address waits for it', withNew(ids), ['ds-key', 'or-key', 'x-key'], 2);
+    // The wire format in use belongs to the connection in use, not to the other address.
+    ids = start(['deepseek', 'ds-key'], ['anthropic', 'an-key']); conns.saveKeyFor('ds-new', DS);
+    holds('a key typed for another service while Anthropic answers is that service\'s', ids, ['ds-new', 'an-key'], 1);
+    conns.saveKeyFor('', DS); holds('...and removed there, it is gone', ids, ['', 'an-key'], 1);
+    // A ChatGPT plan is at OpenAI's address, beside a key of its own.
+    ids = start(['openai', 'oa-key']); const plan = addPlan(); conns.useConnection(plan);
+    for (const key of ['', 'oa-new']) {
+        conns.saveKeyFor(key, OA); holds(`an OpenAI key ${key ? 'typed' : 'removed'} while the ChatGPT plan answers is the OpenAI connection's`, ids, [key]);
+        check('...and the plan stays in use', conns.listConnections().activeId === plan);
+    }
+
+    // Ollama answers, and the hosted connection used before it changes meanwhile.
+    ids = pair(); local(); conns.saveKeyFor(''); put('ai_provider', 'openai');
+    holds('the hosted key removed while Ollama answers does not come back with its address', ids, ['b-key', ''], 1);
+    check('...and none is left stored', !ai.activeKey().stored);
+    for (const [what, list, first, left] of [
+        ['two keys at one address', [['deepseek', 'one'], ['deepseek', 'two']], 2020, ['one', '']],
+        ['one key at two paths', [['custom', 'k', A], ['custom', 'k', B]], 2099, ['k', '']],
+        ['one key at one address', [['custom', 'k', A], ['custom', 'k', A]], 2020, ['k', '']],
+    ]) {
+        ids = start(...list); local(); usedAt(ids[0], first); conns.saveKeyFor('');
+        holds(`...${what}: the one that was in use loses it`, ids, left);
+        check('...and none is left in use', !ai.activeKey().stored);
+    }
+    ids = start(['custom', 'k', A], ['custom', 'k', A], ['deepseek', 'ds-key']); usedAt(ids[1], 2020); type(A); conns.listConnections(); local(); conns.saveKeyFor('');
+    holds('...also when it came into use by its address', ids, ['', 'k', 'ds-key']);
+    for (const plan of [false, true]) {
+        clear(); ids = [add('openai', 'oa-key')];
+        if (plan) conns.useConnection(addPlan()); else conns.saveKeyFor('');
+        local(); conns.saveKeyFor('');
+        holds(`a connection never in use keeps its key when the key in use is removed${plan ? ', after a ChatGPT plan too' : ''}`, ids, ['oa-key']);
+    }
+    ids = pair(); local(); conns.saveKeyFor('c-key', C); put('ai_provider', 'openai');
+    holds('a key typed for a new path while Ollama answers takes nothing from the one saved there', ids, ['b-key', 'a-key'], 1);
+    type(C); check('...and is there at its own address', connKey(rowOf(conns.listConnections().activeId)) === 'c-key');
+    ids = pair(); local(); conns.updateConnection(ids[1], { apiKey: 'a-new' }); put('ai_provider', 'openai');
+    holds('a key replaced while Ollama answers is the one its address brings back', ids, ['b-key', 'a-new'], 1);
+    ids = pair(); local(); put('ai_provider', 'openai'); type(B);
+    holds('from Ollama to the other one on that server: each its own key', ids, ['b-key', 'a-key'], 0);
+    for (const [why, answers] of [['while Ollama answers', true], ['while in use, and Ollama takes over', false]]) {
+        const [a] = start(['custom', 'a-key', A]), o = local();
+        if (!answers) { conns.useConnection(a); usedAt(o, 2999); }
+        await conns.removeConnection(a);
+        check(`a connection removed ${why}: its key is gone from the keys in use`, conns.listConnections().activeId === o && !ai.activeKey().stored);
+        put('ai_provider', 'openai'); type(A); holds('...and its address typed again starts without one', withNew([]), ['']);
+    }
+    clear();
+}
 
 // Thinking: each lab its own field, or none.
 const route = (name, op, effort = '') => ai.aiRouting(labSet(name, { reasoningEffort: effort, model: 'x' }), { operation: op });

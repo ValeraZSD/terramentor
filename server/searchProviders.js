@@ -117,6 +117,11 @@ export function validateUrlTemplate(value) {
     } catch {
         return err(k('urlTemplate is not a valid URL'));
     }
+    // A browser forgives what a reader does not see: it takes `\` for `/`, drops a
+    // tab or a line break, unescapes the host and does without the slashes. In each
+    // case the address on screen names another site than the one that opens.
+    const host = template.match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i)?.[1];
+    if (/[\\\p{Cc}]/u.test(template) || (/^https?:/i.test(template) && (!host || host.includes('%')))) return err(k('urlTemplate is not a valid URL'));
     if (url.protocol !== 'https:') return err(k('urlTemplate must use https'));
     if (url.username || url.password) return err(k('urlTemplate must not contain credentials'));
     if (!url.hostname || !url.hostname.includes('.')) return err(k('urlTemplate must have a real hostname'));

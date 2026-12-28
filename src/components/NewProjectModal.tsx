@@ -25,6 +25,7 @@ import { Bot, ChevronRight, FileInput, Link2, ListPlus, MessageSquare, PenLine }
 import { useTranslation } from 'react-i18next';
 import ConnectAIActions from './ConnectAIActions';
 import { isAINotConnected } from '../utils/aiStatus';
+import AIUnavailableNotice from './AIUnavailableNotice';
 import { useStore } from '../store';
 import { api, type SizeChoice } from '../api';
 import Modal from './Modal';
@@ -54,7 +55,8 @@ import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
-import type { StagedDocument } from '../types';
+import type { AIStatus, StagedDocument } from '../types';
+import { failureText } from '../utils/failureText';
 
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
 const LINK_READS_AT_ONCE = 4;
@@ -95,8 +97,8 @@ export default function NewProjectModal({ isOpen, draft, courseLink = null, toFo
     const leave = async () => {
         if (await mayLeave()) cancel();
     };
-    // The first step, two tiles, takes the height it needs; the form and the
-    // run that replaces it in place share the fixed box.
+    // The first step, two tiles, takes the height it needs; the form has a
+    // fixed box.
     const [choosing, setChoosing] = useState(!draft && !courseLink && !toForm);
     // Where the title's ← goes, set by the step on show; none on the first.
     const [back, setBack] = useState<(() => void) | null>(null);
@@ -172,11 +174,17 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // Unknown (not asked yet, or the ask failed) is not "none": the run itself
     // still says it in that case.
     const [noModel, setNoModel] = useState(false);
+    // AI is paused for now: the same, with nothing to connect.
+    const [paused, setPaused] = useState<AIStatus | null>(null);
     useEffect(() => {
         let live = true;
         // Both: nothing connected (what the notice says) and no model on the
         // course job's own list either (a job can have one of its own).
-        api.getAIStatus().then(s => { if (live) setNoModel(isAINotConnected(s) && s.coursesReady === false); }).catch(() => { });
+        api.getAIStatus().then(s => {
+            if (!live) return;
+            setNoModel(isAINotConnected(s) && s.coursesReady === false);
+            setPaused(s.paused ? s : null);
+        }).catch(() => { });
         return () => { live = false; };
     }, []);
 
@@ -209,12 +217,12 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [deadline, setDeadline] = useState(draft?.deadline ?? '');
     const [byDate, setByDate] = useState(false);
     const today = useToday();
-    const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null }>({});
+    const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null; daysOff?: { first: string; last: string }[] }>({});
     const dated = !!deadline;
     useEffect(() => {
         if (!dated) return;
         let gone = false;
-        api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek }); }, () => {});
+        api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek, daysOff: p.daysOff }); }, () => {});
         return () => { gone = true; };
     }, [dated]);
     const badDate = deadlineProblem(deadline, today, byDate);
@@ -251,10 +259,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const stageQueue = useRef<Promise<void>>(Promise.resolve());
     useEffect(() => {
         mounted.current = true;
-        // Create swaps this form for the run's screen in the same box: have
-        // its chunk here before the press (see CreationRunHost).
-        preloadCreationRunView();
-        return () => { mounted.current = false; };
+        // Create opens the run's screen over this form: have its code here
+        // before the press, and its picture made ready (see CreationRunHost).
+        const release = preloadCreationRunView();
+        return () => { mounted.current = false; release(); };
     }, []);
     // The learner's profile (Settings → About you): the language it is written
     // in is one of the four that say which language they read best.
@@ -289,7 +297,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             }
         }).catch((e: any) => {
             if (!mounted.current) return;
-            setFiles(prev => prev.map(f => (keys.includes(f.key) ? { ...f, status: 'done', error: e?.message || t("Upload failed") } : f)));
+            setFiles(prev => prev.map(f => (keys.includes(f.key) ? { ...f, status: 'done', error: failureText(e, t("The upload didn't finish")) } : f)));
         });
     }, [t]);
 
@@ -345,7 +353,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         }).catch((e: unknown) => {
             if (readers.current.get(key) === ac) readers.current.delete(key);
             if (ac.signal.aborted || !mounted.current) return;
-            setFiles(prev => prev.map(f => (f.key === key ? { ...f, status: 'done', error: e instanceof Error ? e.message : t("Could not read it") } : f)));
+            setFiles(prev => prev.map(f => (f.key === key ? { ...f, status: 'done', error: failureText(e, t("Could not read it")) } : f)));
         });
     }, [t]);
 
@@ -427,6 +435,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // What the button waits for, said beside it rather than left to a greyed
     // button to imply.
     const blockedAI = noModel ? t("Connect an AI model to create a course.")
+        // Paused is said at the top of the form; a name would not start it.
+        : paused ? ''
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)
@@ -440,12 +450,15 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // dialog offers no empty-project button. The other doors are Import and
     // another chatbot.
     //
-    // Start a creation and hand it to the run store: the dialog closes, and
-    // opens blank again, at once, so "New course" can start an import or
-    // another generation while this one runs. The run's own screen
-    // opens over the grid; closing it leaves the run going (the task bar has it).
-    const handleCreateWithAI = () => {
-        if (blockedAI || badDate) return;
+    // Start a creation and hand it to the run store. The run's own screen comes
+    // out of the pressed button over this form, which closes once it is covered
+    // and opens blank again, so "New course" can start an import or another
+    // generation while this one runs. Closing that screen leaves the run going
+    // (the task bar has it).
+    const handed = useRef(false);
+    const handleCreateWithAI = (button: Element) => {
+        if (blockedAI || badDate || paused || handed.current) return;
+        handed.current = true;
         const key = startCreationRun({
             name,
             description: newDescription,
@@ -456,8 +469,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             size: newSize,
             deadline,
         });
-        onClose();
-        openCreationRun(key);
+        openCreationRun(key, button, onClose);
     };
 
     const bodyRef = useRef<HTMLDivElement>(null);
@@ -680,6 +692,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                                     </div>
                                 </div>
                             )}
+                            {paused && <AIUnavailableNotice status={paused} />}
                             {form}
                             {/* A word list is made here, not only imported: typed,
                                 pasted or opened, in its own dialog with a preview
@@ -712,7 +725,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
                         Escape). Narrow, it takes the full width. */}
                     <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
-                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI || !!badDate} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
+                        <Button variant="primary" onClick={e => handleCreateWithAI(e.currentTarget)} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
                     </div>

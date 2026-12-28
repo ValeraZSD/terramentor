@@ -2,7 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import db from '../database.js';
 import {
-    apiKeyOriginOf, statusHealth, clearActiveKey, deleteModel, getAISettings,
+    apiKeyOriginOf, chatModelIdentity, statusHealth, deleteModel, getAISettings,
     getInstalledModels, modelEndpointPath, normalizeOpenAIBaseUrl, pullModel, saveActiveKey, servingEndpointRows,
 } from '../ai.js';
 import {
@@ -14,12 +14,12 @@ import { localEndpointFetch } from '../netSafety.js';
 import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
-import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
-import { jobReady } from '../aiJobs.js';
+import { aiConnected, reconcile, saveKeyFor } from '../aiConnections.js';
+import { firstChoice, heldBack, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
-import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
+import { apiError, endpointBody, errorFields, keyed, publicBody } from '../clientError.js';
 
 const app = routeTable('providers');
 
@@ -72,19 +72,36 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // Never echo the API key (it may come from .env, not just the settings the
     // client already knows) — expose only whether one is configured.
     // `chosen` is the server's own bookkeeping (ai.js), not a setting.
-    const { apiKey, chosen, ...settings } = getAISettings();
-    const health = await statusHealth(undefined, { fresh: req.query.fresh === '1' });
+    let main = getAISettings();
+    let health = await statusHealth(main, { fresh: req.query.fresh === '1' });
+    // Another model chosen while this one was asked: the answer is about the
+    // old one, so the new one is asked, once.
+    const now = getAISettings();
+    if (JSON.stringify(now) !== JSON.stringify(main)) {
+        main = now;
+        health = await statusHealth(main);
+    }
+    const { apiKey, chosen, ...settings } = main;
     // A ChatGPT plan has a sign-in, not a key; to everything that asks "can
     // this app reach a hosted model", the two are the same answer.
+    const held = heldBack();
     const hasApiKey = !!apiKey || (settings.apiFormat === 'chatgpt' && hasPlanSignIn(settings.connectionId));
     // Whether the assistant's turn and a course run would find a model: read
     // from each job's own list (aiJobs.js `jobReady`), never the main model
     // alone, since a job can have a model of its own while that one is unset.
     res.json({
         ...settings, hasApiKey, connected: aiConnected(settings),
+        // Who answers the assistant: its own list's first model, not always the main one.
+        chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
+        // ...and whether one started now would be let through (a spent allowance, a main model that is down).
+        coursesNow: jobOpen('courses', health),
+        // A word list is written by the Questions job, made only where a main model is chosen (assistantEdits.js).
+        wordsNow: !!settings.model && jobOpen('questions', health),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
+        // Every model held back for now: said here, before the learner starts something it would refuse.
+        ...(held ? { available: false, paused: true, messageKey: undefined, params: undefined, ...held } : {}),
     });
 }));
 
@@ -98,30 +115,15 @@ app.put('/api/ai/key', (req, res) => {
     const { apiKey, baseUrl } = req.body || {};
     if (typeof apiKey !== 'string') return res.status(400).json(apiError('apiKey must be a string'));
     if (baseUrl != null && typeof baseUrl !== 'string') return res.status(400).json(apiError('baseUrl must be a string'));
-    if (apiKey) {
-        const origin = apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl || getAISettings().baseUrl);
-        if (!origin) return res.status(400).json(keyed('Set a valid base URL before saving a key'));
-        // The key goes to the credentials file beside the library, never into
-        // it; the library keeps the origin it is bound to (ai.js, secrets.js).
-        saveActiveKey(apiKey, origin);
-        // The connection in use takes the key now, not at the next read of
-        // the list, so the activity log dates the change to this request.
-        // Only when the stored address is already that origin: while the URL
-        // field's save is still in flight, the rows name the OLD connection,
-        // which must keep its key until the new address lands.
-        if (activeKeyOrigin() === origin) reconcile();
-        return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
-    }
-    clearActiveKey();
-    // The same guard for a clear that names the address on screen: one for an
-    // address not saved yet leaves the connection in use its key. A clear
-    // that names no address (and the DELETE) means the connection in use.
-    if (!baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl)) reconcile();
-    res.json({ success: true, hasApiKey: false });
+    // The key goes to the credentials file beside the library, never into it,
+    // and to the connection at the address on screen (aiConnections.js).
+    const origin = saveKeyFor(apiKey, baseUrl);
+    if (!apiKey) return res.json({ success: true, hasApiKey: false });
+    if (!origin) return res.status(400).json(keyed('Set a valid base URL before saving a key'));
+    res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
 });
 app.delete('/api/ai/key', (req, res) => {
-    clearActiveKey();
-    reconcile();
+    saveKeyFor('');
     res.json({ success: true, hasApiKey: false });
 });
 
@@ -200,15 +202,14 @@ app.post('/api/ai/openrouter/finish', wrap(async (req, res) => {
         });
         const json = await readCappedJson(upstream, 64 * 1024).catch(() => ({}));
         if (!upstream.ok) {
-            // The provider's words, bounded and with any path removed.
-            const why = typeof json?.error?.message === 'string' ? publicMessage(json.error.message.slice(0, 200)) : `HTTP ${upstream.status}`;
-            return res.status(502).json(keyed('OpenRouter did not issue a key: {{why}}', { why }));
+            console.warn('[providers] OpenRouter gave no key:', upstream.status, String(json?.error?.message ?? '').slice(0, 200));
+            return res.status(502).json(keyed("OpenRouter didn't finish the sign-in. Press Connect again."));
         }
         key = typeof json?.key === 'string' ? json.key : '';
     } catch (e) {
         return res.status(502).json(endpointBody('OpenRouter', e));
     }
-    if (!key) return res.status(502).json(keyed('OpenRouter answered without a key'));
+    if (!key) return res.status(502).json(keyed("OpenRouter didn't finish the sign-in. Press Connect again."));
 
     // The key is bound to OpenRouter's origin like any key saved by hand, and
     // the provider and base URL move with it, so the next model call uses it.

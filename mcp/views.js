@@ -28,9 +28,9 @@ const SHARED_STRINGS = ['Close', 'Continue', 'Loading…', 'Next', 'Previous', '
 const CHECK_STRINGS = [
     'Mastery check', 'Question {{n}} of {{total}}', '{{answeredCount}}/{{length}} answered',
     'Submit mastery check', 'Checking the answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
-    'Mastery check passed', 'Not Yet Mastered', 'You need at least {{round}}% to pass this mastery check.',
-    'You proved it — this topic will be marked completed.', 'You proved it — this topic is marked completed.',
-    'You proved it again — the topic stays completed.',
+    'Mastery check passed', 'Not yet mastered', 'You need at least {{round}}% to pass this mastery check.',
+    'You proved it. This topic will be marked completed.', 'You proved it. This topic is marked completed.',
+    'You proved it again. The topic stays completed.',
     'Review Answers', 'Your answer', 'Your answer:', 'Correct answer:', 'Correct', 'Wrong', 'True', 'False',
     '(no answer)', 'Type your answer…', 'Your answer, in {{unit}}', 'Write your solution here…', 'Your code',
     'Move up', 'Move down', 'Your order', 'Pieces', 'Gap {{n}}, empty', 'Gap {{n}}: {{piece}}. Press to take it out',
@@ -42,7 +42,8 @@ const CHECK_STRINGS = [
 ];
 const REVIEW_STRINGS = [
     'Flashcard Review', 'Reveal answer', 'How well did you know this?', 'Again', 'Hard', 'Good', 'Easy',
-    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session complete',
+    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.',
+    'This card has been deleted since, so that rating stays.', 'Session complete',
     'You reviewed {{count}} flashcards', '{{count}} cards are still being learned and come back {{readyIn}}.',
     'Show them now anyway', 'No cards due', 'Question', 'Answer',
 ];
@@ -81,7 +82,8 @@ function policy(scriptHash, styleHash) {
 }
 
 const hash = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
-const source = (file) => readFileSync(new URL(file, DIR), 'utf8');
+/** With LF line ends, as the browser reads a page before it checks a hash: a Windows checkout has CRLF. */
+const source = (file) => readFileSync(new URL(file, DIR), 'utf8').replaceAll('\r\n', '\n');
 
 /** Every shipped language's words for these keys: `{ ru: { key: text } }`; English keys with no entry fall back to themselves. */
 function strings(keys) {
