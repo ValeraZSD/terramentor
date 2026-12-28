@@ -25,6 +25,8 @@ const PROFILE_IN_USE = 21;
 export async function startTabs(exe, profile, { more = [], timeZone = null, tries = 20 } = {}) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
+    // One that was killed opens its pages again by itself, beside those a suite asks for.
+    rmSync(join(profile, 'Default', 'Sessions'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     // A Linux CI runner refuses Chromium's own process sandbox.
     const flags = process.platform === 'linux' && process.env.CI ? ['--no-sandbox', ...FLAGS] : FLAGS;
     // Edge started with this variable starts itself again without it, and the process here would end at once.
@@ -125,5 +127,7 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
         await Promise.race([exited, sleep(5_000)]);
         if (!gone) await kill();
     };
-    return { open, kill, close };
+    /** The address of every page there is, whoever opened it. */
+    const pages = async () => (await send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.url);
+    return { open, kill, close, pages };
 }

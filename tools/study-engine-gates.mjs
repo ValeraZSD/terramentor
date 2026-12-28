@@ -261,6 +261,8 @@ function differences(a, b, at = '', out = []) {
     if (typeof a === 'string' && typeof b === 'string' && a[0] === '{' && b[0] === '{') return differences(JSON.parse(a), JSON.parse(b), at, out);
     if (typeof a === 'number' && typeof b === 'number' && !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a))) return out;
     if (typeof a === 'string' && typeof b === 'string' && TIME.test(a) && TIME.test(b) && a.length === b.length && Math.abs(msOf(a) - msOf(b)) < 20_000) return out;
+    // The forecast is simulated from the moment it is asked, then rounded to a tenth.
+    if (/\.choices\.\d+\.perDay$/.test(at) && Math.abs(a - b) < 0.11) return out;
     if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
         if (Array.isArray(a) && a.length !== b.length) out.push(`${at}: ${a.length} entries, the phone ${b.length}`);
         for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!(Array.isArray(a) && (k >= a.length || k >= b.length))) differences(a[k], b[k], `${at}.${k}`, out);
