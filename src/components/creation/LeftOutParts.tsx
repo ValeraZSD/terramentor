@@ -5,7 +5,9 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from '../../store';
 import { Button } from '../ui/Button';
+import type { CreationRun } from './creationRuns';
 
 /** The titles in a course's `left_out` column. */
 export function leftOutOf(stored: string | null | undefined): string[] {
@@ -15,15 +17,21 @@ export function leftOutOf(stored: string | null | undefined): string[] {
     } catch { return []; }
 }
 
+/** What a run left out: as its server told it, or as the course keeps it once the page was loaded again. */
+export function useLeftOut(run: CreationRun): string[] {
+    const stored = useStore(s => s.projects.find(p => p.id === run.projectId)?.left_out);
+    return run.leftOut ?? leftOutOf(stored);
+}
+
 /** Drawn before "Show all": a goal of two chapters leaves out the rest of the book. */
 const FIRST = 5;
 
-export default function LeftOutParts({ titles, className }: { titles: string[]; className?: string }) {
+export default function LeftOutParts({ titles }: { titles: string[] }) {
     const { t } = useTranslation();
     const [all, setAll] = useState(false);
     if (!titles.length) return null;
     return (
-        <section className={className}>
+        <section>
             <h3 className="text-help font-medium text-secondary">{t("Left out, because your goal did not ask for it")}</h3>
             <ul className="mt-1.5 list-disc space-y-1 ps-5 text-help text-secondary">
                 {(all || titles.length <= FIRST + 1 ? titles : titles.slice(0, FIRST)).map((title, i) => <li key={i} className="break-words"><bdi>{title}</bdi></li>)}

@@ -45,6 +45,7 @@ import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
+import { useLeftOut } from './LeftOutParts';
 import { useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
@@ -334,6 +335,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     });
 
     // ---- the words
+    const leftOut = useLeftOut(run);
     const stands = phaseStands(m);
     const inWork = stands.find(p => p.current && p.state !== 'done');
     const { current, label, timeLeft, why, short, buildCount } = progress;
@@ -355,7 +357,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     let told: ReactNode = null;
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
-        meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+        meta = [landed > 0 ? written : null, leftOut.length ? t("Parts left out: {{n}}", { n: fmt(leftOut.length) }) : null, progress.took].filter(Boolean).join(' · ');
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))

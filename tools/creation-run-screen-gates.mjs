@@ -631,6 +631,8 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
+    await patchRun({ leftOut: ['Sound', 'Light'] });
+    check('...with how many parts of the files it leaves out', has('Parts left out: 2'), dialog().textContent);
     await show({ tree: course(3) }, { lesson: true, landed: 3 });
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);

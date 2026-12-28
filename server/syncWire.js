@@ -220,6 +220,7 @@ const DECLARATION = {
         state: int(0, 3), lapses: int(0, 1e6), learning_steps: int(0, 1e3),
         generated_by: json(SHORT, [], isPlainObject),
         origin: word(), term: text(SHORT), photo_uuid: uuidValue(),
+        covers: json(TEXT, [], isPlainObject), cover_set: uuidValue(),
         deleted_at: time(), deleted_by: deletedBy(),
     },
     quizzes: {
@@ -466,7 +467,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'b9b494dc754378181933ef909aa2859e8a206664dbaa567ef2cbe3dcf787bd8d',
+    1: 'dfb0756ba55a02566ab3a5275aa1777e0a62f4da60d0d12ee7c89f69e4334052',
 });
 
 /**
