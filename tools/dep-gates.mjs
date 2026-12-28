@@ -287,6 +287,7 @@ for (const name of ['@napi-rs/canvas', 'pdfjs-dist']) {
 // fail at run time. Each package that has one is listed with why it runs without.
 const RUNS_WITHOUT_ITS_SCRIPT = {
     esbuild: 'its binary comes as an optional package per platform; the script only shortens the start',
+    protobufjs: 'comes with onnxruntime-web; the script only warns about a version named the wrong way',
     fsevents: 'ships its compiled macOS module in the package',
     'tesseract.js': 'the script prints a funding notice',
 };

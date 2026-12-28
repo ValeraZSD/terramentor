@@ -101,6 +101,8 @@ is drawn, and a variable declared on `:root` would have kept the app's colour.
 Marks drawn on a photo are the one thing no theme changes: the photo is the
 same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
 (its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+A cover on a picture card is the same: the part asked for is `--photo-mark` with a
+"?" in the dark rim, the others are the pale `--cover` with a `--cover-edge` line.
 
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
@@ -157,7 +159,8 @@ Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
 `rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
 field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
 a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
-`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
+`Stepper` arrows (inside its 44px box), half-height colour swatches (36px) and
+the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 
 ## Components
 

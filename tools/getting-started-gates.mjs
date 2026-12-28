@@ -31,7 +31,7 @@
 //      plan on Today, Go to the lesson / question / check hands the card's
 //      key to the feed, a topic's end card not on the page opens the check
 //      itself once a lesson is read, "Read a lesson first" under its label
-//      before, never in the button column where it read as a dead button), a done step
+//      before, never beside it where it read as a dead button), a done step
 //      has none, a step with no target on the page has none, the two terms a
 //      label cannot explain carry a (?) mark and no other row does, the
 //      count reads "1 of 5 done", a step done on the page ticks without a
@@ -399,9 +399,9 @@ if (OnboardingCard) {
         !!prove && !actionIn(prove) && /Read a lesson first/.test(prove.textContent), prove?.textContent);
     // Centred in the button column, the note read as a greyed-out button to
     // three of four strangers: it is a line of its own under the label, in
-    // the label's column (a second row of the step), never the button's.
+    // a second row of the step, from the label's column on.
     const note = [...(prove?.children ?? [])].find(e => e.textContent === 'Read a lesson first');
-    ok('…under the label, never in the button column', !!note && note.classList.contains('col-start-2'),
+    ok('…on a row of its own that starts under the label', !!note && note.classList.contains('col-start-2'),
         [...(prove?.children ?? [])].map(e => `${e.className}: ${e.textContent}`).join(' | '));
 
     const marks = [...host.querySelectorAll('button[aria-haspopup="dialog"]')];

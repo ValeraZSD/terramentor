@@ -70,7 +70,7 @@ async function withPlayer(body) {
     const stubs = {
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => (globalThis.__drillWords?.[k] ?? k).replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')) });
             export const initReactI18next = { type: '3rdParty', init() { } };`,
-        'api': 'export const api = {}; export const newAttemptId = () => "attempt"; export const setSignedOutHandler = () => {};',
+        'api': 'export const api = {}; export const newAttemptId = () => "attempt"; export const setSignedOutHandler = () => {}; export const EVIDENCE_CHANGED = "evidence";',
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
         'MathText': `import { createElement } from 'react'; export default function MathText({ content }) { return createElement('span', null, content); }`,
         // The "This is wrong" flag pulls in the app store and Modal; the timer

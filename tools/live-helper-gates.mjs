@@ -1059,7 +1059,11 @@ async function realHelper(exe, fixtureExe) {
         ok('it lists the test window by its handle, title and program', mine?.title === 'Live helper target' && mine.app.length > 0, JSON.stringify(r?.list?.slice(0, 3)));
         ok('it lists no window of its own', !r?.list?.some(w => /screen teacher/i.test(w.title)));
 
-        r = await link.request('watch', { id: String(Number(hwnd) + 2), epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({}) }, 8000).catch(e => e);
+        // The next handle may be another program's real window: take the first the helper did not list.
+        const listed = new Set(r?.list?.map(w => w.id));
+        let unlisted = Number(hwnd) + 2;
+        while (listed.has(String(unlisted))) unlisted += 2;
+        r = await link.request('watch', { id: String(unlisted), epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({}) }, 8000).catch(e => e);
         ok('a window it did not list is refused', r?.ok === false, JSON.stringify(r));
         r = await link.request('watch', { id: hwnd, epoch: 0, labels: P.STRIP_LABELS, look: P.readLook({ theme: 'light' }) }, 8000).catch(e => e);
         ok('it watches the window it listed', r?.ok === true && r.title === 'Live helper target', JSON.stringify(r));
