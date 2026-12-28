@@ -333,7 +333,7 @@ const STAGE_ABROAD = 0.39;
 /** At the end, and after a drag, it is left out sooner than written mostly on another course's land. */
 const STAGE_ASTRAY = 0.5;
 /** A name is inside a land with this much of it there, and no more than so much on any other. */
-const STAGE_INSIDE = 0.5, STAGE_OVER = 0.125;
+const STAGE_INSIDE = 0.75, STAGE_OVER = 0.125;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -613,7 +613,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; others: NameSpot[]; hung: boolean; nextHung: boolean; at: number; on: boolean; room: number; frame: number }>());
     const namesHeldRef = useRef(0);
     /** The stage's names there was no room for, each with what was on the picture then. */
-    const missedRef = useRef({ of: null as StagePart[] | null, at: new Map<string, string>(), homes: new Map<string, number[]>() });
+    const missedRef = useRef({ of: null as StagePart[] | null, on: null as Terrain | null, at: new Map<string, string>(), homes: new Map<string, number[]>() });
     /** The map is close enough for its cities' names, so no country's is on it. */
     const cityNamesInRef = useRef(false);
     /**
@@ -2609,7 +2609,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // A name on its way out is gone before another phase's comes.
             const going = [...pinned].some(([name, it]) => it.at > 0 && !parts.some(p => p.name === name));
             const calm = !stageRef.current?.veiled() && atRest(STAGE_CALM_PX), courseOf = new Map(placed.map(p => [p.region.id, p.region.projects[0]?.id]));
-            if (missedRef.current.of !== staged) {
+            // A frame can still have the old land under the new places.
+            if (missedRef.current.of !== staged || missedRef.current.on !== terrain) {
                 // The land of a name is the one the most of its places are on, and no two have the same if it can be helped.
                 const homes = new Map<string, number[]>(), on = staged.filter(p => !p.quiet).flatMap(p => {
                     const count = new Map<number, number>();
@@ -2617,11 +2618,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     return [...count].map(([land, n]) => ({ name: p.name, land, n }));
                 }).sort((a, b) => b.n - a.n);
                 for (const alone of [true, false]) for (const { name, land, n } of on) if (!homes.has(name) && !(alone && (n * 3 < on.find(o => o.name === name)!.n || [...homes.values()].some(l => l[0] === land)))) homes.set(name, [land]);
-                // Its other lands come after it, for when that one has no room.
-                for (const { name, land } of on) { const its = homes.get(name)!; if (its[0] !== land) its.push(land); }
+                // Its other lands come after it, for when that one has no room, and last those that are another's own.
+                const own = new Set([...homes.values()].map(l => l[0]));
+                for (const taken of [false, true]) for (const { name, land } of on) if (own.has(land) === taken && homes.get(name)![0] !== land) homes.get(name)!.push(land);
                 // An answer that came after the names: each looks once more whether it stands well.
                 if (missedRef.current.of) for (const it of pinned.values()) it.last = false;
-                missedRef.current = { of: staged, at: new Map(), homes };
+                missedRef.current = { of: staged, on: terrain, at: new Map(), homes };
             }
             const cam = camRef.current, missed = missedRef.current.at;
             const scene = [parts.length, circles.length, settled, w, h, Math.round(cx), Math.round(cy), Math.round(R), ...[cam.yaw, cam.pitch, Math.log(cam.k)].map(v => Math.round(v * R / STAGE_CALM_PX)), ...[...pinned].filter(([, it]) => it.on).map(([name]) => name)].join('|');
@@ -2658,22 +2660,26 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const on = under(layout, x, y);
                     return share(on, o => o === land) >= STAGE_INSIDE && share(on, o => o !== OCEAN && o !== land) <= STAGE_OVER;
                 };
-                const isIn = (s: { layout: NameLayout; x: number; y: number }) => lands.some(land => inside(land, s.layout, s.x, s.y));
+                /** Which of its lands it lies in, 0 for the one that is its own, -1 for none. */
+                const landOf = (s: { layout: NameLayout; x: number; y: number }) => lands.findIndex(land => inside(land, s.layout, s.x, s.y));
                 // The ground of a name that is there already is not taken, also when that one's turn comes later.
                 const others = [...pinned].flatMap(([n, it]) => {
                     const v = n !== name && (it.on || (it.leaves && it.at > 0)) && parts.some(p => p.name === n && (!p.quiet || part?.quiet)) ? turn(it.u) : null;
-                    return v && v[2] > NAME_LIMB[0] ? [{ ...project(v, cx, cy, R), layout: it.layout }] : [];
+                    return v && v[2] > NAME_LIMB[0] ? [{ ...project(v, cx, cy, R), layout: it.layout, home: missedRef.current.homes.get(n)?.[0] }] : [];
                 });
-                const free = (layout: NameLayout, x: number, y: number, stays = false) => fair(layout, x, y, stays)
-                    && others.every(o => Math.abs(o.x - x) > (o.layout.w + layout.w) / 2 + (part?.quiet && !stays ? STAGE_ASIDE : 0) || Math.abs(o.y - y) > (o.layout.h + layout.h) / 2 + STAGE_AIR);
+                // Two that stand on each other's land both go: one that is not on its own is no hindrance then.
+                const free = (layout: NameLayout, x: number, y: number, stays = false, change = false) => fair(layout, x, y, stays)
+                    && others.every(o => (change && o.home !== undefined && !inside(o.home, o.layout, o.x, o.y)) || Math.abs(o.x - x) > (o.layout.w + layout.w) / 2 + (part?.quiet && !stays ? STAGE_ASIDE : 0) || Math.abs(o.y - y) > (o.layout.h + layout.h) / 2 + STAGE_AIR);
                 // One that comes back does not come over another's.
                 if (it && spot && !it.on) fits &&= free(it.layout, spot.x, spot.y);
                 const among = (of: typeof every, may = free) => stageSpot(of, circles, labeller.layouts(name, { size, weight }), may, strange);
                 // Land by land, so that it lies inside one of them; between them only when none has room.
-                const search = () => {
+                const search = (change = false) => {
                     const on = lands.map(land => seen(part!.at.filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)));
                     for (const [i, land] of lands.entries()) {
-                        const spot = among(on[i], (layout, x, y) => free(layout, x, y) && inside(land, layout, x, y));
+                        const may = (layout: NameLayout, x: number, y: number) => free(layout, x, y, false, change) && inside(land, layout, x, y);
+                        // On its own land also beside another phase's lights, before it goes to a second one.
+                        const spot = among(on[i], may) ?? (i ? null : among(seen(staged.filter(p => !p.quiet).flatMap(p => p.at).filter(u => terrain.ownerNear(u, NAME_GROUND_PX / R) === land)), may));
                         if (spot) return spot;
                     }
                     for (const its of on) {
@@ -2684,18 +2690,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 };
                 const astray = () => !!it && !!spot && strange(it.layout, spot.x, spot.y) > STAGE_ASTRAY;
                 if (it && spot && it.on && fits && settled && calm && !it.last) {
-                    const best = search();
+                    const here = landOf({ layout: it.layout, x: spot.x, y: spot.y }), best = here ? search(true) : null, there = best ? landOf(best) : -1;
                     it.last = true;
                     // The land under it can have become another course's since: then it goes, even to no place at all.
                     const far = !!best && Math.hypot(best.x - spot.x, best.y - spot.y) > STAGE_REACH;
-                    it.leaves = astray() || !!best && (isIn({ layout: it.layout, x: spot.x, y: spot.y }) ? far && isIn(best)
-                        : isIn(best) || far && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY);
+                    it.leaves = astray() || !!best && (here > 0 ? there >= 0 && there < here
+                        : there >= 0 || far && strange(best.layout, best.x, best.y) <= STAGE_ASTRAY);
                 }
                 fits &&= !it?.leaves;
                 // It comes back where it was, and looks for another place only when that one is taken or gone.
                 if (!fits && !it?.on && !it?.at) {
                     if (!every.length) continue;
-                    if (!calm || (going && !part?.quiet)) { nameSoon = true; continue; }
+                    // At the end the one that stands there already goes to its own land first.
+                    const first = settled && !part?.quiet && [...pinned].some(([n, o]) => parts.some(p => p.name === n && !p.quiet) && (o.on ? !o.last : o.leaves && o.at > 0));
+                    if (!calm || first || (going && !part?.quiet)) { nameSoon = true; continue; }
                     // Where there was no room is looked at again when the view or the names on it are others.
                     if (missed.get(name) === scene) continue;
                     const found = search(), u = found && worldAt(found.x, found.y);
