@@ -432,7 +432,10 @@ export function saveAssistantAttachment({ attachmentId, conversationId = null, p
     const same = db.prepare('SELECT id FROM live_documents documents WHERE file_hash = ? AND project_id = ? AND node_id IS ?').get(att.file_hash, pid, nid);
     // Where it already is goes back with it, so the preview can still Open it.
     if (same) return { existed: true, documentId: same.id, projectId: pid, nodeId: nid };
-    const text = att.kind === 'image' ? words : (words ? `${words}\n\n${att.content}` : att.content);
+    // Before a PDF's first page the words would be part of that page, and go
+    // when its picture is read.
+    const text = att.kind === 'image' ? words : !words ? att.content
+        : att.file_type === 'pdf' ? `${att.content}\n\n${words}` : `${words}\n\n${att.content}`;
     // A model wrote the description; a document with none is the learner's own file.
     const { docId } = persistDocument({
         nodeId: nid, projectId: pid, title: name, text, kind: att.file_type,

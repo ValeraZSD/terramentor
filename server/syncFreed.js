@@ -118,6 +118,8 @@ export function freeUnnamed(db, stores, { saved = null, rounds = true, now = Dat
         if (fileNamed(db, f.store, f.hash)) { strike(f); continue; }
         if (rounds) inRounds ??= namedInRounds(db);
         const needed = store.awaitsRow?.(f.hash, now) || inRounds?.has(f.hash);
+        // What its scanned pages said is this library's own: a saved one has its copy.
+        if (!needed && f.store === 'vault') cached(db, 'DELETE FROM page_readings WHERE file_hash = ?').run(f.hash);
         if (!needed && saved && !inSaved) {
             const asked = performance.now();
             inSaved = saved(list.slice(i));
