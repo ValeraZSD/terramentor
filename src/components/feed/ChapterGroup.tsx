@@ -164,7 +164,7 @@ export default function ChapterGroup({
                     </Heading>
                     {parts && <PartsProgress {...parts} />}
                 </div>
-                <div className="flex items-center shrink-0 -me-1">
+                <div className="flex items-center shrink-0">
                     {/* Video explanations of the same topic, one tap away — the
                         detour the reader was making by hand (copy title → switch
                         app → paste into YouTube), which ended the session. */}

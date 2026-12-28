@@ -26,10 +26,11 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
     const tint = (on: boolean) => (on && !down ? 'bg-accent/15' : undefined);
     return (
         <div>
-            <div role="group" aria-labelledby={askedId} className="flex min-h-10 flex-wrap items-center gap-x-4 text-sm text-secondary">
-                <span id={askedId}>{t("Was this explained well?")}</span>
-                {/* Pulled in by the buttons' own inset: on a line of their own the thumbs start where the words do. */}
-                <span className="-ms-2 inline-flex items-center gap-1">
+            <div role="group" aria-labelledby={askedId} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 text-sm text-secondary [@container_(min-width:30rem)]:flex-nowrap">
+                <span id={askedId} className="min-w-0 flex-[1_1_8rem] [@container_(min-width:30rem)]:flex-initial">{t("Was this explained well?")}</span>
+                {/* On a narrow card (the caller's container) the thumbs end at its right edge,
+                    or start under the words when large text leaves no room beside them. */}
+                <span className="inline-flex shrink-0 items-center gap-1 [@container_(min-width:30rem)]:-ms-2">
                     <IconButton
                         size="sm"
                         className={tint(good)}
@@ -53,7 +54,7 @@ export default function LessonRating({ lessonId, rating }: { lessonId: number; r
             {/* A mistake is not told by a thumb: the part's own flag is up at
                 its top, off the screen by now, and the next part's is nearer.
                 The live region stands before the line comes, or it is not read out. */}
-            <div aria-live="polite">{bad && <ReportLink ask={t("Is something in it wrong?")} />}</div>
+            <div aria-live="polite">{bad && <div className="mt-2"><ReportLink ask={t("Is something in it wrong?")} /></div>}</div>
         </div>
     );
 }
