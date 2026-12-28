@@ -33,9 +33,15 @@ const ROUND_TOPICS = 5;
 const stmt = statementCache();
 
 /**
+ * @typedef {{ nodeId: number, title: string, status: string, parentId: number | null }} AnsweredTopic
+ * @typedef {AnsweredTopic & { score: number, askable: (q: any) => boolean }} WeakTopic
+ */
+
+/**
  * Which of a topic's saved questions may be asked now. A topic still being
  * taught by a written lesson is asked only about the parts already read, as in
  * the stream (composeFeed).
+ * @param {AnsweredTopic} topic
  * @returns {(question: any) => boolean}
  */
 function askableNow(topic) {
@@ -50,7 +56,9 @@ function askableNow(topic) {
 
 /**
  * Every weak topic of a course, weakest first; none when fewer than `least`.
- * @returns {{ nodeId: number, title: string, status: string, score: number, parentId: number | null, askable: (q: any) => boolean }[]}
+ * @param {number} projectId
+ * @param {ReturnType<typeof getGateConfig>} gate
+ * @returns {WeakTopic[]}
  */
 function weakTopics(projectId, gate, least = 1) {
     if (!projectTeaches(projectId)) return [];
@@ -61,6 +69,7 @@ function weakTopics(projectId, gate, least = 1) {
           AND (SELECT SUM(total) FROM mastery_evidence WHERE node_id = n.id AND ${PROVING_EVIDENCE_SQL}) >= ?
     `).all(projectId, FEW_ANSWERS);
     if (answered.length < least) return [];
+    /** @type {WeakTopic[]} */
     const low = [];
     for (const topic of answered) {
         const { eligible, shown_score: score } = checkMasteryEligibility(topic.nodeId, gate.threshold, gate.checkPass);
@@ -70,13 +79,18 @@ function weakTopics(projectId, gate, least = 1) {
     // The saved questions are read last: most of a course is not low.
     if (low.length < Math.max(least, 1)) return [];
     const banks = banksOfProject(projectId);
-    return low.filter(t => banks.get(t.nodeId)?.some(b => !isUnverified(b.question) && t.askable(b.question))).sort((a, b) => a.score - b.score || a.nodeId - b.nodeId);
+    return low.filter(t => banks.get(t.nodeId)?.some((/** @type {any} */ b) => !isUnverified(b.question) && t.askable(b.question))).sort((a, b) => a.score - b.score || a.nodeId - b.nodeId);
 }
 
-/** Each topic's sections, the nearest first. */
+/**
+ * Each topic's sections, the nearest first.
+ * @param {number} projectId
+ * @returns {(topic: AnsweredTopic) => number[]}
+ */
 function sectionsAbove(projectId) {
-    const parents = new Map(stmt('SELECT id, parent_id FROM live_nodes WHERE project_id = ?').all(projectId).map(n => [n.id, n.parent_id]));
+    const parents = new Map(stmt('SELECT id, parent_id FROM live_nodes WHERE project_id = ?').all(projectId).map((/** @type {any} */ n) => [n.id, n.parent_id]));
     return (topic) => {
+        /** @type {number[]} */
         const up = [];
         for (let id = topic.parentId; id != null && !up.includes(id); id = parents.get(id) ?? null) up.push(id);
         return up;
@@ -87,36 +101,41 @@ function sectionsAbove(projectId) {
  * The course's weakest group: at least two weak topics of one section, the
  * section with the lowest average score. Null when the course has none.
  * `section` is null for the whole course.
+ * @param {number} projectId
  * @returns {{ section: number | null, title: string | null, topics: { nodeId: number, title: string }[] } | null}
  */
 export function weakestGroup(projectId, gate = getGateConfig()) {
     const weak = weakTopics(projectId, gate, 2);
     if (weak.length < 2) return null;
     const above = sectionsAbove(projectId);
-    const paths = new Map(weak.map(t => [t, above(t)]));
-    const deepest = Math.max(...[...paths.values()].map(p => p.length));
+    const sections = weak.map(above);
+    const deepest = Math.max(...sections.map(p => p.length));
     for (let level = 0; level <= deepest; level++) {
+        /** @type {Map<number | null, WeakTopic[]>} */
         const groups = new Map();
-        for (const topic of weak) {
-            const section = paths.get(topic)[level] ?? null;
+        weak.forEach((topic, i) => {
+            const section = sections[i][level] ?? null;
             groups.set(section, [...(groups.get(section) ?? []), topic]);
-        }
-        const average = (topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
+        });
+        const average = (/** @type {WeakTopic[]} */ topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
         const [found] = [...groups].filter(([, topics]) => topics.length > 1).sort(([, a], [, b]) => average(a) - average(b));
         // Named as the round asks them: with the weak topics of sections inside this one.
-        if (found) return { section: found[0], title: titleOf(found[0]), topics: named(found[0] == null ? weak : weak.filter(t => paths.get(t).includes(found[0]))) };
+        const section = found?.[0] ?? null;
+        if (found) return { section, title: titleOf(section), topics: named(section == null ? weak : weak.filter((_, i) => sections[i].includes(section))) };
     }
     return null;
 }
 
-const titleOf = (section) => (section == null ? null : stmt('SELECT title FROM live_nodes WHERE id = ?').get(section)?.title ?? null);
-const named = (topics) => topics.slice(0, ROUND_TOPICS).map(({ nodeId, title }) => ({ nodeId, title }));
+const titleOf = (/** @type {number | null} */ section) => (section == null ? null : stmt('SELECT title FROM live_nodes WHERE id = ?').get(section)?.title ?? null);
+const named = (/** @type {WeakTopic[]} */ topics) => topics.slice(0, ROUND_TOPICS).map(({ nodeId, title }) => ({ nodeId, title }));
 
 /**
  * Practice from the weak topics under a section (null: the whole course):
  * `rounds` rounds, less the `held` questions the page already has
  * (`quizId:index`). The weakest topics are asked, in turns, and their questions
  * are mixed (server/topicOrder.js). `left`: how many another round could ask.
+ * @param {number} projectId
+ * @param {{ section?: number | null, rounds?: number, held?: Set<string>, gate?: ReturnType<typeof getGateConfig> }} [opts]
  */
 export function weakestRound(projectId, { section = null, rounds = 1, held = new Set(), gate = getGateConfig() } = {}) {
     // A section deleted since: the whole course.
