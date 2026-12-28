@@ -74,6 +74,7 @@ export const SERVER_TASK_LABEL_KEYS = [
     k("Naming {{count}} regions", { count: 0 }),
     k("Writing search words for {{count}} courses", { count: 0 }),
     k("Recovering math in “{{title}}”"),
+    k("Reading scanned pages of “{{title}}”"),
     k("Indexing “{{title}}”"),
     k("Study material · {{project}}"),
     k("Study material"),

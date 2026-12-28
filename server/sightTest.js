@@ -6,6 +6,7 @@
 import { randomInt } from 'node:crypto';
 
 // Five columns by seven rows, a row a word.
+/** @type {Record<string, string>} */
 export const DIGITS = {
     2: '01110 10001 00001 00110 01000 10000 11111',
     3: '11110 00001 00001 01110 00001 00001 11110',

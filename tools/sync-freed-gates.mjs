@@ -554,11 +554,12 @@ console.log('--- every column that names a stored file is known ---');
 {
     const { FILE_ROWS } = await import(B + 'storedFiles.js');
     const known = Object.values(FILE_ROWS).flat().map(([t, c]) => `${t}.${c}`);
-    // Hashes of texts, tokens and prompts (visual_build_failures.hash: a spec), not of a stored file.
+    // Hashes of texts, tokens and prompts (visual_build_failures.hash: a spec), not of a stored file;
+    // page_readings.file_hash holds no file: its rows go with the file (vaultBlobs.js).
     const OTHER = /^(base_hash|brief_hash|sid_hash|source_hash|spec_hash|text_hash|token_hash|key_hash|code_hash|content_hash|prompt_hash|input_hash)$/;
     const columns = siteDb.prepare("SELECT m.name AS t, c.name AS c FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND m.name NOT LIKE 'sync_%' AND c.name LIKE '%hash%'").all()
         .filter(x => !OTHER.test(x.c)).map(x => `${x.t}.${x.c}`);
-    check('a column that holds a hash is in storedFiles.js FILE_ROWS (or is no stored file: name it here)', columns.filter(c => !known.includes(c) && c !== 'visual_build_failures.hash'), []);
+    check('a column that holds a hash is in storedFiles.js FILE_ROWS (or is no stored file: name it here)', columns.filter(c => !known.includes(c) && !['visual_build_failures.hash', 'page_readings.file_hash'].includes(c)), []);
     check('...and every one listed is in the schema', known.filter(c => !columns.includes(c)), []);
 }
 

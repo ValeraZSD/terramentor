@@ -3,10 +3,13 @@ import db from './database.js';
 import { chunkText } from './ai.js';
 import { indexDocument, removeChunkVectors } from './embeddings.js';
 
-/** Replace a document's text and its chunks, in one transaction with `also`,
+/**
+ * Replace a document's text and its chunks, in one transaction with `also`,
  *  then index it again. The new chunks have new ids, so the old ones' vectors
  *  (rowid-keyed, not a foreign key) are removed by hand; a reused rowid is
- *  safe, as a new chunk has no vector until `indexDocument` gives it one. */
+ *  safe, as a new chunk has no vector until `indexDocument` gives it one.
+ * @param {number} documentId @param {string} text
+ */
 export function replaceDocumentText(documentId, text, also = () => {}) {
     const old = db.prepare('SELECT id FROM document_chunks WHERE document_id = ?').pluck().all(documentId);
     db.transaction(() => {

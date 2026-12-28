@@ -18,6 +18,10 @@ import { pageSpans } from './sourceMap.js';
 /** Fewer characters than this in a page's own text is next to none (a page number, a running head). */
 export const SPARSE_CHARS = 40;
 
+/** @typedef {'unread' | 'read' | 'blank' | 'unreadable'} PageState */
+/** @typedef {{ state: PageState, text?: string | null, method?: string | null, model?: string | null }} Reading */
+
+/** @type {Record<'looked' | 'states' | 'texts' | 'found' | 'save' | 'forget', import('better-sqlite3').Statement<any[], any>> | null} */
 let stmts = null;
 const q = () => stmts ||= {
     looked: db.prepare('SELECT 1 FROM page_readings WHERE file_hash = ? AND page = 0'),
@@ -28,9 +32,11 @@ const q = () => stmts ||= {
     forget: db.prepare('DELETE FROM page_readings WHERE file_hash = ?'),
 };
 
+/** @param {string} hash */
 export const lookedAt = (hash) => !!q().looked.get(hash);
 
-/** The pages of a PDF whose own text is next to none, from its page marks. */
+/** The pages of a PDF whose own text is next to none, from its page marks.
+ *  @param {string | null | undefined} text */
 export function sparsePages(text) {
     const s = String(text || '');
     return pageSpans(s)
@@ -38,20 +44,24 @@ export function sparsePages(text) {
         .filter(p => p.chars < SPARSE_CHARS);
 }
 
-/** Record a look: `pages` have a picture and next to no text. Pages known already keep their state. */
+/** Record a look: `pages` have a picture and next to no text. Pages known already keep their state.
+ *  @param {string} hash @param {number[]} pages */
 export function foundPages(hash, pages) {
     db.transaction(() => { for (const page of [0, ...pages]) q().found.run(hash, page); })();
 }
 
+/** @param {string} hash @param {number} page @param {Reading} reading */
 export function saveReading(hash, page, { state, text = null, method = null, model = null }) {
     q().save.run(state, state === 'read' ? text : null, method, model, hash, page);
 }
 
-/** Counts and page numbers by state; null for a file with no page to read. */
+/** Counts and page numbers by state; null for a file with no page to read.
+ *  @param {string | null | undefined} hash */
 export function pageStates(hash) {
+    /** @type {{ page: number, state: PageState, method: string | null }[]} */
     const rows = hash ? q().states.all(hash) : [];
     if (!rows.length) return null;
-    const of = (state, method) => rows.filter(r => r.state === state && (!method || r.method === method)).map(r => r.page);
+    const of = (/** @type {PageState} */ state, /** @type {string} */ method = '') => rows.filter(r => r.state === state && (!method || r.method === method)).map(r => r.page);
     return {
         pages: rows.length, unread: of('unread'), read: of('read'), blank: of('blank'),
         unreadable: of('unreadable'),
@@ -61,9 +71,12 @@ export function pageStates(hash) {
 }
 
 /** A PDF's text with every page read from its picture put in its place, between
- *  the page marks a topic finds its pages by. The same readings twice change nothing. */
+ *  the page marks a topic finds its pages by. The same readings twice change nothing.
+ *  @param {string | null | undefined} text @param {string | null | undefined} hash */
 export function withReadings(text, hash) {
-    const read = new Map(hash ? q().texts.all(hash).map(r => [r.page, r.text]) : []);
+    /** @type {{ page: number, text: string }[]} */
+    const rows = hash ? q().texts.all(hash) : [];
+    const read = new Map(rows.map(r => [r.page, r.text]));
     const s = String(text || '');
     if (!read.size) return s;
     let out = '';
@@ -76,7 +89,7 @@ export function withReadings(text, hash) {
     return out + s.slice(at);
 }
 
-/** The file is gone, and what its pages said goes with it. */
+/** The file is gone, and what its pages said goes with it. @param {string} hash */
 export function forgetReadings(hash) {
     q().forget.run(hash);
 }
