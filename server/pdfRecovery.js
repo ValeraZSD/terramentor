@@ -167,6 +167,7 @@ export async function renderPageToPng(doc, pageNum, scale = 3) {
 // one cache between processes.
 let _ocrWorker = null;
 let _ocrIdleTimer = null;
+let _ocrBusy = 0;
 const OCR_DATA_DIR = path.join(dataPaths().vaultRoot, 'ocr-data');
 
 /**
@@ -213,8 +214,7 @@ async function getOcrWorker() {
     return _ocrWorker;
 }
 
-export function scheduleOcrTeardown() {
-    clearTimeout(_ocrIdleTimer);
+function scheduleOcrTeardown() {
     _ocrIdleTimer = setTimeout(async () => {
         const w = _ocrWorker;
         _ocrWorker = null;
@@ -224,9 +224,18 @@ export function scheduleOcrTeardown() {
 
 /** What the English reader makes of a page, and how sure it is (0 to 100). */
 export async function ocrPage(png) {
-    const worker = await getOcrWorker();
-    const { data } = await worker.recognize(png);
-    return { text: (data?.text || '').trim(), confidence: data?.confidence ?? 0 };
+    // A worker ended in the middle of a page never answers for it, so the idle
+    // clock runs only while no page is being read.
+    clearTimeout(_ocrIdleTimer);
+    _ocrBusy += 1;
+    try {
+        const worker = await getOcrWorker();
+        const { data } = await worker.recognize(png);
+        return { text: (data?.text || '').trim(), confidence: data?.confidence ?? 0 };
+    } finally {
+        _ocrBusy -= 1;
+        if (!_ocrBusy) scheduleOcrTeardown();
+    }
 }
 
 const RECOVERY_MODE_SETTING = 'pdf_math_recovery'; // 'auto' (default) | 'off'
@@ -471,7 +480,6 @@ async function runRecovery(documentId, { force }) {
             }
         } finally {
             await renderDoc.destroy();
-            scheduleOcrTeardown();
         }
         // Deleted while the last page was read: nothing is written to it.
         if (!deleted && !isLiveDoc(documentId)) deleted = true;

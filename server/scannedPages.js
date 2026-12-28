@@ -19,7 +19,7 @@ import { endpointBody, errorBody, keyed } from './clientError.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
 import { replaceDocumentText } from './documentText.js';
 import { adoptReadings, foundPages, lookedAt, pageStates, saveReading, sparsePages, withReadings } from './pageReadings.js';
-import { drawPage, ocrPage, openPdf, readingModel, readingMode, renderPageToPng, scheduleOcrTeardown } from './pdfRecovery.js';
+import { drawPage, ocrPage, openPdf, readingModel, readingMode, renderPageToPng } from './pdfRecovery.js';
 import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { fileNamed } from './storedFiles.js';
 
@@ -338,7 +338,6 @@ async function readPages(hash, run, reader, handle) {
         await Promise.all(Array.from({ length: parallel }, worker));
     } finally {
         await doc.destroy();
-        scheduleOcrTeardown();
     }
     // Pages that failed still wait, so the run did not end as asked.
     if (lastError && !ending && wanted()) ending = { ...whyStopped(lastError, reader.model), cause: lastError };

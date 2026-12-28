@@ -197,6 +197,14 @@ try {
     answers = [{ meanwhile: () => staged.discardStaged(gone.id), status: 500 }];
     await read(gone);
     check('a file removed during the reading goes to no second model', sent.pages.at(-1) === 'sees-first', sent.pages);
+    const off = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', 'http://127.0.0.1:9/v1', 'away', '2026-01-01')").run().lastInsertRowid;
+    for (const [where, first] of [['second', true], ['first', false]]) {
+        const list = [{ connectionId: conn, model: 'sees-files' }, { connectionId: off, model: 'away' }];
+        jobs.setJobRoute('files', first ? list : list.reverse());
+        answers = ['Een.'];
+        const got = await read(await stage([dutch]));
+        check(`a model that is switched off, ${where} in the list, does not stop the one that works`, got.read === 1, got);
+    }
     jobs.clearJobRoutes();
     set('ai_openai_model', 'bluffer');
     const count = sent.pages.length;

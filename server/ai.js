@@ -1448,16 +1448,21 @@ async function seeingOnly(chain, accept = ['yes'], signal = null) {
     // unknown sight: the call then fails in its own words, not as "cannot see".
     const unknown = accept.includes('maybe') || accept.includes('proved') ? 'maybe' : 'no';
     const places = [];
+    let unproved = null;
     for (let i = 0; i < chain.length; i++) {
         // A stopped run asks no further model what it sees.
         signal?.throwIfAborted();
         const s = chain[i];
         if (!s.enabled || !s.model) continue;
         let seen = await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no');
-        if (seen === 'maybe' && accept.includes('proved') && await provesSight(s, signal)) seen = 'proved';
+        if (seen === 'maybe' && accept.includes('proved')) {
+            // One that cannot be reached is left out; the others may still read.
+            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; }
+        }
         if (accept.includes(seen)) places.push(i);
     }
     signal?.throwIfAborted();
+    if (!places.length && unproved) throw unproved;
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {

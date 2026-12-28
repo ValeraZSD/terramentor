@@ -452,8 +452,10 @@ section('the feed retries a busy endpoint, never a refusal');
     const { isTransient } = await import('../server/feedGen.js');
     const refused = (await run([{ status: 400 }])).error;
     check('the real error of a 400 is not transient', !!refused && !isTransient(refused), refused?.message);
+    const busy = (await run([{ status: 503 }, { status: 503 }, { status: 503 }])).error;
+    check('the real error of a 503 is transient', !!busy && isTransient(busy), busy?.message);
     // An address or a reply may hold the digits "503": only the status counts.
-    const at = (status, text) => Object.assign(new Error(`Chat request to http://127.0.0.1:35030/v1 failed (${status}): ${text}`), { status });
+    const at = (status, text) => Object.assign(new Error(`Chat request to http://127.0.0.1:35030/v1 failed (${status}): ${text}`), { httpStatus: status });
     const ollama = (status, text) => Object.assign(new Error(text), { name: 'ResponseError', status_code: status });
     for (const [want, err] of [
         [false, at(400, 'no such model')], [false, at(401, 'invalid key')], [false, at(400, 'malformed request, upstream returned 502 before')],
