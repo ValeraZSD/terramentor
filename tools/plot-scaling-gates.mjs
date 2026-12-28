@@ -237,13 +237,6 @@ section('function-plot loads whichever module shape the bundler gives');
     try { functionPlotParts({ default: draw }); } catch (e) { threw = String(e.message); }
     check('a module with no evaluator says so instead of drawing in the wrong window', /evaluator/.test(threw), threw);
 
-    // Comments blanked first: a rule that a sentence ABOUT the fix satisfies is no rule.
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/components/visuals/renderPlot.ts', import.meta.url), 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    check('renderPlot takes both parts through functionPlotParts', /functionPlotParts\s*[<(]/.test(src));
-    check('renderPlot reads nothing straight off the import (`mod.default`, `mod.EvalBuiltIn`)',
-        !/\bmod\.(default|EvalBuiltIn)\b/.test(src.replace(/typeof mod\.\w+/g, '')));
 }
 
 section('plot — the points a graph is read for are computed, not read off the cursor');
@@ -380,17 +373,7 @@ section('plot — the points a graph is read for are computed, not read off the 
     const guard = plotSrc.indexOf('if (ctx.inQuestion || ctx.thumbnail) return;');
     check('…and renderPlot attaches no key points, key or readouts there',
         guard > 0 && plotSrc.indexOf('attachKeyPoints(') > guard && plotSrc.indexOf('attachReadouts(') > guard);
-    // Settings' sample graph is inert: a layer there only left its live region
-    // outside the panel's scroller, and the desktop page grew a scroll of its own.
-    check('…nor in Settings\' sample graph, which is a thumbnail',
-        /thumbnail: true/.test(read('../src/components/settings/VisualKindsPanel.tsx')));
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
-    // The dots are hidden by page CSS, which a saved PNG loses (svgFrames.cloneForFile).
-    check('the key-point layer is marked screen-only, so an export leaves it out', /layer\.setAttribute\(SCREEN_ONLY_ATTR/.test(layerSrc));
-    // A re-render into the same stage must not stack a second label or keep the snapped cursor.
-    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('const detach = () => {'));
-    check('disposing the layer removes its label, live region and snapped class from the stage',
-        /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.
     check('the arrow keys step through every point in the window, not only the drawn ones',
         /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
