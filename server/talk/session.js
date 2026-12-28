@@ -1069,7 +1069,8 @@ export function createTalkSession({
                     if (n < promptTokens * FORGOT) recapDue = true;
                     promptTokens = n;
                 }
-                if (state === 'live' && usage.usd >= limit) return pause('limit');
+                // A talk about to close after its goodbye is let close; if it goes on, the next cost pauses it.
+                if (state === 'live' && usage.usd >= limit && !leaving) return pause('limit');
                 recap();
                 return sayState();
             case 'closed':

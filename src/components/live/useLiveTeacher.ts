@@ -822,6 +822,12 @@ export function useLiveTeacher() {
                 show('paused');
                 return;
             }
+            // Paused at the spending limit: sharing again, or going on after a reload, is not a yes to
+            // spending more. It waits for "Go on", which names the amount.
+            if (resuming && sessionRef.current?.why === 'limit') {
+                show('paused');
+                return;
+            }
             if (resuming) {
                 const s = await api.liveControl(id, 'resume', { after: newestPause() ?? `${pageMark.current}.0`, seen: lastState.current?.seq });
                 if (cancelled()) throw stopped;

@@ -362,10 +362,12 @@ try {
             t.f.emit({ type: 'tool', id: 'bye', name: 'end_talk', args: {} });
             tells(t.f, 'Goodbye, ', 'well done.');
             t.f.emit({ type: 'turn' });
+            // Past its limit with the goodbye: it still ends, and does not ask for more.
+            t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
             return t;
         };
         const [t, more, wrote, soon] = await Promise.all([goodbye(), goodbye(), goodbye(), goodbye()]);
-        setTimeout(() => heard(soon.f, 'Wait,'), 1200);
+        setTimeout(() => heard(soon.f, 'Wait,'), 900);
         const told = t.f.answers.at(-1);
         await wait(1700);
         ok('asked to end the talk, it is told the talk closes by itself, and the talk stays open while its goodbye is heard',

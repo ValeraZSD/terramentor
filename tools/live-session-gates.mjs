@@ -977,6 +977,12 @@ section('5d. the spending limit');
     ok('...and a Resume pressed before that was shown spends nothing more', s.state().state === 'paused' && s.state().limitUsd === before.limitUsd, JSON.stringify(s.state()));
     s.resume();
     ok('...while one pressed after it goes on', s.state().state === 'live' && s.state().limitUsd > before.limitUsd);
+    f.emit({ type: 'tool', id: 'bye', name: 'end_session', args: {} });
+    spend(5);
+    ok('a goodbye that goes past the limit still ends it, and asks for no more', s.state().state === 'live', s.state().why);
+    f.emit({ type: 'interrupted' });
+    spend(0.01);
+    ok('...unless the learner speaks again: the next cost pauses it', s.state().why === 'limit');
     s.end('learner');
 }
 {

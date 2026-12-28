@@ -15,6 +15,7 @@
 // "generateContent", "Image understanding" and "Thinking levels", read 28 Dec
 // 2026): boxes are [ymin, xmin, ymax, xmax] from 0 to 1000.
 
+import { readCappedJson } from '../httpBody.js';
 import { safeFetch } from '../netSafety.js';
 import { GEMINI_KEY_ORIGIN } from './gemini.js';
 
@@ -96,6 +97,9 @@ function readStrokes(v) {
     return out;
 }
 
+/** Far more than the longest answer asked for; a longer body is a fault. */
+const ANSWER_BYTES = 1024 * 1024;
+
 /** An answer that is no use is billed all the same, so the error carries what it cost. @param {string} why @param {FinderUsage} [usage] */
 const unreadable = (why, usage) => Object.assign(new Error(why), { usage });
 
@@ -123,7 +127,7 @@ export function createFinder({ key, fetch = safeFetch }) {
             // Never the refusal's own words: they can quote the key.
             throw new Error(`the picture model answered ${res.status}`);
         }
-        const answer = /** @type {any} */ (await res.json());
+        const answer = /** @type {any} */ (await readCappedJson(res, ANSWER_BYTES));
         const parts = answer?.candidates?.[0]?.content?.parts;
         const said = (Array.isArray(parts) ? parts : []).filter(p => typeof p?.text === 'string' && !p.thought).map(p => p.text).join('');
         let value;

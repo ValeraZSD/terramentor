@@ -297,7 +297,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
 
     /** Something was paid for: the page is told, and at the limit the session pauses. */
     function spent() {
-        if (state === 'live' && usage.usd >= limit) return pause('limit');
+        // A session about to close by itself is let close: nothing more is billed, and a goodbye is not
+        // answered with a request to spend more. If it stays open after all, the next cost pauses it.
+        if (state === 'live' && usage.usd >= limit && !closing) return pause('limit');
         if (state === 'ended') return;
         // Reached by what was still on its way when it was paused: going on now costs more, and says so.
         const reached = state === 'paused' && usage.usd >= limit && why !== 'limit';

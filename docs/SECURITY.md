@@ -1568,7 +1568,9 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   cannot open, read the pictures of or delete its record. The activity log's one line about it
   (above), when that log is on, shows on every device that is signed in to the app.
 - **Cost.** Gemini Live bills your key per token of audio and pictures, and each mark looked for or
-  sketch drawn bills a request of its own; the app counts both at Google's list prices. At the
+  sketch drawn bills a request of its own; the app counts both at Google's list prices. A look or a
+  sketch cut off before its answer came (you paused, or it took too long) brings no cost to count,
+  though Google may still bill it. At the
   spending limit you set (Settings → AI & Models → Labs, USD 1 unless changed) the session pauses,
   which closes the connection, and only your Resume lets it go on for as much again. The reply that
   crosses the limit is billed in full, so a session can end a little over it. The session clock in
