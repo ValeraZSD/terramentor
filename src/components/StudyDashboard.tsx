@@ -141,6 +141,15 @@ export default function StudyDashboard() {
         // Only a change of the list asks: the answer's own disagreement is settled by the load.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [listed, projectsLoaded]);
+    // A hub that came after the refusal (another read of it, once the course was
+    // brought back) is the newer word: ask again, which settles the list too.
+    useLayoutEffect(() => {
+        if (!dashboard || !missing) return;
+        setLoadError(null);
+        setAttempt(n => n + 1);
+        // Only a new hub asks, never the refusal itself: that would ask for ever.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dashboard]);
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would drop the one that just arrived.
     useReloadWithAnswers(unloaded, fromDevice(dashboard) && !missing, loadAgain, asking);

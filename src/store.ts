@@ -4191,6 +4191,8 @@ export const useStore = create<AppState>((set, get) => ({
             console.error('Failed to load dashboard:', e);
             dashboardPending.delete(seq);
             if (get().currentProjectId === projectId) set({ dashboardLoading: dashboardStillLoading(projectId) });
+            // A newer answer is on screen: this older failure says nothing of it.
+            if (seq < dashboardShownSeq) return { success: true };
             return { success: false, error: e?.message, cause: e ?? new Error('') };
         }
     },
