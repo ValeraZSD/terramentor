@@ -159,6 +159,9 @@ interface SelectProps {
     /** Size to the widest option rather than to the container. Use it for a
      *  select that is a row's control; leave it off inside a `Field`. */
     fit?: boolean;
+    /** A long choice takes a second line in the closed box instead of being cut:
+     *  for names that differ only at their end ("… 2025", "… 2026"). */
+    wrap?: boolean;
     className?: string;
     id?: string;
     disabled?: boolean;
@@ -172,7 +175,7 @@ interface SelectProps {
 }
 
 export function Select({
-    value, onChange, children, size = 'md', fit = false, className, id, disabled, typingOpens = false, title,
+    value, onChange, children, size = 'md', fit = false, wrap = false, className, id, disabled, typingOpens = false, title,
     'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: SelectProps) {
     const options = readOptions(children);
@@ -304,6 +307,7 @@ export function Select({
                     'relative inline-flex items-center text-start cursor-pointer',
                     fit ? 'w-auto max-w-full pe-12' : 'w-full pe-9',
                     FIELD_BASE, FIELD_SIZE[size],
+                    wrap && '!h-auto min-h-10 py-2',
                     open && 'border-accent',
                     className,
                 )}
@@ -321,7 +325,7 @@ export function Select({
                         ))}
                     </span>
                 ) : (
-                    <span className={cx('min-w-0 truncate', selected?.placeholder && PLACEHOLDER_TEXT)}>{selected?.label}</span>
+                    <span className={cx('min-w-0', wrap ? 'break-words' : 'truncate', selected?.placeholder && PLACEHOLDER_TEXT)}>{selected?.label}</span>
                 )}
                 <ChevronDown
                     className={cx(

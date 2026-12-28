@@ -113,8 +113,8 @@ function course(name, word, titles) {
         const node = insert('nodes', { project_id: id, parent_id: part, title: `${title}${word}`, description: `What ${title}${word} is.`, position: i, estimated_weight: 1 + i, chat_draft: `half a question ${PRIVATE}` });
         insert('nodes', { project_id: id, parent_id: node, title: `Reading${word}`, description: `## Reading\n\nThe article of ${title}${word} is "de".`, is_note: 1, position: 0 });
         insert('resources', { node_id: node, title: `Page about ${title}${word}`, url: 'https://example.org/de', type: 'link', position: 0 });
-        const parts = [1, 2].map(n => insert('feed_items', { node_id: node, kind: 'lesson', seq: n * 10, content: `Part ${n} of ${title}${word}: the article is "de".`, meta: { partIndex: n, partCount: 2, partTitle: `Part ${n}${word}` } }));
-        const asks = [1, 2, 3].map(n => insert('feed_items', { node_id: node, kind: 'question', seq: n * 10 + 2, content: mcQ(`${title}${word} question ${n}`, word), meta: { questionType: 'multiple_choice', partIndex: Math.min(n, 2) } }));
+        const parts = [1, 2].map(n => insert('feed_items', { node_id: node, kind: 'lesson', seq: n * 2 - 1, content: `Part ${n} of ${title}${word}: the article is "de".`, meta: { partIndex: n, partCount: 2, partTitle: `Part ${n}${word}` } }));
+        const asks = [1, 2, 3].map(n => insert('feed_items', { node_id: node, kind: 'question', seq: n * 2, content: mcQ(`${title}${word} question ${n}`, word), meta: { questionType: 'multiple_choice', partIndex: Math.min(n, 2) } }));
         const paper = insert('feed_items', {
             node_id: node, kind: 'practice', seq: 40, meta: {},
             content: { mode: 'document', brief: `Write about ${title}${word} by hand.`, rubric: ['r1', 'r2', 'r3', 'r4'].map((r, k) => ({ id: r, point: `step ${k + 1} is shown`, weight: 1 })), reference_solution: `It is "de"${word}.` },
@@ -158,6 +158,7 @@ const setUp = [];
         await said(consume(a, 'lesson', a.parts[0], { read: true }, 9 * DAY));
         for (const [i, ask] of a.asks.entries()) await said(consume(a, 'question', ask, { correct: i !== 1, answer: i !== 1 ? 'de' : 'het', gradedBy: 'local' }, 9 * DAY - i * MIN));
         await said(consume(b, 'lesson', b.parts[0], { read: true }, 3 * DAY));
+        await said(onServer('PUT', `/api/feed/lessons/${db.prepare('SELECT id FROM lessons WHERE node_id = ? AND part_index = 2').pluck().get(b.id)}/rating`, { rating: 'not_good' }));
         await said(consume(b, 'question', b.asks[0], { correct: true, answer: 'de', gradedBy: 'local' }, 3 * DAY));
         for (const [i, card] of a.cards.entries()) {
             await said(rate(card, [3, 1, 4, 2][i], 8 * DAY - i * MIN));
@@ -293,7 +294,7 @@ const download = async (id, headers) => onServer('GET', `/api/projects/${id}/off
     // The fixture must put something in each, or a table nobody filled would pass everything below.
     const rows = new Set([sampleId, studied.id, other.id].map(String));
     const filled = Object.keys((await download(studied.id)).body?.tables ?? {});
-    const EMPTY_HERE = new Set(['lessons', 'placement_probes', 'schedule_events', 'question_log']);
+    const EMPTY_HERE = new Set(['placement_probes', 'schedule_events', 'question_log']);
     check('the studied course has rows in every table that goes along', Object.keys(COPIED).every(t => filled.includes(t) || EMPTY_HERE.has(t)) && rows.size === 3,
         Object.keys(COPIED).filter(t => !filled.includes(t)).join(', '));
 }
@@ -311,6 +312,7 @@ const copies = new Map();
     check('a download changes no row', everything() === before);
     const mine = copies.get(studied.id);
     check('nothing of another course, no chat, no key, no half-typed question', !mine.text.includes(PRIVATE), mine.text.slice(Math.max(0, mine.text.indexOf(PRIVATE) - 160), mine.text.indexOf(PRIVATE) + 20));
+    check('...and every row of a topic is of its own course', Object.values(mine.body.tables).every(({ columns, rows: held }) => !columns.includes('node_id') || held.every(r => mine.body.tables.nodes.rows.some(n => n[mine.body.tables.nodes.columns.indexOf('id')] === r[columns.indexOf('node_id')]))));
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
     check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
         && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));
