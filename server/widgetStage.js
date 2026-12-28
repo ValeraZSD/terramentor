@@ -52,9 +52,94 @@ export function isStageBuild(html) {
     return /^\s*(?:<!doctype[^>]*>)?<!--stage:3-->/i.test(String(html ?? ''));
 }
 
-// `import x from '…'`, `import '…'` and `export … from '…'` where a statement
-// starts (so not in a comment's prose), and `import('…')` anywhere.
-const SPECIFIER = /((?<=(?:^|[;}\n])\s*)(?:import\b\s*(?:[\w$*{][^'"`;()]*?\bfrom\s*)?|export\s*(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*)|(?<![.\w$])import\s*\(\s*)(['"`])([^'"`\n]+)\2/g;
+/** Words after which a slash opens a pattern, not a division. */
+const BEFORE_PATTERN = new Set(['return', 'typeof', 'case', 'in', 'of', 'delete', 'void', 'throw', 'new', 'else', 'do', 'await', 'yield', 'instanceof']);
+
+/**
+ * The code with every comment, string, pattern and template text blanked out,
+ * each character in its place: what is left of an `import` is a real one, not
+ * a word in a sentence the page says.
+ * @param {string} src
+ */
+function codeOnly(src) {
+    const blank = (/** @type {string} */ s) => s.replace(/[^\n]/g, ' ');
+    // Each reads one piece from where it stands. A string or a pattern ends with its line.
+    const comment = /\/\/[^\n]*|\/\*(?:[^*]|\*(?!\/))*(?:\*\/)?/y;
+    const string = /(["'])(?:\\[\s\S]|(?!\1)[^\\\n])*\1?/y;
+    const pattern = /\/(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,1000}\/[a-z]*/y;
+    const text = /(?:\\[\s\S]|\$(?!\{)|[^\\`$])*/y;
+    const word = /[\p{ID_Continue}$]+/yu;
+    /** @param {RegExp} re @param {number} at */
+    const read = (re, at) => { re.lastIndex = at; return re.exec(src)?.[0] ?? ''; };
+    /** Braces open inside each `${…}` we are in. @type {number[]} */
+    const inside = [];
+    let out = '', last = '', i = 0;
+    const template = () => {
+        const s = read(text, i);
+        out += blank(s);
+        i += s.length;
+        if (src[i] === '`') { out += '`'; i++; last = '`'; }
+        else if (i < src.length) { out += '${'; i += 2; inside.push(0); last = '{'; }
+    };
+    while (i < src.length) {
+        const c = src[i];
+        let piece = '';
+        if (c === '/' && (piece = read(comment, i))) out += blank(piece);
+        else if (c === '"' || c === "'") {
+            piece = read(string, i);
+            const closed = piece.length > 1 && piece.endsWith(c);
+            out += c + blank(piece.slice(1, closed ? -1 : undefined)) + (closed ? c : '');
+            last = c;
+        } else if (c === '/' && (!last || BEFORE_PATTERN.has(last) || (/^[^\p{ID_Continue}$)\]"'`]/u.test(last) && last !== '++' && last !== '--')) && (piece = read(pattern, i))) {
+            out += blank(piece);
+            last = ')';
+        } else if ((piece = read(word, i))) { out += piece; last = piece; }
+        else if (c === '`') { out += c; i++; template(); continue; }
+        else if (c === '}' && inside.length && !inside[inside.length - 1]) { inside.pop(); out += c; i++; template(); continue; }
+        else {
+            piece = c;
+            out += c;
+            if (inside.length && (c === '{' || c === '}')) inside[inside.length - 1] += c === '{' ? 1 : -1;
+            if (/\S/.test(c)) last = (c === '+' || c === '-') && last === c && src[i - 1] === c ? c + c : c;
+        }
+        i += piece.length;
+    }
+    return out;
+}
+
+// After the word: `import x from '…'`, `import '…'`, `export … from '…'`, and
+// `import('…')`. The bounds keep a text of nothing but such words quick to read.
+const STATIC_IMPORT = /\s*(?:[\w$*{][^'"`;()]{0,2000}?\bfrom\s*)?(['"])( +)\1/y;
+const EXPORT_FROM = /\s*(?:\{[^}]{0,2000}\}|\*(?:\s+as\s+[\w$]+)?)\s*from\s*(['"])( +)\1/y;
+const DYNAMIC_IMPORT = /\s*\(\s*(['"`])( +)\1/y;
+
+/**
+ * Where a script names a module, and whether it can only run as one.
+ * @param {string} code
+ */
+function importsIn(code) {
+    const plain = codeOnly(code);
+    /** @type {{ from: number, to: number }[]} */
+    const names = [];
+    let module = false;
+    for (const m of plain.matchAll(/(?<![.\w$])(import|export)\b/g)) {
+        const after = m.index + m[0].length;
+        let before = m.index - 1;
+        while (before >= 0 && /[^\S\n]/.test(plain[before])) before--;
+        const starts = before < 0 || /[;}\n]/.test(plain[before]);
+        const statement = m[1] === 'import' ? STATIC_IMPORT : EXPORT_FROM;
+        if (starts && (m[1] === 'import' ? /^\s*[\w$*{'"]/ : /^\s*[*{]/).test(plain.slice(after, after + 200))) module = true;
+        for (const re of [...(starts ? [statement] : []), ...(m[1] === 'import' ? [DYNAMIC_IMPORT] : [])]) {
+            re.lastIndex = after;
+            const found = re.exec(plain);
+            if (!found) continue;
+            const to = after + found[0].length - 1;
+            names.push({ from: to - found[2].length, to });
+            break;
+        }
+    }
+    return { names, module };
+}
 
 /**
  * The bare name behind a CDN address or an alias a model writes from habit, or the name unchanged.
@@ -75,23 +160,6 @@ export function stageModuleName(specifier) {
 }
 
 /**
- * Only script text is read for imports: the word in a sentence on the page is not one.
- * @param {string} html
- * @param {(code: string) => string} edit
- */
-function inScripts(html, edit) {
-    return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (/** @type {string} */ _all, /** @type {string} */ open, /** @type {string} */ body, /** @type {string} */ close) => {
-        // A shader or data kept in a script tag is not code of the page's.
-        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(open)?.[1] ?? '';
-        if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) return _all;
-        const code = edit(body);
-        // A script that imports runs only as a module, whether or not it says so.
-        const module = /(?:^|[;}\n])\s*(?:import\b\s*[\w$*{'"]|export\b\s*[*{])/.test(code) && !type;
-        return (module ? open.replace(/>$/, ' type="module">') : open) + code + close;
-    });
-}
-
-/**
  * The document with every import written by the name the frame knows, and what
  * it imports. `unknown` names what the frame does not have.
  * @param {string} html
@@ -101,13 +169,35 @@ export function stageImports(html) {
     const modules = new Set();
     /** @type {Set<string>} */
     const unknown = new Set();
-    const out = inScripts(html, (code) => code.replace(SPECIFIER, (_all, head, quote, spec) => {
-        const name = stageModuleName(spec);
-        // A module the build makes itself, from a blob, is its own business.
-        if (MODULES.has(name)) modules.add(name);
-        else if (!/^blob:/.test(name) && !name.includes('${')) unknown.add(spec);
-        return `${head}${quote}${name}${quote}`;
-    }));
+    let out = '';
+    let done = 0;
+    // Only script text is read: the word in a sentence on the page is not an import.
+    const opening = /<script\b[^<>]{0,2000}>/gi;
+    const closing = /<\/script\b/gi;
+    for (let open; (open = opening.exec(html));) {
+        const start = closing.lastIndex = opening.lastIndex;
+        const end = closing.exec(html)?.index;
+        if (end === undefined) break;
+        opening.lastIndex = end;
+        // A shader or data kept in a script tag is not code of the page's.
+        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(open[0])?.[1] ?? '';
+        if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue;
+        const code = html.slice(start, end);
+        const { names, module } = importsIn(code);
+        // A script that imports runs only as a module, whether or not it says so.
+        out += html.slice(done, start - 1) + (module && !type ? ' type="module">' : '>');
+        done = start;
+        for (const { from, to } of names) {
+            const spec = code.slice(from, to);
+            const name = stageModuleName(spec);
+            // A module the build makes itself, from a blob, is its own business.
+            if (MODULES.has(name)) modules.add(name);
+            else if (!/^blob:/.test(name)) unknown.add(spec);
+            out += html.slice(done, start + from) + name;
+            done = start + to;
+        }
+    }
+    out += html.slice(done);
     return { html: out, modules: [...modules], unknown: [...unknown] };
 }
 

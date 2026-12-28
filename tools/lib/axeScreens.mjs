@@ -38,7 +38,7 @@ export function readyFor(screen) {
 }
 
 /** Text an error boundary draws: a screen showing it is broken, not clean. */
-export const BROKEN = `/Something went wrong|An unexpected error occurred/.test(document.body.innerText)`;
+export const BROKEN = `/This screen stopped working/.test(document.body.innerText)`;
 
 /**
  * The allowlist --accept writes from what the screens show now (`counts`:

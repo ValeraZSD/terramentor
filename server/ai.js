@@ -34,9 +34,9 @@ import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, keyOf, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
 
@@ -557,7 +557,11 @@ export function aiProvenanceFields(overrides = {}) {
  * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
+    return new Ollama({
+        host: settings.ollamaUrl, ...(signal ? { signal } : {}),
+        // Where nothing answered, for the failure record.
+        unreached: err => tagAIError(err, { endpoint: settings.ollamaUrl }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -722,12 +726,9 @@ function retryAfterMs(res) {
     return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
-/** Some providers say "the balance is gone" with a 429 (OpenAI's
- *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error). That
- *  will not change in seconds, so it is an answer, not a reason to wait. Read
- *  from a clone, so the caller still gets the body. */
-export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-export { SPEND_LIMIT_RE };
+export { NO_BALANCE_RE, SPEND_LIMIT_RE };
+/** An empty account or a spent limit will not change in seconds: an answer, not
+ *  a reason to wait. Read from a clone, so the caller still gets the body. */
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);
@@ -755,6 +756,8 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
         try {
             res = await fetchImpl(url, init);
         } catch (err) {
+            // Where nothing answered, for the failure record; a refused request names its own.
+            if (err?.message === 'fetch failed') tagAIError(err, { endpoint: url.replace(/\/chat\/completions$/, '') });
             // A cancel or a timeout is the answer, not a hiccup; so is an
             // address refused before anything was sent (`noRetry`), and so is an
             // extension's final refusal (server/extension.js).
@@ -1619,7 +1622,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
  *  not (aiConnections.js tests a saved one through this). Throws on failure. */
 export async function listModelsFor(settings) {
     if (settings.provider === 'openai') return openAIListModels(settings, { timeoutMs: 10000 });
-    const ollama = new Ollama({ host: settings.ollamaUrl });
+    const ollama = createOllamaClient(settings);
     let timer;
     try {
         const listed = await Promise.race([
@@ -1638,12 +1641,34 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     if (settings.provider === 'openai') {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
-    const res = await new Ollama({ host: settings.ollamaUrl }).chat({
+    const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
         options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
     return res.message?.content?.trim() || '';
 }
+
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    // The app set this one itself: said by its name, and nobody has to check it.
+    if (/^(.+\.)?openrouter\.ai$/i.test(who)) return keyed("Can't reach {{who}}. Check your internet connection, then try again.", { who: 'OpenRouter' });
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
 
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
@@ -1662,17 +1687,21 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else {
+                // The app's own word (a ChatGPT sign-in that ended) is the reason, not an address out of reach.
+                const own = keyOf(error);
+                body = aiSentence(error) ?? (own.messageKey ? keyed(own.messageKey, own.params) : unreachable(settings.baseUrl));
+            }
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null, endpoint: error?.endpoint ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1692,17 +1721,16 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            // Busy, or still loading a model, is its own trouble; any other status is the address.
+            : [408, 429].includes(error.status_code) || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
+            : error.status_code ? keyed(ANSWERED_WRONG)
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: settings.ollamaUrl });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1797,13 +1825,27 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         // Only a failure the call itself would move on from: a first model that
         // does not answer in time would hold the call until its own timeout.
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
-        let body = endpointBody(null, error);
+        // The Ollama client says it as `status_code`.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // A lab that publishes no model list is there all the same (checkOllamaHealth).
+        if (settings.provider === 'openai' && LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(httpStatus)) return { ok: true };
+        let body = endpointBody(null, httpStatus && error.httpStatus == null ? { httpStatus } : error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
+        } else if (error?.final !== true && httpStatus === 404) {
+            body = keyed(ANSWERED_WRONG);
         }
-        return { ok: false, ...body };
+        // What a failure record names the cause and the button by. A 404 stays out,
+        // as before a course (createProject.js): no model was asked for yet, so
+        // it is the address, which the sentence says and the button follows.
+        return {
+            ok: false, ...body,
+            ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
+            ...(error?.endpoint ? { endpoint: error.endpoint } : {}),
+            ...(error?.final === true ? { final: true, ...(error.noModel === true ? { noModel: true } : {}) } : {}),
+        };
     }
 }
 
@@ -1998,9 +2040,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         } else {
             // A fresh client per call, so `abort()` — which cancels every
             // in-flight request of the instance — can only ever hit this one.
-            const ollama = new Ollama({
-                host: settings.ollamaUrl,
-            });
+            const ollama = createOllamaClient(settings);
 
             const chatOptions = {
                 model: settings.model,
@@ -3520,11 +3560,21 @@ export function finalizeWidgetHtml(raw) {
     const endTag = text.toLowerCase().lastIndexOf('</html>');
     if (endTag === -1) throw new Error('the document never closes — it must end with </html>.');
     text = text.slice(0, endTag + '</html>'.length);
+    const sized = (/** @type {string} */ page) => {
+        if (Buffer.byteLength(page, 'utf8') <= WIDGET_HTML_MAX_BYTES) return page;
+        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
+    };
+    // Before it is read: a reply that ran away is not worth the server's time.
+    sized(text);
 
     // What a model writes from habit and the frame has its own of: a CDN
     // import map, and stylesheet or font links (the libraries bring their
     // styles, and nothing is loaded from an address).
-    text = text.replace(/<script\b[^>]*\btype\s*=\s*["']?importmap\b[\s\S]*?<\/script\s*>/gi, '').replace(/<link\b[^>]*>/gi, '');
+    // Until nothing changes: a cut can join two halves into another such tag.
+    for (let before = ''; before !== text;) {
+        before = text;
+        text = text.replace(/<script\b[^>]{0,2000}\btype\s*=\s*["']?importmap\b[^<]{0,20000}<\/script\b[^>]{0,200}>/gi, '').replace(/<link\b[^>]{0,2000}>/gi, '');
+    }
     const imports = stageImports(text);
     if (imports.unknown.length) {
         throw new Error(`the build imports ${imports.unknown.map((s) => `"${s}"`).join(', ')}, which the frame does not have. It has: ${STAGE_LIBRARIES.join(', ')}, and under three/addons/: ${THREE_ADDONS.join(', ')}. Use those, or write the part yourself.`);
@@ -3538,9 +3588,9 @@ export function finalizeWidgetHtml(raw) {
         [/<script\b[^>]*\bsrc\s*=/i, 'a <script src=…> — write the JavaScript in the document; a library is imported by its name in a <script type="module">'],
         [/<(?:i?frame|frameset|object|embed)\b/i, 'a nested frame (<iframe>, <frame>, <object> or <embed>) — the widget already runs in a sandbox; nested frames are not allowed'],
         [/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh/i, 'a <meta http-equiv="refresh"> — a visual never leaves its frame'],
-        [/(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i, 'a network URL in src=/href= — the widget must be fully self-contained and work offline'],
+        [/(?:src|href)\s*=\s*(?:["']\s*)?(?:https?:)?\/\//i, 'a network URL in src=/href= — the widget must be fully self-contained and work offline'],
         [/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts)\s*\(/, 'a network API call (fetch/XHR/WebSocket) — a widget must never make a network request'],
-        [/@import\b|url\(\s*["']?\s*https?:/i, 'external CSS (@import or url(http…)) — all styles must be inline and local'],
+        [/@import\b|url\(\s*(?:["']\s*)?https?:/i, 'external CSS (@import or url(http…)) — all styles must be inline and local'],
         // Leaving the frame. The app's frame-src and the frame's first script
         // (src/components/visuals/sandboxLockdown.ts) stop it in the browser;
         // naming it here sends the build back to be fixed instead. The p5
@@ -3554,11 +3604,7 @@ export function finalizeWidgetHtml(raw) {
         throw new Error('the build has no <script> — an interactive widget needs inline JavaScript wiring its controls.');
     }
     // Counted with its mark, so a stored build passes again when it is put back.
-    const page = markStageBuild(text);
-    if (Buffer.byteLength(page, 'utf8') > WIDGET_HTML_MAX_BYTES) {
-        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
-    }
-    return page;
+    return sized(markStageBuild(text));
 }
 
 // ── The specialist authoring pass (```animation and ```p5) ──────────────────

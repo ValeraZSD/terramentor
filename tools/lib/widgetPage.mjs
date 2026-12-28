@@ -29,7 +29,7 @@ const STUBS = {
         export const api = {
             compileWidget: async (spec, opts = {}) => { calls.push(['compile', { ...opts, picture: opts.picture ? opts.picture.slice(0, 40) : undefined, origin: undefined }]);
                 if (opts.picture) window.__picture = opts.picture;
-                if (opts.cacheOnly) return { html: window.__stored?.[spec] || '' };
+                if (opts.cacheOnly) return { html: window.__stored?.[spec] || '', before: window.__before };
                 return { html: next(spec), cached: false }; },
             keepWidgetBuild: async (_spec, html) => { calls.push(['keep', html]); return { kept: true }; },
             reportVisualBuildFailure: async (_k, _s, error) => { calls.push(['failed', error]); return {}; },

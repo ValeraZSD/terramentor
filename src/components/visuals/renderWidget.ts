@@ -222,8 +222,9 @@ export async function probeWidget(html: string, palette: VisualPalette, probeKin
         // Inside the window, unseen. Off to the side it hardly runs: Chromium
         // gives a sandboxed frame outside the window one timer tick a second
         // (measured in Edge: 4 in three seconds, 247 here), so an animation
-        // loop was passed after a frame or two.
-        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;visibility:hidden;pointer-events:none;z-index:-1;`;
+        // loop was passed after a frame or two. See-through, not `hidden`:
+        // Chrome does not tell a hidden frame that it became narrower.
+        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;opacity:0;pointer-events:none;z-index:-1;`;
         probe.inert = true;
         const finish = (fn: () => void) => {
             window.removeEventListener('message', onMessage);
@@ -326,8 +327,12 @@ async function compileVerified(
             // shell resumes the render when the connection is back.
             if (isAbort(e) || (e as { cancelled?: boolean })?.cancelled || isConnectionFailure(e) || attempt === 1) throw e;
             lastError = e instanceof Error ? e.message : String(e);
-            opts = { error: lastError };
-            ctx.onProgress?.(i18n.t("Build failed — asking the builder to fix it…"));
+            // A repair whose reply was refused is still a repair of that page: sent
+            // without it, the server would take the broken page for one that ran.
+            opts = opts.error && opts.previousHtml
+                ? { error: `${opts.error}\n${lastError}`, previousHtml: opts.previousHtml }
+                : { error: lastError };
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
             continue;
         }
         try {
@@ -355,13 +360,17 @@ async function compileVerified(
                 throw e;
             }
             opts = { error: lastError, previousHtml: html };
-            ctx.onProgress?.(i18n.t("Build failed at runtime — asking the builder to fix it…"));
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
         }
     }
     throw new Error(lastError || 'the widget build failed.');
 }
 
-const staysAsItWas = (e: unknown) => i18n.t("The widget stays as it was: {{reason}}", { reason: e instanceof Error ? e.message : String(e) });
+/** The builder's or the frame's own words are for the console. */
+const staysAsItWas = (e: unknown) => {
+    console.error(e);
+    return i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
+};
 
 type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a
@@ -536,7 +545,7 @@ function mountWidget(
         return b;
     };
     const status = document.createElement('div');
-    status.className = 'mr-auto text-sm text-muted tabular-nums';
+    status.className = 'me-auto text-sm text-muted tabular-nums';
     status.setAttribute('role', 'status');
     status.textContent = note;
     let otherButton: HTMLButtonElement | null = null;
@@ -616,7 +625,8 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
     if (cached.html) {
         // A rebuild from the learner's note replaced a build that ran. If the
         // new one does not, the one they had comes back.
-        const before = ranHere.get(spec);
+        // Left before the new one was tried, the server still has it.
+        const before = ranHere.get(spec) || cached.before;
         const goBack = async (why: unknown) => {
             if (!before || before === cached.html || isAbort(why)) throw why;
             const { h } = await probeWidget(before, ctx.palette, 'quick', ctx.signal);

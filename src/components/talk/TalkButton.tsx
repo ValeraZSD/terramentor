@@ -17,7 +17,7 @@ export function useTalkOffered(): boolean {
  * The way into a talk: about a topic, going on with a conversation or starting
  * one. Drawn only while the Labs switch is on. Not a microphone: that mark
  * would promise dictation into the box beside it. Gone while a talk runs: the
- * assistant's button is then the way back to it.
+ * control that floats over the page is then the way back to it.
  */
 export default function TalkButton({ about, conversationId = null, size = 'sm', variant, disabled = false, iconClass = 'w-4 h-4' }: {
     about: TalkAbout;
@@ -31,7 +31,7 @@ export default function TalkButton({ about, conversationId = null, size = 'sm', 
     const offered = useTalkOffered();
     const openAssistant = useStore(s => s.openAssistant);
     const runs = useTalk(s => s.phase !== 'idle');
-    // One talk at a time: the assistant's button is the way to the one that runs.
+    // One talk at a time: the floating control is the way to the one that runs.
     if (!offered || runs) return null;
     return (
         <IconButton

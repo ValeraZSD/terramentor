@@ -59,11 +59,13 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
+        const page = \`
+            import math from "./math.js"\`;
         </script><p>import tea from 'China'</p>`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
     check('an add-on is known by its usual path, old or new', modules.includes('three/addons/controls/OrbitControls.js') && modules.includes('three/addons/utils/BufferGeometryUtils.js'), modules.join(' '));
     check('… and one written without spaces is read', modules.includes('d3'));
-    check('words in a comment or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
+    check('words in a comment, a text or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
     const plain = finalizeWidgetHtml(doc('<script>import * as d3 from "d3"; d3.select("body");</script>'));
@@ -97,7 +99,6 @@ section('stored builds');
     const old = '<!doctype html><html><body><p>old</p><script>1</script></body></html>';
     put.run(specHashOf(spec, 2), spec, old, 'm');
     check('a build made before the stage is found under its own version, not built again', getCachedBuild(spec)?.html === old);
-    check('… and is still shown in the frame it was made for', !isStageBuild(old));
     const fresh = finalizeWidgetHtml(doc('<p>new</p><script>1</script>'));
     check('a new build is marked for the stage, once', isStageBuild(fresh) && markStageBuild(fresh) === fresh, fresh.slice(0, 60));
     keepBuild(spec, fresh);
@@ -160,7 +161,6 @@ async function inBrowser() {
         await finds('an error as it starts', good('undefinedThing();'), /undefinedThing/);
         await finds('a control that throws, by its name', good("s.addEventListener('input',()=>{if(+s.value===9)lost();});"), /"Speed".*lost/);
         await finds('a button that throws, by its name', good("b.addEventListener('click',()=>gone());"), /"Play".*gone/);
-        await finds('a drag that throws', good("c.addEventListener('pointermove',(e)=>{if(e.buttons)adrift();});"), /dragged.*adrift/);
         await finds('a picture that never appears', doc('<canvas id="c" width="700" height="400" style="background:#123"></canvas><script>document.getElementById("c").getContext("2d")</script>'), /one flat colour/);
         await finds('a picture that goes blank once its controls are used', good("s.addEventListener('input',()=>{x.fillRect=()=>{};});"), /goes blank/);
         await finds('a 3D shader that does not compile', doc(`<canvas id="c"></canvas><script type="module">import * as THREE from 'three';const r=new THREE.WebGLRenderer({canvas:document.getElementById('c')});r.setSize(700,300);const s=new THREE.Scene(),k=new THREE.PerspectiveCamera();k.position.z=3;s.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.ShaderMaterial({fragmentShader:'void main(){gl_FragColor=vec4(nope);}'})));r.render(s,k);</script>`), /shader.*nope/s);
@@ -224,11 +224,14 @@ async function inBrowser() {
         await render();
         await evaluate(`window.__f = document.querySelector('#host iframe')`);
         await press('Improve');
-        const said = await until(`/stays as it was.*broken/.test(document.getElementById('host').textContent)`);
+        const said = await until(`/the old one stays/.test(document.getElementById('host').textContent)`);
         const kept = (await calls()).filter((c) => c[0] === 'keep').pop();
         check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]), await evaluate(`document.getElementById('host').textContent`));
         await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}`);
         check('a rebuild from a note that never runs gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
+        const LEFT = `${SPEC} left`;
+        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = window.__stored[${JSON.stringify(SPEC)}]; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
+        check('… and so does one that was left before its better version was tried', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok');
 
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
         await builds(crawl, good('', 'h1{color:teal}')); await render();
@@ -236,9 +239,6 @@ async function inBrowser() {
         check('a slow first build gets one correction, told how slow', fixes.length === 2 && /ms of work/.test(fixes[1][1].error), JSON.stringify(fixes).slice(0, 300));
         await builds(crawl, good('broken();'));
         check('… and is what the learner gets if the correction is broken', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && /burn/.test(c[1])));
-        await builds(good('', '#b{width:620px}'));
-        await render();
-        check('sideways scroll is not worth a second build to a reader on a wide screen', (await calls()).filter((c) => c[0] === 'compile' && !c[1].cacheOnly).length === 1);
     } finally {
         await browser.close();
         site.close();

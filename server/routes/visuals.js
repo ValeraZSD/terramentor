@@ -8,7 +8,7 @@ import {
     clearVisualFeedback, readVisualFeedback, recordVisualFeedback, recordVisualOutcome,
     visualFeedbackPath, visualFeedbackSummary,
 } from '../visualFeedback.js';
-import { compileWidget, getCachedBuild, keepBuild, specHashOf } from '../widgets.js';
+import { buildBefore, compileWidget, getCachedBuild, keepBuild, specHashOf } from '../widgets.js';
 import { authorVisual, getCachedVisual, visualBriefHash, visualBriefLabel } from '../visualAuthor.js';
 import { autoBuildVerdict, buildFailure, claimUnaskedBuild, clearBuildFailure, recordBuildFailure } from '../visualBuilds.js';
 import { drawingAhead, followDrawing } from '../drawAhead.js';
@@ -368,7 +368,7 @@ app.post('/api/ai/widget/compile', (req, res) => {
     const cached = (!error && !req.body?.force) ? getCachedBuild(specText) : null;
     if (answerBuildRequest(req, res, {
         kind: 'widget', hash: specHash, dedupeKey, cached,
-        cachedFrame: cached ? { html: cached.html, specHash } : null,
+        cachedFrame: cached ? { html: cached.html, before: buildBefore(specText), specHash } : null,
     })) return;
 
     // dedupeKey folds concurrent requests for the same spec into one task.
