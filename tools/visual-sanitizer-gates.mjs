@@ -239,6 +239,14 @@ section('SVG animation — a stylesheet reference to the drawing\'s own #id surv
         const got = run(`<rect width="5" height="5" fill="${ref.replace(/"/g, '&quot;')}"/>`) + run(`<style>rect { fill: ${ref} }</style><rect width="5" height="5"/>`);
         check(`control: ${ref} is still refused`, !/tracker\.example|data:image/.test(got), got);
     }
+    // The browser reads an escape as the letter it stands for, and closes a
+    // bracket left open at the end of the value.
+    for (const ref of ['\\75rl(https://tracker.example/p)', 'u\\72 l(https://tracker.example/p)', '\\55&#13;&#10;RL(https://tracker.example/p)', '\\url(https://tracker.example/p)', '\\69mage-set(&quot;https://tracker.example/p&quot; 1x)', 'url(https://tracker.example/p', 'url(&quot;https://tracker.example/p']) {
+        const got = run(`<rect width="5" height="5" filter="${ref}"/><rect width="5" height="5" style="background-image: ${ref}"/><rect width="5" height="5"><set attributeName="fill" to="${ref}"/></rect>`);
+        check(`${ref} names no address in an attribute, a style or an animation`, !/tracker\.example/.test(got), got);
+    }
+    const label = run('<rect width="5" height="5" aria-label="\\alpha to \\beta" style="fill: red"/>');
+    check('control: a backslash that names no address is kept', label.includes('\\alpha to \\beta'), label);
 }
 
 section('SVG animation — a relative font size in a stylesheet is left alone');

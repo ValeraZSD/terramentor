@@ -218,9 +218,19 @@ function fixTimingLists(svg: SVGSVGElement): void {
  * reference to the drawing's own gradient, marker or clip into `none`. The
  * lookahead restarts at the whitespace so backtracking the leading `\s*` cannot
  * slip past it either.
+ *
+ * A bracket left open at the end counts as closed, as it does in a browser.
  */
-const EXTERNAL_CSS_REF = /(?:-webkit-)?image-set\([^)]*\)|url\(\s*(?!\s*['"]?#)[^)]*\)/gi;
+const EXTERNAL_CSS_REF = /(?:-webkit-)?image-set\([^)]*(?:\)|$)|url\(\s*(?!\s*['"]?#)[^)]*(?:\)|$)/gi;
 const stripExternalCss = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(EXTERNAL_CSS_REF, 'none');
+
+const NAMES_RESOURCE = /url\(|image-set\(/i;
+/** The text a CSS parser reads: `\75rl(` is `url(`. */
+const readCssEscapes = (css: string) => css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^\n]))/gi, (_, hex, ch) => {
+    if (!hex) return ch;
+    const code = parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
+});
 
 /** Attributes whose value a SMIL element may REWRITE: none that can navigate or run. */
 const isDangerousTarget = (attributeName: string | null) => {
@@ -298,7 +308,12 @@ function scrub(svg: SVGSVGElement): void {
             // `fill="url(https://…)"`, `filter=`, `mask=`, `marker-start=`, a
             // `style` attribute: every presentation attribute can name a
             // resource, and each one is a request when the scene is drawn.
-            if (/url\(|image-set\(/i.test(attr.value)) {
+            // Nobody draws with an address spelled in escapes: it goes whole.
+            if (attr.value.includes('\\') && NAMES_RESOURCE.test(readCssEscapes(attr.value))) {
+                el.removeAttribute(attr.name);
+                continue;
+            }
+            if (NAMES_RESOURCE.test(attr.value)) {
                 const next = stripExternalCss(attr.value);
                 if (next !== attr.value) el.setAttribute(attr.name, next);
             }
