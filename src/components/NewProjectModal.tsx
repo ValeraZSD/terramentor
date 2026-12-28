@@ -432,6 +432,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
 
     const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
+    const unreadPages = files.reduce((n, f) => n + (f.doc?.ok ? f.doc.scan?.unread ?? 0 : 0), 0);
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';
     const name = newName.trim();
@@ -441,6 +442,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)
+            : !name && !usable.length && unreadPages ? t("{{count}} scanned pages are not read yet.", { count: unreadPages })
             : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
                 : '';
     // A link pasted into the Name: the learner meant it as material.

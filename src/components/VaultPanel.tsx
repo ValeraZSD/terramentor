@@ -549,7 +549,7 @@ export default function VaultPanel({
                                         <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
                                     {doc.scan && scanOpen(doc.scan) && (
-                                        <div className="basis-full">
+                                        <div className="basis-full -mt-3">
                                             <ScanReader scan={doc.scan} onDone={() => { void refresh(true); }} />
                                         </div>
                                     )}

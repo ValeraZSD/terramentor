@@ -483,7 +483,8 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // An amber FILE mark, the row's name quieter than the files that are
         // used, and one clause that says what happens to it.
         icon = <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        line = doc.scan?.running ? null : t("No text found, so it will be skipped.");
+        // Pages that can still be read say so themselves, below.
+        line = doc.scan?.running || doc.scan?.unread ? null : t("No text found, so it will be skipped.");
     } else if (doc?.ok && source) {
         // A link, as a person would name it: what it is, how long, where.
         const Kind = source.kind === 'video' ? SquarePlay : source.kind === 'page' ? Globe : source.kind === 'pdf' ? FileText : File;
@@ -521,6 +522,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     // per-file limit); a link has none.
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
     const refused = whyRefused(file, t) != null;
+    const scanned = doc?.ok && doc.scan && scanOpen(doc.scan) ? doc.scan : null;
     const leftOut = !!(doc?.ok && doc.noText);
     const name = rowName(file);
     return (
@@ -528,8 +530,8 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // CENTRES in it: rows of three heights in one list read as ragged.
         <li data-refused={refused || undefined} className={cx('rounded-lg border px-3 py-2', refused ? PROBLEM_BOX
             : 'border-slate-200 bg-slate-100/70 dark:border-transparent dark:bg-slate-700/40')}>
-            <div className={cx('flex min-h-10 gap-3', line ? 'items-start' : 'items-center')}>
-                <span className={cx(line && 'mt-0.5')}>{icon}</span>
+            <div className={cx('flex min-h-10 gap-3', line || scanned ? 'items-start' : 'items-center')}>
+                <span className={cx((line || scanned) && 'mt-0.5')}>{icon}</span>
                 <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                         <span className={cx('min-w-0 truncate text-sm font-medium', leftOut ? 'text-slate-500 dark:text-slate-400' : 'text-slate-800 dark:text-slate-100')} title={file.url || undefined}><OwnLine>{name}</OwnLine></span>
@@ -538,8 +540,8 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                     {line && <p className={cx('text-sm', tone)} title={title}>{line}</p>}
                     {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
                     {fix && <div className="mt-2">{fix}</div>}
-                    {doc?.ok && doc.scan && scanOpen(doc.scan) && (
-                        <ScanReader scan={doc.scan} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
+                    {scanned && (
+                        <ScanReader scan={scanned} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
                     )}
                 </div>
                 <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />
