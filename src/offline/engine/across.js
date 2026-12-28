@@ -28,7 +28,7 @@ const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: item.message
 /** The stream of every course. With nothing on its first page, the page would say that there is no course to study. */
 const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE, away: true }]);
 
-const uncounted = header => ({ ...header, stats: null });
+const uncounted = ({ topics: _, reviews: __, ...header }) => ({ ...header, stats: null });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
 export const WITHOUT_EVERY_COURSE = {
     // The feed of one course or topic says so of that one, and is right.
