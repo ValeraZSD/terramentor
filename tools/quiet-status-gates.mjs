@@ -800,6 +800,7 @@ const REASONS = {
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
     'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],
     'components/VaultPanel.tsx': [3, 'a recovery of minutes is over: how many pages were read again; an upload ended after its page was left; new rows the page cannot show together'],
+    'utils/vaultFiles.ts': [1, 'files shared with the phone app went into a course, which may not be the page that is open; the notice opens it'],
     'hooks/useCourseFileImport.ts': [1, 'a whole library came in and one of its courses is open: how many there are'],
     // The answer to a press that asks a question.
     'components/settings/WebAnswersSection.tsx': [1, 'Test: the search server answers'],

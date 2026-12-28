@@ -710,7 +710,7 @@ section('nobody is sent to pay elsewhere');
     };
     check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, false, [10, false, true], [], true, 'The account at the AI provider is out of credit.', 'The account at the AI provider is out of credit.']);
     check('a browser says what OpenRouter costs and links its credits page', await said(null),
-        [true, true, true, true, true, [11, true, true], ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there', "The key works, but the account has no credit left. Add credit on the provider's site, then test again."]);
+        [true, true, true, true, true, [11, true, true], ['https://openrouter.ai/settings/credits'], true, 'Your OpenRouter account is out of credit. Add credit there', "The key works, but the account has no credit left. Add credit on the provider's site, then test again."]);
 }
 
 section('opening and saving files');
