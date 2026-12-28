@@ -72,10 +72,10 @@ for (const f of ['src/components/atlas/GlobeMap.tsx']) {
         /dismissCard: \(\) => \{\s*if \(!hoverRef\.current && !pinnedRef\.current\) return false;/.test(src));
 }
 
+section('menu rows keep their arrow keys, and a claimed Tab is left alone');
 // `roving={false}` strips the `menuitem` role the popover's arrow keys look for.
 check('no caller passes `roving={false}` to a menu row',
     !/<MenuItem\b(?:[^>]|=>)*\broving=\{false\}/.test(execFileSync('git', ['ls-files', 'src'], { cwd: root, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.tsx')).map(read).join('\n')));
-
 check('a Tab that something already claimed (an editor) is left alone',
     /e\.key === 'Tab' && !e\.defaultPrevented/.test(read('src/hooks/useDialogFocus.ts')));
 

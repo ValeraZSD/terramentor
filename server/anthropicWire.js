@@ -393,6 +393,8 @@ export function createStreamTranslator({ asked = '' } = {}) {
                     break;
                 }
                 case 'error': {
+                    // After a refusal the reply is still a refusal, or its fragment would be kept as one that broke off.
+                    if (this.refusedUnended) return this.push({ type: 'message_stop' });
                     const type = ev.error?.type || '';
                     const code = type === 'overloaded_error' ? 503 : type === 'rate_limit_error' ? 429
                         : type === 'api_error' ? 500 : type === 'billing_error' ? 402 : 400;

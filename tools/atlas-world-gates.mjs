@@ -946,8 +946,7 @@ if (S) {
 
 // ---- a recording that fails -------------------------------------------------------
 // The GIF encoder runs in a worker and can throw on its closing message (out of
-// memory on a long film). The page must hear that and stop waiting, and the
-// learner must be told in their own language, not in the thrown text.
+// memory on a long film). The page must hear that and stop waiting.
 console.log('\n--- a recording that fails');
 {
     const rec = await load('src/components/atlas/videoRecorder.ts', ['recordCanvasGif']);

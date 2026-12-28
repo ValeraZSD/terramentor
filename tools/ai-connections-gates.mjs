@@ -343,9 +343,10 @@ let cut = await streamOf();
 check('a stream cut off by a refusal ends in that failure, not in "done"', !!cut.error && !cut.parts.some(p => p.type === 'done') && cut.error.finishReason === 'content_filter', JSON.stringify(cut.parts));
 const seenPicture = await ai.transcribeImageToText(Buffer.from('x')).catch(e => e);
 check('half a picture reading is not kept either', seenPicture?.finishReason === 'content_filter', String(seenPicture));
-anth.script = () => declined(textBlock(0, FRAGMENT)).slice(0, -1);
-cut = await streamOf();
-check('...also when the connection closes right after the refusal', cut.error?.finishReason === 'content_filter' && !cut.parts.some(p => p.type === 'done'), JSON.stringify(cut.parts));
+for (const [how, ...after] of [['the connection closes'], ['an error follows', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }]]) {
+    anth.script = () => [...declined(textBlock(0, FRAGMENT)).slice(0, -1), ...after]; cut = await streamOf();
+    check(`...also when ${how} right after the refusal`, cut.error?.finishReason === 'content_filter' && !cut.parts.some(p => p.type === 'done'), `${cut.error?.message} ${JSON.stringify(cut.parts)}`);
+}
 anth.script = () => declined(textBlock(0, 'Let me look.'), toolBlock(1, 'toolu_declined', { query: 'x' }));
 cut = await streamOf({ tools: library });
 check('a complete tool call in a declined reply is never handed on to run', !!cut.error && !cut.parts.some(p => p.type === 'tool_calls'), JSON.stringify(cut.parts));
