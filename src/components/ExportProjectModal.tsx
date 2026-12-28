@@ -38,7 +38,8 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
         if (!selected) return;
         setExporting(true);
         try {
-            await exportProjectToFile(selected, { format, includeNotes, includeResources, includeProgress });
+            const { notice } = await exportProjectToFile(selected, { format, includeNotes, includeResources, includeProgress });
+            if (notice) addToast(notice.kind, notice.title, notice.detail);
             onClose();
         } catch (e: any) {
             addToast('error', t("Export failed"), e.message);
@@ -81,16 +82,26 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
                         options={[
                             { value: 'studyvault', label: '.studyvault' },
                             { value: 'json', label: '.json' },
+                            { value: 'apkg', label: '.apkg (Anki)' },
                         ]}
                     />
                     <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                         {format === 'studyvault'
                             ? t("Everything: topics, questions, cards with their pictures and audio, and uploaded files")
-                            : t("Structure only: card media and uploaded files stay behind")}
+                            : format === 'json' ? t("Structure only: card media and uploaded files stay behind")
+                                : t("The cards alone, to study in Anki: with their pictures and audio, one deck for each topic")}
                     </p>
                 </div>
 
-                <div className="space-y-3">
+                {format === 'apkg' ? (
+                    <label className="flex items-start gap-3 cursor-pointer">
+                        <Checkbox checked={includeProgress} onChange={setIncludeProgress} className="mt-0.5" />
+                        <span className="text-strong">
+                            {t("My review schedule")}
+                            <span className="block text-sm text-muted">{t("When each card comes up next. Leave it off when sharing: the cards are then new to the other person.")}</span>
+                        </span>
+                    </label>
+                ) : <div className="space-y-3">
                     <p className="text-sm text-slate-500 dark:text-slate-400">
                         {t("Titles, overviews, material and structure are always included — that's the curriculum. Choose what else to add:")}
                     </p>
@@ -116,7 +127,7 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
                         <Checkbox checked={includeProgress} onChange={setIncludeProgress} />
                         <span className="text-slate-700 dark:text-slate-200">{t("Progress (completion status)")}</span>
                     </label>
-                </div>
+                </div>}
             </div>
         </Modal>
     );
