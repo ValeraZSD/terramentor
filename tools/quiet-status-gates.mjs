@@ -626,15 +626,15 @@ section('a job started from Settings is watched there, so no notice says it star
         await press(byName(el, 'Re-index all'));
         await act(async () => { handle.setEmbModelInput('nomic-em'); });
         await flush(80);
-        check('Re-index all against a model that is gone says so', /No embedding model reachable/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
-        check('…and is heard saying so', /No embedding model reachable/.test(await heard()), await heard());
+        check('Re-index all against a model that is gone says so', /Searching by meaning isn't working/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
+        check('…and is heard saying so', /Searching by meaning isn't working/.test(await heard()), await heard());
         check('…and leaves a model name being typed', handle.embModelInput === 'nomic-em', handle.embModelInput);
         // Pressed again, and the model is back before the refusal arrives.
         await press(byName(el, 'Re-index all'));
         up = true;
         await act(async () => { await handle.loadEmbStatus({ force: true }); });
         await flush(80);
-        check('a refusal that arrives after a newer answer is not shown', !/No embedding model reachable/.test(el.textContent), el.textContent.slice(-300));
+        check('a refusal that arrives after a newer answer is not shown', !/Searching by meaning isn't working/.test(el.textContent), el.textContent.slice(-300));
         // The provider is changed while the first read still waits for the old one.
         const of = (model) => ({ ...status(), config: { ...status().config, model } });
         let older;
@@ -693,7 +693,7 @@ for (const [name, element, api, press1, api2] of [
     await mounted(name, element(), async (el) => {
         await press(byName(el, press1));
         await flush();
-        check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /No gain/.test(announced(el)), `${said()} / ${announced(el)}`);
+        check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /already fit best/.test(announced(el)), `${said()} / ${announced(el)}`);
         await press(byName(el, 'Reset to defaults'));
         await flush();
         for (const again of ['Reset to defaults', press1]) {
@@ -789,10 +789,12 @@ const REASONS = {
     'components/AnkiImportModal.tsx': [1, 'the dialog closes; the cards it took out were in the library'],
     'components/PlacementModal.tsx': [1, 'the dialog closes; the head starts it took back are on the topics'],
     'components/WordListModal.tsx': [1, 'the deck opens; says what is still being written and which lines were left out'],
-    'components/VaultProjectView.tsx': [1, 'the deck went to the downloads folder: how much of it, and nothing left out'],
+    // An exported Anki deck's notice is made in utils/projectFiles.ts (`ankiDeckNotice`) for both export screens, out of
+    // this count: the deck went to the downloads folder, and it says how much of it and what was left out.
     'components/settings/RecentlyDeletedSection.tsx': [1, 'the row leaves this list and the thing is back in its course'],
     'components/settings/SyncKeptList.tsx': [2, 'restored into a course, and what it replaced is listed now; copied to the clipboard'],
     'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],
+    'components/covers/CoverEditor.tsx': [1, 'cards were added and the next picture is up, so the page that lists them is out of sight'],
     // The end of a wait the reader may have left.
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
@@ -807,10 +809,11 @@ const REASONS = {
     'components/OtherDevices.tsx': [1, 'to go through'],
     'components/ResourceList.tsx': [1, 'to go through'],
     'components/ScheduleModal.tsx': [1, 'to go through, with the same notice in store.ts'],
-    'components/StudyTools.tsx': [4, 'to go through'],
+    'components/StudyTools.tsx': [5, 'to go through; deleting the cards of a picture carries Undo and stays'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
+    'components/projects/download.tsx': [2, 'a download that took minutes has ended, with what it lacks; one was removed from a menu that has closed'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
-    'store.ts': [16, 'to go through; a deletion with Undo is among them and stays'],
+    'store.ts': [18, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed, and the answers that had waited for the computer, sent wherever the learner is'],
 };
 const found = {};
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);

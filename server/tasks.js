@@ -517,6 +517,10 @@ function emit(task, evt) {
 }
 
 function scheduleCleanup(task) {
+    // A course that failed was announced nowhere but here (creationRuns.ts
+    // `settle`), so while the app runs its row stays until it is
+    // dismissed, or its course is continued or deleted.
+    if (task.kind === 'create_project' && task.status === 'error') return;
     const ttl = HOUSEKEEPING_KINDS.has(task.kind) ? HOUSEKEEPING_TTL_MS : FINISHED_TTL_MS;
     task.cleanupTimer = setTimeout(() => {
         tasksById.delete(task.id);
@@ -700,6 +704,7 @@ function registerExternal({ kind, label, labelKey = null, labelParams = null, pr
         },
         setProject(projectId, projectName, projectColor) {
             task.projectId = projectId;
+            if (task.kind === 'create_project') forgetFailedCreation(projectId, task.id);
             if (projectName) task.projectName = projectName;
             if (projectColor) task.projectColor = projectColor;
             if (isActive(task)) keeping(task, s => s.project(task.id, projectId, projectName, projectColor));
@@ -862,6 +867,19 @@ function resultUnusable(id) {
     return { ok: true };
 }
 
+/**
+ * Take the failed tasks of this key off the list: the work was asked for again, and its new task says how it went.
+ * A record of a task the app stopped under has no key, so it is known by its kind and project.
+ */
+function forgetFailed(dedupeKey, { kind = null, projectId = null } = {}) {
+    if (!dedupeKey) return;
+    for (const t of [...tasksById.values()]) {
+        if (t.status !== 'error') continue;
+        const stopped = t.failure?.interrupted && kind && projectId && t.kind === kind && t.projectId === projectId && t.nodeId == null;
+        if (t.dedupeKey === dedupeKey || stopped) dismissTask(t.id);
+    }
+}
+
 function dismissTask(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
@@ -880,6 +898,14 @@ function dismissTask(id) {
     return { ok: true };
 }
 
+/** The failed creations of this course leave the list: a new run took over, or the course is gone. */
+function forgetFailedCreation(projectId, exceptId = null) {
+    for (const t of [...tasksById.values()]) {
+        if (t.kind === 'create_project' && t.status === 'error' && t.id !== exceptId
+            && t.projectId != null && Number(t.projectId) === Number(projectId)) dismissTask(t.id);
+    }
+}
+
 export {
     createTask,
     setConcurrencyProvider,
@@ -896,5 +922,7 @@ export {
     onListChange,
     cancelTask,
     dismissTask,
+    forgetFailedCreation,
+    forgetFailed,
     resultUnusable,
 };

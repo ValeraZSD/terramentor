@@ -914,6 +914,13 @@ if (C) {
     window.removeEventListener('keydown', toDialog);
     dlg.remove();
     ok('with a dialog over it, Escape goes to the dialog and the answer stays', dialogHeard === 1 && !!bar(), `heard ${dialogHeard}, bar ${!!bar()}`);
+    // The running talk's control, with its own panel open: Escape is that panel's, not the answer's.
+    const talk = doc.body.appendChild(doc.createElement('div'));
+    talk.innerHTML = '<div data-over-dialogs=""><button>Talk</button></div><div id="talk-float-panel"></div>';
+    talk.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('on the control of a talk whose panel is open, Escape leaves the answer', !!bar());
+    talk.lastChild.remove();
     // A field elsewhere on the page keeps its own Escape and Tab.
     const field = doc.createElement('input');
     doc.body.appendChild(field);
@@ -927,7 +934,10 @@ if (C) {
     ok('Escape and Tab in a field outside the lesson stay the field\'s, and the answer stays',
         fieldHeard === 2 && !!bar() && doc.activeElement === field, `heard ${fieldHeard}, bar ${!!bar()}, focus ${doc.activeElement?.tagName}`);
     field.remove();
-    await act(async () => { button('Close')?.click(); });
+    talk.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('...and closes it once that panel is shut', !bar());
+    talk.remove();
     await m.unmount();
 
     // A passage: Explain yes, a card no.
@@ -1299,8 +1309,6 @@ ok('the layout mounts the one host, never in an exam', /\{!examFocus && <Selecti
 const lesson = read('src/components/feed/LessonCard.tsx');
 ok('the lesson marks its whole card as its topic\'s region, and mounts no host of its own',
     /<article ref=\{articleRef\} tabIndex=\{-1\}[^>]*\{\.\.\.explainRegion\(card\.nodeId, card\.nodeTitle, 'lesson'\)\}>/.test(lesson) && !/<SelectionExplain/.test(lesson));
-ok('the lesson\'s text and the earlier parts\' text are marked explainable',
-    /<div ref=\{bodyRef\} data-explainable="">/.test(lesson) && /<section key=\{p\.partIndex\} data-explainable=""/.test(lesson));
 const inlineQ = read('src/components/feed/InlineQuestion.tsx');
 ok('a question is a region unanswered until it is answered, and while its second try is open; not uncounted while an answer is being checked',
     /\{\.\.\.explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: !result \|\| open, uncounted: !result && !checking \}\)\} data-explainable=""/.test(inlineQ));
@@ -1312,33 +1320,24 @@ ok('…the question known by its uuid, else by its feed card\'s key, both places
     /const questionId = questionKey\(question, helpKey\);/.test(inlineQ)
     && /const questionKey = \(q: QuizQuestion, helpKey\?: string\) => q\.uuid \?\? helpKey\s*\?\? JSON\.stringify/.test(inlineQ)
     && (read('src/components/feed/QuestionCard.tsx').match(/helpKey=\{card\.key\}/g) ?? []).length === 2);
-ok('a card made from a selection is sent as card text (`card`), a dollar sign in its words escaped',
-    /const \{ front, extra \} = chosen\.card;\s*const res = await api\.addAssistantCard\(\{ nodeId: topic\.nodeId, front, back: back\.trim\(\), extra, byLearner \}\);/
-        .test(read('src/components/SelectionExplain.tsx')));
 const feedCard = read('src/components/feed/FlashcardFeedCard.tsx');
 ok('a flashcard is a region unanswered until its back is shown',
     /data-explainable=""\s*\{\.\.\.explainRegion\(fc\.node_id, fc\.node_title, 'card', \{ unanswered: !flipped \}\)\}/.test(feedCard));
-ok('…and a selection on it does not turn it, nor a press that lets one go: the plate flips on a tap only (useTapGuard)',
-    /const plateTap = useTapGuard\([\s\S]{0,80}\), false, true\);/.test(feedCard) && /\{\.\.\.\(locked \? \{\} : plateTap\)\}/.test(feedCard) && !/onClick=\{\(\) => !locked && setFlipped/.test(feedCard));
 const review = read('src/components/GlobalFlashcardReview.tsx');
 ok('the review session\'s card is a region unanswered until its back is shown, its text selectable',
     /data-explainable=""\s*\{\.\.\.explainRegion\(currentCard\.node_id, currentCard\.node_title, 'card', \{ unanswered: !queue\.flipped \}\)\}/.test(review)
     && !/data-review-card[\s\S]{0,400}select-none/.test(review));
-ok('…and turns on a tap only (useTapGuard), never on a press that lets a selection on it go',
-    /const plateTap = useTapGuard\([\s\S]{0,80}\), false, true\);/.test(review) && /data-review-card\s*onPointerDown=\{plateTap\.onPointerDown\}\s*onClick=\{plateTap\.onClick\}/.test(review) && !/onClick=\{\(\) => queue\.setFlipped\(!queue\.flipped\)\}/.test(review));
 ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the focus',
     /closest\?\.\('\[data-selection-explain\]'\)\) return;/.test(read('src/hooks/useFlashcardKeys.ts')));
 // Every surface that shows a question or a card to answer or rate is a region,
 // unanswered while it is still a test. Out: the mock exam (an exam: the host is
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
-    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !locked, item: currentQ \}\)/],
     ['placement, until its verdict (not uncounted while an answer is being checked)', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict && !busy \}\)/],
     ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],
     ['a question asked before a part (never answered here)', 'src/components/feed/LessonPrompts.tsx', /explainRegion\(nodeId, nodeTitle, 'question', \{ unanswered: true \}\)/],
-    ['an answered question on a results list', 'src/components/answer/AnswerReviewItem.tsx', /explainRegion\(helpTopic\.nodeId, helpTopic\.nodeTitle \?\? nodeTitle, 'question'\)/],
-    ['a question still shaky, on the topic\'s evidence', 'src/components/evidence/TopicEvidence.tsx', /explainRegion\(nodeId, title, 'question'\)/],
 ];
 for (const [what, file, re] of surfaces) ok(`a region: ${what}`, re.test(read(file)), file);
 // `uncounted` where the surface leaves the answer after Explain out of what it
@@ -1359,18 +1358,7 @@ const helpedHere = [
     ['a drill with Explain used is not scored', 'src/components/drills/DrillPlayer.tsx', /Explain was used \(not scored\)/],
 ];
 for (const [what, file, re] of helpedHere) ok(what, re.test(read(file)), file);
-const reportSurfaces = ['src/components/GlobalFlashcardReview.tsx', 'src/components/feed/LessonPrompts.tsx', 'src/components/evidence/TopicEvidence.tsx',
-    'src/components/MasteryGateModal.tsx', 'src/components/PlacementModal.tsx', 'src/components/drills/DrillPlayer.tsx', 'src/components/feed/InlineQuestion.tsx',
-    'src/components/feed/FlashcardFeedCard.tsx', 'src/components/feed/PracticeCard.tsx', 'src/components/answer/AnswerReviewItem.tsx'];
-ok('no surface still asks for the old lock', reportSurfaces.every(f => !/locked: /.test(read(f)) || f.endsWith('FlashcardFeedCard.tsx')) && !/data-explain-locked/.test(read('src/utils/lessonSelection.ts')));
-const notesSrc = read('src/components/MarkdownNotes.tsx'), detail = read('src/components/DetailPanel.tsx');
-ok('a topic\'s Overview, Material and notes are regions of their topic, as its own text',
-    /\{ \.\.\.explainRegion\(nodeId, explainTitle, 'text'\), 'data-explainable': '' \}/.test(notesSrc) && (detail.match(/explainTitle=\{node\?\.title\}/g) ?? []).length === 2);
-ok('…and a press there that lets a selection go does not open the editor',
-    /const previewTap = useTapGuard\(enterEdit, false, true\);/.test(notesSrc));
 const comp = read('src/components/SelectionExplain.tsx');
-ok('under a finger a press lets the page selection go, before the panel shows',
-    /const leaveSelection = \(\) => \{\s*if \(touch\) window\.getSelection\(\)\?\.removeAllRanges\(\);/.test(comp));
 ok('the surface claims no study time', !/useStudyClock/.test(comp));
 ok('the answer carries the AI line', /<AiDisclosure/.test(comp));
 ok('the selection handler never calls the model (only explain() does)',

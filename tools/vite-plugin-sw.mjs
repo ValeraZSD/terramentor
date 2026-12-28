@@ -52,6 +52,7 @@ export const ON_DEMAND = [
     'src/components/AnkiImportModal.tsx',
     'src/components/SelectionExplain.tsx',
     'src/components/feed/TodayActivityModal.tsx',
+    'src/components/feed/CardsOverPage.tsx',
     'src/components/Workspace.tsx',
     'src/components/ProjectsGrid.tsx',
     'src/components/Settings.tsx',

@@ -300,7 +300,7 @@ export function OutlineBriefPanel({
             // The grid, the workspace header and the dashboard all read the
             // store's project list — every other creation path refreshes it
             // (`createProject`), and this one did not, so opening the new
-            // project landed on a titleless header over "No Data Available".
+            // project landed on a titleless header over an empty page.
             await useStore.getState().loadProjects();
             // The page below says the course is in the library. What did not come
             // through with it is said nowhere else.

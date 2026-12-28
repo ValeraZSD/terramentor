@@ -153,7 +153,8 @@ const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; 
 /**
  * Mount the page on `path` over `lib`; returns what a case reads and presses.
  * `phone` is a window under 640px, and says whether the three views fit one
- * line beside a plus and beside "New" (jsdom lays nothing out).
+ * line beside a plus and beside "New" (jsdom lays nothing out). `failed`: the
+ * page opens on a list that did not come.
  */
 async function page(path, lib = LIB, overview = [], phone = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -182,7 +183,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     };
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
-    useStore.setState({ projects: lib, _navigate: () => { } });
+    useStore.setState({ projects: lib, _navigate: () => { }, ...(phone?.failed ? { projectsLoaded: false, projectsLoadError: new Error('no answer') } : {}) });
     const el = w.document.getElementById('root');
     let r;
     await act(async () => { r = mount(el, path); });
@@ -206,6 +207,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
         /** The list comes back from the server: what is on screen is then known. */
         load: async () => { await act(async () => { await useStore.getState().loadProjects(); }); await settle(act); },
+        setTasks: async (tasks) => { await act(async () => { useStore.setState({ aiTasks: tasks }); }); await settle(act); },
         setLoaded: async (yes) => { await act(async () => { useStore.setState({ projectsLoaded: yes }); }); },
         /** Names from `names` on screen, in the order they are drawn. */
         order: (names) => names.filter(n => text().includes(n)).sort((a, b) => text().indexOf(a) - text().indexOf(b)),
@@ -306,6 +308,29 @@ section('the card says what the course holds, how far along, and its one action'
     check('its menu opens the source', breadLinks.length === 1 && breadLinks[0] === 'https://example.org/bread', breadLinks.join(' | ') || 'no "Open the source"');
     const fileLinks = await menuOf('Tide pools');
     check('…and has no such item when there is no address to open', fileLinks.length === 0, fileLinks.join(' | '));
+    pg.close();
+}
+
+section('a course that stopped before its first topic says so, and offers to go on');
+{
+    const stopped = P(30, 'Suspension bridges', { phase_count: 0, node_count: 0, topic_count: 0, completed_topic_count: 0, progress: 0, creation_finished: 0, ai_generating: 0 });
+    const buttonsOf = (pg, name) => [...(pg.card(name)?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()).filter(Boolean);
+    let pg = await page('/projects', [stopped]);
+    check('it says its topics are missing, not "0 / 0 topics"', /could not be written/.test(pg.card(stopped.name)?.textContent ?? '') && !/0 \/ 0/.test(pg.card(stopped.name)?.textContent ?? ''), pg.card(stopped.name)?.textContent);
+    check('…and offers Try again, never Study', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('Study'), buttonsOf(pg, stopped.name).join(', '));
+    // The newest run of the course says why, and whether trying again can help.
+    const run = (id, createdAt, httpStatus) => ({ id, kind: 'create_project', label: stopped.name, projectId: stopped.id, projectName: stopped.name, projectColor: '#8B5CF6', nodeId: null, status: 'error', createdAt, startedAt: null, finishedAt: createdAt, progress: { percent: 0, content: 0, thinking: 0, phase: '', message: '' }, error: 'x', failure: { kind: 'create_project', label: stopped.name, projectId: stopped.id, at: createdAt, message: 'x', httpStatus, causes: [] } });
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 401), run('b', '2026-10-01T11:00:00.000Z', 500)]);
+    check('…and keeps Try again when the newest run failed by chance', buttonsOf(pg, stopped.name).includes('Try again') && !buttonsOf(pg, stopped.name).includes('See why'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.setTasks([run('a', '2026-10-01T10:00:00.000Z', 500), run('b', '2026-10-01T11:00:00.000Z', 401)]);
+    check('a cause to put right first is one press away, in place of a try that must fail', buttonsOf(pg, stopped.name).includes('See why') && !buttonsOf(pg, stopped.name).includes('Try again'), buttonsOf(pg, stopped.name).join(', '));
+    await pg.press([...pg.card(stopped.name).querySelectorAll('button')].find(b => b.textContent.trim() === 'See why'));
+    const said = pg.doc.querySelector('[role="dialog"]');
+    const ways = [...(said?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim());
+    check('…and says it with the AI settings and Try again', /didn't accept your key/.test(said?.querySelector('[data-failure-reason]')?.textContent ?? '') && ways.includes('Open AI settings') && ways.includes('Try again'), ways.join(', ') || 'no dialog');
+    pg.close();
+    pg = await page('/projects', [{ ...stopped, ai_generating: 1 }]);
+    check('one still being written is no failure', !/could not be written/.test(pg.card(stopped.name)?.textContent ?? 'could not be written'), pg.card(stopped.name)?.textContent);
     pg.close();
 }
 
@@ -639,6 +664,12 @@ section('New course: after Reorder wherever there is one, else in the row of vie
     const tight = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false });
     check('phone, no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
     tight.close();
+    // The row is measured when it is drawn, not when the page opens.
+    const late = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false, failed: true });
+    const none = late.radios().length === 0;
+    await late.setLoaded(true);
+    check('phone, a list that came after the page: the plus too', none && size(late) === 'plus', `${none} ${size(late)}: ${say(late)}`);
+    late.close();
 
     for (const [why, lib, fit] of [
         ['the views do not fit beside a plus', few, false],
@@ -689,6 +720,10 @@ section('the page stays usable when the library changes under it');
     // CSS in the second count's start padding, clipped when that count starts
     // a line, so a wrap never leaves "·" hanging at a line's end (Dutch at
     // laptop width did).
+    const empty = await page('/projects', [P(32, 'In the kitchen', { topic_count: 1, completed_topic_count: 0, phase_count: 0, card_count: 0, list_waiting: 1, teaches: false })]);
+    const waits = empty.card('In the kitchen');
+    check('a deck whose words are not there yet says "No cards yet" and offers no Study', /No cards yet/.test(waits?.textContent ?? '') && !waits.querySelector('button[title^="Study"]'), waits?.textContent ?? 'no card');
+    empty.close();
     const both = [...LIB, P(31, 'Dutch verbs', { topic_count: 41, completed_topic_count: 6, card_count: 297, seen_card_count: 63, teaches: true })];
     const pg = await page('/projects', both);
     const row = pg.card('Dutch verbs')?.querySelector('[data-row="counts"]');

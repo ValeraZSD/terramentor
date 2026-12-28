@@ -57,7 +57,7 @@ check('...and French with "je" in it is still French', det('Je veux apprendre la
 check('English -> en', det('I want to learn the basics of organic chemistry') === 'en');
 check('German -> de', det('Ich will Statistik lernen und die Grundlagen verstehen') === 'de');
 check('Japanese kana -> ja', det('プログラミングを学びたいです') === 'ja');
-check('Han only -> zh', det('我想学习线性代数的基础知识') === 'zh');
+check('Han only -> zh, Traditional characters -> zh-Hant', det('我想学习线性代数的基础知识') === 'zh' && det('線性代數') === 'zh-Hant');
 // Persian is written in the Arabic script, so the script alone said Arabic and
 // a Persian learner's course came out in Arabic. The letters each one has and
 // the other lacks decide it.
@@ -146,7 +146,10 @@ console.log('\n--- the planning panel shows the notes ---');
     let partial;
     try { await readPlanningNotes(dropped(), () => {}); } catch (err) { partial = err.partial; }
     check('a stream that fails part-way keeps the notes read so far', partial === 'Начало плана.', partial);
-    check('and the route reads them on failure', /catch \(thinkingError\) \{\s*thinkingText = thinkingError\?\.partial/.test(readFileSync('server/routes/createProject.js', 'utf8')));
+    const refused = async function* () { yield { type: 'thinking', content: 'Hmm.' }; yield { type: 'content', content: 'Начало плана.' }; throw Object.assign(new Error('declined'), { finishReason: 'content_filter' }); };
+    let refusal;
+    try { await readPlanningNotes(refused(), () => {}); } catch (err) { refusal = err; }
+    check('...but a declined one leaves nothing for the outline to read', refusal?.finishReason === 'content_filter' && !refusal.partial, String(refusal?.partial));
 }
 
 /* ── 4. validation of what the model proposes ───────────────────────────── */
@@ -179,6 +182,44 @@ check('a 700-character description is refused', P.cleanProposedDescription('сл
 check('bullets and headings are flattened', P.cleanProposedDescription('# Курс\n- основы термодинамики\n- циклы и законы для начинающих', ru) === 'Курс основы термодинамики циклы и законы для начинающих');
 check('a Dutch description that reads as English is refused in a Dutch project',
     P.cleanProposedDescription('This is a course about the basics of physics and how it works in the world', nl) === null);
+
+console.log('\n--- a rewrite keeps the learner\'s words ---');
+{
+    const rewrite = 'A beginner course on guitar chords and strumming.';
+    const typed = 'i wanna play 3 songs at my brothers wedding';
+    const edited = (goal, was, asked) => P.wordsAfterEdit({ goal, name: 'Garden', was, asked });
+    const AI = 'Learn only the soil. Then harvest.';
+    check('after an edit, what the app wrote is still not the learner\'s words', edited(`${AI} Exam in May.`, AI, '') === 'Exam in May.' && edited(`${AI}\n\nno sowing\nexam in May`, `${AI}\n\nno sowing`, 'no sowing') === 'no sowing\nexam in May');
+    check('...nor with its marks or lines changed', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, '') === 'Exam in May.' && edited('केवल मिट्टी सीखें। मई में परीक्षा।', 'केवल मिट्टी सीखें।', '') === 'मई में परीक्षा।', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, ''));
+    check('...and words of theirs they took out are gone', edited('Only soil and mulch', `${AI}\n\nno sowing`, 'no sowing') === 'Only soil and mulch');
+    check('...nor when it stands inside a longer sentence', edited('Learn only the soil exam in May', 'Learn only the soil', '') === 'exam in May' && edited('Learn only the soil.exam in May', 'Learn only the soil.', '') === 'exam in May'
+        && edited('只学习土壤的知识和五月的考试', '只学习土壤的知识', '') === '和五月的考试', edited('Learn only the soil exam in May', 'Learn only the soil', ''));
+    check('...but a sentence of theirs made longer is theirs whole', edited('Learn only the soil exam in May', 'Learn only the soil', 'Learn only the soil').endsWith('\nLearn only the soil exam in May'));
+    const renamed = (name) => P.wordsAfterEdit({ goal: AI, was: AI, name, wasName: 'Garden' });
+    check('...and one of theirs that only uses its words is theirs whole', ['I will not learn only the soil on sowing.', 'Do not learn only the soil, please.'].every(t => edited(`Learn only the soil. ${t}`, 'Learn only the soil.', '') === t), edited('Learn only the soil. Do not learn only the soil, please.', 'Learn only the soil.', ''));
+    check('...nor when it is written with other forms of its letters', edited('Plan a garden of 20 m² exam in May', 'Plan a garden of 20 m²', '') === 'exam in May'
+        && edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', '') === '五月に試験！', edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', ''));
+    const wishName = 'I want to learn only the tenses';
+    const retitled = (name) => P.wordsAfterEdit({ goal: 'Exam in May', was: 'Exam in May', name, wasName: wishName, asked: `${wishName}\nExam in May` });
+    check('a wish typed as the first name outlives a new title, not a new wish', retitled('English grammar') === `${wishName}\nExam in May` && retitled('I want to learn all of English') === 'I want to learn all of English\nExam in May', retitled('English grammar'));
+    check('a wish typed as the new name is theirs, a new title is not', renamed('I want to learn only the harvest') === 'I want to learn only the harvest' && renamed('Kitchen garden') === '');
+    const both = (o) => P.withLearnerWords({ rewrite, typed, name: 'Guitar', typedName: 'Guitar', ...o });
+    check('the rewrite, then the words as typed', both({}) === `${rewrite}\n\n${typed}`, both({}));
+    check('words the rewrite holds are not repeated, whatever their case and marks', both({ typed: 'Guitar chords, and STRUMMING!' }) === rewrite, both({ typed: 'Guitar chords, and STRUMMING!' }));
+    check('...but part of a word is not the word', both({ typed: 'C', name: 'Coding', rewrite: 'A course on coding in Python.' }).endsWith('\n\nC'));
+    check('...and C# is not C', both({ typed: 'C#', name: 'Coding', rewrite: 'A course on coding in C for beginners.' }).endsWith('\n\nC#'));
+    check('a goal that only repeats the name adds nothing', both({ typed: 'guitar.', rewrite: 'A course on playing music.' }) === 'A course on playing music.');
+    const long = 'I want to play. '.repeat(37).trim();
+    check('when both are too long for a reader of the goal, the learner\'s words stand alone', both({ typed: long }) === long && `${rewrite}\n\n${long}`.length > P.DESCRIPTION_MAX_CHARS);
+    const wish = 'I want to learn guitar for my brothers wedding';
+    check('a wish typed as the name is kept when the name is replaced', both({ typed: '', typedName: wish }) === `${rewrite}\n\n${wish}`);
+    check('...after the goal, when a reader of the goal would cut one of them', both({ typed: long, typedName: wish }) === `${long}\n${wish}`);
+    check('...but before a goal that is cut either way', both({ typed: long + long, typedName: wish }).startsWith(`${wish}\n`));
+    check('...once, when the goal says it too', both({ typed: `${wish}, chords first`, typedName: wish }) === `${rewrite}\n\n${wish}, chords first`);
+    for (const title of ['guitar stuff', 'कंप्यूटर विज्ञान', 'コンピュータサイエンス', 'วิทยาศาสตร์คอมพิวเตอร์']) check(`a title that was replaced is not a wish: ${title}`, both({ typed: '', typedName: title }) === rewrite);
+    check('a wish in a script without spaces', both({ typed: '', name: '吉他入门', typedName: '我想学吉他在哥哥的婚礼上弹' }).endsWith('\n\n我想学吉他在哥哥的婚礼上弹'));
+    check('...and its words are found inside a rewrite', both({ rewrite: '一门关于吉他和弦的入门课程，适合初学者。', typed: '吉他和弦' }) === '一门关于吉他和弦的入门课程，适合初学者。');
+}
 
 /* ── 5. the decision ─────────────────────────────────────────────────────── */
 console.log('\n--- decideProjectIdentity ---');

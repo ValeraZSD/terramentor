@@ -3,6 +3,7 @@ import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
 import { explainRegion } from '../../utils/lessonSelection';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
+import LessonRating from './LessonRating';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
 import { api, newAttemptId } from '../../api';
@@ -18,7 +19,7 @@ import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
-import { KeptNote } from '../ConnectionLine';
+import { KeptNote } from '../AnswerNotes';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ArrowDown, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
@@ -252,7 +253,6 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 inStream
                 // Taken off the feed: the stream moves on past it.
                 onReported={() => { if (!done) setAside(); onDone(card.key); }}
-                className="-me-1"
             />
         </span>
     );
@@ -287,6 +287,13 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         settlePreQuestions(card.key);
         requestAnimationFrame(reread);
     };
+
+    // Asked at the end of a part's own card, read or not (the earlier parts
+    // folded above a card have none); never of a part the learner reported,
+    // which is out of the lesson.
+    const rate = card.lessonId != null && !reported
+        ? <LessonRating lessonId={card.lessonId} rating={card.rating ?? null} />
+        : null;
 
     return (
         // One item: the line under a weak explain-back verdict opens this
@@ -401,6 +408,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
+            {rate && (read || card.saved) && <div className="mt-5 [container-type:inline-size]">{rate}</div>}
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : card.saved ? (
@@ -424,21 +432,27 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex justify-end">
-                    {/* Under "Not there yet" a primary "Got it" read as the
-                        right answer to a wrong one: the way on stays, quietly,
-                        and says what it is. Two buttons rather than a variant
-                        prop, so each state's group is read whole by the
-                        button-group check. */}
-                    {weakExplain ? (
-                        <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Continue anyway")}
-                        </Button>
-                    ) : (
-                        <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Got it, continue")}
-                        </Button>
-                    )}
+                // One line on a wide card; a narrow one stacks them, each its
+                // full width, so every edge is shared.
+                <div className="mt-5 [container-type:inline-size]">
+                    <div className="flex flex-col gap-3 [@container_(min-width:30rem)]:flex-row [@container_(min-width:30rem)]:items-start [@container_(min-width:30rem)]:justify-end">
+                        {/* From the top: the line a thumb-down adds moves no button. */}
+                        {rate && <div className="min-w-0 [@container_(min-width:30rem)]:me-auto">{rate}</div>}
+                        {/* Under "Not there yet" a primary "Got it" read as the
+                            right answer to a wrong one: the way on stays, quietly,
+                            and says what it is. Two buttons rather than a variant
+                            prop, so each state's group is read whole by the
+                            button-group check. */}
+                        {weakExplain ? (
+                            <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Continue anyway")}
+                            </Button>
+                        ) : (
+                            <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Got it, continue")}
+                            </Button>
+                        )}
+                    </div>
                 </div>
             )}
             </>)}

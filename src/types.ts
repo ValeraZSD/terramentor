@@ -50,8 +50,9 @@ export interface DeckData {
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
     /** A deck made from a word list, while words still wait for a meaning
-     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
+     *  while its words are still to be chosen (`choosing`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -101,6 +102,9 @@ export interface Project {
     search_words?: string | null;
     /** The model that wrote `search_words`, or 'user'. */
     search_words_by?: string | null;
+    /** Titles of the parts of its files the goal did not ask for, as a JSON
+     *  array (server/creationStages.js); null when none were left out. */
+    left_out?: string | null;
     /** Where a course made from a link, a file or a title came from, as JSON
      *  (server/shortCourses.js), never its text; NULL for every other course.
      *  Its card names the source (`projects/madeFrom.ts`). */
@@ -145,6 +149,9 @@ export interface Project {
      *  complete, so the leaf-status counters read 0% forever. */
     card_count?: number;
     seen_card_count?: number;
+    /** 1 while a word list of it waits for words or meanings: with no card yet
+     *  it is a deck all the same (`cardsOrWaiting`). */
+    list_waiting?: number;
     schedule?: ScheduleSummary;
     due_flashcard_count?: number;
     insights?: string | null;
@@ -549,6 +556,8 @@ export interface AssistantCheck {
     unopened?: boolean;
     /** Not checked because no model is connected: the app says that in its own language. */
     noModel?: boolean;
+    /** Why the checker could not be asked, as a sentence of the app's own. */
+    cause?: { messageKey: string; params?: Record<string, unknown> };
     detail?: { url?: string; title?: string | null; answer?: string; status?: number };
 }
 
@@ -590,7 +599,32 @@ interface OutlineEditRecord extends AssistantEditRecordBase {
     after: { steps?: OutlineStep[] };
 }
 
-export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
+/** What became of the deck a word list was made into (server/assistantEdits.js). */
+export interface AssistantWordListState {
+    /** The deck is still there. */
+    live: boolean;
+    cards: number;
+    /** Words with no card yet; while `choosing`, how many were asked for. */
+    words: number;
+    running: boolean;
+    /** It waits for the learner: stopped by them, or asked for too often. */
+    held: boolean;
+    /** Its words are not chosen yet; neither running nor held, choosing them failed. */
+    choosing: boolean;
+    /** Why the app took the empty deck away again: the learner has every word,
+     *  no word could be used, or they stopped it. */
+    ended?: 'owned' | 'none' | 'stopped';
+}
+
+/** A word list made into a deck: `targetId` is the deck. */
+interface WordListEditRecord extends AssistantEditRecordBase {
+    kind: 'word_list';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+    list: AssistantWordListState;
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord | WordListEditRecord;
 
 /** A place in a course's outline as a step names it; `new` = a section the same block makes. */
 export interface OutlinePlace { id: number | null; title: string; new?: boolean }
@@ -1154,6 +1188,9 @@ export interface FeedCardCommon {
     nodeTitle: string;
 }
 
+/** The learner's word on how well a lesson part was explained (`server/lessonRatings.js`). */
+export type LessonRating = 'good' | 'not_good';
+
 export interface FeedLessonCard extends FeedCardCommon {
     kind: 'lesson';
     /** feed_items row id for generated lessons; null for degraded reading cards. */
@@ -1162,6 +1199,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     partCount: number;
     partTitle: string | null;
     markdown: string;
+    /** The record of the text shown, which a rating is given on; absent when
+     *  no model wrote the part for this lesson (a topic's own Overview). */
+    lessonId?: number;
+    rating?: LessonRating | null;
     /** The sentences it took from the course's sources. Absent when none, and on parts written before they were kept. */
     citations?: Citation[];
     /** true = composed from the node's own notes (AI off / not generated yet). */
@@ -1212,10 +1253,14 @@ export interface FeedRevisitCard extends FeedCardCommon {
     practice: number;
     /** A model is set up, so a lesson can be written. */
     canWrite: boolean;
+    /** From the course kept on this device: only the computer writes one. */
+    needsComputer?: boolean;
     /** A new version (or the first lesson) is being written now. */
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */
     failed?: boolean;
+    /** Why it failed, when the writer still holds it. */
+    write?: LessonWrite | null;
     /** The topic's Overview or Material was edited after its lesson was written. */
     changed?: boolean;
 }
@@ -1252,6 +1297,9 @@ export interface TopicPhoto {
      *  does, where a label could give the answer away. */
     marks?: PhotoMark[];
 }
+
+/** What a picture's credit is written from. */
+export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
 export interface TopicPhotos {
@@ -1436,6 +1484,14 @@ export interface FeedPracticeCard extends FeedCardCommon {
     rubric: PaperRubricPoint[];
     /** Its worked solution was never confirmed, so a mark on it is practice only. */
     unchecked?: true;
+    /** What earlier photos of the work could not show; the rest is read and kept. */
+    unread?: PaperUnreadPoint[];
+}
+
+/** A rubric point a photo did not show legibly: `comment` says where on the page. */
+export interface PaperUnreadPoint {
+    id: string;
+    comment: string;
 }
 
 export interface PaperRubricResult extends PaperRubricPoint {
@@ -1455,7 +1511,7 @@ export interface PaperGrade {
 /** Result of POST /api/paper/:id/grade — see gradePaperAttempt in server/paper.js. */
 export type PaperGradeResponse =
     | { status: 'graded'; attemptId: number; imageHash: string; transcription: string; grade: PaperGrade; mastery: unknown; unproven?: true }
-    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string }
+    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string; messageKey?: string; unread?: PaperUnreadPoint[]; again?: boolean }
     | { status: 'no_vision'; reason: string }
     | { status: 'error'; imageHash?: string; transcription?: string; error: string };
 
@@ -1586,11 +1642,16 @@ export interface AnkiSample {
     /** The real pictures and clips, already in the blob store — a sample card
      *  renders exactly what the imported card will. */
     media: { front: CardMediaRef[]; back: CardMediaRef[] };
+    /** The card asks for a covered part of its picture (server/pictureCovers.js). */
+    covers?: import('./utils/covers').CardCovers;
 }
 
 export interface AnkiStats {
     notes: number;
     cards: number;
+    /** Cards that ask for a covered part of a picture: without the pictures they stay out. */
+    coverCards?: number;
+    coverPictures?: number;
     skipped: number;
     withImages: number;
     withSounds: number;
@@ -1618,6 +1679,8 @@ export interface AnkiStats {
      *  server with the same function that will do the cutting — the client must
      *  never carry a second copy of that rule. 0 or 1 = the deck stays whole. */
     decks: { name: string; count: number; stages?: number }[];
+    /** What comes when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
+    withoutPictures?: Pick<AnkiStats, 'cards' | 'decks' | 'links' | 'skipped' | 'skipReasons'>;
     noteTypes: { name: string; count: number }[];
     /** reason -> how many notes were dropped for it. Never hidden. */
     skipReasons: Record<string, number>;
@@ -1885,6 +1948,8 @@ export type AtlasColorMode = 'mastery' | 'course';
  * prefers the globe should still get the globe tomorrow.
  */
 export type AtlasSurface = 'map' | 'globe';
+/** What a course being written is shown as: islands of its own, or lights on the library's globe. */
+export type CreationView = 'islands' | 'globe';
 
 export interface AtlasTopic {
     id: number;
@@ -2014,10 +2079,21 @@ export interface AtlasBridge {
     b: AtlasBridgeSide;
 }
 
+/** The map with the parts of a course being written that are saved so far. */
+export interface AtlasArrivals {
+    atlas: AtlasData;
+    /** The course's nodes by the creation screen's own names (`p0s1t2`). */
+    nodes: { id: number; path: string; waits?: boolean }[];
+    /** Every one of them has its vector; false when no embedding model answered. */
+    ready: boolean;
+}
+
 export interface AtlasData {
     /** false when the topic space can't be read — `reason` says why. */
     available: boolean;
     reason: string | null;
+    /** This computer makes no vectors, so the map will not fill by itself. */
+    off?: boolean;
     /** The library has no topics at all: nothing to map, whatever the model. */
     empty?: boolean;
     stats: {
@@ -2151,6 +2227,21 @@ export interface FeedResponse {
     lessonWrites?: Record<number, LessonWrite>;
     /** On the home and course streams: what comes next at each course's `reviews` marker, on this page or held. */
     courseNext?: Record<number, CourseNext>;
+    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. At the end of a course's stream: the same for its first topic with cards waiting. */
+    topicCards?: TopicCards | null;
+}
+
+/** The cards of the topic being studied (`topicCardsLeft`, server/feed.js). */
+export interface TopicCards {
+    /** The topics they belong to: one, or a section's. */
+    nodeIds: number[];
+    total: number;
+    /** New or due now, and not on the page. */
+    waiting: number;
+    /** The cards answered Again today. */
+    missed: number[];
+    /** On a course's stream: the topic's name. */
+    title?: string;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -2159,12 +2250,15 @@ export interface LessonWrite {
     state: 'writing' | 'failed';
     /** Why the write stopped, as the model or the writer said it. */
     reason?: string;
-    /** What `plainCause` and `retryMayHelp` read to say it in plain words. */
+    /** What `plainCause` and `failureFix` read to say it in plain words. */
     httpStatus?: number | null;
     model?: string | null;
+    /** Sent with a 402 only: whose credits page to link. */
+    endpoint?: string | null;
     attempts?: number | null;
     looped?: boolean | null;
     emptyReply?: boolean | null;
+    finishReason?: string | null;
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
     final?: boolean | null;
@@ -2310,6 +2404,8 @@ export interface Flashcard {
     /** The same card in every copy of the library; `id` is this database's own. */
     uuid?: string;
     node_id: number;
+    /** Its course, on a card from a session over several courses. */
+    project_id?: number;
     front: string;
     back: string;
     difficulty: number;
@@ -2337,6 +2433,12 @@ export interface Flashcard {
     learning_steps?: number | null;
     /** The topic photo a card was made from (server/photoCards.js); reported as that photo. */
     photo_uuid?: string | null;
+    /** Set on a card that asks for one covered part of a picture: the drawing and
+     *  the number it asks, as the JSON string the column holds
+     *  (server/pictureCovers.js `parseCovers`). `cover_set` is what the cards of
+     *  one picture share. */
+    covers?: string | null;
+    cover_set?: string | null;
     /** Supporting lines shown under the ANSWER — a reading, an example sentence,
      *  its translation. Newline-separated; never part of the answer itself. */
     extra?: string | null;
@@ -2509,6 +2611,8 @@ export interface EmbeddingStatus {
         vectors: number;
     };
     probe: { ok: boolean; dim?: number | null; model?: string | null; reason?: string; error?: string; messageKey?: string; noModel?: boolean } | null;
+    /** The connection makes no embeddings at all (a chat-only one, or none). */
+    refused?: boolean;
 }
 
 // Per-file result returned by POST /api/documents/upload.
@@ -2595,6 +2699,8 @@ export interface AIStatus {
      *  that answers (`available` is the main model's alone), or an extension
      *  holds every model back for now (a spent allowance). */
     coursesNow?: boolean;
+    /** The same for a word list the assistant offers (the `questions` job writes it). */
+    wordsNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
@@ -2605,6 +2711,8 @@ export interface AIStatus {
     model: string;
     enabled: boolean;
     available: boolean;
+    /** Not available on purpose and for now (the site or the account has AI paused); `error` says it whole. */
+    paused?: boolean;
     models?: { name: string }[];
     error?: string;
 }
@@ -2618,6 +2726,8 @@ export interface ConfirmDialogState {
     // danger = destructive (delete/remove), warning = reversible-but-notable,
     // info = benign confirmation (e.g. bulk upload) — never red/trash.
     variant: 'danger' | 'warning' | 'info';
+    /** The answer the message advises, which gets the filled button: `cancel` where going ahead is the lesser choice. */
+    advise?: 'cancel';
     resolvePromise: ((value: boolean) => void) | null;
 }
 
@@ -2627,6 +2737,7 @@ export interface ShowConfirmOptions {
     confirmLabel?: string;
     cancelLabel?: string;
     variant?: 'danger' | 'warning' | 'info';
+    advise?: 'cancel';
 }
 
 // Study Dashboard Types
@@ -3255,6 +3366,8 @@ export interface DeletedItem {
     projectName: string | null;
     /** Rows that went with it and come back with it. */
     took: number;
+    /** The cards of one picture, deleted in one go: how many. */
+    cards?: number;
 }
 
 /** A device connected from Settings by scanning its QR code (server/devices.js). */
@@ -3310,6 +3423,8 @@ export interface SyncState {
     choice?: { question: number; here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean; arriving: boolean } | null;
     /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
     firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    /** Connected, no course here, and the account not asked yet what it holds: its courses may still come. */
+    awaiting?: boolean;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
     /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
     changes?: number;

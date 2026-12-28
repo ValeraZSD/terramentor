@@ -119,7 +119,7 @@ function cardStatsLines(projectId) {
         WHERE n.project_id = ? AND strftime('%Y-%m-%dT%H:%M:%SZ', rl.reviewed_at) >= ?
     `).get(projectId, since);
     const hard = db.prepare(`
-        SELECT f.id, f.front, f.back, f.lapses, n.id AS nodeId
+        SELECT f.id, f.front, f.back, f.covers, f.lapses, n.id AS nodeId
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id = ? AND f.lapses >= ${HARD_CARD_LAPSES}
         ORDER BY f.lapses DESC, f.id LIMIT ${HARD_CARDS_LISTED}
@@ -131,7 +131,9 @@ function cardStatsLines(projectId) {
     if (hard.length) {
         out.push(`Cards forgotten most often after being learned (cardId · front · times forgotten · topic nodeId):`);
         for (const c of hard) {
-            const face = String(c.front || '').trim() || String(c.back || '').trim();
+            const front = String(c.front || '').trim();
+            // One that asks for a part of a picture says so: with no heading, its answer would stand here as the question.
+            const face = c.covers ? `${front ? `${front}: ` : ''}one covered part of a picture` : front || String(c.back || '').trim();
             // An imported deck's side is often HTML: the words, not the markup.
             const text = face.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
             out.push(`- ${c.id} · ${text.length > CARD_FRONT_CHARS ? `${text.slice(0, CARD_FRONT_CHARS - 1)}…` : text} · ${c.lapses} · ${c.nodeId}`);

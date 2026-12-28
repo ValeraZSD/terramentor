@@ -181,7 +181,7 @@ const CALLOUT_SHOW = `(() => {
 const CALLOUT_HIDE = `(() => { const r = document.getElementById('hero-callout'); if (!r) return 0; r.style.transition = 'opacity 300ms ease-in'; r.style.opacity = '0'; setTimeout(() => r.remove(), 320); return 1; })()`;
 // The first of `blocks` (an expression for a list of visual blocks) that shows a drawing that moves.
 const richIn = (blocks) => `[...${blocks}].find(v => {
-    if (/Couldn't draw this|Draw it|Rendering|Generating|Drawing/.test(v.innerText)) return false;
+    if (/couldn't be drawn|Draw it|Rendering|Generating|Drawing/.test(v.innerText)) return false;
     return [...v.querySelectorAll('svg animate, svg animateMotion, svg animateTransform, canvas, iframe')]
         .some(e => (e.closest('svg, canvas, iframe') || e).getBoundingClientRect().height > 140);
 })`;
@@ -295,7 +295,7 @@ try {
         }
         const t0 = Date.now();
         for (;;) {
-            const s = await d.evaluate(`/Go to Course\\b/.test(document.body.innerText) ? 'done' : /Open Partial Course|Set up AI/.test(document.body.innerText) ? 'fail' : ''`);
+            const s = await d.evaluate(`/Go to Course\\b/.test(document.body.innerText) ? 'done' : /Open Partial Course|Set up AI|Open AI settings/.test(document.body.innerText) ? 'fail' : ''`);
             if (s === 'done') break;
             if (s === 'fail') throw new Error('creation failed: ' + await d.evaluate(`(document.querySelector('[role=dialog]')||document.body).innerText.slice(0, 400)`));
             if (Date.now() - t0 > limit(6 * 60e3)) throw new Error('creation took too long');
@@ -348,7 +348,7 @@ try {
             const t1 = Date.now();
             for (;;) {
                 if (await d.evaluate(`(() => { const v = ${MARKED_RICH}; return v ? 'ok' : ''; })()`)) break;
-                const state = await d.evaluate(`(() => { const v = document.querySelector('[data-hero-visual="1"]'); return !v ? 'gone' : /Its last build failed|Couldn't draw this/.test(v.innerText) ? 'failed' : ''; })()`);
+                const state = await d.evaluate(`(() => { const v = document.querySelector('[data-hero-visual="1"]'); return !v ? 'gone' : /didn't work last time|couldn't be drawn/.test(v.innerText) ? 'failed' : ''; })()`);
                 if (state === 'gone') throw new Error('the animation block went away while drawing');
                 if (state === 'failed') throw new Error('the animation failed to draw');
                 if (Date.now() - t1 > limit(240e3)) throw new Error('no animation in time');

@@ -307,7 +307,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         && pulledLessonWrite?.(null, writing, true) === null && pulledLessonWrite?.(undefined, failed, false) === null);
 
     // Which way on the failed page leads: the real `lessonFailureFacts` +
-    // `retryMayHelp` + `plainCause`, as LessonPending.tsx calls them.
+    // `failureFix` + `plainCause`, as LessonPending.tsx calls them.
     const causeSrc = (await esbuild.build({
         entryPoints: [fileURLToPath(new URL('../src/utils/failureCause.ts', import.meta.url))],
         bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
@@ -316,29 +316,65 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
             b.onLoad({ filter: /.*/, namespace: 'k' }, () => ({ contents: 'export const k = (s) => s;', loader: 'js' }));
         } }],
     })).outputFiles[0].text;
-    const { lessonFailureFacts, plainCause, retryMayHelp } = await import(`data:text/javascript;base64,${Buffer.from(causeSrc).toString('base64')}`);
+    const { lessonFailureFacts, plainCause, failureFix } = await import(`data:text/javascript;base64,${Buffer.from(causeSrc).toString('base64')}`);
     const unknownModel = { nodeId: 1, state: 'failed', reason: "model 'x' not found", httpStatus: 404, model: 'x' };
     const emptyReply = { nodeId: 1, state: 'failed', reason: 'Model "x" returned no answer. The endpoint reported no reason.', emptyReply: true, model: 'x' };
     const badShape = { nodeId: 1, state: 'failed', reason: 'Unexpected token } in JSON at position 4' };
-    check('an unknown model leads with Set up AI, and names the model', !retryMayHelp(lessonFailureFacts(unknownModel))
-        && plainCause(lessonFailureFacts(unknownModel), { rawShown: false })?.params?.model === 'x');
-    check('an empty reply leads with Try again and is said in words', retryMayHelp(lessonFailureFacts(emptyReply))
-        && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply), { rawShown: false })?.messageKey || ''));
-    check('a reply out of shape points at no raw reply the page does not show',
-        !/below/.test(plainCause(lessonFailureFacts(badShape), { rawShown: false })?.messageKey || 'below')
-        && /below/.test(plainCause(lessonFailureFacts(badShape))?.messageKey || ''));
+    check('an unknown model leads with Set up AI, and keeps its id out of the sentence', failureFix(lessonFailureFacts(unknownModel)) === 'settings'
+        && /model wasn't found/.test(plainCause(lessonFailureFacts(unknownModel))?.messageKey || '') && !plainCause(lessonFailureFacts(unknownModel))?.params);
+    const noCredit = { nodeId: 1, state: 'failed', reason: 'Chat request failed (402): {"error":{"message":"Insufficient credits"}}', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' };
+    check('an empty account leads with Add credits, and no model chosen with Set up AI', failureFix(lessonFailureFacts(noCredit)) === 'credit'
+        && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'x', final: true, noModel: true })) === 'settings');
+    check('a pause has nothing to press, and a final refusal without a sentence can be tried again',
+        failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'AI is paused.', final: true, messageKey: 'AI is paused.' })) === 'wait'
+        && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
+    const ended = { nodeId: 1, state: 'failed', reason: 'The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.' };
+    check('a sign-in that ended leads to Settings', failureFix(lessonFailureFacts(ended)) === 'settings');
+    // As the ChatGPT connection really sends them: a refusal with a status, which must not be read as a key or as credit.
+    const { createChatgptFetch, planErrorOf } = await import('../server/chatgptWire.js');
+    const { aiSentence } = await import('../server/clientError.js');
+    const lost = await createChatgptFetch({ accessToken: async () => { throw new Error(ended.reason); } })('https://api.openai.com/v1/models');
+    const used = planErrorOf('subscription_sharing_usage_limit_exceeded');
+    const barred = planErrorOf('subscription_sharing_user_not_eligible');
+    for (const [what, status, body, words, fix] of [
+        ['a ChatGPT sign-in that ended', lost.status, await lost.text(), /^The ChatGPT sign-in has ended/, 'settings'],
+        ['a ChatGPT plan used up', used.status, JSON.stringify({ error: { message: used.message } }), /^Your ChatGPT plan's limit/, 'again'],
+        ['a ChatGPT account without a plan to share', barred.status, JSON.stringify({ error: { message: barred.message } }), /^This ChatGPT account cannot use its plan/, 'settings'],
+    ]) {
+        const facts = lessonFailureFacts({ nodeId: 1, state: 'failed', reason: `Chat request failed (${status}): ${body}`, httpStatus: status });
+        const [there, here] = [aiSentence({ httpStatus: status, responseBody: body })?.messageKey, plainCause(facts)?.messageKey];
+        check(`${what} is said as that, on both sides, and leads to ${fix === 'again' ? 'Try again: it lifts with time' : 'Settings'}`, words.test(there || '') && there === here && failureFix(facts) === fix, `${there} / ${here}`);
+    }
+    check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
+        && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply))?.messageKey || ''));
+    check('a reply out of shape says what to do, and points at no raw reply',
+        /^The AI's answer could not be used\. Try again/.test(plainCause(lessonFailureFacts(badShape))?.messageKey || ''));
+    // Nothing answered: the thing to check, by where the model runs.
+    const nobody = (endpoint) => { const c = plainCause({ message: 'fetch failed', endpoint }); return `${c?.messageKey}|${c?.params?.who ?? ''}`; };
+    check('an address that does not answer is named, and a model app on this computer is to be opened',
+        /^The AI model app on this computer isn't running/.test(nobody('http://127.0.0.1:11434')) && /^Can't reach \{\{who\}\}.*\|api\.example\.com$/.test(nobody('https://api.example.com/v1'))
+        && /^Can't reach your AI model/.test(nobody(null)), [nobody('http://127.0.0.1:11434'), nobody('https://api.example.com/v1'), nobody(null)].join(' / '));
     // Every fact the writer records reaches the words and the order of the buttons.
     const refused = { nodeId: 1, state: 'failed', reason: 'rate limited', httpStatus: 429, attempts: 3 };
     const looped = { nodeId: 1, state: 'failed', reason: 'stopped', looped: true };
+    const declined = lessonFailureFacts({ ...emptyReply, finishReason: 'content_filter', reasoningTokens: 40 });
+    check('a request the model declined says that, and leads to the model settings', failureFix(declined) === 'settings'
+        && /declined/.test(plainCause(declined)?.messageKey || ''));
     const thought = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, reasoningTokens: 800 };
     const thoughtChars = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, thinkingChars: 900 };
-    check('a rate limit that kept refusing says how many attempts it took',
-        plainCause(lessonFailureFacts(refused), { rawShown: false })?.params?.attempts === 3);
+    check('a rate limit that kept refusing says to wait minutes, one met once a moment',
+        /few minutes/.test(plainCause(lessonFailureFacts(refused))?.messageKey || '')
+        && /a moment/.test(plainCause(lessonFailureFacts({ ...refused, attempts: 1 }))?.messageKey || ''));
     check('a model that went round in circles is said so, and Try again may help',
-        /round in circles/.test(plainCause(lessonFailureFacts(looped), { rawShown: false })?.messageKey || '') && retryMayHelp(lessonFailureFacts(looped)));
+        /round in circles/.test(plainCause(lessonFailureFacts(looped))?.messageKey || '') && failureFix(lessonFailureFacts(looped)) === 'again');
+    const thoughtTooLong = { message: 'The operation was aborted due to timeout', produced: { thinkingChars: 900, contentChars: 0 } };
+    check('a model that only thought leads to the settings its sentence names, not to the same run again',
+        [lessonFailureFacts(thought), lessonFailureFacts(thoughtChars), thoughtTooLong].every((f) =>
+            /less thinking/.test(plainCause(f)?.messageKey || '') && failureFix(f) === 'settings')
+        && failureFix({ message: 'The operation was aborted due to timeout' }) === 'again');
     check('an empty reply after reasoning says the model spent it thinking (tokens, or characters)',
-        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
-        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
+        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought))?.messageKey || '')
+        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars))?.messageKey || ''));
 
     // Source checks only: the behaviour is in the functions above; these pin
     // that the page and the store are wired to them, and the Edge walk shows
@@ -349,10 +385,10 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         /lessonPending\(feedCards, lessonWrite\)/.test(view)
         && /if \(pending\) \{[\s\S]{0,300}lessonWrite\?\.state === 'failed'\s*\?\s*<LessonWriteFailed[^>]*onRetry=\{retryLessonWrite\}[\s\S]{0,80}:\s*<LessonBeingWritten/.test(view));
     const pageSrc = readFileSync(fileURLToPath(new URL('../src/components/feed/LessonPending.tsx', import.meta.url)), 'utf8');
-    check('the failed page reads those facts, and orders its two buttons by them',
-        /const facts = lessonFailureFacts\(write\)/.test(pageSrc) && /plainCause\(facts, \{ rawShown: false \}\)/.test(pageSrc)
-        && /const retryFirst = retryMayHelp\(facts\)/.test(pageSrc)
-        && /retryFirst \? <>\{setUpAI\}\{tryAgain\}<\/> : <>\{tryAgain\}\{setUpAI\}<\/>/.test(pageSrc));
+    check('the failed page reads those facts, and fills the one button they point at',
+        /const facts = lessonFailureFacts\(write\)/.test(pageSrc) && /failureReason\(facts, t\)/.test(pageSrc)
+        && /const fix = failureFix\(facts\)/.test(pageSrc) && /if \(fix === 'wait'\) return null/.test(pageSrc)
+        && /filled && fix === 'again' \? 'primary' : 'neutral'/.test(pageSrc) && /\{creditUrl && <ButtonLink/.test(pageSrc) && /\{fix === 'settings' && <Button/.test(pageSrc));
     const storeSrc = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
     check('the pull replaces the stand-in only when the page was showing "Writing the lesson"',
         /const saved = placeSaved\(state\.feedCards, fresh\);\s*const \{ slots, replace \} = pullSlots\(saved\.cards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(storeSrc)
@@ -373,7 +409,7 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
         /const sameScope = scopeKey\(get\(\)\.feedScope\) === scopeKey\(scope\);/.test(loadSrc)
         // (a new load also clears the last load's failure: `feedLoadError`, and
         // each course's next-lesson state: `feedCourseNext`)
-        && /: \{ feedLoading: true, (?:feedLoadError: null, )?feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedCourseNext: \{\}, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
+        && /: \{ feedLoading: true, (?:feedLoadError: null, )?feedScope: scope, feedLessonWrite: null, feedLessonWrites: \{\}, feedCourseNext: \{\}, feedTopicCards: null, feedReplacedKeys: \[\] \}\);/.test(loadSrc)
         && /feedLessonWrite: sameScope\s*\?\s*pulledLessonWrite\(res\.lessonWrite, get\(\)\.feedLessonWrite, retrySeq !== lessonRetrySeq\)\s*:\s*res\.lessonWrite \?\? null/.test(loadSrc));
     // The store's two pulls are the ones the replay below stands in for.
     check('both pulls send the replaced stand-in as held, and the merge records it',

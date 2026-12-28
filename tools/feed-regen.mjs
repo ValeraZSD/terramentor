@@ -88,6 +88,9 @@ function restore(nodeId, backup) {
         if (lessons) {
             db.prepare('DELETE FROM lessons WHERE node_id = ?').run(nodeId);
             insertAll('lessons', lessons);
+            // Its ratings let go of the records just taken out; each has its record's uuid.
+            db.prepare(`UPDATE lesson_ratings SET lesson_id = (SELECT l.id FROM lessons l WHERE l.uuid = lesson_ratings.uuid)
+                WHERE node_id = ? AND lesson_id IS NULL`).run(nodeId);
         }
     });
     tx();

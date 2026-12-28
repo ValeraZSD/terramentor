@@ -1399,6 +1399,22 @@ try {
   console.error('[Migration] lessons table (non-fatal):', e.message);
 }
 
+// A lesson text's rating (server/lessonRatings.js). `rating` NULL: taken back.
+// `lesson_id` is SET NULL, not CASCADE: a part keeps one earlier version, and
+// the rating of a text written over twice stays, with the model that wrote it.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lesson_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id INTEGER UNIQUE REFERENCES lessons(id) ON DELETE SET NULL,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    part_index INTEGER NOT NULL,
+    rating TEXT CHECK (rating IN ('good', 'not_good')),
+    generated_by TEXT,
+    rated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_lesson_ratings_node ON lesson_ratings(node_id);
+`);
+
 // Paper practice (work-it-on-paper exercises graded from a photo): one row per
 // submitted attempt. `image_hash` is in the vault's blob store (vaultStorage.js);
 // the PROCESSED image is kept, never the raw phone photo.
@@ -1732,7 +1748,7 @@ try {
 
 // Clear stale ai_generating flags on restart. A flag still set means the last
 // process ended mid-creation, which no catch reported; routes/createProject.js
-// writes those courses their 'AI generation failed' notice from this list.
+// writes those courses their "not finished" notice from this list.
 export let interruptedCreations = [];
 try {
   interruptedCreations = db.prepare('SELECT id FROM projects WHERE ai_generating = 1').all().map(r => r.id);
@@ -1832,6 +1848,9 @@ addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
+// On a question: 1 when the model declined it. It stays in the log, to be asked
+// again, and no later request carries it (server/chatTurn.js).
+addColumnIfMissing('chat_messages', 'declined', 'INTEGER DEFAULT NULL');
 
 export { NOW_ISO, NOT_REPORTED };
 
@@ -2493,6 +2512,24 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// What a creation in phases read that its project does not hold, kept while the
+// course is unfinished so a continued run asks with the same context
+// (server/creationContext.js). `files` and `parts` are JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS creation_context (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    size TEXT,
+    phases INTEGER,
+    files TEXT,
+    parts TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+`);
+// `asked`: what the learner typed themselves, `goal` with none of the app's words.
+addColumnIfMissing('creation_context', 'asked', 'TEXT');
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2559,6 +2596,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
 // sent before the mock is finished) and where it came from in the bank.
 addColumnIfMissing('exam_papers', 'source', "TEXT NOT NULL DEFAULT 'paper'");
 addColumnIfMissing('exam_papers', 'pass_right', 'INTEGER');
+// A Dutch central exam's published N-term (server/mockExams.js gradeRuleFor);
+// NULL on every other paper, whose grade is the straight line on its cover.
+addColumnIfMissing('exam_papers', 'n_term', 'REAL');
 addColumnIfMissing('exam_paper_parts', 'item', 'TEXT');
 addColumnIfMissing('exam_paper_parts', 'quiz_id', 'INTEGER');
 addColumnIfMissing('exam_paper_parts', 'question_index', 'INTEGER');
@@ -2607,6 +2647,10 @@ addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
 addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of the learner's files their goal did not ask for, so the course
+// does not teach them (creationStages.js planPhases): a JSON array of titles,
+// shown beside the goal. NULL: nothing was left out.
+addColumnIfMissing('projects', 'left_out', 'TEXT DEFAULT NULL');
 // The parts of a learner's message they did not type themselves (text pasted
 // or dropped into the composer, a screen's prefilled question, an answer
 // tapped under the assistant's question), as a JSON array of those texts. Read
@@ -2693,6 +2737,12 @@ db.exec(`
 // that reads before it writes.
 addColumnIfMissing('flashcards', 'photo_uuid', 'TEXT DEFAULT NULL');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcards_photo_once ON flashcards(photo_uuid) WHERE photo_uuid IS NOT NULL');
+// A card that asks for one covered part of a picture (server/pictureCovers.js):
+// `covers` is the whole drawing with the number this card asks, as JSON, and
+// `cover_set` is the uuid the cards of one picture share (server/coverCards.js).
+addColumnIfMissing('flashcards', 'covers', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'cover_set', 'TEXT DEFAULT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_flashcards_cover_set ON flashcards(cover_set) WHERE cover_set IS NOT NULL');
 // When the photo's card was made. The photo keeps it, so a card the learner
 // deleted and then removed for good from Recently deleted is not made again.
 addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');

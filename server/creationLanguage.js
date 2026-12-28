@@ -33,8 +33,8 @@ export function catalogLanguage(code) {
 
 /** Common characters each written form of Chinese has and the other does not
  *  (这/這, 学/學 …), pair for pair: which ones a text uses says which form it is. */
-const SIMPLIFIED_ONLY = /[这们个为时学习题对开关设选项发现进还书课让说过会点击复录载显经总从动问间无应么来国语实务样边头长门见风气电车马鸟鱼东华级读写译历]/gu;
-const TRADITIONAL_ONLY = /[這們個為時學習題對開關設選項發現進還書課讓說過會點擊復錄載顯經總從動問間無應麼來國語實務樣邊頭長門見風氣電車馬鳥魚東華級讀寫譯歷]/gu;
+const SIMPLIFIED_ONLY = /[这们个为时学习题对开关设选项发现进还书课让说过会点击复录载显经总从动问间无应么来国语实务样边头长门见风气电车马鸟鱼东华级读写译历线数体网机论统计图词汉医药业产义资组结构积软讯识护营环乐练测试验]/gu;
+const TRADITIONAL_ONLY = /[這們個為時學習題對開關設選項發現進還書課讓說過會點擊復錄載顯經總從動問間無應麼來國語實務樣邊頭長門見風氣電車馬鳥魚東華級讀寫譯歷線數體網機論統計圖詞漢醫藥業產義資組結構積軟訊識護營環樂練測試驗]/gu;
 
 /** Function words and diacritics that separate the Latin-script catalog
  *  languages well enough for a sentence. Short lists on purpose: the aim is to

@@ -13,7 +13,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
 import Radio from '../ui/Radio';
-import { ExpandableSection } from '../ui/Disclosure';
+import { Explain, ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import ImageDescriptionsDialog from './ImageDescriptionsDialog';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -116,7 +116,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     }, [embWaiting]);
     // A refused embedding setting is said. The switch and the provider are
     // drawn from the status, so they never moved; the model field is put back.
-    const embSaveFailed = (e: any) => { addToast('error', tr("Failed to save"), e?.message); };
+    const embSaveFailed = (e: any) => { addToast('error', tr("That wasn't saved"), e?.message); };
     const [embReindexing, setEmbReindexing] = useState(false);
     // What the endpoint serving embeddings lists as embedding models — asked
     // again whenever which endpoint that is could have changed.
@@ -162,7 +162,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await findResourcesSaver(enabled, setFindResources, () => api.setSetting('creation_find_resources', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -171,7 +171,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await readLinksSaver(enabled, setReadLinks, () => api.setSetting('lesson_reads_links', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -180,7 +180,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await findPhotosSaver(enabled, setFindPhotos, () => api.setSetting('creation_find_photos', enabled ? 'true' : 'false'));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -204,7 +204,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             setRecoveryMode(recoveryModeOf(recoveryStored.current.recovery, recoveryStored.current.vision));
         }
         const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-        if (refused) addToast('error', tr("Failed to save"), refused.reason?.message);
+        if (refused) addToast('error', tr("That wasn't saved"), refused.reason?.message);
     };
 
     const recoveryModelSaver = useRef(valueSaver<string>()).current;
@@ -213,7 +213,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             await recoveryModelSaver(model, recoveryVisionModel, setRecoveryVisionModel,
                 () => api.setSetting('pdf_recovery_vision_model', model));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -224,7 +224,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 () => api.setSetting('atlas_naming_model', model));
             setNamingSaved(n => n + 1);
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -505,7 +505,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     >
                         {embStatus && !embStatus.config.vecAvailable ? (
                             <p className="text-sm text-warning">
-                                {tr("The vector extension (sqlite-vec) isn’t available on this build, so semantic search is disabled. Keyword search still works.")}
+                                {tr("Searching by meaning isn’t available in this copy. Searching by words still works.")}
                             </p>
                         ) : (
                             <>
@@ -618,10 +618,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 {/* Connection / index status */}
                                 <div className="pt-4 border-t border-line space-y-2">
                                     {embStatus?.probe && !embStatus.probe.ok && (
-                                        <p className="text-sm text-warning">
-                                            {tr("No embedding model reachable — using keyword search only.")}
-                                            {embStatus.probe.reason ? <span className="block text-sm text-muted mt-0.5 break-words">{serverText(embStatus.probe) || embStatus.probe.reason}</span> : null}
-                                        </p>
+                                        <div className="text-sm">
+                                            <p className="text-warning">{tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above.")}</p>
+                                            {embStatus.probe.reason ? <Explain summary={tr("Technical details")}><p className="break-words text-muted">{serverText(embStatus.probe) || embStatus.probe.reason}</p></Explain> : null}
+                                        </div>
                                     )}
                                     {/* `flex-wrap` below: the count is a sentence whose
                                         length is the language's business, and the button
@@ -650,10 +650,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                         // With the model gone every file is skipped and none
                                                         // fails, so only asking it again says why nothing moves.
                                                         void loadEmbStatus({ force: true, only: 'probe' }).then(probe => {
-                                                            if (probe && !probe.ok) announce(tr("No embedding model reachable — using keyword search only."));
+                                                            if (probe && !probe.ok) announce(tr("Searching by meaning isn't working with this model, so search uses words for now. Pick another model above."));
                                                         });
                                                     } catch (e: any) {
-                                                        addToast('error', tr("Re-index failed"), e?.message);
+                                                        addToast('error', tr("Search wasn't updated"), e?.message);
                                                     } finally {
                                                         setEmbReindexing(false);
                                                     }

@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type R
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
-    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
+    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
@@ -11,7 +11,7 @@ import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBloc
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
 import { FileGlyph } from './attachments/AttachmentChips';
-import { api } from '../api';
+import { api, newAttemptId } from '../api';
 import { useStore } from '../store';
 import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import Markdown from './Markdown';
@@ -22,7 +22,7 @@ import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
     type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
-    type WrongProposal,
+    type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
 import { accentSolidTriplet } from '../utils/color';
@@ -33,12 +33,16 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
+import { LANGUAGES, readLanguage } from '../../server/languageCatalog.js';
+import { WORD_ASK_MAX } from '../utils/wordList';
+import { taskStateKey } from '../utils/taskList';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { isolate } from '../utils/direction';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import type { TFunction } from 'i18next';
-import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
+import type { AssistantCheck, AssistantEditKind, AssistantWordListState, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
@@ -172,7 +176,8 @@ function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>,
     }, [key, enabled]);
     return ids.map(id => {
         const check = checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined);
-        return check?.noModel ? { ...check, reason: t("No AI model is connected.") } : check;
+        if (check?.noModel) return { ...check, reason: t("No AI model is connected.") };
+        return check?.cause ? { ...check, reason: t(check.cause.messageKey, check.cause.params) } : check;
     });
 }
 
@@ -199,7 +204,7 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
         if (nodeId == null) return;
         let live = true;
         api.getFlashcards(nodeId)
-            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.map(c => c.front))); })
+            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.filter(c => !c.covers).map(c => c.front))); })
             .catch(() => { /* no hint is not a failure */ });
         return () => { live = false; };
     }, [nodeId, card.front]);
@@ -709,8 +714,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     const nextStatus = String(willBe('status'));
     const onlyName = fields.length === 1 && fields[0] === 'name' && !look;
     const applyLabel = onlyStatus
-        // Verbs with their object: "Archive" alone is already the NOUN in six
-        // of the locales (the grid's section).
+        // Verbs with their object: the button says what it acts on.
         ? (nextStatus === 'archived' ? t("Archive the course") : nextStatus === 'completed' ? t("Mark the course finished") : t("Restore the course"))
         : onlyName ? t("Rename the course") : t("Apply");
     // The course as it was named when the change was suggested; once applied,
@@ -1639,6 +1643,8 @@ export function CourseDraftProposals({ courses, onOpen }: { courses: CourseDraft
                 const open = () => {
                     useCreationRuns.setState({
                         draft: { name: c.name, description: c.goal, color: c.color ?? '', icon: c.icon ?? '', language: lang?.code ?? '', documents: [] },
+                        // Not a failed run's text: taking this draft must not dismiss that run.
+                        draftOf: null,
                     });
                     onOpen();
                 };
@@ -1771,6 +1777,158 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
                         </ActionFoot>
                     </ActionBlock>
                 );
+            })}
+        </div>
+    );
+}
+
+/** The deck each word-list card made, one gone since included, or null for none, for the page's life. */
+const wordListDecks = new Map<string, { projectId: number; list: AssistantWordListState } | null>();
+/** Cards answered "Not now". Nothing is stored: nothing was made. */
+const wordListsDeclined = new Set<string>();
+/** What a press sends as its place where the answer has no stored id, so its deck can still be asked about. */
+const pressIds = new Map<string, string>();
+
+/**
+ * A list of words the assistant offers to make into a deck
+ * (server/assistantEdits.js `makeAssistantWordList`). The card says what will
+ * be made; nothing is until "Make the deck", which makes the deck and starts
+ * the task that chooses the words and checks each card. What became of it is
+ * asked of the server by the message it came from, again whenever such a task
+ * moves, so a reload, a second press or a deleted deck shows as it stands.
+ * Where choosing the words failed, the button asks for them again from here.
+ */
+function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
+    proposal: WordListProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
+}) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const projects = useStore(s => s.projects);
+    const loadProjects = useStore(s => s.loadProjects);
+    const num = useNumberFormat();
+    const [made, setMadeState] = useState(() => wordListDecks.get(cardKey));
+    const deck = made && !made.list.live ? null : made;
+    const [declined, setDeclined] = useState(() => wordListsDeclined.has(cardKey));
+    const [busy, setBusy] = useState(false);
+    const setMade = (d: { projectId: number; list: AssistantWordListState } | null) => { wordListDecks.set(cardKey, d); setMadeState(d); };
+    const place = source ?? pressIds.get(cardKey) ?? null;
+    const tasks = useStore(s => taskStateKey(s.aiTasks, 'flashcards'));
+    const asked = useRef(0);
+    const refresh = async (from: string | null) => {
+        const mine = ++asked.current;
+        // With no answer the last known state stands; a first look with none offers the deck.
+        const edit = from ? await api.getAssistantEdit(from).then(r => r.edit, () => undefined) : null;
+        if (mine !== asked.current) return;
+        if (edit?.kind === 'word_list') setMade({ projectId: edit.targetId, list: edit.list });
+        else if (edit !== undefined || !wordListDecks.has(cardKey)) setMade(null);
+    };
+    // `projects`' own length: a deck deleted on another screen is offered again.
+    useEffect(() => {
+        void refresh(place);
+        return () => { asked.current++; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [place, tasks, projects.length]);
+
+    const nameOf = (code: string) => displayLanguage(code, LANGUAGES.find(l => l.code === code)?.name ?? code);
+    const meaning = proposal.translateTo ?? readLanguage(uiLocale())?.code ?? 'en';
+    const make = async () => {
+        setBusy(true);
+        const from = place ?? `press:${newAttemptId()}`;
+        pressIds.set(cardKey, from);
+        try {
+            const { translateTo: _said, ...list } = proposal;
+            const { projectId, taskId } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            // The deck is being made, whether or not the look below gets through.
+            if (taskId) setMade({ projectId, list: { live: true, cards: 0, words: proposal.count, running: true, held: false, choosing: true } });
+            wordListsDeclined.delete(cardKey);
+            setDeclined(false);
+            await refresh(from);
+            void loadProjects({ silent: true });
+        } catch (e) {
+            addToast('error', t("Could not make the deck"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const retry = async (projectId: number) => {
+        setBusy(true);
+        try {
+            const { taskId } = await api.continueWordList(projectId);
+            if (!taskId) addToast('error', t("Could not start"));
+            await refresh(place);
+        } catch (e) {
+            addToast('error', t("Could not start"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const main = useRef<HTMLButtonElement>(null);
+    const decline = () => { wordListsDeclined.add(cardKey); setDeclined(true); main.current?.focus(); };
+    const list = deck?.list;
+    const failed = !!list && ready && list.choosing && !list.running && !list.held;
+    // The app took the empty deck away again: said until the next press.
+    const ended = busy ? undefined : made?.list.ended;
+    const again = failed || ended === 'owned' || ended === 'none';
+    const Mark = busy ? Loader2 : again ? RotateCw : deck ? ArrowUpRight : ListPlus;
+    // What became of the press can be longer than the offer was: the button
+    // just pressed stays in view, clear of the arrow over the end of the chat.
+    const said = list ? `${list.running}:${list.choosing}:${list.words}` : ended;
+    useEffect(() => {
+        if (said && main.current === document.activeElement) scrollIntoViewWithin(main.current, { boundary: main.current?.closest<HTMLElement>('[role="log"]') ?? null });
+    }, [said]);
+    const state = list
+        ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
+            : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
+            : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
+                : <>
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                </>
+        : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
+            : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
+                : ended === 'owned' ? <>
+                    <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
+                    <ActionState plain>{t("Ask for harder words or another topic.")}</ActionState>
+                </>
+                    : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
+    return (
+        <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
+            <div className="px-3 py-2 space-y-2">
+                <div className="flex items-center gap-2.5">
+                    <CourseTile icon="book" color={deck ? projects.find(p => p.id === deck.projectId)?.color : freeColour(projects)} />
+                    <div className="min-w-0">
+                        <p dir="auto" className="text-help font-medium text-strong break-words">{proposal.name}</p>
+                        <p className="text-help text-muted break-words">
+                            {t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}
+                        </p>
+                    </div>
+                </div>
+                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
+                {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
+            </div>
+            <ActionFoot state={state}>
+                {ready && !deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
+                {failed && deck && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
+                {/* One button that becomes Open or Try again, so the focus stays on
+                    it; the second press of a double-click never opens the deck. */}
+                <Button
+                    ref={main} size="sm" variant="neutral" style={{ scrollMarginBottom: '5rem' }}
+                    icon={<Mark className={cx('w-3.5 h-3.5', busy && 'animate-spin')} aria-hidden="true" />}
+                    disabled={!deck && !busy && (!ready || deck === undefined)} aria-busy={busy || undefined} aria-disabled={busy || undefined}
+                    onClick={e => { if (!busy && e.detail < 2) { if (failed && deck) void retry(deck.projectId); else if (deck) onOpen(deck.projectId); else void make(); } }}
+                >
+                    {again ? t("Try again") : deck ? t("Open") : t("Make the deck")}
+                </Button>
+            </ActionFoot>
+        </ActionBlock>
+    );
+}
+
+export function WordListProposals({ lists, turnKey, ready, onOpen }: {
+    lists: WordListProposal[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
+}) {
+    if (!lists.length) return null;
+    return (
+        <div className="space-y-2">
+            {lists.map((l, i) => {
+                const key = `${turnKey}:words:${i}`;
+                return <WordListCard key={key} proposal={l} cardKey={key} source={sourceOf(turnKey, 'words', i)} ready={ready} onOpen={onOpen} />;
             })}
         </div>
     );

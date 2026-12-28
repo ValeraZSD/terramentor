@@ -103,6 +103,14 @@ function openAIEmbeddingTarget(ai) {
     return { settings, base: normalizeOpenAIBaseUrl(settings.baseUrl) };
 }
 
+/** Nothing chosen gives vectors: every batch would be turned away before it is sent. */
+export function embeddingRefused() {
+    const ai = getAISettings(), { provider } = getEmbeddingConfig();
+    return (provider === 'auto' ? ai.provider : provider) === 'openai'
+        ? !!openAIEmbeddingTarget(ai).refused
+        : provider === 'auto' && nothingConnected(ai);
+}
+
 // Embed strings → number[][]. Throws on any failure so callers can tell "no
 // embeddings available" from "zero results".
 export async function embedBatch(texts) {

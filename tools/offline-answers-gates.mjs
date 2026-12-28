@@ -9,7 +9,8 @@
  * under the header (connection-line-gates.mjs) says why every request fails;
  * this suite is about the answers given meanwhile, as the screens show them.
  * How they are kept and sent is waiting-answers-gates.mjs. Rating a card has
- * offline-cards-gates.mjs; how a feed that loads shows rated cards is here.
+ * offline-cards-gates.mjs, the mastery check offline-checks-gates.mjs; how a
+ * feed that loads shows rated cards is here.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by
@@ -18,8 +19,6 @@
  * - a drill round is kept and sent later, with one id, and a typed drill
  *   answer is not sent to a checker that is gone; the drill says why itself,
  *   since it covers the header;
- * - a mastery check whose save got no reply keeps that sitting (same attempt
- *   id, answers as sent) until a reply comes;
  * - an update's reload waits while answers are open on a screen;
  * - code questions, the explain-back check and the assistant's Send are
  *   greyed out while the computer is gone; a scoped stream does not say there
@@ -33,8 +32,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-    finish, ROOT, check, json, gone, diskOf, page, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE,
-    UNCHECKED, MCQ, QCARD, LCARD, CONSUME, STATS, feedCard
+    finish, ROOT, check, json, gone, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, UNCHECKED,
+    MCQ, QCARD, LCARD, CONSUME, STATS, diskOf, page, feedCard, KEPT_KEY, keptFeed
 } from './lib/answerPage.mjs';
 
 /** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
@@ -115,7 +114,7 @@ for (const second of ['refused', 'slow']) {
     says = second === 'refused' ? () => json({ error: 'Card not found' }, 404) : () => new Promise((ok) => { free = () => ok(json({ ok: true, stats: STATS })); });
     await p.click(p.buttons(c.host, '3')[0]);
     await p.wait(300);
-    if (second === 'refused') check('...served again, and that answer refused: it does not look saved, and can be sent again', p.toasts().includes('Failed to save your progress') && !SAVED.test(c.host.textContent) && p.buttons(c.host, 'Continue').length === 1, c.host.textContent.slice(-200));
+    if (second === 'refused') check('...served again, and that answer refused: it does not look saved, and can be sent again', p.toasts().includes("Your progress wasn't saved") && !SAVED.test(c.host.textContent) && p.buttons(c.host, 'Continue').length === 1, c.host.textContent.slice(-200));
     else {
         check('...served again, and that answer still on its way: it is not called saved', p.kept().length === 1 && !SAVED.test(c.host.textContent), c.host.textContent.slice(-200));
         await p.wait(2_600);
@@ -187,7 +186,7 @@ for (const second of ['refused', 'slow']) {
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('control: a save the server refuses toasts, offers Continue, and says nothing about later',
-        p.toasts().includes('Failed to save your progress') && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
+        p.toasts().includes("Your progress wasn't saved") && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
         `${p.toasts().join(' | ')} :: ${c.host.textContent.slice(0, 160)}`);
     p.close();
 }
@@ -251,9 +250,6 @@ console.log('--- a lesson part marked read while the computer is gone ---');
 
 // ---------------------------------------------------------------------------
 console.log('--- sending what was kept, by this build or the one before ---');
-// Where the build before kept them, all in one list: they go like the others.
-const KEPT_KEY = 'terramentor.keptAnswers';
-const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'question', feedItemId: 21, nodeId: 5, result: { correct: true }, attemptId: id } });
 {
     // The first kept answer fails on the server (its topic deleted on the
     // computer meanwhile, say); the one behind it still goes.
@@ -287,7 +283,7 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     await p.wait(300);
     check('a kept answer the server refuses (its card is gone) is said, and stays here with the reason',
-        p.toasts().includes('Failed to save your progress') && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
+        p.toasts().includes("Your progress wasn't saved") && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
         `${JSON.stringify(p.kept().map(a => a.refused))}; ${p.toasts().join(' | ')}`);
     for (let i = 0; i < 4; i++) await p.comeBack(60);
     check('...it is not sent again on every occasion, nor said twice', p.sent(CONSUME).length === 1 && p.toasts().length === 1,
@@ -558,43 +554,6 @@ console.log('--- each kind of answer says which topic its number stood for ---')
 }
 
 // ---------------------------------------------------------------------------
-console.log('--- the mastery check: a save with no reply keeps its sitting ---');
-{
-    const questions = [0, 1, 2, 3].map(MCQ);
-    const p = page({ routes: {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/projects/1/mastery/mastery-check': () => json({ passed: true, pass_threshold: 0.8, completed: true }),
-    } });
-    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
-    await p.wait(300);
-    const body = p.w.document.body;
-    for (let i = 0; i < 4; i++) {
-        await p.click(p.buttons(body, '4')[0]);
-        if (i < 3) await p.click(p.buttons(body, 'Next')[0]);
-    }
-    p.net.mode = 'gone';
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const first = p.sent('/api/projects/1/mastery/mastery-check')[0];
-    check('fixture: the sitting was sent and got no reply', !!first?.body?.attemptId && /weren'?t saved|can'?t be checked/.test(body.textContent), `id=${first?.body?.attemptId} :: ${body.textContent.slice(-300)}`);
-    // The learner tries to change the last answer before the computer is back.
-    const options = ['3', '4', '5', '6'].map(o => p.buttons(body, o)[0]).filter(Boolean);
-    check('while no reply has come, the answers sent are locked', options.length === 4 && options.every(b => b.disabled), options.map(b => b.disabled).join(','));
-    await p.click(p.buttons(body, '3')[0]);
-    await p.comeBack();
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const second = p.sent('/api/projects/1/mastery/mastery-check')[1];
-    check('sent again, it is the same sitting: same attempt id, same score',
-        !!second && second.body?.attemptId === first?.body?.attemptId && second.body?.score === first?.body?.score,
-        `${first?.body?.attemptId} ${first?.body?.score} vs ${second?.body?.attemptId} ${second?.body?.score}`);
-    check('...and the answers on screen are the ones sent (not editable until a reply)',
-        second?.body?.review?.[3]?.answer === '4', JSON.stringify(second?.body?.review?.[3]?.answer));
-    m.done();
-    p.close();
-}
-
-// ---------------------------------------------------------------------------
 console.log('--- an update reload waits for open answers ---');
 {
     const questions = [0, 1, 2, 3].map(MCQ);
@@ -698,14 +657,14 @@ console.log('--- greyed out while the computer is gone ---');
 {
     // The server refused the course stream: no cards, and the store toasts
     // nothing with none on screen, so the page must say it.
-    const p = page({ routes: { '/api/feed': () => json({ error: 'database is locked' }, 500) } });
+    const p = page({ routes: { '/api/feed': () => json({ error: 'The library is being restored' }, 500) } });
     p.g.useStore.setState({ feedCards: [], feedLoading: false, feedHeader: { stats: STATS }, feedScope: { kind: 'project', id: 1 }, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], currentProjectId: 1 });
     await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'project', id: 1 }); });
     const f = p.mount(p.h(p.g.M.FeedView, { studyProjectId: 1 }));
     await p.wait();
     check('a course stream the server refused says it could not load, with the reason, not "Nothing to study"',
         !/Nothing to study/.test(f.host.textContent) && /Couldn't load your feed/.test(f.host.textContent)
-        && /database is locked/.test(f.host.textContent), f.host.textContent.slice(0, 200));
+        && /The library is being restored/.test(f.host.textContent), f.host.textContent.slice(0, 200));
     f.done();
     p.close();
 }

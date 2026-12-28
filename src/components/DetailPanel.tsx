@@ -23,11 +23,9 @@ import { Button, IconButton } from './ui/Button';
 import { Select } from './ui/Select';
 import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
-import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
+import { ContinueCreationNote, isCreationNotice } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
-import { useTyping } from './PhoneNavBar';
-import TalkWay, { useTalkAway } from './talk/TalkWay';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
 import { percent } from '../utils/percent';
@@ -69,10 +67,6 @@ export default function DetailPanel() {
     const closeFitsAsX = useIconOnlyClose(headerRow, isMobile && !phoneNav && largerUi, i18n.language);
     // The talk button's room on a phone comes from Close's word, not the title.
     const talkOffered = useTalkOffered();
-    // On a phone the bar under the topic has the assistant's place, and the talk's, until the keyboard
-    // takes it. A phone on its side has no such bar: the topic's own assistant button shows the talk.
-    const typing = useTyping();
-    const talkHere = useTalkAway() && isMobile && (!phoneNav || typing);
 
     const openAssistant = useStore(s => s.openAssistant);
 
@@ -357,7 +351,7 @@ export default function DetailPanel() {
                     page by itself — the same mark as the top bar's Assistant.
                     In the header, not the tab strip: on a phone the strip
                     scrolls and its last item sat past the edge. */}
-                {talkHere ? <TalkWay /> : !editingTitle && !phoneNav && (
+                {!editingTitle && !phoneNav && (
                     <IconButton
                         size="sm"
                         data-assistant=""
@@ -367,7 +361,7 @@ export default function DetailPanel() {
                     />
                 )}
                 {/* The same topic, spoken (Labs): a new conversation about it. */}
-                {!editingTitle && !node.is_note && !talkHere && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
+                {!editingTitle && !node.is_note && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}
@@ -430,7 +424,7 @@ export default function DetailPanel() {
 
                         {/* The note a stopped creation leaves says what went
                             wrong; this is how to carry on from it. */}
-                        {isNote && node.parent_id == null && node.title === CREATION_NOTICE_TITLE && currentProjectId != null && (
+                        {isNote && node.parent_id == null && isCreationNotice(node.title) && currentProjectId != null && (
                             <ContinueCreationNote projectId={currentProjectId} />
                         )}
 

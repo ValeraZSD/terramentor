@@ -6,12 +6,13 @@ import InlineQuestion, { GradedAnswer } from './InlineQuestion';
 import { FeedQuestionCard, FeedReaskCard, FeedRecallCard } from '../../types';
 import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
 import { shownAnswer, useKeptFeedAnswer, useSavedLate } from '../../utils/keptAnswers';
-import { KeptNote } from '../ConnectionLine';
+import { KeptNote } from '../AnswerNotes';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
 
@@ -130,11 +131,11 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     // A kept answer is already on its way: no Continue to send it a second time.
     const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
-        <div className="mt-4 flex justify-end">
+        <ActionLine end className="mt-4">
             <Button variant="primary" onClick={() => void handleContinue()} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                 {t("Continue")}
             </Button>
-        </div>
+        </ActionLine>
     );
 
     if (inChapter) {
@@ -185,7 +186,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             wideSubtitle={!!label}
             subtitle={(
                 <>
-                    {report && <span className={`${FLAG_FLOAT_XS} -me-1.5 flex`}>{report}</span>}
+                    {report && <span className={`${FLAG_FLOAT_XS} flex`}>{report}</span>}
                     {isRecall
                         ? (card.kind === 'recall' && card.slipped ? t("You missed this recently: worth another try?")
                             : card.daysSince != null ? t("You proved this {{count}} days ago — still got it?", { count: card.daysSince }) : t("You proved this a while ago — still got it?"))

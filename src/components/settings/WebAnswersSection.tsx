@@ -192,7 +192,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             // leaving a green-looking row that has never been asked anything.
             testSearchKey(p);
         } catch (e: any) {
-            addToast('error', tr("Failed to save search key"), e?.message);
+            addToast('error', tr("The key wasn't saved"), e?.message);
         }
     };
 
@@ -222,7 +222,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             announce(tr("Search key removed"));
             setSearchKeyStatus(s => ({ ...s, [p]: { state: 'none' } }));
         } catch (e: any) {
-            addToast('error', tr("Failed to remove search key"), e?.message);
+            addToast('error', tr("The key wasn't removed"), e?.message);
         }
     };
 
@@ -241,7 +241,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await writeSearxng(sent);
         } catch (e) {
             console.error('Autosave searxng_url failed:', e);
-            addToast('error', tr("Failed to save SearXNG URL"), e instanceof Error ? e.message : undefined);
+            addToast('error', tr("The address wasn't saved"), e instanceof Error ? e.message : undefined);
         }
         // Typed on since (Ctrl+S gives the field back while the save is out),
         // or came back to the field: it stays as it is, and leaving it saves
@@ -266,8 +266,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             } else {
                 addToast('error', serverText(result) || tr("Cannot reach SearXNG"));
             }
-        } catch {
-            addToast('error', tr("Cannot reach SearXNG at this URL"));
+        } catch (e: any) {
+            addToast('error', tr("Cannot reach SearXNG at this URL"), e?.message);
         }
     };
 
@@ -279,7 +279,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await writeSearxng(SEARXNG_DEFAULT_URL);
         } catch (e) {
             console.error('Failed to set default searxng_url:', e);
-            addToast('error', tr("Failed to set default SearXNG URL"), e instanceof Error ? e.message : undefined);
+            addToast('error', tr("The address wasn't saved"), e instanceof Error ? e.message : undefined);
         }
     };
 
@@ -297,7 +297,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             useStore.setState({ aiWebSearch: enabled });
         } catch (e: any) {
             setWebSearch(previous);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 

@@ -993,6 +993,11 @@ section('Add card, mounted: what is asked, and when Add is offered');
         await settle();
         check('with no model connected the note says so in the interface\'s words, not the server\'s', /Not checked: \u2068No AI model is connected\u2069\./.test(unasked.host.textContent), unasked.host.textContent);
         await unasked.done();
+        const refused = await mount({ ...fix, back: 'Ik ben er geweest.' });
+        await reply({ verdict: 'unchecked', reason: 'the checking model could not be asked (…)', cause: { messageKey: 'Your provider is {{what}}.', params: { what: 'busy' } } });
+        await settle();
+        check('...and any other cause by its own sentence', /Not checked: \u2068Your provider is busy\u2069\./.test(refused.host.textContent), refused.host.textContent);
+        await refused.done();
         delete globalThis.__api;
 
         // jsdom has neither way to copy, as a browser that refuses both.

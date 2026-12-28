@@ -12,6 +12,7 @@ import { cx, FIELD_SIZE } from './ui/vocabulary';
 import { GROUP_CAPTION, SettingNote } from './ui/SettingRow';
 import { DEVICES_CHANGED } from './OtherDevices';
 import MarkedText, { marked } from './ui/MarkedText';
+import { failureText } from '../utils/failureText';
 
 /**
  * Settings → Security panel for the single-user auth gate: create / change /
@@ -85,7 +86,7 @@ function PasswordSecurity() {
             await loadAuth();
             setNewPass(''); setConfirmPass(''); setSetupCode('');
             flash('ok', t("Password set. Other devices will need it to sign in."));
-        } catch (e: any) { flash('err', e?.message || t("Failed to set password.")); }
+        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't saved. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -96,7 +97,7 @@ function PasswordSecurity() {
             await api.changePassword(curPass, changePass);
             setCurPass(''); setChangePass('');
             flash('ok', t("Password changed. Other devices have been signed out."));
-        } catch (e: any) { flash('err', e?.message || t("Failed to change password.")); }
+        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't changed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -112,7 +113,7 @@ function PasswordSecurity() {
             setSignOutPass('');
             window.dispatchEvent(new Event(DEVICES_CHANGED));
             flash('ok', t("Every other device has been signed out, connected ones included."));
-        } catch (e: any) { flash('err', e?.message || t("Could not sign out the other devices.")); }
+        } catch (e: any) { flash('err', failureText(e, t("Could not sign out the other devices."))); }
         finally { setBusy(null); }
     };
 
@@ -123,7 +124,7 @@ function PasswordSecurity() {
             await loadAuth();
             setDisablePass('');
             flash('ok', t("Password removed. The app is now open on this machine."));
-        } catch (e: any) { flash('err', e?.message || t("Failed to remove password.")); }
+        } catch (e: any) { flash('err', failureText(e, t("Your password wasn't removed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -133,7 +134,7 @@ function PasswordSecurity() {
             const r = await api.regenerateApiKey();
             setApiKey(r.apiKey); setShowKey(true);
             flash('ok', t("New API key generated. Update any scripts/bots that used the old one."));
-        } catch (e: any) { flash('err', e?.message || t("Failed to regenerate key.")); }
+        } catch (e: any) { flash('err', failureText(e, t("The key wasn't changed. Try again."))); }
         finally { setBusy(null); }
     };
 
@@ -143,7 +144,7 @@ function PasswordSecurity() {
             await api.deleteApiKey();
             setApiKey(null); setShowKey(false);
             flash('ok', t("API key deleted. Anything still sending it will be refused."));
-        } catch (e: any) { flash('err', e?.message || t("Failed to delete key.")); }
+        } catch (e: any) { flash('err', failureText(e, t("The key wasn't removed"))); }
         finally { setBusy(null); }
     };
 
@@ -162,7 +163,7 @@ function PasswordSecurity() {
                 was `text-lg` in near-black, the only section heading on the Data
                 tab that announced itself as loudly as the page title. */}
             <h2 className={GROUP_CAPTION}>{t("Security")}</h2>
-            <div className="mb-2 px-1">
+            <div className="mb-2">
                 <SettingNote>
                     {t("Optional: a phone connected above needs none. While a password is set, Tailscale alone lets no device in.")}
                 </SettingNote>

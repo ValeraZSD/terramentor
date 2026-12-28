@@ -122,126 +122,36 @@ process.stdout.write('\n--- plural forms per locale ---\n');
  *  "उत्तर दिए गए") and in feminine nouns ("फ़ाइल", "फ़ाइलें"), which the read checks. */
 const NOUN_STAYS_SINGULAR = new Set(['tr', 'fa', 'hi']);
 
-/** Bases whose singular and plural are genuinely the same words in that language.
- *  The list is per language, read against that language's own grammar, never global.
- *  An entry is a prefix of the base; one ending in `$` is the whole base, for a
- *  short base that other keys start with ("{{count}} items" vs "{{count}} items added"). */
-const SAME_BY_DESIGN = {
-    // German: "Zeichen" does not change in the plural, nor does a participle
-    // with no noun ("3 vom Server nicht angenommen").
-    de: ['{{name}} —', '{{value}} chars', '{{value}} characters', 'Show them now anyway',
-        '{{count}} not taken by the server'],
-    es: ['{{name}} —'],
-    // French: "cours" is the same word in the plural.
-    fr: ['{{name}} —', '{{count}} courses'],
-    // Italian nouns ending in a consonant are invariable (le flashcard), so the
-    // loanword reads the same after 1 and after 3 — that is the language, not a lapse.
-    it: ['{{name}} —', '{{count}} AI tasks', 'Attaching',
-        'You reviewed {{count}} flashcards', 'Building from {{count}} files', 'The course is built from {{count}} files.',
-        '{{count}} files'],
-    // Dutch: a participle with no noun ("3 niet aangenomen door de server").
-    nl: ['{{name}} —', '{{count}} occurrences', 'Show them now anyway',
-        '{{count}} not taken by the server'],
-    pl: ['{{name}} —', 'from {{count}} decks', 'Show them now anyway', 'and keep their'],
-    pt: ['{{name}} —', 'Show them now anyway'],
-    ru: ['{{name}} —', 'Show them now anyway', 'and keep their'],
-    // Arabic avoids number agreement with a label ("العناصر المضافة: 3"), a "×" or a
-    // count that sits beside another number, so these read the same for every count.
-    ar: ['{{count}} items ', '{{count}} needs your choice', '{{date}}: {{done}} things done',
-        '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{name}} —',
-        '{{rows}} of {{max}} events', '{{times}} times', '{{value}} / {{value2}} cards met',
-        '{{width}} × {{height}} pixels', 'A sitting of {{n}}', 'Busiest day',
-        'Show them now anyway'],
-    // Ukrainian neuters in -ання (завдання, читання, посилання, питання) are the same
-    // word after 1 and after 3, so a flat pair there is the language, not a lapse.
-    uk: ['{{name}} —', '{{count}} AI tasks', '{{count}} links resolved',
-        '{{count}} links found', '{{label}}: {{count}} links found', 'Show them now anyway',
-        'and keep their', '{{count}} questions', 'Added {{added}} readings', 'Describe {{pending}} pictures',
-        'Plus {{ghostCorrect}}', 'reviews due in the next', 'Added {{count}} readings',
-        'Generate {{count}} questions'],
-    // English: the first sentence reads its numbers out of two placeholders
-    // that are formatted before they get here, so no noun follows the count.
-    // "Could not be read" and "not taken" carry no noun and no verb that
-    // agrees with the count.
-    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
-};
-
-// The `{{x}} noun` keys that carry plural forms. Flat by the same
-// rules: German "Zeichen", "Links", "Mal" and "-fache" do not inflect; French
-// "cours" is the same word in the plural; "симв.", "с"
-// and "s" are abbreviations; Italian loanwords (file, pixel, frame) and Dutch
-// "links"/"keer" are invariable; Ukrainian -ання neuters as above; and a
-// sentence whose noun sits beside a DIFFERENT number than the one counted
-// (French "{{rows}} événements sur {{max}}", Russian "из {{n}} вопросов от
-// {{bank}}"), or that avoids agreement with a colon ("выполнено дел: 3"),
-// reads the same for every count by construction.
-const SAME_SINCE_PLURAL_SWEEP = {
-    de: [
-        '{{resourceCount}} links', '{{times}} times', '{{totalResources}} links',
-        '{{width}} × {{height}} pixels',
-        'It moved on {{count}} times',
-        // The server's refusals (2026-11-21): "Zeichen" again.
-        'At most {{count}} characters', 'New password must be at least', 'Password must be at least',
-        // The 2026-12 read: "Kapitel", "Vorkommen" and "Zeichen" do not inflect; "-mal" is an adverb.
-        '{{count}} chapters', '{{count}} occurrences', 'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)',
-        'listed documents {{count}} times', 'looked through your past answers {{count}} times'],
-    fr: ['{{rows}} of {{max}} events', '{{times}} times',
-        'Writing search words for {{count}} courses',
-        // "mois" is the same word in the plural.
-        '{{count}} months',
-        // "fois" is the same word in the plural.
-        'listed documents {{count}} times'],
-    it: ['{{width}} × {{height}} pixels', 'Add {{length}} files', 'One loop,',
-        'A message may carry at most', 'Attach at most', 'Reading {{count}} files'],
-    nl: ['{{resourceCount}} links', '{{times}} times', '{{totalResources}} links', 'It moved on {{count}} times',
-        // "uur" and "jaar" after a number stay singular: "3 uur", "2 jaar".
-        '{{count}} hours or less', '{{count}} years'],
-    // Polish "z {{count}} części": "części" is the genitive singular and plural alike.
-    pl: ['{{seconds}} seconds', 'You reviewed all {{length}} flashcards', '{{read}} of {{count}} parts read',
-        // "{{times}}× standardowej prędkości": the sign, not a counted noun.
-        '{{times}} times the standard speed'],
-    ru: ['{{date}}: {{done}} things done', '{{n}} projects scheduled', '{{seconds}} seconds',
-        'A sitting of {{n}}', 'Busiest day',
-        'You reviewed all {{length}} flashcards'],
-    uk: ['{{date}}: {{done}} things done', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over',
-        '{{seconds}} seconds', '{{totalResources}} links', 'A sitting of {{n}}', 'Busiest day', 'Each row is a band',
-        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'Needs at least {{count}} day-level reviews',
-        // "завдання", "питання": -ння neuters again.
-        'read about {{count}} settings',
-        '{{count}} items$', 'feed questions'],
-    // Czech: no noun agrees with the count: an impersonal verb, a verb that is
-    // one form for one and many ("vrátí"), or a count after a colon.
-    cs: ['{{count}} could not be read', '{{count}} kept, because you studied or edited them',
-        '{{count}} not taken by the server', '{{fmt}} more come back after that.'],
-    // Hebrew "פי 3": a multiplier, not a counted noun; the button names no noun.
-    he: ['{{times}} times the standard speed', 'Show them now anyway'],
-    // Romanian: a present-tense verb is the same for one and for many
-    // ("necesită", "așteaptă"), and no noun follows the count.
-    ro: ['{{count}} needs your choice', '{{count}} wait for room in your account', '{{count}} wait for room on the server'],
-    // Swedish: a verb is one form for one and for many (är, kunde, kräver,
-    // väntar, kommer, har), and no noun follows the count.
-    sv: ['{{count}} are a kind of file that does not sync', '{{count}} could not be read', '{{count}} needs your choice',
-        '{{count}} not taken by the server', '{{count}} wait for room in your account', '{{count}} wait for room on the server',
-        '{{fmt}} more come back after that.'],
-};
-for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
-
-/** Counts that name no noun ("3 due", "2 not answered"), and sentences written as
- *  a label ("Bez odpowiedzi: 3"): each was read in its own language, and the words
- *  do not change with the number there. A language where they do (es "vista",
- *  "vistas") is not listed for that key, so it stays checked. */
-const NO_NOUN_AFTER_THE_COUNT = {
-    'At most {{max}} topics at a time. Make the rest afterwards.$': 'pl',
-    'Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.$': 'uk',
+/** Bases whose singular and plural are the same words in the languages named: no
+ *  noun follows the count ("3 due", "3 vom Server nicht angenommen"), a colon or
+ *  another number stands between them ("Bez odpowiedzi: 3"), or the noun or verb
+ *  has one form. Each was read against that language's own grammar; one where the
+ *  words do change (es "vista", "vistas") is not named, so it stays checked. An
+ *  entry is a prefix of the base; one ending in `$` is the whole base, for a
+ *  short base that other keys start with. */
+const SAME_IN = {
+    'Busiest day': 'ar ru uk',
+    'It moved on {{count}} times': 'de nl',
     'Only the {{length}} I missed$': 'ar cs en he pl ru uk',
     'Pass at {{pass}}, which is {{points}} points.$': 'cs pl',
+    'Show them now anyway': 'ar de he nl pt ru uk',
     'Studied on every one of {{days}} days.$': 'ar pl ru uk',
     'Studied on {{studyDays}} of {{days}} days.$': 'ar pl ro ru uk',
     'The parts add up to {{count}} points, but the paper prints {{printed}}$': 'pl ru uk',
     'You would need {{after}} new cards a week. In your best weeks you did {{best}}.$': 'ar cs pl ru uk',
     'You would need {{after}} topics a week. In your best weeks you did {{best}}.$': 'ar cs pl ru uk',
+    'listed documents {{count}} times': 'de fr',
     '{{attempts}} on {{topics}} topics$': 'cs ru uk',
-    '{{earned}} of {{total}} points$': 'pl',
+    '{{count}} AI tasks': 'it uk',
+    '{{count}} coming back': 'cs en sv',
+    '{{count}} could not be read': 'cs en sv',
+    '{{count}} needs your choice': 'ar ro sv',
+    '{{count}} not taken by the server': 'cs de en nl sv',
+    '{{count}} occurrences': 'de nl',
+    '{{count}} wait for room in your account': 'ro sv',
+    '{{count}} wait for room on the server': 'ro sv',
+    '{{date}}: {{done}} things done': 'ar ru uk',
+    '{{fmt}} more come back after that.': 'cs sv',
     '{{itemsDoneToday}} done$': 'ar cs de en nl pl ru uk',
     '{{marks}} marked$': 'ar de en nl',
     '{{n}} not answered$': 'ar cs de en es fr he it nl pl pt ro ru uk',
@@ -249,10 +159,12 @@ const NO_NOUN_AFTER_THE_COUNT = {
     '{{predicted}} day-level reviews available to fit on.$': 'cs pl ru uk',
     '{{proven}} proven$': 'cs de en nl pl ru uk',
     '{{ready}} of {{count}} lessons ready. Now: “{{title}}”$': 'ar cs pl ru uk',
-    '{{total}} reviews due in the next {{length}} days, and {{beyond}} after that.$': 'uk',
-    '{{total}} reviews due in the next {{length}} days.$': 'uk',
+    '{{seconds}} seconds': 'pl uk',
+    '{{times}} times': 'ar de fr nl',
+    '{{times}} times the standard speed': 'he pl',
     '{{undated}} proven with no date, so not on the path$': 'cs de en nl pl',
     '{{untouched}} not started$': 'cs de en es nl pl ru uk',
+    '{{width}} × {{height}} pixels': 'ar de it',
     '· {{error}} failed$': 'cs de en es fr nl pl pt ru sv uk',
     '· {{fmt}} due$': 'ar cs de en es fr he it nl pl pt ro ru sv uk',
     '· {{fmt}} met so far$': 'ar cs de en nl pl',
@@ -262,15 +174,38 @@ const NO_NOUN_AFTER_THE_COUNT = {
     '• {{removed}} deleted$': 'ar de en nl',
     '• {{skipped}} skipped$': 'ar de en nl',
 };
-for (const [key, locs] of Object.entries(NO_NOUN_AFTER_THE_COUNT)) for (const loc of locs.split(' ')) (SAME_BY_DESIGN[loc] ??= []).push(key);
+const SAME_BY_DESIGN = {
+    // "Zeichen", "Kapitel", "Vorkommen" and "Mal" do not inflect
+    de: ['{{value}} chars', 'At most {{count}} characters', 'New password must be at least', 'Password must be at least', '{{count}} chapters',
+        'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)', 'looked through your past answers {{count}} times'],
+    // "cours", "mois" and "fois" are plural already
+    fr: ['{{count}} courses', 'Writing search words for {{count}} courses', '{{count}} months'],
+    // a loanword (le flashcard, i file) is invariable
+    it: ['You reviewed {{count}} flashcards', 'Building from {{count}} files', '{{count}} files', 'One loop,', 'A message may carry at most',
+        'Attach at most', 'Reading {{count}} files'],
+    // "uur" and "jaar" stay singular after a number
+    nl: ['{{count}} hours or less', '{{count}} years'],
+    // "części" is the genitive singular and plural alike
+    pl: ['from {{count}} decks', '{{read}} of {{count}} parts read', 'At most {{max}} topics at a time. Make the rest afterwards.$',
+        '{{earned}} of {{total}} points$'],
+    // a label with a colon, a "×", or a count beside another number
+    ar: ['{{count}} items ', '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{rows}} of {{max}} events',
+        '{{value}} / {{value2}} cards met'],
+    // the -ання neuters (завдання, читання, посилання, питання)
+    uk: ['{{count}} links found', '{{label}}: {{count}} links found', '{{count}} questions', 'Describe {{pending}} pictures',
+        'Generate {{count}} questions', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over', 'Each row is a band',
+        'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'read about {{count}} settings', '{{count}} items$', 'feed questions',
+        'Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.$',
+        '{{total}} reviews due in the next {{length}} days, and {{beyond}} after that.$', '{{total}} reviews due in the next {{length}} days.$'],
+    // a verb that is one form for one and many
+    cs: ['{{count}} kept, because you studied or edited them'],
+    sv: ['{{count}} are a kind of file that does not sync'],
+};
+for (const [base, locs] of Object.entries(SAME_IN)) for (const loc of locs.split(' ')) (SAME_BY_DESIGN[loc] ??= []).push(base);
 
-/** Words that are the same after 1 and after 3 in that language, so a flat
- *  pair whose translation counts one of them is the language, not a lapse. Only
- *  right after the number: "listade dokument {{count}} gång" counts "gång".
- *  Swedish neuters ending in a consonant take no plural ending (ett kort, tre
- *  kort); Czech "sekce", "konverzace" and the -ní neuters (opakování, hlášení,
- *  vydání) read the same in the singular and the plural, as do "starší", the
- *  multiplier "×" and the adverb "-krát" ("3krát"). */
+/** Words that are the same after 1 and after 3 in that language: Swedish neuters ending in a consonant (ett kort,
+ *  tre kort); Czech "sekce", "konverzace", the -ní neuters, "starší", "×" and "-krát" ("3krát"). Only right after
+ *  the number: "listade dokument {{count}} gång" counts "gång". */
 const SAME_WORD = {
     sv: /\}\}\s(kort|flashkort|ord|svar|poäng|avsnitt|dokument|tecken|år|objekt|försök|kapitel|resultat)(?!\p{L})/u,
     cs: /\}\}\s(sekce|konverzace|opakování|hlášení|vydání|starší)(?!\p{L})|\}\}(krát|×)/u,
@@ -308,6 +243,7 @@ for (const loc of [...locales, 'en']) {
             `${loc}: what a reader sees for 3 is not what they see for 1`,
             flat.map((b) => `${b} → "${d[`${b}_${rules.select(3)}`]}"`),
         );
+        assert(exempt.every((p) => bases.some((b) => exemptBy(b, p))), `${loc}: no exception names a text that is gone`, exempt.filter((p) => !bases.some((b) => exemptBy(b, p))));
     }
 }
 

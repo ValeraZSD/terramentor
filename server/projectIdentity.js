@@ -37,6 +37,9 @@ const ATTEMPTS = 3;
 const ATTEMPT_TIMEOUT_MS = 20_000;
 const TOTAL_BUDGET_MS = 45_000;
 
+/** A name of this many words is a wish ("I want to learn guitar for a wedding"), not a title. */
+const WISH_MIN_WORDS = 5;
+
 const words = (text) => String(text || '').match(/\p{L}[\p{L}\p{N}'’-]*/gu) || [];
 
 /** Markdown and quoting a name or description must not carry. */
@@ -121,6 +124,76 @@ export function cleanProposedDescription(raw, lang) {
     if (words(t).length < 4) return null;
     if (!inLanguage(t, lang)) return null;
     return t;
+}
+
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu;
+/** Case, spacing and sentence marks do not make other words ("C#" and "C" are). */
+const plain = (text) => ` ${String(text || '').normalize('NFKC').toLowerCase().replace(/(?:(?!#)[\s\p{P}])+/gu, ' ').trim()} `;
+/** Does `text` hold `part`, whole words of it (a script written without spaces has none to be whole)? */
+const holds = (text, part) => plain(text).includes(part.search(UNSPACED) >= 0 ? plain(part).trim() : plain(part));
+
+/** Is a typed name a wish? Words as each script divides them, also where none are spaced. */
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+const isWish = (name, least = WISH_MIN_WORDS) => [...segmenter.segment(name)].filter(s => s.isWordLike).length >= least;
+
+/**
+ * The description of a course whose name or goal the model rewrote: the
+ * rewrite, then what the learner typed, word for word, on a line of its own.
+ * Every later call reads the goal from here, and a rewrite can drop the one
+ * detail that mattered.
+ *
+ * `typedName` is a name the learner wrote (not one filled in from a file); it
+ * counts as their words when it was replaced and was a wish, not a title.
+ * Words the rewrite or the name already holds are not said twice. Readers of a
+ * goal cut it at DESCRIPTION_MAX_CHARS, so when both do not fit the learner's
+ * stand alone, and when a wish hides the end of a goal that fits alone, the goal is first.
+ */
+export function withLearnerWords({ rewrite = '', typed = '', typedName = '', name = '' } = {}) {
+    const goal = typed.trim();
+    const wish = typedName.trim() !== name && isWish(typedName) && !holds(goal, typedName) ? typedName.trim() : '';
+    const own = [wish, wish && holds(wish, goal) ? '' : goal].filter(Boolean);
+    if (goal.length <= DESCRIPTION_MAX_CHARS && own.join('\n').length > DESCRIPTION_MAX_CHARS) own.reverse();
+    if (!rewrite) return own.join('\n');
+    const missing = own.filter(text => !holds(rewrite, text) && plain(text) !== plain(name));
+    if (!missing.length) return rewrite;
+    const both = `${rewrite}\n\n${missing.join('\n')}`;
+    return both.length <= DESCRIPTION_MAX_CHARS ? both : own.join('\n');
+}
+
+/** @param {string|null|undefined} text */
+const sentences = (text) => String(text || '').split(/\n+|(?<=[.!?؟।۔])\s+|(?<=[。！？])/u).map(t => t.trim()).filter(Boolean);
+
+/**
+ * The learner's own words in a course whose goal was edited: what they typed
+ * at first (`asked`) and is still there, then what `goal` says that `was`, the
+ * text before the edit, did not. A sentence the app wrote stays the app's until
+ * its words are changed, also with more written after it. A new name counts when
+ * it is a wish, in place of a wish the old one held; a title takes nothing back.
+ */
+export function wordsAfterEdit({ goal = '', name = '', was = '', asked = '', wasName = name }) {
+    let added = goal;
+    for (const t of sentences(was)) {
+        if (!isWish(t, 3) || holds(asked, t)) continue;
+        // As written first: the other form turns "！" into a mark that ends no sentence here.
+        for (const form of [added, added.normalize('NFKC')]) {
+            const rest = form.replace(opening(t), '\n');
+            if (rest !== form) { added = rest; break; }
+        }
+    }
+    const wish = name !== wasName && isWish(name);
+    const before = wish ? `${wasName}\n${was}` : was;
+    const own = [
+        ...sentences(asked).filter(t => holds(`${name}\n${goal}`, t) || !holds(before, t)),
+        ...sentences(added).map(t => t.replace(/^[\s,.;:!?…،؛؟।，。、；：！？]+/u, '')).filter(t => t && !holds(was, t)),
+    ];
+    if (wish && !holds(own.join('\n'), name)) own.unshift(name.trim());
+    return own.join('\n');
+}
+
+/** The words of `text` where they open a sentence or a line, whatever their case, spacing and marks. @param {string} text */
+function opening(text) {
+    const words = plain(text).trim().split(' ').map(w => w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('(?:(?!#)[\\s\\p{P}])+');
+    return new RegExp(`(?<=(?:^|[.!?؟।۔。！？\\n])[\\s\\p{P}]*)${words}${text.search(UNSPACED) >= 0 ? '' : '(?![\\p{L}\\p{M}\\p{N}#])'}`, 'giu');
 }
 
 const asBool = (v) => (v === true || v === 'true') ? true : (v === false || v === 'false') ? false : null;

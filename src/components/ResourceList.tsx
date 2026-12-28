@@ -23,6 +23,7 @@ import { MenuItem } from './ui/Popover';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { useDragA11y, useDragKeyboard, useMovedSay, resourceTitle } from '../hooks/useDragA11y';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton, IconLink } from './ui/Button';
 import { TextInput } from './ui/Field';
 import ProgressBar from './ui/ProgressBar';
@@ -454,12 +455,12 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
               })}
             </div>
           </div>
-          <div className="flex justify-end gap-2">
+          <ActionLine end>
             <Button variant="quiet" onClick={() => setShowExpandedAdd(false)}>{tr("Cancel")}</Button>
             <Button variant="primary" onClick={handleExpandedAdd} disabled={!addTitle.trim()}>
               {tr("Add Resource")}
             </Button>
-          </div>
+          </ActionLine>
         </div>
       )}
 
@@ -548,10 +549,10 @@ export default function ResourceList({ nodeId }: { nodeId: number }) {
                         );
                       })}
                     </div>
-                    <div className="flex justify-end gap-2">
+                    <ActionLine end>
                       <Button variant="quiet" onClick={cancelEdit}>{tr("Cancel")}</Button>
                       <Button variant="primary" onClick={saveEdit}>{tr("Save")}</Button>
-                    </div>
+                    </ActionLine>
                   </div>
                 ) : (
                   /* Delete confirmation */

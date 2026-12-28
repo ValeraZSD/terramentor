@@ -92,7 +92,9 @@ other limits.
     (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
     the model writes from each topic's *title* (and, while a course is being created, the
-    one-line description the AI has just written for it), never your notes or documents, to
+    one-line description the AI has just written for it), aimed by the course's goal (the
+    level, the exam or the use it names; the model is told to put nothing about you in a
+    query), never from your notes or the text of your documents, to
     DuckDuckGo, Wikipedia and GitHub, plus your own SearXNG if you configured one, plus any
     hosted search engine whose API key you saved in Settings (Tavily, Brave, Jina: see "Web
     search for answers"; a host is reached only if its key is saved).
@@ -142,6 +144,8 @@ other limits.
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
+    Also when you press **Search** for a picture to make cards from, described under "Pictures
+    found for covered cards".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -441,7 +445,7 @@ other limits.
     start at login, window mode, restore a library, and, while a password is set, download or
     install an update) or
     change where the app sends requests (the model connections and addresses, the models each
-    job runs on, the search address, the hosted search keys, the embeddings provider, the
+    job runs on, the search address and its test, the hosted search keys, the embeddings provider, the
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
     needs the password. With no password, whoever is in (a connected device, the owner's
     Tailscale) may also connect or remove devices: no password means the owner trusts
@@ -749,6 +753,9 @@ other limits.
   (`server/isolatedProcess.js`), so other imports and Office text extraction wait for it. A
   reader ends itself if the app stops first, which matters on Linux and macOS,
   where a child process outlives its parent (`tools/anki-gates.mjs`).
+  A picture's masks can be SVG files. They are read as data and never drawn, with limits on
+  their size, elements and outline points, for one file and for a deck
+  (`server/ankiCovers.js`, `tools/anki-covers-gates.mjs`).
   Archive entry names are never used as filesystem paths — media files and vault originals are
   stored under the SHA-256 of their own bytes.
 
@@ -822,12 +829,14 @@ These are the edges of what the app can promise, and what to do at each one.
 - **A course downloaded to a device can be read on that device.** Its text, cards, questions
   and what you have answered in it are kept in that browser's storage, not encrypted, so that
   they open while the computer cannot be reached. Your files, chats, keys and model
-  connections are not part of a download (`server/offlineCopy.js` lists what is). With a
+  connections are not part of a download (`server/offlineCopy.js` lists what is). The app on a
+  phone's Home Screen downloads every active course by itself, unless **Automatic downloads** is
+  off in Settings → Library & about → Downloads on that phone. With a
   password set, a device that signs out deletes its downloaded courses. One that is signed out
   from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
   it when it next reaches the computer: from then on its courses stay shut until someone signs
-  in there, and until then they open without the password. So lock the phone, and remove a
-  downloaded course from a device you lend or sell.
+  in there, and until then they open without the password. So lock the phone. Before you lend or
+  sell a device, turn **Automatic downloads** off on it and remove its downloaded courses.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -985,7 +994,7 @@ Docker and git installs are shown the command to run instead (see below).
   and then, by HTTP Range requests, only
   the files that changed, from the release's zip on `github.com/<owner>/<repo>/releases/download/`
   (GitHub redirects the bytes to its file host). Between two releases that is typically a few
-  megabytes of a ~120 MB zip. A server that refuses ranges gets the whole zip instead, resumed
+  megabytes of a ~160 MB zip. A server that refuses ranges gets the whole zip instead, resumed
   after a cut. The `User-Agent` names the app and its version, as for the check.
 - **Each press asks again first.** "Download" and "Restart to update" each repeat the check
   above once (the same single GET, at most one a minute however often it is pressed), so the
@@ -1392,6 +1401,32 @@ The assistant can show a real photo in an answer when the look of something is t
   it only when you ask for a part to be shown. The marks belong to
   the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
+## Pictures found for covered cards
+
+Cards can hide the parts of a picture and ask for them. The picture is your own file, or one you
+look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
+
+- **Only when you press Search.** The field starts with the topic's title; nothing is sent before
+  the press. The searches made are shown over the results.
+- **With a model connected, it words the search** (`server/pictureSearches.js`). Your words and the
+  course, section and topic titles go to the model you connected, which answers with up to three
+  short English searches. Without one, or when it does not answer in 20 seconds, your own words are
+  searched for, once with "diagram" behind them. No model picks a picture.
+- **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. For each
+  search the same address is asked up to three times: for files named after the words, then the
+  names once more, less strictly, then the full search, and no more once enough fit. When the
+  archive is too busy to answer, the start of a file's name is looked up instead, and the search is
+  asked again only when that finds nothing. The pictures shown, at most 12, are fetched one at a
+  time without the pause a course's photos keep.
+- **What it sends.** Those searches, with the archive's search operators taken out, at most 120
+  characters each, and your IP, as a browser would. The labels on each picture are counted on
+  this computer.
+- **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
+  itself. One you make cards of is stored in the library with its author, licence and source page,
+  each checked again when the cards are saved: a picture that is not free, or names no author where
+  its licence asks for one, makes no card.
+
 ## Talk with the tutor
 
 A Labs feature: a spoken conversation about one topic of a course, in the assistant
@@ -1411,7 +1446,7 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   that can follow it, send sound or go on after a pause: another device signed in to the library
   sees that a talk runs and can end it, and cannot listen in or start the microphone again.
 - **What it sends.** Your microphone, as 16 kHz audio, from the moment a talk starts until you
-  pause it, end it or switch the microphone off (silence is sent now and then while it is off, to
+  pause it, end it, sign out or switch the microphone off (silence is sent now and then while it is off, to
   keep the link); anything you type into the talk; and, as text, what the tutor is told of the
   topic: the course's name, goal and language; the topic's title, description, Overview and the
   topics it sits under; its subtopics with their descriptions and the notes filed under it; the
@@ -1754,6 +1789,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
+   words in the field only.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
@@ -1893,7 +1930,7 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+config sets that option, so it was not reachable). For 2.0.0: `parse5` 7.3 → 8.1.1 through
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`

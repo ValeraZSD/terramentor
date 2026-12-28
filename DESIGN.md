@@ -101,6 +101,8 @@ is drawn, and a variable declared on `:root` would have kept the app's colour.
 Marks drawn on a photo are the one thing no theme changes: the photo is the
 same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
 (its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+A cover on a picture card is the same: the part asked for is `--photo-mark` with a
+"?" in the dark rim, the others are the pale `--cover` with a `--cover-edge` line.
 
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
@@ -157,7 +159,8 @@ Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
 `rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
 field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
 a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
-`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
+`Stepper` arrows (inside its 44px box), half-height colour swatches (36px) and
+the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 
 ## Components
 
@@ -171,7 +174,7 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |
 | `Field`, `TextInput`, `TextArea`, `PasswordInput` | text entry; every key or password is `PasswordInput` | |
-| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem | a dialog's foot (`DialogFooter`) |
+| `ActionLine` | buttons on a line of their own: they fill and share a narrow line, and keep their own width from 30rem, at the start or (`end`) the end. A button that stops short of its column fails `tools/axe-gates.mjs` | a dialog's foot (`DialogFooter`) |
 | `ColorField` | every colour choice | |
 | `Chip`, `ChipLink` | a small label or filter | a button's job |
 | `MenuPopover` + `MenuItem`, `PanelPopover` | a menu of actions, a panel over the page | a dialog's job |
@@ -213,6 +216,15 @@ but only when it goes wrong: say it then, once. Only when they ask: one press aw
   the pairs it is drawn on to `tools/design-system-gates.mjs` (or a
   `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
   then measures its pairs in every theme.
+- Do say a failure in three parts: what did not happen ("Your course isn't
+  finished yet"), why in one plain sentence, and the one button that helps,
+  with "Try again" beside a fix made elsewhere
+  (`failureReason` and `failureFix` in `src/utils/failureCause.ts`). A failure
+  is amber; red is for deleting, and for the small dot of a connection that
+  does not answer. Paused, closed or offline is not a failure
+  and raises no alarm.
+- Don't put a status code, an address, a model's raw reply or `e.message` on a
+  screen (`failureText`): they wait under a closed "Technical details".
 - Don't use a status colour for decoration, or the accent for anything that is
   not the action, the choice or a link.
 - Don't hide a theme decision in a component: if it needs `dark:`, it needs a

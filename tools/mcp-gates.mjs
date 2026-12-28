@@ -964,6 +964,12 @@ async function driveView(html, toolResult, callTool, { frameFocused, locale } = 
     return { window, doc, sent, until, press, calls, contexts, close: () => window.close() };
 }
 
+/** Runs `use` on a view of its own, and closes the view whatever happens. */
+async function withView(args, use) {
+    const view = await driveView(...args);
+    try { return await use(view); } finally { view.close(); }
+}
+
 // ---------------------------------------------------------------------------
 console.log('\n--- the views: a check and a review in the host\'s window ---');
 {
@@ -1521,9 +1527,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const viewTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 0)').run(viewPid, 'Lenses').lastInsertRowid);
     for (const n of [1, 2]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, ?, '2026-01-05T09:00:00.000Z')").run(viewTopic, `Lens fact ${n}?`, `LENS-${n}`);
     const reviewOpened = await hostCall('review_cards', { project: String(viewPid) });
-    const reviewView = await driveView(viewHtmlOf.review_cards, reviewOpened, hostCall);
-    try {
-        const { doc, until, press, calls, contexts } = reviewView;
+    await withView([viewHtmlOf.review_cards, reviewOpened, hostCall], async ({ doc, until, press, calls, contexts }) => {
         const ratings = [];
         for (let n = 0; n < 6 && await until(() => doc.querySelector('[data-focus="reveal"], .outcome-title')); n++) {
             if (doc.querySelector('.outcome-title')) break;
@@ -1545,9 +1549,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok('Undo on the done screen names the rating it takes back, and the model hears the reopened counts',
             typeof undoArgs.presentationId === 'string' && undoArgs.presentationId.length > 0 && reopened.rated === 2 && reopened.done === false,
             JSON.stringify({ undoArgs, contexts: contexts().map(c => c.params?.structuredContent) }));
-    } finally {
-        reviewView.close();
-    }
+    });
     const closeFromReview = await hostCall('check_complete', { sitting: rs });
     ok('a review session has no way to complete a topic', isErr(closeFromReview) && db.prepare('SELECT status FROM nodes WHERE id = ?').get(carded).status !== 'completed');
 
@@ -1573,9 +1575,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         return answerWith({});
     };
     const stubOpen = { result: { _meta: { 'terramentor/sitting': 'stub-review-sitting' } } };
-    const reviewKeys = await driveView(viewHtmlOf.review_cards, stubOpen, stubReview, { frameFocused: true });
-    try {
-        const { window: win, doc, until, calls } = reviewKeys;
+    await withView([viewHtmlOf.review_cards, stubOpen, stubReview, { frameFocused: true }], async ({ window: win, doc, until, calls }) => {
         await until(() => doc.querySelector('.card-front'));
         ok('the first card is where focus lands when it appears, while the frame has the keyboard', doc.activeElement?.classList.contains('card'), doc.activeElement?.outerHTML.slice(0, 80));
         ok('the view is not one live region: its screen is rebuilt on every rating and would be read out whole each time',
@@ -1598,39 +1598,31 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         doc.querySelector('[data-focus="rate-good"]').click();
         await until(() => doc.querySelector('.card-front')?.textContent === 'Second front');
         ok('after a rating, focus goes to the new card instead of the page', doc.activeElement?.classList.contains('card'), doc.activeElement?.outerHTML.slice(0, 80));
-    } finally {
-        reviewKeys.close();
-    }
+    });
 
     // A rating that cannot be taken back says why, in the learner's language.
     for (const [reason, expected] of [['deleted', 'Deze kaart is sindsdien verwijderd, dus die beoordeling blijft staan.'],
         ['reviewed_since', 'Deze kaart is sindsdien opnieuw herhaald, dus die beoordeling blijft staan.']]) {
         stubNext = 0;
-        const keptView = await driveView(viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'nl' } } },
-            (name, args) => (name === 'review_undo' ? answerWith({ kind: 'review', undone: false, reason, message: 'x' }) : stubReview(name, args)), { frameFocused: true });
-        try {
+        await withView([viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'nl' } } },
+            (name, args) => (name === 'review_undo' ? answerWith({ kind: 'review', undone: false, reason, message: 'x' }) : stubReview(name, args)), { frameFocused: true }], async (keptView) => {
             await keptView.until(() => keptView.doc.querySelector('[data-focus="undo"]'));
             keptView.doc.querySelector('[data-focus="undo"]')?.click();
             await keptView.until(() => keptView.doc.querySelector('.notice'));
             ok(`an Undo refused because the card was ${reason === 'deleted' ? 'deleted' : 'rated again'} since says so`,
                 keptView.doc.querySelector('.notice')?.textContent === expected, keptView.doc.querySelector('.notice')?.textContent ?? 'no notice');
-        } finally {
-            keptView.close();
-        }
+        });
     }
 
     // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),
     // so the view says the wait in the learner's language, never as "<9m".
     for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후에 다시 나와요/], ['fa', /2 (?=[^۰-۹]*$).*9 دقیقه/]]) {
         const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
-        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: 'in 9 minutes', readyInGap: { unit: 'minutes', n: 9 } } }));
-        try {
+        await withView([viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: 'in 9 minutes', readyInGap: { unit: 'minutes', n: 9 } } })], async (waitingView) => {
             await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
             const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';
             ok(`cards still being learned: when they come back is said in words (${language})`, expected.test(said), said);
-        } finally {
-            waitingView.close();
-        }
+        });
     }
 
     // An app of another version: an interval is text and there is no `finished`.
@@ -1668,9 +1660,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         }
         return answerWith({});
     };
-    const checkKeys = await driveView(viewHtmlOf.mastery_check, { result: { _meta: { 'terramentor/sitting': 'stub-check-sitting' } } }, stubCheck, { frameFocused: true });
-    try {
-        const { doc, until, calls } = checkKeys;
+    await withView([viewHtmlOf.mastery_check, { result: { _meta: { 'terramentor/sitting': 'stub-check-sitting' } } }, stubCheck, { frameFocused: true }], async ({ doc, until, calls }) => {
         await until(() => doc.querySelector('.sequence'));
         ok('the first question is where focus lands when it appears, while the frame has the keyboard',
             doc.activeElement?.classList.contains('question'), doc.activeElement?.outerHTML.slice(0, 120));
@@ -1724,23 +1714,17 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         const blockRing = /\[tabindex="-1"\]:focus-visible\s*\{([^}]*)\}/.exec(viewCss)?.[1] ?? '';
         ok('the ring after a key is the app\'s ring and stands clear of the block',
             /outline:\s*2px solid var\(--tm-ring\)/.test(blockRing) && Number(/outline-offset:\s*(\d+)px/.exec(blockRing)?.[1] ?? 0) >= 4, blockRing.trim());
-    } finally {
-        checkKeys.close();
-    }
+    });
 
     // A language written right to left turns the whole view round; the course's
     // own text keeps the direction it is written in.
     const appRtl = /const RTL = new Set\(\[([^\]]*)\]\)/.exec(readFileSync(join(repoRoot, 'src', 'i18n', 'index.ts'), 'utf8'))[1].match(/[a-z]+/g);
     const shipped = readdirSync(join(repoRoot, 'src', 'locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
     const directions = {};
-    await Promise.all(shipped.map(async (locale) => {
-        const v = await driveView(viewHtmlOf.review_cards, answerWith({}), async () => answerWith({}), { locale });
-        directions[locale] = v.doc.documentElement.dir;
-        v.close();
-    }));
-    const turned = shipped.filter(l => directions[l] === 'rtl');
+    await Promise.all(shipped.map(locale => withView([viewHtmlOf.review_cards, answerWith({}), async () => answerWith({}), { locale }],
+        ({ doc }) => { directions[locale] = doc.documentElement.dir; })));
     ok('a view is laid out right to left in the languages the app is, and left to right in every other',
-        turned.length >= 3 && shipped.every(l => directions[l] === (appRtl.includes(l) ? 'rtl' : 'ltr')), JSON.stringify(directions));
+        Object.values(directions).filter(d => d === 'rtl').length >= 3 && shipped.every(l => directions[l] === (appRtl.includes(l) ? 'rtl' : 'ltr')), JSON.stringify(directions));
     const rule = (file, name) => new RegExp(`const ${name} = (.*);`).exec(readFileSync(join(repoRoot, ...file), 'utf8'))?.[1];
     ok('the views tell words from markup as the app does', ['RTL_LETTER', 'NOT_WORDS', 'INLINE_TAG'].every(n => rule(['mcp', 'views', 'bridge.js'], n) && rule(['mcp', 'views', 'bridge.js'], n) === rule(['src', 'utils', 'direction.ts'], n)));
     ok('no rule of the views names a left or a right side', !/text-align:\s*(left|right)|(margin|padding|border)-(left|right)|[\s;{](left|right):/.test(readFileSync(join(repoRoot, 'mcp', 'views', 'view.css'), 'utf8')));
@@ -1758,9 +1742,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         }
         return answerWith({});
     };
-    const rtlCheck = await driveView(viewHtmlOf.mastery_check, { result: { _meta: { 'terramentor/sitting': 'stub-rtl' } } }, mixedCheck, { locale: 'ar' });
-    try {
-        const { doc, until, press } = rtlCheck;
+    await withView([viewHtmlOf.mastery_check, { result: { _meta: { 'terramentor/sitting': 'stub-rtl' } } }, mixedCheck, { locale: 'ar' }], async ({ doc, until, press }) => {
         await until(() => doc.querySelector('.sequence'));
         ok('a title half in each script takes the view\'s side, not its first letter\'s', doc.querySelector('.title bdi')?.dir === 'rtl', doc.querySelector('.title')?.outerHTML);
         ok('a Hebrew question and its steps read right to left', doc.querySelector('.stem')?.dir === 'rtl' && doc.querySelector('.step-text')?.dir === 'rtl', doc.querySelector('.question')?.outerHTML);
@@ -1775,9 +1757,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         ok('an ordering read right to left has its arrows the same way', /ראשון ← שני/.test(items[0]?.textContent ?? '') && !/→/.test(items[0]?.textContent ?? ''), items[0]?.textContent);
         ok('a sum in an answer is left to right', items[1]?.querySelector('bdi')?.dir === 'ltr' && items[1]?.querySelector('bdi')?.textContent === '3 + 4', items[1]?.outerHTML);
         ok('an Arabic percentage keeps its sign on the right', doc.querySelector('.outcome')?.textContent.includes('\u200e50%'), doc.querySelector('.outcome')?.textContent);
-    } finally {
-        rtlCheck.close();
-    }
+    });
 
     // The review list counts its own questions: a score judged on 4 of the 5
     // asked still lists 5, and the fifth is "5 of 5".

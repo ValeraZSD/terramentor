@@ -3,6 +3,7 @@ import { api } from '../../api';
 import QuestionStem from '../QuestionStem';
 import AnswerInput from '../answer/AnswerInput';
 import { answerIsComplete } from '../answer/formats';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { TextArea } from '../ui/Field';
@@ -18,7 +19,7 @@ import { useServerDown } from '../../hooks/useServerDown';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { motionReduced } from '../../utils/accessibility';
-import { UncheckedNote } from '../ConnectionLine';
+import { UncheckedNote } from '../AnswerNotes';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useItemReports, useReportOn } from '../../utils/itemReportStore';
 import { ExplainMarking, FeedLessonCard, QuizQuestion } from '../../types';
@@ -140,11 +141,11 @@ export function PreQuestions({ card, onDone }: { card: FeedLessonCard; onDone: (
                     flagAbove={!!loneRef}
                 />
             ))}
-            <div className="mt-4 flex justify-end">
+            <ActionLine end className="mt-4">
                 <Button variant="primary" onClick={finish} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                     {given > 0 ? t("Read the part") : t("Skip to the part")}
                 </Button>
-            </div>
+            </ActionLine>
         </section>
     );
 }
@@ -378,7 +379,7 @@ export function ExplainBack({ feedItemId, onVerdict }: {
                     disabled={busy}
                 />
                 {failure}
-                <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                <ActionLine end className="mt-3">
                     {phase === 'ask' ? (<>
                         <Button key="idk" size="md" disabled={busy || down} onClick={e => answer(true, e)}>
                             {t("I don't know")}
@@ -391,7 +392,7 @@ export function ExplainBack({ feedItemId, onVerdict }: {
                             {phase === 'again' ? t("Check again") : t("Check my explanation")}
                         </Button>
                     )}
-                </div>
+                </ActionLine>
             </>)}
             {/* Marked weak on what the learner wrote, the part itself may be
                 what is wrong: a rare side road, last. Not after "I don't know",

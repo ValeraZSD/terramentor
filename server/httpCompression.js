@@ -49,6 +49,9 @@ export function compressJson() {
                 return original(body);      // circular / BigInt: let express report it
             }
             const raw = Buffer.from(text ?? 'null', 'utf8');
+            // For a page that shows how much of it has come. The length on the
+            // wire says nothing of that: the page reads it unpacked.
+            if (res.locals?.sayLength) res.setHeader('X-Body-Length', String(raw.length));
             const wants = acceptedEncodings(req).includes('gzip');
             if (!wants || raw.length < MIN_COMPRESS_BYTES || res.getHeader('Content-Encoding')) {
                 res.setHeader('Content-Type', 'application/json; charset=utf-8');
