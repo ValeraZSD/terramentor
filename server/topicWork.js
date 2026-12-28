@@ -9,6 +9,7 @@
 // it (`emptiedAbove`) unless it holds something of its own.
 
 import { hasExplainBack } from './lessonPrompts.js';
+import { hasLessonRating } from './lessonRatings.js';
 import { k, keyed } from './clientError.js';
 import { MATERIAL_MIN_CHARS } from './curriculumSchema.js';
 import { statementCache } from './statements.js';
@@ -37,8 +38,8 @@ const WORK_SQL = `
  * @param {number} nodeId
  */
 export function hasTopicWork(nodeId) {
-    // Explain-backs: lessonPrompts.js owns that table.
-    return !!prep(WORK_SQL).get({ id: nodeId })?.work || hasExplainBack(nodeId);
+    // Explain-backs and ratings: lessonPrompts.js and lessonRatings.js own those tables.
+    return !!prep(WORK_SQL).get({ id: nodeId })?.work || hasExplainBack(nodeId) || hasLessonRating(nodeId);
 }
 
 // What a phase or section can hold besides its rows: material (note rows, or an
