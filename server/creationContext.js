@@ -46,14 +46,16 @@ export function saveCreationContext(projectId, { name, goal, asked, notes, files
 }
 
 /**
- * New notes for a goal edited after the stop; the files and the size stand.
+ * New notes for a goal edited after the stop; the files and the size stand,
+ * the parts the learner ticked for the old goal do not.
  * @param {number} projectId
  * @param {{ name: string, goal: string, asked: string, notes: string }} context
  */
 export function saveNotes(projectId, { name, goal, asked, notes }) {
     db.prepare(`
         INSERT INTO creation_context (project_id, name, goal, asked, notes) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(project_id) DO UPDATE SET name = excluded.name, goal = excluded.goal, asked = excluded.asked, notes = excluded.notes
+        ON CONFLICT(project_id) DO UPDATE SET name = excluded.name, goal = excluded.goal, asked = excluded.asked, notes = excluded.notes,
+            parts = CASE WHEN name = excluded.name AND goal = excluded.goal THEN parts ELSE json_remove(parts, '$.picked') END
     `).run(projectId, name, goal, asked, String(notes || '').slice(0, NOTES_MAX_CHARS));
 }
 

@@ -529,7 +529,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     let ticked; // the learner's answer, asked for once a course
 
     const run = {
-        send, finish, adopt, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        send, finish, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        adopt(id, projectName) {
+            adopt(id, projectName);
+            if (ticked) savePicked(id, ticked); // answered before the project was made
+        },
         signal: abortController.signal,
         // Whether a run that fails marks its project unfinished. A
         // continuation of a project with nothing missing must not.
