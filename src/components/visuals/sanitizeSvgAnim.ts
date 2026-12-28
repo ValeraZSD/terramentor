@@ -231,8 +231,22 @@ const readCssEscapes = (css: string) => css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n
     const code = parseInt(hex, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
 });
-/** Nobody draws with an address spelled in escapes: what holds one goes whole. */
-const hidesResource = (css: string) => css.includes('\\') && NAMES_RESOURCE.test(readCssEscapes(css));
+/**
+ * Does it name a resource only once its escapes are read? Nobody draws like
+ * that: what does goes whole. Read again until nothing is left to read, as a
+ * name the parser has decoded once may be written out and parsed again.
+ */
+const hidesResource = (css: string) => {
+    const named = (text: string) => text.split(NAMES_RESOURCE).length;
+    const plain = named(css);
+    for (let pass = 0; css.includes('\\'); pass++) {
+        const read = readCssEscapes(css);
+        if (read === css) return false;
+        if (named(read) > plain || pass > 8) return true;
+        css = read;
+    }
+    return false;
+};
 
 /** Attributes whose value a SMIL element may REWRITE: none that can navigate or run. */
 const isDangerousTarget = (attributeName: string | null) => {
@@ -400,7 +414,9 @@ function scopeStyles(svg: SVGSVGElement): void {
         for (const r of rules) {
             if (r.type === 7 /* KEYFRAMES_RULE */) {
                 const name = (r as CSSKeyframesRule).name;
-                if (!renamed.has(name)) renamed.set(name, `${name}-${scope}`);
+                // A quoted name may hold anything, a whole rule too.
+                const plain = /^[a-z_][\w-]*$/i.test(name) ? name : `kf${renamed.size}`;
+                if (!renamed.has(name)) renamed.set(name, `${plain}-${scope}`);
             }
         }
         return rules;
@@ -412,6 +428,8 @@ function scopeStyles(svg: SVGSVGElement): void {
         const out: string[] = [];
         for (let i = 0; i < style.length; i++) {
             const prop = style[i];
+            // So may a variable's, written in escapes.
+            if (/[^\w\-\u0080-\uffff]/.test(prop)) continue;
             let value = style.getPropertyValue(prop);
             // `--x` and a value with var() come back as they were written.
             if (hidesResource(value)) continue;
@@ -442,7 +460,10 @@ function scopeStyles(svg: SVGSVGElement): void {
         }
     }).filter(Boolean).join('\n');
 
-    sheets.forEach((style, i) => { style.textContent = stripExternalCss(emit(parsed[i])); });
+    sheets.forEach((style, i) => {
+        const css = emit(parsed[i]);
+        style.textContent = hidesResource(css) ? '' : stripExternalCss(css);
+    });
 
     if (renamed.size) {
         for (const css of inlineStyles(svg)) {

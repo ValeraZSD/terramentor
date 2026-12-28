@@ -247,6 +247,9 @@ section('SVG animation — a stylesheet reference to the drawing\'s own #id surv
     }
     const kept = run('<style>:root { --u: \\75rl(https://tracker.example/p); --w: \\69mage-set("https://tracker.example/p" 1x); --c: red } rect { fill: var(--c); stroke: var(--none, \\75 rl(https://tracker.example/p)) }</style><rect width="5" height="5"/>');
     check('a stylesheet value kept as written names no address either, and the rest of the sheet stays', !/tracker\.example/.test(kept) && kept.includes('var(--c)'), kept);
+    // A quoted keyframes name and an escaped variable name can hold a whole rule.
+    const named = run('<style>@keyframes "a{}body{background-image:\\\\75rl(https://tracker.example/p)}@keyframes b" { from { opacity: 0 } } rect { --a\\}body\\{fill\\:\\\\75rl\\(https\\:tracker.example\\): 1; fill: red }</style><rect width="5" height="5"/>');
+    check('…nor does a name that holds a rule', !/tracker\.example/.test(named) && named.includes('fill: red'), named);
     const label = run('<rect width="5" height="5" aria-label="\\alpha to \\beta" style="fill: red"/>');
     check('control: a backslash that names no address is kept', label.includes('\\alpha to \\beta'), label);
 }
