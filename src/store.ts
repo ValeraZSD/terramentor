@@ -20,6 +20,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
+import { endTalk } from './components/talk/talk';
 import { isolate } from './utils/direction';
 import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
@@ -41,6 +42,7 @@ import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
+import { coursesListed } from './offline/keepAll';
 import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
@@ -2274,6 +2276,9 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     logout: async () => {
+        // While this device may still say so; its microphone is off at once, and a server that
+        // does not answer holds the sign-out up for two seconds at most.
+        await Promise.race([endTalk(), new Promise(res => setTimeout(res, 2000))]);
         try { await api.logout(); } catch { /* best effort */ }
         closeCourses(true);
         void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
@@ -2284,7 +2289,10 @@ export const useStore = create<AppState>((set, get) => ({
     // Called when a protected request returns 401 mid-session (session expired or
     // the gate was switched on elsewhere) — flip to the locked screen.
     lockApp: () => {
-        if (get().authenticated) set({ authenticated: false, authEnabled: true });
+        if (!get().authenticated) return;
+        set({ authenticated: false, authEnabled: true });
+        // The lock screen has no End button.
+        void endTalk();
     },
 
     setAccentColor: async (hex) => {
@@ -2861,7 +2869,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
-            if (!here) noteLibrary(projects);
+            if (!here) { noteLibrary(projects); coursesListed(projects); }
             // The computer does not count the answers that still wait; the rows shown from this device do, so their counts stay until those are sent.
             const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);
