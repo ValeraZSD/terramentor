@@ -47,6 +47,7 @@ import CreationScene, { type SceneFrame } from './CreationScene';
 import { listFormat } from '../../utils/locale';
 import { ChangeParts, useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
+import PartsQuestion, { untilTime } from './PartsQuestion';
 import RunDetails from './RunDetails';
 import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
 import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } from './sceneState';
@@ -209,6 +210,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [going, setGoing] = useState<Going>('open');
     /** The Outline over the sea: open, or open at one phase. */
     const [details, setDetails] = useState<boolean | string>(false);
+    /** The parts the run asks about, open: by itself once the screen stands there, and from its button. */
+    const [choosing, setChoosing] = useState(true);
+    const { question } = run;
+    useEffect(() => { if (question?.id) setChoosing(true); }, [question?.id]);
     const open = going === 'open';
     const held = open || going === 'pressed';
     const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
@@ -358,6 +363,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+    } else if (live && question) {
+        now = t("Which parts should it teach?");
+        meta = t("Goes on by itself at {{time}}", { time: untilTime(question) });
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
@@ -530,7 +538,9 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
+                                {landing ? foot === 'finished-study' && study : question ? (
+                                    <Button variant="primary" size="lg" className={ACTION} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>
+                                ) : creditUrl || thenAgain ? (
                                     <>
                                         {thenAgain}
                                         {helps}
@@ -571,6 +581,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             </div>
 
             {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
+            {question && choosing && open && covered && <PartsQuestion key={question.id} runKey={run.key} question={question} onClose={() => setChoosing(false)} />}
         </div>
     ), document.body);
 }
