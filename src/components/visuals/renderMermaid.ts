@@ -1,5 +1,5 @@
 import type { VisualRenderer } from './registry';
-import { sanitizeMermaid, inertMermaidSvg, mermaidAsksForPicture, MERMAID_SECURE_KEYS, MERMAID_DOMPURIFY } from './sanitizeMermaid';
+import { diagramKind, sanitizeMermaid, inertMermaidSvg, mermaidAsksForPicture, MERMAID_SECURE_KEYS, MERMAID_DOMPURIFY } from './sanitizeMermaid';
 import { mermaidThemeVariables } from './mermaidTheme';
 import { themeDiagramColours } from './mermaidColours';
 
@@ -57,6 +57,7 @@ const COMPACT = { wrappingWidth: 84, minNodeWidth: 48, nodeSpacing: 6, rankSpaci
  * makes them all flat, on a narrow card every one is (`always`).
  */
 function flatQuestions(src: string, always = false): string {
+    if (!/^(?:flowchart|graph)\b/.test(diagramKind(src))) return src;
     const question = /(\w)\{("[^"]*")\}(?!\})/g;
     const long = [...src.matchAll(question)].some(q => q[2].length > 14);
     return always || long ? src.replace(question, '$1{{$2}}') : src;

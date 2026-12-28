@@ -216,11 +216,19 @@ function diagramStart(lines: string[]): number {
     return lines.length;
 }
 
+/** The line that names the diagram's kind (`flowchart TD`), past frontmatter and comments. */
+export function diagramKind(src: string): string {
+    const lines = src.split(/\r?\n/);
+    return (lines[diagramStart(lines)] ?? '').trim();
+}
+
 /** The names a diagram gives its boxes: its words outside labels, on lines that are not styling. */
 function drawnIds(lines: string[]): Set<string> {
     const ids = new Set<string>();
+    // In a class diagram `class Animal` draws a box; elsewhere `class` gives one a colour.
+    const styling = lines[0]?.trim().startsWith('classDiagram') ? /^\s*(?:style|classDef|cssClass)\s/ : /^\s*(?:style|classDef|linkStyle|class)\s/;
     for (const line of lines) {
-        if (/^\s*(?:style|classDef|linkStyle|class)\s/.test(line)) continue;
+        if (styling.test(line)) continue;
         const bare = line.replace(/"[^"]*"/g, ' ').replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|/g, ' ').trim();
         // `subgraph Two words` is a title with no name.
         if (/^subgraph\s+\S+\s+\S/.test(bare)) continue;

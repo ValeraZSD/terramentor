@@ -1,5 +1,6 @@
 import { HUE_WORDS, SERIES_SEED, mixColors, parseColor, rgbToHex, type Rgb, type VisualPalette } from './palette';
 import { nodeTone, strongHue } from './mermaidTheme';
+import { diagramKind } from './sanitizeMermaid';
 
 /**
  * Colour a diagram's author chose, drawn in the theme it is read in.
@@ -46,11 +47,12 @@ function themedStyle(style: string, palette: VisualPalette): string | null {
     return out.length ? out.join(',') : null;
 }
 
-const TAKES_CLASSES = /^\s*(?:flowchart|graph|stateDiagram(?:-v2)?|classDiagram(?:-v2)?|erDiagram)\b/m;
+const TAKES_CLASSES = /^(?:flowchart|graph|stateDiagram(?:-v2)?|classDiagram(?:-v2)?|erDiagram)\b/;
 
 /** Every colour in a sanitised diagram, in this theme; the classes it uses and does not define are added. */
 export function themeDiagramColours(src: string, palette: VisualPalette): string {
-    if (/^\s*sequenceDiagram\b/m.test(src)) {
+    const kind = diagramKind(src);
+    if (/^sequenceDiagram\b/.test(kind)) {
         // A band behind a phase of the exchange: the hue as a wash.
         return src.split('\n').map((line) => {
             const open = /^\s*rect(?=\s|$)/.exec(line)?.[0];
@@ -61,7 +63,7 @@ export function themeDiagramColours(src: string, palette: VisualPalette): string
             return `${open} rgb(${[r, g, b].map(v => Math.round(v * 255)).join(', ')})`;
         }).join('\n');
     }
-    if (!TAKES_CLASSES.test(src)) return src;
+    if (!TAKES_CLASSES.test(kind)) return src;
     const defined = new Set<string>();
     const lines = src.split('\n').flatMap((line) => {
         const m = /^(\s*)(classDef|style)\s+(\S+)\s+(\S.*)$/.exec(line.trimEnd());
