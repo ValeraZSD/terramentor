@@ -49,11 +49,17 @@ async function librarySource(name: string): Promise<string> {
     }
 }
 
-/** Load what a build imports, once per session. `buildStageDoc` reads it from here. */
+/**
+ * Load what a build imports, once per session. `buildStageDoc` reads it from
+ * here. A library that does not arrive is the connection's doing, in whatever
+ * words this browser has for it, and is marked so (`isConnectionFailure`).
+ */
 export async function loadStage(html: string): Promise<void> {
     if (!isStageBuild(html)) return;
     await Promise.all(stageLibrariesOf(stageImports(html).modules).filter((n) => !sources.has(n))
-        .map(async (n) => { sources.set(n, await librarySource(n)); }));
+        .map(async (n) => {
+            sources.set(n, await librarySource(n).catch((e: Error) => { throw Object.assign(new Error(e.message), { stale: true }); }));
+        }));
 }
 
 /**

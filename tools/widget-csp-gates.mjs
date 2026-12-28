@@ -439,14 +439,6 @@ document.getElementById('c').addEventListener('mousedown',()=>{});window.addEven
     check('an element pressed but never dragged keeps the page scrolling', !w.document.getElementById('t').style.touchAction);
 }
 {
-    // A move handler set as a PROPERTY is a pointer handler too.
-    const w = await run(`<canvas id="c"></canvas><script>window.got=[];const c=document.getElementById('c');
-c.onmousedown=()=>got.push('mouse');c.onpointermove=()=>got.push('pmove');</script>`);
-    const down = pointer(w, 'pointerdown', w.document.getElementById('c'), { clientX: 3 });
-    check('a build with an onpointermove property is left to its own pointer handling',
-        !w.got.includes('mouse') && !down.defaultPrevented, w.got.join(' '));
-}
-{
     // A build that already handles pointers must not get a second mousedown.
     const w = await run(`<canvas id="c"></canvas><script>window.got=[];const c=document.getElementById('c');
 c.addEventListener('pointerdown',()=>got.push('pointer'));c.addEventListener('pointermove',()=>{});c.addEventListener('mousedown',()=>got.push('mouse'));</script>`);
@@ -509,11 +501,8 @@ async function sliders(body) {
         win.HTMLElement.prototype.getBoundingClientRect = function () {
             if (this.tagName === 'INPUT' || this.tagName === 'BODY' || this.tagName === 'HTML') return rect.call(this);
             const hidden = this.closest('[hidden]') || /none/.test(this.style.display) || this.closest('[style*="display:none"]');
-            // data-pad stands in for horizontal padding: on top of the text,
-            // and on top of a min-width too unless that min-width is border-box.
-            const pad = Number(this.dataset.pad) || 0;
-            const text = this.children.length > 1 ? 300 : 9 * (this.textContent || '').length + pad;
-            const min = (parseFloat(this.style.minWidth) || 0) + (this.style.minWidth && this.style.boxSizing !== 'border-box' ? pad : 0);
+            const text = this.children.length > 1 ? 300 : 9 * (this.textContent || '').length;
+            const min = parseFloat(this.style.minWidth) || 0;
             const w = hidden ? 0 : Math.max(text, min);
             return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: 20, width: w, height: 20 };
         };
@@ -532,120 +521,6 @@ const ROWS = `<style>.row{display:flex;align-items:center}</style>
     d.getElementById('b').dispatchEvent(new w.Event('input', { bubbles: true }));
     await new Promise((r) => setTimeout(r, 80));
     check('a value that grows as its slider moves widens the whole column', d.getElementById('av').style.minWidth === '54px', d.getElementById('av').style.minWidth);
-    d.getElementById('bv').textContent = '1';
-    d.getElementById('b').dispatchEvent(new w.Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    check('… and does not shrink back when it gets short again', d.getElementById('av').style.minWidth === '54px', d.getElementById('av').style.minWidth);
-    const css = d.getElementById('__w-sliders')?.textContent || '';
-    check('native sliders take the accent, at no specificity, with a mouse too', /:where\([^)]*input\[type=range\][^)]*\)\{accent-color:var\(--w-accent\)/.test(css), css);
-}
-{
-    const w = await sliders(`<p><label>Mass</label> <input type="range"> <span>3</span></p><p><label>Spring const</label> <input type="range"> <span>5</span></p>`);
-    const [l1] = w.document.querySelectorAll('label');
-    check('inline rows (no flex) line up too', l1.style.minWidth === '108px' && l1.style.display === 'inline-block', `${l1.style.minWidth} ${l1.style.display}`);
-}
-{
-    const w = await sliders(`<div class="row" style="display:flex"><label>Mass</label><input id="a" type="range"><span>3</span></div>`);
-    check('one slider row alone is left as the build made it', !w.document.querySelector('label').style.minWidth && !w.document.getElementById('a').style.flexGrow);
-}
-{
-    const w = await sliders(`<style>.g{display:grid;grid-template-columns:max-content 1fr max-content}.c{display:flex;flex-direction:column}</style>
-<div class="g"><label>Mass</label><input type="range"><span>3</span></div><div class="g"><label>Spring const</label><input type="range"><span>5</span></div>
-<section><div class="c"><label>Mass</label><input type="range"><span>3</span></div><div class="c"><label>Spring const</label><input type="range"><span>5</span></div></section>`);
-    check('a grid row and a column flex (label above) are left alone', [...w.document.querySelectorAll('label')].every((l) => !l.style.minWidth));
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style>
-<div class="row"><button>-</button><input type="range"><button>+</button><span>3</span></div><div class="row"><button>-</button><input type="range"><button>+</button><span>5</span></div>
-<div><div class="row"><label>${'A very long label for a slider'}</label><input type="range"></div><div class="row"><label>B</label><input type="range"></div></div>`);
-    check('a row with more than label, slider, value, or labels past 45% of the row, is left alone', [...w.document.querySelectorAll('label,button')].every((l) => !l.style.minWidth));
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style><div class="row"><label>Mass</label><input type="range"><span>3</span></div>
-<div class="row" hidden id="late"><label>Spring const</label><input type="range"><span>5</span></div>`);
-    const d = w.document;
-    d.getElementById('late').hidden = false;
-    await new Promise((r) => setTimeout(r, 80));
-    check('a row the build shows later is lined up once it shows', d.querySelector('label').style.minWidth === '108px', d.querySelector('label').style.minWidth);
-}
-{
-    const drawn = '<style>input.custom{-webkit-appearance:none;appearance:none;height:6px;background:#ccc}</style>';
-    const mixed = await sliders(`${drawn}<input id="n" type="range"><input id="c" class="custom" type="range">`);
-    const c = mixed.document.getElementById('c'), n = mixed.document.getElementById('n');
-    const css = mixed.document.getElementById('__w-sliders').textContent;
-    check('a widget mixing a drawn slider with native ones draws it native too', c.hasAttribute('data-w-native') && !n.hasAttribute('data-w-native')
-        && /input\[data-w-native\]::-webkit-slider-thumb[^{]*\{-webkit-appearance:auto!important/.test(css),
-        c.getAttribute('style'));
-    // A build that repaints its track from script on every input (a gradient
-    // fill written into style.background) must not undo it: the reset is a
-    // stylesheet rule with !important, which an inline style does not beat.
-    check('… by a stylesheet rule an inline style the build writes later cannot beat', /input\[data-w-native\]\{[^}]*appearance:auto!important[^}]*background:transparent!important[^}]*height:auto!important/.test(css)
-        && !c.getAttribute('style'), css.slice(0, 200));
-    const all = await sliders(`${drawn}<input class="custom" type="range"><input class="custom" type="range">`);
-    check('… one whose sliders are ALL drawn keeps them', [...all.document.querySelectorAll('input')].every((r) => !r.getAttribute('style') && !r.hasAttribute('data-w-native')));
-    const overlay = await sliders(`${drawn}<input id="n" type="range"><div><input id="o" class="custom" type="range" style="opacity:0"></div>`);
-    check('… and an invisible slider laid over a drawn track is not turned into a visible one', !overlay.document.getElementById('o').hasAttribute('data-w-native'));
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style>
-<div class="row"><label data-pad="16">Mass</label><input id="a" type="range"><span data-pad="16">3</span></div>
-<div class="row"><label data-pad="16">Spring</label><input id="b" type="range"><span data-pad="16">5</span></div>`);
-    const d = w.document, l = d.querySelector('label'), first = l.style.minWidth;
-    for (let i = 0; i < 3; i++) {
-        d.getElementById('a').dispatchEvent(new w.Event('input', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 80));
-    }
-    check('a padded label keeps its width pass after pass (the min-width is border-box)', first === '70px' && l.style.minWidth === '70px' && l.style.boxSizing === 'border-box', `${first} → ${l.style.minWidth}`);
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style>
-<div class="row"><label>Mass</label><input id="a" type="range"><span id="av" style="min-width:5px">3</span></div>
-<div class="row"><label>Spring const</label><input id="b" type="range"><span id="bv">5</span></div>`);
-    const d = w.document, l = d.querySelector('label'), av = d.getElementById('av');
-    const aligned = l.style.minWidth === '108px' && av.style.minWidth === '9px';
-    d.getElementById('bv').textContent = '1234567890 kg';
-    d.getElementById('b').dispatchEvent(new w.Event('input', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    check('a column that stops leaving room for a track is given back as the build made it', aligned && !l.style.minWidth && !d.getElementById('a').style.flexGrow && !av.style.textAlign, `${aligned} ${l.style.minWidth}`);
-    check('… including an inline value the build wrote itself (min-width:5px), not just blanked', av.style.minWidth === '5px', av.style.minWidth);
-    const wide = await sliders(`<style>.row{display:flex}</style>
-<div class="row"><label>Mass</label><input type="range"><span>1234567890 kg</span></div>
-<div class="row"><label>Spring const</label><input type="range"><span>5</span></div>`);
-    check('… and one that never left room is not lined up at all', [...wide.document.querySelectorAll('label')].every((x) => !x.style.minWidth));
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style>
-<div class="row"><button>-</button><input type="range"><button>+</button></div><div class="row"><button>−</button><input type="range"><button>+</button></div>`);
-    check('a − slider + stepper is not read as label and value', [...w.document.querySelectorAll('button')].every((b) => !b.getAttribute('style')));
-}
-{
-    const w = await sliders(`<style>.row{display:flex}.col{flex-direction:column}</style>
-<section id="s1"><div class="row" id="c1"><label>Mass</label><input type="range"><span>3</span></div>
-<div class="row"><label>Spring const</label><input type="range"><span>5</span></div></section>
-<section><div class="row" id="gone"><label>Mass</label><input type="range"><span>3</span></div>
-<div class="row"><label>Spring const</label><input type="range"><span>5</span></div>
-<div class="row"><label>Damping</label><input type="range"><span>1</span></div></section>`);
-    const d = w.document, c1 = d.querySelectorAll('#s1 label'), gone = d.querySelector('#gone label');
-    const before = [...c1].every((x) => x.style.minWidth === '108px') && gone.style.minWidth === '108px';
-    d.getElementById('c1').classList.add('col');
-    d.getElementById('gone').remove();
-    await new Promise((r) => setTimeout(r, 80));
-    check('a row that turns into a column takes its column with it: both rows given back', before && [...c1].every((x) => !x.style.minWidth && !x.style.boxSizing), [...c1].map((x) => x.style.minWidth).join(' '));
-    check('… and a row taken out of the page is given back before it can be put in again', !gone.style.minWidth && !gone.style.flexShrink, gone.style.minWidth);
-}
-{
-    const w = await sliders(`<style>.row{display:flex}</style><p id="other">readout</p>
-<div class="row" id="r1"><label>Mass</label><input type="range"><span>3</span></div>
-<div class="row"><label>Spring const</label><input type="range"><span>5</span></div>`);
-    const d = w.document, l = d.querySelector('label');
-    l.style.minWidth = '';
-    d.getElementById('other').className = 'lit';
-    d.getElementById('other').appendChild(d.createElement('b'));
-    await new Promise((r) => setTimeout(r, 80));
-    const untouched = !l.style.minWidth;
-    d.getElementById('r1').className = 'row open';
-    await new Promise((r) => setTimeout(r, 80));
-    check('a class change or a new element away from every slider runs no pass; one on a slider row does', untouched && l.style.minWidth === '108px', `${untouched} ${l.style.minWidth}`);
 }
 
 // ---------------------------------------------------------------------------

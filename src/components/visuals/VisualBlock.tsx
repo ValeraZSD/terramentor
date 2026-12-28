@@ -1222,8 +1222,8 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             whatever scrolls the card and makes the page taller than the window. */}
         <div
             ref={wrapperRef}
-            className={`visual-block ${full ? 'visual-block-full' : 'relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700'}`}
-            {...(full ? { role: 'dialog', 'aria-modal': true, 'aria-label': twin.title || label } : {})}
+            className={`visual-block ${full ? 'visual-block-full outline-none' : 'relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700'}`}
+            {...(full ? { role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': twin.title || label } : {})}
         >
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale

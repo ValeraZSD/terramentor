@@ -462,7 +462,7 @@ export function createLabeller(
     const layouts: Labeller['layouts'] = (text, style) => {
         applied = '';
         setFont(style.size, style.weight);
-        const name = text.replace(/\s+/g, ' ').trim(), key = `${font}|${name}`;
+        const name = text.replace(/[^\S\u00a0]+/g, ' ').trim(), key = `${font}|${name}`;
         const known = layoutsOf.get(key);
         if (known) return known;
         const out: NameLayout[] = [], all = name ? measure(name) : 0;
