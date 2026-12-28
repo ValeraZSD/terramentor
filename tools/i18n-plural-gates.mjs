@@ -179,9 +179,9 @@ const SAME_BY_DESIGN = {
     de: ['{{value}} chars', 'At most {{count}} characters', 'New password must be at least', 'Password must be at least', '{{count}} chapters',
         'Longer than {{count}} characters', 'Read it first ({{fmt}} characters)', 'looked through your past answers {{count}} times'],
     // "cours", "mois" and "fois" are plural already
-    fr: ['{{count}} courses', 'Writing search words for {{count}} courses', '{{count}} months'],
+    fr: ['{{count}} courses$', '{{count}} courses, {{size}}$', 'Writing search words for {{count}} courses', '{{count}} months'],
     // a loanword (le flashcard, i file) is invariable
-    it: ['You reviewed {{count}} flashcards', 'Building from {{count}} files', '{{count}} files', 'One loop,', 'A message may carry at most',
+    it: ['You reviewed {{count}} flashcards', 'Building from {{count}} files', '{{count}} files$', '{{count}} files not on this computer yet$', '{{count}} files only on this computer$', 'One loop,', 'A message may carry at most',
         'Attach at most', 'Reading {{count}} files'],
     // "uur" and "jaar" stay singular after a number
     nl: ['{{count}} hours or less', '{{count}} years'],
@@ -192,7 +192,7 @@ const SAME_BY_DESIGN = {
     ar: ['{{count}} items ', '{{days}} days in a row', '{{fmt}} more come back', '{{n}} of the topic', '{{rows}} of {{max}} events',
         '{{value}} / {{value2}} cards met'],
     // the -ання neuters (завдання, читання, посилання, питання)
-    uk: ['{{count}} links found', '{{label}}: {{count}} links found', '{{count}} questions', 'Describe {{pending}} pictures',
+    uk: ['{{count}} links found', '{{label}}: {{count}} links found', '{{count}} questions$', '{{count}} questions from across this course$', '{{count}} questions, drawn across the topics', 'Describe {{pending}} pictures',
         'Generate {{count}} questions', '{{length}} questions', '{{resourceCount}} links', '{{round}}% recalled over', 'Each row is a band',
         'Predicted {{p}}%', 'You reviewed all {{length}} flashcards', 'read about {{count}} settings', '{{count}} items$', 'feed questions',
         'Needs {{minReviews}} day-level reviews to fit on — you have {{predicted}}. Keep reviewing.$',
