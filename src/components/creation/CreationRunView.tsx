@@ -574,7 +574,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     </>
                                 ) : null}
                             </div>
-                            {live && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                            {live && !question && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
                         </div>
                     </div>
                 </div>

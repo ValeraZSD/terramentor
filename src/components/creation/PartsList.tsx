@@ -57,7 +57,7 @@ function showRows(row: HTMLElement | null, depth: number) {
 }
 
 /** One box and its title: a part, or a whole file (`whole`) over its parts. */
-function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }: {
+export function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }: {
     part: Pick<CoursePart, 'title' | 'units'>; picked: Set<string>; disabled: boolean; onTick: (units: string[], on: boolean) => void; pages?: string; note?: string; whole?: boolean;
 }) {
     const on = part.units.filter(u => picked.has(u)).length;
@@ -78,7 +78,7 @@ function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }:
 export default function PartsList({ files, picked, setPicked, open, setOpen, disabled, note }: {
     files: Files; picked: Set<string>; setPicked: Dispatch<SetStateAction<Set<string>>>;
     open: Set<string>; setOpen: Dispatch<SetStateAction<Set<string>>>; disabled: boolean;
-    note: (part: CoursePart, opened: boolean) => string | undefined;
+    note?: (part: CoursePart, opened: boolean) => string | undefined;
 }) {
     const { t } = useTranslation();
     const tick = (units: string[], on: boolean) => setPicked(prev => ticked(prev, units, on));
@@ -91,7 +91,7 @@ export default function PartsList({ files, picked, setPicked, open, setOpen, dis
             <ul className="mt-1 border-t border-line pt-1">
                 {file.parts.length > 1 && shown(file.parts, file.documentId, open).map(({ part, key, folds }) => (
                     <li key={key} data-depth={part.depth} aria-level={part.depth + 1} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
-                        <PartRow part={part} picked={picked} disabled={disabled} onTick={tick} pages={pages(part)} note={note(part, folds && open.has(key))} />
+                        <PartRow part={part} picked={picked} disabled={disabled} onTick={tick} pages={pages(part)} note={note?.(part, folds && open.has(key))} />
                         {folds && <IconButton size="sm" label={t("Parts of {{name}}", { name: part.title })} aria-expanded={open.has(key)}
                             tooltip={false} className="mt-px touch:mt-0" icon={open.has(key) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                             onClick={e => {
