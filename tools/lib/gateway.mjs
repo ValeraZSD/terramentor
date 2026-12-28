@@ -7,6 +7,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export const listen = (server, port = 0) => new Promise((ok, bad) => { server.once('error', bad); server.listen(port, '127.0.0.1', () => ok(server.address().port)); });
 
+/** Every port a gateway of this run has had. Closed, it stays its own: another
+ *  gateway on it would answer the first one's device, whose computer is off. */
+const had = new Set();
+
 /** Ask until it is so, or the time is up; the last answer. */
 export async function until(what, ms = 45_000) {
     const end = Date.now() + ms;
@@ -103,7 +107,14 @@ export async function gateway(appPort, own = () => false, alias = null) {
     const asOwn = (headers) => ({ ...headers, host: `127.0.0.1:${port}`, ...(headers.origin && { origin: `http://127.0.0.1:${port}` }) });
     let server = null;
     /** The computer is there again, at the same address. */
-    g.open = async (port) => { server = createServer(serve); return listen(server, port); };
+    g.open = async (port) => {
+        for (;;) {
+            server = createServer(serve);
+            const got = await listen(server, port);
+            if (port || !had.has(got)) { had.add(got); return got; }
+            server.close();
+        }
+    };
     /** Nothing listens at the address any more: the computer is off. */
     g.close = () => { server.closeAllConnections(); server.close(); };
     const port = await g.open();
