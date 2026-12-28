@@ -17,7 +17,7 @@ import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stampedBuildId } from '../../server/buildId.js';
-import { FILE_HEADERS, PAGE_HEADERS } from '../../server/pageHeaders.js';
+import { FILE_HEADERS, PAGE_HEADERS, STUDY_ENGINE_FILE, STUDY_ENGINE_HEADERS } from '../../server/pageHeaders.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from '../../server/runnerFrame.js';
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from '../../server/sandboxFrame.js';
 
@@ -164,6 +164,7 @@ export async function prepare({ dist, out = DEFAULT_OUT, ios = false, screens = 
             else if (path === '/index.html') writeFileSync(to, withStylesFirst(html));
             else cpSync(join(dist, path), to);
             add(path, readFileSync(to));
+            if (STUDY_ENGINE_FILE.test(path)) headers[path] = { ...STUDY_ENGINE_HEADERS };
         }
         for (const [path, answer] of Object.entries(made)) {
             writeFileSync(join(work, path), answer.body);

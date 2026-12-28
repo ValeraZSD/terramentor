@@ -25,11 +25,12 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { createHash } from 'node:crypto';
-import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
+import { CHANGE_GROUPS, LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels } from './extension.js';
 import { deviceId, quietly } from './syncChanges.js';
 import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
+import { isCatchUpPlan, isDaysOffList } from './daysOffModel.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -62,6 +63,7 @@ export const OWNED_LISTS = Object.freeze({
     'answerLog.js#VERDICTS': ['right', 'partly', 'wrong', 'unsure', 'not_marked'],
     'instruments/contract.js#KINDS': ['item', 'session'],
     'lessonPrompts.js#PRE_OUTCOMES': ['answered', 'skipped'],
+    'lessonRatings.js#LESSON_RATINGS': ['good', 'not_good'],
 });
 const list = (name) => OWNED_LISTS[name];
 
@@ -219,6 +221,7 @@ const DECLARATION = {
         state: int(0, 3), lapses: int(0, 1e6), learning_steps: int(0, 1e3),
         generated_by: json(SHORT, [], isPlainObject),
         origin: word(), term: text(SHORT), photo_uuid: uuidValue(),
+        covers: json(TEXT, [], isPlainObject), cover_set: uuidValue(),
         deleted_at: time(), deleted_by: deletedBy(),
     },
     quizzes: {
@@ -232,6 +235,10 @@ const DECLARATION = {
         content: text(LONG), meta: json(TEXT, [site.id('$.sources[].documentId', 'documents')], isPlainObject),
         generated_by: json(SHORT, [], isPlainObject), source_hash: text(128),
         read_at: time(), reported: flag(), created_at: time(), superseded_at: time(),
+    },
+    lesson_ratings: {
+        lesson_id: ref('lessons'), node_id: ref('nodes'), part_index: int(0, 1e4),
+        rating: oneOf(list('lessonRatings.js#LESSON_RATINGS')), generated_by: json(SHORT, [], isPlainObject), rated_at: time(),
     },
     documents: {
         node_id: ref('nodes'), project_id: ref('projects'),
@@ -261,7 +268,7 @@ const DECLARATION = {
     },
     exam_papers: {
         project_id: ref('projects'), title: text(SHORT), minutes: int(1, 1e6),
-        grade_min: real(), grade_max: real(), pass_grade: real(),
+        grade_min: real(), grade_max: real(), pass_grade: real(), n_term: real(0, 4),
         paper_document_id: ref('documents'), solution_document_id: ref('documents'),
         created_at: time(), source: word(), pass_right: int(0, 1e6), look_back: flag(),
     },
@@ -433,12 +440,12 @@ export const keyColumn = (table) => (table === 'settings' ? 'key' : 'uuid');
 
 /**
  * A hash of the declaration as data: two builds with one digest read and write
- * the same columns the same way. Recorded per protocol below; the gate fails
+ * the same columns the same way, and send them in the same groups. Recorded per protocol below; the gate fails
  * when the declaration changes and the protocol does not.
  */
 export function declarationDigest() {
     const parts = WIRE_TABLES.map(t => `${t}{${Object.keys(WIRE[t]).sort().map(c => `${c}=${specText(WIRE[t][c])}`).join(';')}}`);
-    parts.push(`rules ${specText(TABLE_RULES)}`, `settings ${specText(SERVER_SETTING_CHECKS)}`);
+    parts.push(`rules ${specText(TABLE_RULES)}`, `settings ${specText(SERVER_SETTING_CHECKS)}`, `groups ${specText(CHANGE_GROUPS)}`);
     return createHash('sha256').update(`protocol ${WIRE_PROTOCOL}\n${parts.join('\n')}`).digest('hex');
 }
 
@@ -465,7 +472,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '6d6e3fad22efe1bff4b46546110e618603078b7d7b6325e30a04c4f162ce3e3b',
+    1: '069012bbf56b9773925c31500cf2a7f799be3f5a7cd6d9303f334009648c1696',
 });
 
 /**
@@ -1089,6 +1096,8 @@ export const SERVER_SETTING_CHECKS = Object.freeze({
     fsrs_params: jsonCheck(4_096, isNumbers),
     bkt_params_meta: jsonCheck(16_384, isPlainObject),
     fsrs_params_meta: jsonCheck(16_384, isPlainObject),
+    days_off: jsonCheck(49_152, isDaysOffList),
+    catch_up: jsonCheck(1_024, isCatchUpPlan),
     onboarding_dismissed: yesOrNo,
     first_lesson_read_at: (v) => { if (!readableTime(v)) throw new Error('not a time'); return v; },
     deck_new_per_day_: numberIn(0, 100_000, true),
@@ -1156,7 +1165,9 @@ export function readRow(ctx, w) {
  * `{ column, detail }` or null.
  * Study time: a new row names its device (the schema's default is this
  * computer's own name), and one device adds at most an hour to one clock
- * hour, over every topic and activity, as studyTime.js writes it. Topics: a
+ * hour, over every topic and activity, as studyTime.js writes it (time measured
+ * twice around a restore has its second part under a name of its own,
+ * syncMaster.js `studyDeviceFor`). Topics: a
  * topic's parent is in its course, and a topic is never moved under itself or
  * under a topic below it (a cycle the tree's recursive walks would never leave).
  */
@@ -1188,6 +1199,13 @@ const TABLE_RULES = {
     node_mastery(ctx, row) {
         const topic = ctx.prep('SELECT uuid FROM nodes /* with deleted */ WHERE id = ?').pluck().get(row.node_id);
         return topic === row.uuid ? null : { column: 'node_id', detail: 'a topic\'s estimate is named by its topic' };
+    },
+    // One row per lesson text, named by it; a text no longer kept leaves the name.
+    lesson_ratings(ctx, row) {
+        if (row.lesson_id == null) return null;
+        const lesson = ctx.prep('SELECT uuid, node_id FROM lessons WHERE id = ?').get(row.lesson_id);
+        if (lesson?.uuid !== row.uuid) return { column: 'lesson_id', detail: 'a rating is named by the lesson part it rates' };
+        return lesson.node_id === row.node_id ? null : { column: 'node_id', detail: 'a rating is in its lesson\'s topic' };
     },
 };
 

@@ -51,7 +51,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
     }, [evidenceId]);
 
     const back = (
-        <Button variant="quiet" size="sm" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
+        <Button variant="quiet" edge size="sm" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
             {backLabel ?? t("Back to today")}
         </Button>
     );
@@ -91,7 +91,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
     const retake = async () => {
         // The learner's own gate setting, read on the press — never assumed.
         let advisory = true;
-        try { advisory = (await api.getSettings()).mastery_gate_mode !== 'enforced'; } catch { /* advisory is the default */ }
+        try { advisory = (await api.getSettings({ here: true })).mastery_gate_mode !== 'enforced'; } catch { /* advisory is the default */ }
         onLeave();
         openMasteryGate(review.nodeId, review.nodeTitle, advisory, review.projectId);
     };

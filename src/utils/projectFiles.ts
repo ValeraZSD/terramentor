@@ -1,4 +1,5 @@
-import { api, type BundleExportOptions } from '../api';
+import i18n from 'i18next';
+import { api, type AnkiExportStats, type BundleExportOptions } from '../api';
 import type { PhoneError } from '../phoneApp';
 import { useStore } from '../store';
 import type { CourseUpdatePreview, ImportResult } from '../types';
@@ -16,10 +17,13 @@ import { todayStr } from './tree';
  * - `.json`: the structure alone. Human-readable, and it carries no bytes, so a
  *   card's media and the vault's originals stay behind.
  *
+ * - `.apkg`: the cards alone, for Anki, with what they show and play and, when
+ *   asked, the dates they have earned. Anki has no place for the rest.
+ *
  * A whole library is a `.studyvault` too (one course per project, side by side);
  * the importer tells the two apart by what the archive holds.
  */
-export type ExportFormat = 'studyvault' | 'json';
+export type ExportFormat = 'studyvault' | 'json' | 'apkg';
 
 /** What the learner chose to add to the curriculum, which always ships. */
 export interface ExportChoices {
@@ -29,6 +33,9 @@ export interface ExportChoices {
     includeProgress: boolean;
     includeResources: boolean;
 }
+
+/** What to tell the learner about a file that left. */
+export interface ExportNotice { kind: 'info' | 'success'; title: string; detail: string }
 
 /** The `accept` of every file picker that takes a course. */
 export const IMPORT_ACCEPT = '.json,.studyvault';
@@ -52,11 +59,32 @@ export async function exportBundleToFile(projectId: number, options: BundleExpor
     return saveBlob(blob, filename);
 }
 
-/** Export one project in the chosen format and save it. False when the save was cancelled (`saveBlob`). */
-export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<boolean> {
-    if (c.format === 'studyvault') return exportBundleToFile(projectId, c);
+/** What went into an Anki deck, as a notice: the file says nothing itself, and media that could not be found is named.
+ *  The title says whether the reviews went along: sharing that file by mistake is what this must prevent. */
+function ankiDeckNotice(stats: AnkiExportStats, withProgress: boolean): ExportNotice {
+    const t = i18n.t;
+    const missing = stats.missingMedia.length
+        ? ` ${t("{{count}} media files could not be found and were left out.", { count: stats.missingMedia.length })}`
+        : '';
+    return {
+        kind: missing ? 'info' : 'success',
+        title: withProgress ? t("Deck exported with your review schedule") : t("Deck exported, every card new"),
+        detail: `${t("{{count}} cards", { count: stats.cards })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`,
+    };
+}
+
+/** Export one project in the chosen format and save it. Not `saved` when the save was cancelled (`saveBlob`). */
+export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<{ saved: boolean; notice?: ExportNotice }> {
+    if (c.format === 'apkg') {
+        const { blob, filename: named, stats } = await api.exportAnki(projectId, c);
+        // Two files of one course lie side by side in Downloads: the one without the reviews says so.
+        const filename = c.includeProgress ? named : named.replace(/(\.apkg)?$/i, ` (${i18n.t("new cards")}).apkg`);
+        const saved = await saveBlob(blob, filename);
+        return { saved, notice: stats ? ankiDeckNotice(stats, c.includeProgress) : undefined };
+    }
+    if (c.format === 'studyvault') return { saved: await exportBundleToFile(projectId, c) };
     const data = await api.exportProject(projectId, c);
-    return saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), jsonFileName(data.project.name));
+    return { saved: await saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), jsonFileName(data.project.name)) };
 }
 
 /**

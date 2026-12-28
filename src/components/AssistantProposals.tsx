@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type R
 import { useTranslation } from 'react-i18next';
 import {
     AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
-    Folder, FolderPlus, ListTree, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, ShieldCheck, SkipForward, Trash2, Undo2, UserRound,
+    Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import Checkbox from './Checkbox';
@@ -11,7 +11,7 @@ import { ActionBlock, ActionFoot, ActionState, ActionToggle } from './ActionBloc
 import { keyWasShown, reportWriteMark, useItemReports } from '../utils/itemReportStore';
 import type { ItemReport, ItemReportTarget } from '../utils/itemReports';
 import { FileGlyph } from './attachments/AttachmentChips';
-import { api } from '../api';
+import { api, newAttemptId } from '../api';
 import { useStore } from '../store';
 import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import Markdown from './Markdown';
@@ -23,7 +23,7 @@ import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
     type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
-    type WrongProposal,
+    type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
 import { projectColourName } from '../../server/projectFields.js';
@@ -33,11 +33,16 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
+import { LANGUAGES, readLanguage } from '../../server/languageCatalog.js';
+import { WORD_ASK_MAX } from '../utils/wordList';
+import { taskStateKey } from '../utils/taskList';
 import { readReason } from './shortCourses/readReasons';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
+import { isolate } from '../utils/direction';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import type { TFunction } from 'i18next';
-import type { AssistantCheck, AssistantEditKind, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
+import type { AssistantCheck, AssistantEditKind, AssistantWordListState, ChatAttachment, OutlineFacts, OutlinePlace, OutlinePlan, OutlineStep } from '../types';
 import { compareCheck, type CompareCardProposal, type DiffRun } from '../utils/compareBlocks';
 import { diffWords, type WordPart } from '../utils/wordDiff';
 import { MarkedText, PairSeam } from './CompareCard';
@@ -99,6 +104,9 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
     );
 }
 
+/** A check's reason inside a sentence that brings its own full stop. Often the server's English, so it keeps its own direction. */
+const said = (reason: string | null | undefined) => isolate(reason?.replace(/[.。।]([)）]*)$/, '$1'));
+
 /**
  * What a check said, beside the button it unlocks (alone in the foot when it
  * refused the item). `undefined` is a check still
@@ -119,12 +127,12 @@ function CheckLine({ check, what }: { check: AssistantCheck | null | undefined; 
         return (
             <ActionState tone="warning">
                 {what === 'card' && check.detail?.answer
-                    ? t("Not offered: this answer looks wrong. A second AI, not shown it, answered “{{answer}}”, and when shown both answers it chose that one.", { answer: check.detail.answer })
-                    : t("Not offered: {{reason}}.", { reason: check.reason })}
+                    ? t("Not offered: this answer looks wrong. A second AI, not shown it, answered “{{answer}}”, and when shown both answers it chose that one.", { answer: isolate(check.detail.answer) })
+                    : t("Not offered: {{reason}}.", { reason: said(check.reason) })}
             </ActionState>
         );
     }
-    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: check.reason })}</ActionState>;
+    return <ActionState tone="unsure">{t("Not checked: {{reason}}.", { reason: said(check.reason) })}</ActionState>;
 }
 
 /**
@@ -141,6 +149,7 @@ let lastCheckRequest = 0;
 /** Every mounted preview, told when a verdict lands, even one from a request it has moved on from. */
 const checkListeners = new Set<() => void>();
 function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>, enabled: boolean): (AssistantCheck | undefined)[] {
+    const { t } = useTranslation();
     const key = JSON.stringify(ids);
     const [, settled] = useReducer((n: number) => n + 1, 0);
     useEffect(() => { checkListeners.add(settled); return () => { checkListeners.delete(settled); }; }, []);
@@ -165,7 +174,10 @@ function useChecks(ids: readonly string[], ask: () => Promise<AssistantCheck[]>,
         // `ask` is rebuilt every render; the ids say what it asks about.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key, enabled]);
-    return ids.map(id => checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined));
+    return ids.map(id => {
+        const check = checkByItem.get(id) ?? (failed?.key === key ? failed.check : undefined);
+        return check?.noModel ? { ...check, reason: t("No AI model is connected.") } : check;
+    });
 }
 
 type CardOutcome = NonNullable<ReturnType<typeof outcomes.get>>;
@@ -191,7 +203,7 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
         if (nodeId == null) return;
         let live = true;
         api.getFlashcards(nodeId)
-            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.map(c => c.front))); })
+            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.filter(c => !c.covers).map(c => c.front))); })
             .catch(() => { /* no hint is not a failure */ });
         return () => { live = false; };
     }, [nodeId, card.front]);
@@ -222,6 +234,9 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
     return { outcome, busy, similar, inactive, add, undo };
 }
 
+/** The line that says which way a pair's card asks ("*English → Dutch*"), which is not its question. */
+const COMPARE_WAY = /^\*(?:\\.|[^*\\\n])+ → (?:\\.|[^*\\\n])+\*\r?\n\r?\n/;
+
 /** What the check said and Add card, then Added and Undo: the foot of every offered card. */
 function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCardAdd>; check: AssistantCheck | undefined; inset?: boolean }) {
     const { t } = useTranslation();
@@ -234,7 +249,7 @@ function CardAddFoot({ state, check, inset }: { state: ReturnType<typeof useCard
         <>
             {!outcome && (similar || inactive) && (
                 <div className={cx('space-y-1 text-help text-muted', inset !== false && 'px-3 pb-2')}>
-                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: similar })}</p>}
+                    {similar && <p>{t("You already have a similar card: “{{front}}”", { front: isolate(similar.replace(COMPARE_WAY, '')) })}</p>}
                     {inactive && <p>{t("This course is not active, so the card will not come up in your reviews.")}</p>}
                 </div>
             )}
@@ -290,11 +305,17 @@ function CardPreview({ card, label, turnKey, index, check }: { card: CardProposa
  * since a cold answer to the front proves only the back (`compareCheck`).
  */
 export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; turnKey: string }) {
-    const { t } = useTranslation();
+    // Mounted per pair: Added and Undo belong to the card that was added, so a
+    // pair that changes in place starts again as a fresh offer.
+    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
+    return <CompareCardOffer key={key} offerKey={key} card={card} labels={labels} />;
+}
+
+function CompareCardOffer({ card, labels, offerKey: key }: { card: CompareCardProposal; labels: Record<number, TopicLabel>; offerKey: string }) {
+    const { t, i18n } = useTranslation();
     const resolved = labels[card.nodeId];
     // `topic: 4:17` names the course too: a node of another course is no card.
     const label = (resolved?.kind === 'topic' || resolved?.kind === 'stage') && resolved.projectId === card.projectId ? resolved : null;
-    const key = `${turnKey}:compare:${card.nodeId}:${card.front}\u0000${card.back}:note:${card.extra ?? ''}`;
     const asked = [{ nodeId: card.nodeId, front: card.front, back: card.back }];
     if (card.reverse) asked.push({ nodeId: card.nodeId, ...card.reverse });
     // One request per direction: in one, the checker would read each
@@ -302,18 +323,20 @@ export function CompareCardAdd({ card, labels, turnKey }: { card: CompareCardPro
     // Keyed by exactly what is asked: a reverse that changes is asked again.
     const checks = useChecks(asked.map(c => `${key}:check:${JSON.stringify(c)}`), () => Promise.all(asked.map(c => api.checkAssistantProposals({ cards: [c] }).then(r => r.cards[0]))), label != null);
     const check = compareCheck(checks, card.reverse !== null, {
-        reverse: why => (why ? t("asked the other way round, {{reason}}", { reason: why }) : t("asked the other way round, a second AI disagreed")),
-        unchecked: why => (why ? t("the translation could not be checked ({{reason}})", { reason: why }) : t("the translation could not be checked")),
+        reverse: why => (why ? t("asked the other way round, {{reason}}", { reason: said(why) }) : t("asked the other way round, a second AI disagreed")),
+        unchecked: why => (why ? t("the translation could not be checked ({{reason}})", { reason: said(why) }) : t("the translation could not be checked")),
     }) as AssistantCheck | undefined;
     const state = useCardAdd(key, card, label);
     if (!label) return null;
+    // The app's own words, so they run the interface's way under an answer
+    // written the other way; the names inside keep theirs.
     return (
-        <div className="not-prose space-y-2">
+        <div dir={i18n.dir?.()} className="not-prose space-y-2">
             <p className="inline-flex max-w-full items-center gap-2 text-help text-muted">
                 <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 truncate" title={`${label.title} · ${label.projectName}`}>
-                    {t("As a card for {{topic}}", { topic: label.title })}
-                    <span> · {label.projectName}</span>
+                    {t("As a card for {{topic}}", { topic: isolate(label.title) })}
+                    <span> · <bdi>{label.projectName}</bdi></span>
                 </span>
             </p>
             <CardAddFoot state={state} check={check} inset={false} />
@@ -677,8 +700,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     const nextStatus = String(willBe('status'));
     const onlyName = fields.length === 1 && fields[0] === 'name' && !look;
     const applyLabel = onlyStatus
-        // Verbs with their object: "Archive" alone is already the NOUN in six
-        // of the locales (the grid's section).
+        // Verbs with their object: the button says what it acts on.
         ? (nextStatus === 'archived' ? t("Archive the course") : nextStatus === 'completed' ? t("Mark the course finished") : t("Restore the course"))
         : onlyName ? t("Rename the course") : t("Apply");
     // The course as it was named when the change was suggested; once applied,
@@ -1739,6 +1761,158 @@ export function ShortCourseProposals({ shorts, attachments, turnKey, onOpen }: {
                         </ActionFoot>
                     </ActionBlock>
                 );
+            })}
+        </div>
+    );
+}
+
+/** The deck each word-list card made, one gone since included, or null for none, for the page's life. */
+const wordListDecks = new Map<string, { projectId: number; list: AssistantWordListState } | null>();
+/** Cards answered "Not now". Nothing is stored: nothing was made. */
+const wordListsDeclined = new Set<string>();
+/** What a press sends as its place where the answer has no stored id, so its deck can still be asked about. */
+const pressIds = new Map<string, string>();
+
+/**
+ * A list of words the assistant offers to make into a deck
+ * (server/assistantEdits.js `makeAssistantWordList`). The card says what will
+ * be made; nothing is until "Make the deck", which makes the deck and starts
+ * the task that chooses the words and checks each card. What became of it is
+ * asked of the server by the message it came from, again whenever such a task
+ * moves, so a reload, a second press or a deleted deck shows as it stands.
+ * Where choosing the words failed, the button asks for them again from here.
+ */
+function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
+    proposal: WordListProposal; cardKey: string; source: string | null; ready: boolean; onOpen: (projectId: number) => void;
+}) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const projects = useStore(s => s.projects);
+    const loadProjects = useStore(s => s.loadProjects);
+    const num = useNumberFormat();
+    const [made, setMadeState] = useState(() => wordListDecks.get(cardKey));
+    const deck = made && !made.list.live ? null : made;
+    const [declined, setDeclined] = useState(() => wordListsDeclined.has(cardKey));
+    const [busy, setBusy] = useState(false);
+    const setMade = (d: { projectId: number; list: AssistantWordListState } | null) => { wordListDecks.set(cardKey, d); setMadeState(d); };
+    const place = source ?? pressIds.get(cardKey) ?? null;
+    const tasks = useStore(s => taskStateKey(s.aiTasks, 'flashcards'));
+    const asked = useRef(0);
+    const refresh = async (from: string | null) => {
+        const mine = ++asked.current;
+        // With no answer the last known state stands; a first look with none offers the deck.
+        const edit = from ? await api.getAssistantEdit(from).then(r => r.edit, () => undefined) : null;
+        if (mine !== asked.current) return;
+        if (edit?.kind === 'word_list') setMade({ projectId: edit.targetId, list: edit.list });
+        else if (edit !== undefined || !wordListDecks.has(cardKey)) setMade(null);
+    };
+    // `projects`' own length: a deck deleted on another screen is offered again.
+    useEffect(() => {
+        void refresh(place);
+        return () => { asked.current++; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [place, tasks, projects.length]);
+
+    const nameOf = (code: string) => displayLanguage(code, LANGUAGES.find(l => l.code === code)?.name ?? code);
+    const meaning = proposal.translateTo ?? readLanguage(uiLocale())?.code ?? 'en';
+    const make = async () => {
+        setBusy(true);
+        const from = place ?? `press:${newAttemptId()}`;
+        pressIds.set(cardKey, from);
+        try {
+            const { translateTo: _said, ...list } = proposal;
+            const { projectId, taskId } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            // The deck is being made, whether or not the look below gets through.
+            if (taskId) setMade({ projectId, list: { live: true, cards: 0, words: proposal.count, running: true, held: false, choosing: true } });
+            wordListsDeclined.delete(cardKey);
+            setDeclined(false);
+            await refresh(from);
+            void loadProjects({ silent: true });
+        } catch (e) {
+            addToast('error', t("Could not make the deck"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const retry = async (projectId: number) => {
+        setBusy(true);
+        try {
+            const { taskId } = await api.continueWordList(projectId);
+            if (!taskId) addToast('error', t("Could not start"));
+            await refresh(place);
+        } catch (e) {
+            addToast('error', t("Could not start"), e instanceof Error ? e.message : String(e));
+        } finally { setBusy(false); }
+    };
+    const main = useRef<HTMLButtonElement>(null);
+    const decline = () => { wordListsDeclined.add(cardKey); setDeclined(true); main.current?.focus(); };
+    const list = deck?.list;
+    const failed = !!list && ready && list.choosing && !list.running && !list.held;
+    // The app took the empty deck away again: said until the next press.
+    const ended = busy ? undefined : made?.list.ended;
+    const again = failed || ended === 'owned' || ended === 'none';
+    const Mark = busy ? Loader2 : again ? RotateCw : deck ? ArrowUpRight : ListPlus;
+    // What became of the press can be longer than the offer was: the button
+    // just pressed stays in view, clear of the arrow over the end of the chat.
+    const said = list ? `${list.running}:${list.choosing}:${list.words}` : ended;
+    useEffect(() => {
+        if (said && main.current === document.activeElement) scrollIntoViewWithin(main.current, { boundary: main.current?.closest<HTMLElement>('[role="log"]') ?? null });
+    }, [said]);
+    const state = list
+        ? list.running ? <ActionState tone="busy">{t("Making the deck…")}</ActionState>
+            : failed ? <ActionState tone="warning">{t("The words could not be chosen. Nothing is lost.")}</ActionState>
+            : list.choosing ? <ActionState tone="unsure">{t("The words are not chosen yet.")}</ActionState>
+                : <>
+                    {(list.cards > 0 || list.words === 0) && <ActionState tone="done" plain={list.words > 0}>{t("Deck made with {{count}} cards", { count: list.cards })}</ActionState>}
+                    {list.words > 0 && <ActionState tone="unsure">{t("{{fmt}} words do not have a card yet.", { count: list.words, fmt: num(list.words) })}</ActionState>}
+                </>
+        : !ready ? <ActionState plain>{t("Writing it needs an AI connection.")}</ActionState>
+            : declined || ended === 'stopped' ? <ActionState plain>{t("Nothing was made.")}</ActionState>
+                : ended === 'owned' ? <>
+                    <ActionState tone="unsure">{t("You already have every word it came up with, so no deck was made.")}</ActionState>
+                    <ActionState plain>{t("Ask for harder words or another topic.")}</ActionState>
+                </>
+                    : ended === 'none' ? <ActionState tone="unsure">{t("No words came back that could be used, so no deck was made.")}</ActionState> : null;
+    return (
+        <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
+            <div className="px-3 py-2 space-y-2">
+                <div className="flex items-center gap-2.5">
+                    <CourseTile icon="book" color={deck ? projects.find(p => p.id === deck.projectId)?.color : freeColour(projects)} />
+                    <div className="min-w-0">
+                        <p dir="auto" className="text-help font-medium text-strong break-words">{proposal.name}</p>
+                        <p className="text-help text-muted break-words">
+                            {t("Up to {{count}} words", { count: proposal.count })} · {t("{{words}}, with meanings in {{meanings}}", { words: nameOf(proposal.wordLanguage), meanings: nameOf(meaning) })}
+                        </p>
+                    </div>
+                </div>
+                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
+                {!deck && !declined && !ended && <p className="text-help text-muted">{t("Leaves out the words you already have.")}{proposal.count >= WORD_ASK_MAX && <> {t("A list holds at most {{max}} words.", { max: num(WORD_ASK_MAX) })}</>}</p>}
+            </div>
+            <ActionFoot state={state}>
+                {ready && !deck && !declined && !ended && <Button size="sm" variant="quiet" icon={<X className="w-3.5 h-3.5" aria-hidden="true" />} disabled={busy} onClick={decline}>{t("Not now")}</Button>}
+                {failed && deck && <Button size="sm" variant="quiet" icon={<ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />} onClick={() => onOpen(deck.projectId)}>{t("Open")}</Button>}
+                {/* One button that becomes Open or Try again, so the focus stays on
+                    it; the second press of a double-click never opens the deck. */}
+                <Button
+                    ref={main} size="sm" variant="neutral" style={{ scrollMarginBottom: '5rem' }}
+                    icon={<Mark className={cx('w-3.5 h-3.5', busy && 'animate-spin')} aria-hidden="true" />}
+                    disabled={!deck && !busy && (!ready || deck === undefined)} aria-busy={busy || undefined} aria-disabled={busy || undefined}
+                    onClick={e => { if (!busy && e.detail < 2) { if (failed && deck) void retry(deck.projectId); else if (deck) onOpen(deck.projectId); else void make(); } }}
+                >
+                    {again ? t("Try again") : deck ? t("Open") : t("Make the deck")}
+                </Button>
+            </ActionFoot>
+        </ActionBlock>
+    );
+}
+
+export function WordListProposals({ lists, turnKey, ready, onOpen }: {
+    lists: WordListProposal[]; turnKey: string; ready: boolean; onOpen: (projectId: number) => void;
+}) {
+    if (!lists.length) return null;
+    return (
+        <div className="space-y-2">
+            {lists.map((l, i) => {
+                const key = `${turnKey}:words:${i}`;
+                return <WordListCard key={key} proposal={l} cardKey={key} source={sourceOf(turnKey, 'words', i)} ready={ready} onOpen={onOpen} />;
             })}
         </div>
     );

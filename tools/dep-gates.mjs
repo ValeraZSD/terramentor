@@ -38,6 +38,7 @@ import { tmpdir } from 'node:os';
 import { join, extname, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinModules } from 'node:module';
+import { studyEnginePlugin } from './vite-plugin-engine.mjs';
 import { licensesPlugin, packageOf as packageOfFile } from './vite-plugin-licenses.mjs';
 import { runnerWorkerPlugin } from './vite-plugin-runner.mjs';
 import { threeClassicPlugin } from './vite-plugin-three.mjs';
@@ -71,7 +72,7 @@ const ALLOWLIST = {
         + 'injects its source into each page the browser opens',
     typescript: 'invoked as the `tsc` binary by `npm run check` and by the editor, never imported',
     '@types/node': 'the types of the `node:` built-ins, named in tsconfig.server.json `types` for the '
-        + 'server modules `npm run check` type-checks; built-ins are never a package import',
+        + 'server files `npm run check` type-checks; built-ins are never a package import',
     oxlint: 'run as a program, not imported: tools/a11y-lint-gates.mjs resolves `oxlint/package.json` '
         + 'and starts its bin with the jsx-a11y rules in tools/oxlint-a11y.json',
     '@tesseract.js-data/eng': 'the English OCR model. It is DATA: `server/pdfRecovery.js` resolves its '
@@ -286,6 +287,26 @@ for (const name of ['@napi-rs/canvas', 'pdfjs-dist']) {
     ok(copies.length === 1, `${name} is installed once, not ${copies.length} times (${copies.join(', ')})`);
 }
 
+// --- install scripts -------------------------------------------------------
+// `.npmrc` turns them off, so a dependency that needs one would install and then
+// fail at run time. Each package that has one is listed with why it runs without.
+const RUNS_WITHOUT_ITS_SCRIPT = {
+    esbuild: 'its binary comes as an optional package per platform; the script only shortens the start',
+    protobufjs: 'comes with onnxruntime-web; the script only warns about a version named the wrong way',
+    fsevents: 'ships its compiled macOS module in the package',
+    'tesseract.js': 'the script prints a funding notice',
+};
+const nameOf = (path) => path.split('node_modules/').pop();
+const scripted = [...new Set(Object.entries(lock.packages || {}).filter(([k, p]) => k && p.hasInstallScript).map(([k]) => nameOf(k)))];
+const unreviewed = scripted.filter((n) => !(n in RUNS_WITHOUT_ITS_SCRIPT));
+ok(scripted.length > 0 && unreviewed.length === 0,
+    `every package with an install script is known to run without it (new: ${unreviewed.join(', ')})`);
+ok(/^ignore-scripts=true$/m.test(readFileSync(join(root, '.npmrc'), 'utf8').replace(/\r\n/g, '\n')),
+    '.npmrc turns install scripts off, so `npm ci` compiles nothing');
+const staged = [...readFileSync(join(root, 'tools', 'build-desktop.mjs'), 'utf8').matchAll(/run\('npm', \['(?:ci|install|prune)'[^\]]*\]/g)];
+ok(staged.length > 0 && staged.every(([call]) => call.includes("'--ignore-scripts'")),
+    'the desktop build installs outside the checkout, where no .npmrc is read, with --ignore-scripts');
+
 // --- 2. declared but not used ----------------------------------------------
 
 const unused = [];
@@ -378,6 +399,10 @@ void fixtureFile;
         for (const plugin of apart) {
             await plugin.load.call({ addWatchFile() { } }, plugin.resolveId(plugin.name.replace('terramentor-', 'virtual:')));
         }
+        const engine = studyEnginePlugin();
+        engine.configResolved({ command: 'build' });
+        await engine.buildStart.call({ addWatchFile() { }, emitFile() { } });
+        apart.push(engine);
         const file = join(dir, 'licenses.json');
         writeFileSync(file, JSON.stringify([{ name: 'zustand', version: '5.0.0', identifier: 'MIT', text: 'MIT' }]));
         const plugin = licensesPlugin(apart);
@@ -386,7 +411,7 @@ void fixtureFile;
         plugin.writeBundle();
         const list = JSON.parse(readFileSync(file, 'utf8'));
         const names = list.map((e) => e.name);
-        ok(['three', 'quickjs-emscripten-core', 'tailwindcss', 'zustand'].every((n) => names.includes(n)), `the list of licences holds what is built apart (${names.join(', ')})`);
+        ok(['three', 'quickjs-emscripten-core', '@sqlite.org/sqlite-wasm', 'tailwindcss', 'zustand'].every((n) => names.includes(n)), `the list of licences holds what is built apart (${names.join(', ')})`);
         ok(names.join() === [...names].sort().join() && new Set(names).size === names.length, 'the list of licences is sorted and names each package once');
         ok(list.every((e) => e.identifier && e.text), 'each of them with its licence');
     } finally {

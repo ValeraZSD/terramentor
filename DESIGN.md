@@ -13,7 +13,7 @@ typography:
 spacing: { stack: 0.5rem, row: 0.75rem, gutter: 1rem, section: 1.5rem }
 rounded: { control: lg, card: xl, chip: full }
 components: src/components/ui/
-gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs
+gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs, tools/quiet-status-gates.mjs
 ---
 
 # Terramentor design system
@@ -87,7 +87,8 @@ of something floating, `border-strong` an unticked radio or check box (3:1),
 Status, any property: `text-danger`, `bg-danger-soft`, `border-danger-line`;
 `text-warning`, `bg-warning-soft`, `border-warning-line`; `text-success`,
 `bg-success-soft`, `border-success-line`; `text-info`. Status colours mean
-status and nothing else. Focus is always `ring-focus` (the accent), through
+status and nothing else. `bg-marked` is behind words something points at (the
+passage a source was cited for), under `text-strong`. Focus is always `ring-focus` (the accent), through
 `FOCUS_RING` in `ui/vocabulary.ts`.
 
 **The action colour is the accent** (`bg-accent`, `text-accent-fg`): the
@@ -100,6 +101,8 @@ is drawn, and a variable declared on `:root` would have kept the app's colour.
 Marks drawn on a photo are the one thing no theme changes: the photo is the
 same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
 (its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+A cover on a picture card is the same: the part asked for is `--photo-mark` with a
+"?" in the dark rim, the others are the pale `--cover` with a `--cover-edge` line.
 
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
@@ -156,7 +159,8 @@ Controls are `rounded-lg`, cards and panels `rounded-xl`, chips and bars
 `rounded-full`. Control heights: `sm` 32px, `md` 40px, `lg` 44px; a button or
 field is at least 44px on a touch screen (`touch:min-h-11`). Smaller by design:
 a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
-`Stepper` arrows (inside its 44px box) and half-height colour swatches (36px).
+`Stepper` arrows (inside its 44px box), half-height colour swatches (36px) and
+the welcome's arrow strip (a taller one hides more text; a swipe does the same).
 
 ## Components
 
@@ -182,6 +186,27 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `ScrollShade`, `Reveal`, `OwnLine`, `ReadingLine`, `ReadAloudButton`, `PlayOverlay` | as named in each file's header | |
 
 Each file's header says why it looks the way it does.
+
+## When the app speaks
+
+Put one question to every status, count, badge and notice: **what would the
+reader do differently for knowing this, now?** Nothing: leave it out. Something,
+but only when it goes wrong: say it then, once. Only when they ask: one press away.
+
+- **A mark on every row marks none.** A row says what sets it apart: the file
+  that failed, the cards that are due. What is true of all of them is silent.
+- **A control is its own answer.** A switch that moved has saved; only a save
+  that was refused speaks, and the control goes back.
+- **A success toast needs a reason**: the result is on another screen, a wait of
+  minutes ended, a press asked a question (Test), or it carries Undo.
+  `tools/quiet-status-gates.mjs` holds the list, a reason per file.
+- **A failure is always said**, with what to do next. So is anything unsent,
+  left out or changed on the way in. Quiet is never hidden.
+- **Do it and offer Undo.** Ask first only when there is no way back, or when
+  more goes than the press named.
+- **Say it once, where the reader is looking.** A panel that shows the result
+  needs no toast. A screen reader hears it through `announce`
+  (`src/utils/a11y.ts`), and a label says what the eye reads from a colour.
 
 ## Do's and Don'ts
 

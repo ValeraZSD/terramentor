@@ -100,6 +100,7 @@ export const CONTRACT = Object.freeze({
     'create.search_words': row('UTILITY', 'searchWords.js', 8192),
     'short.write_now': row('CREATE', 'shortCourses.js', 16384),
     'short.build': row('CREATE', 'shortCourses.js', 16384),
+    'wordlist.choose': row('CREATE', 'wordChoice.js', 8192),
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
     'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
@@ -133,6 +134,7 @@ export const CONTRACT = Object.freeze({
     'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
+    'verify.card_open': row('VERIFY', 'assistantChecks.js', 16384),
 
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     // Cards from the outline: written only while no part of the lesson is
@@ -167,6 +169,7 @@ export const CONTRACT = Object.freeze({
     // Photos for topics learned by sight (topicPhotos.js): the examples a
     // course's topics are shown by, the pick among the archive's search
     // results, and a look at the photo picked.
+    'covers.picture_searches': row('UTILITY', 'pictureSearches.js', 8192),
     'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
@@ -190,6 +193,9 @@ export const CONTRACT = Object.freeze({
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
+    // What the tutor knows of the topic before a spoken talk (server/talk/): read again at every
+    // turn of it, so held smaller than a written answer's.
+    'talk.start': row('TEACH', 'routes/talk.js', 32768, { context: 6000 }),
     // An answer that claimed a change nobody made, written once more with the facts.
     'assistant.native_again': row('TEACH', 'chatTurn.js', 32768),
     'assistant.again': row('TEACH', 'chatTurn.js', 32768),

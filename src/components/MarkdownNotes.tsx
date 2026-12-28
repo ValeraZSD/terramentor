@@ -40,11 +40,13 @@ interface MarkdownNotesProps {
     /** The topic's title: with `nodeId`, text selected in the preview offers
      *  Explain (`SelectionExplain`), told it is this topic's own text. */
     explainTitle?: string;
+    /** To be read only, for the computer cannot be reached: the editor does not open, and says so. */
+    locked?: boolean;
 }
 
 type ViewMode = 'preview' | 'edit';
 
-export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle }: MarkdownNotesProps) {
+export default function MarkdownNotes({ value, onChange, onSave, placeholder, label, icon: Icon = FileText, badge, nodeId, surface, explainTitle, locked = false }: MarkdownNotesProps) {
     const { t: tr, i18n } = useTranslation();
     // Lower case inside a sentence is English's rule only: German writes the
     // noun capitalised ("Notizen bearbeiten"), as kindInSentence does for visuals.
@@ -126,12 +128,13 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
     }, [mode, localValue, adjustHeight]);
 
     const enterEdit = useCallback(() => {
+        if (locked) return;
         setLocalValue(value);
         setIsDirty(false);
         setSaveFailed(false);
         setMode('edit');
         requestAnimationFrame(() => textareaRef.current?.focus());
-    }, [value]);
+    }, [value, locked]);
 
     // The editor closes only once the write has ANSWERED. Closing, clearing the
     // dirty flag and saying "Saved" the moment Save is pressed would show
@@ -262,10 +265,12 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
         if (mode !== 'preview' || !localValue.includes(originalCode)) return;
         const next = localValue.split(originalCode).join(repairedCode);
         setLocalValue(next);
+        if (locked) return;
         onChange(next);
         // Best effort: a repair that did not stick is simply asked for again.
         Promise.resolve().then(() => onSave(next)).catch(() => { });
-    }, [mode, localValue, onChange, onSave]);
+    }, [mode, localValue, onChange, onSave, locked]);
+    const lockedText = tr("You can edit this once your computer can be reached.");
 
     // PREVIEW MODE
 
@@ -295,7 +300,8 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                             size="sm"
                             variant="quiet"
                             onClick={enterEdit}
-                            title={tr("Edit {{lowerLabel}}", { lowerLabel })}
+                            disabled={locked}
+                            title={locked ? lockedText : tr("Edit {{lowerLabel}}", { lowerLabel })}
                             icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                         >
                             {tr("Edit")}
@@ -315,9 +321,9 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                     the keyboard's and the screen reader's way in. */}
                 <div
                     {...previewTap}
-                    className={`relative rounded-xl border transition-all duration-200 cursor-text overflow-hidden ${hasContent
-                        ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 hover:border-accent/40 dark:hover:border-accent hover:shadow-sm'
-                        : 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/60 dark:bg-slate-900/25 hover:border-accent'
+                    className={`relative rounded-xl border transition-all duration-200 overflow-hidden ${locked ? '' : 'cursor-text'} ${hasContent
+                        ? `border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 ${locked ? '' : 'hover:border-accent/40 dark:hover:border-accent hover:shadow-sm'}`
+                        : `border-dashed border-slate-300 dark:border-slate-600 bg-slate-50/60 dark:bg-slate-900/25 ${locked ? '' : 'hover:border-accent'}`
                         }`}
                 >
                     {hasContent ? (
@@ -345,15 +351,15 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                                 its permanent state. Outside the scroll box it can
                                 never collide with what it is describing. */}
                             <div className="flex items-center justify-center gap-1 px-3 py-1.5 border-t border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900/60 text-2xs font-medium text-slate-500 dark:text-slate-400 select-none">
-                                <PenLine className="w-3 h-3" aria-hidden="true" />
-                                {tr("{{pointerVerb}} to edit", { pointerVerb })}
+                                {!locked && <PenLine className="w-3 h-3" aria-hidden="true" />}
+                                {locked ? lockedText : tr("{{pointerVerb}} to edit", { pointerVerb })}
                             </div>
                         </>
                     ) : (
                         <div className="p-8 flex flex-col items-center gap-2 text-slate-500 dark:text-slate-400">
                             <PenLine className="w-8 h-8 opacity-40" />
-                            <p className="text-sm font-medium">{placeholder || tr("{{pointerVerb}} to add notes", { pointerVerb })}</p>
-                            <p className="text-xs">{tr("Supports Markdown")}{hasKeyboard && <span> · <kbd className="px-1 py-0.5 bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 rounded text-3xs">{saveCombo}</kbd> {tr("to save")}</span>}</p>
+                            <p className="text-sm font-medium">{locked ? lockedText : placeholder || tr("{{pointerVerb}} to add notes", { pointerVerb })}</p>
+                            {!locked && <p className="text-xs">{tr("Supports Markdown")}{hasKeyboard && <span> · <kbd className="px-1 py-0.5 bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200 rounded text-3xs">{saveCombo}</kbd> {tr("to save")}</span>}</p>}
                         </div>
                     )}
                 </div>

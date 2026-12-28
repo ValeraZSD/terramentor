@@ -1,6 +1,7 @@
-import { FocusEvent, forwardRef, InputHTMLAttributes, TextareaHTMLAttributes, ReactNode, useId, useState } from 'react';
+import { FocusEvent, forwardRef, InputHTMLAttributes, TextareaHTMLAttributes, ReactNode, useId, useImperativeHandle, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff } from 'lucide-react';
+import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { IconButton } from './Button';
 import { FIELD_BASE, FIELD_SIZE, ControlSize, cx } from './vocabulary';
 import { SettingHelp } from './SettingRow';
@@ -166,6 +167,28 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
     { className, ...rest }, ref,
 ) {
     return <textarea ref={ref} className={cx('w-full px-3 py-2 text-sm', FIELD_BASE, className)} {...rest} />;
+});
+
+/**
+ * A one-line value that is never cut off: the field takes as many lines as the
+ * text needs. For a name in a narrow list, where the end of a long one has to be
+ * read. Enter is the caller's, and a pasted line break becomes a space.
+ */
+export const GrowingInput = forwardRef<HTMLTextAreaElement, Omit<TextAreaProps, 'rows'> & { value: string }>(function GrowingInput(
+    { className, value, onChange, ...rest }, ref,
+) {
+    const own = useAutoGrow(value);
+    useImperativeHandle(ref, () => own.current!);
+    return (
+        <textarea
+            ref={own}
+            rows={1}
+            value={value}
+            onChange={e => { if (/[\r\n]/.test(e.target.value)) e.target.value = e.target.value.replace(/\s*[\r\n]+\s*/g, ' '); onChange?.(e); }}
+            className={cx('block w-full min-w-0 resize-none px-3 py-[0.5625rem] text-sm [overflow-wrap:anywhere] touch:py-[0.6875rem]', FIELD_BASE, className)}
+            {...rest}
+        />
+    );
 });
 
 /** A choice of one value from a short list — see `./Select` for why it is no

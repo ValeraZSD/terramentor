@@ -44,8 +44,8 @@ const ASKED_SHOWN = 400;
 
 /** The words of a line a setting's title can be known by: "of" and "the" name nothing. */
 const longWords = (text) => String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]{4,}/gu) ?? [];
-/** Words of titles that any question holds: "About you" is not named by "about". */
-const FILLER = new Set(['about', 'after', 'before', 'does', 'each', 'every', 'from', 'have', 'into', 'more', 'most', 'other', 'than', 'that', 'them', 'they', 'this', 'what', 'when', 'where', 'which', 'with', 'word', 'words', 'your']);
+/** Words of titles that any question holds: "About you" is not named by "about", nor "Talk with the tutor" by "did we talk about it?". */
+const FILLER = new Set(['about', 'after', 'before', 'does', 'each', 'every', 'from', 'have', 'into', 'more', 'most', 'other', 'talk', 'than', 'that', 'them', 'they', 'this', 'what', 'when', 'where', 'which', 'with', 'word', 'words', 'your']);
 /** @type {Map<string, Set<string>>} */
 const titleWords = new Map();
 /** Every word of the settings' titles, in the interface's language and in English. */
@@ -62,7 +62,7 @@ const namesSetting = (message, lang) => message.length <= REQUEST_MAX && longWor
 export const changedSomething = (calls, text) => calls.some(c => c.change) || settingKeysIn(text).length > 0;
 
 /** The opening line of a block the page draws as a box of its own with a press, and its end: read as src/utils/assistantWrites.ts reads them. */
-const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
+const BOX_OPENS = /(?:^|\n)([ \t]*```[ \t]*(card|report|project|topic|outline|link|course|short|words|save|wrong|remember)[ \t]*)(?=\n|$)/gi;
 const BOX_CLOSES = /```[ \t]*(?=\n|$)/g;
 /**
  * Every such block in the answer, whole; one never closed runs to the end. `drawn`: the

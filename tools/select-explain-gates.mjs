@@ -476,6 +476,9 @@ const stub = createServer((req, res) => {
         if (/checking a practice drill/.test(sys)) {
             const prompts = user.split('PROMPTS:')[1]?.split('\n').map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean) || [];
             content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: cold })) });
+        } else if (/checking flashcards before a learner keeps them/.test(sys)) {
+            // What the cold pass calls ambiguous has other right answers here.
+            content = JSON.stringify({ verdicts: user.split('\n').filter(l => l.startsWith('{')).map(l => ({ n: JSON.parse(l).n, verdict: 'many' })) });
         }
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { completion_tokens: 3 } }));
@@ -1260,7 +1263,7 @@ if (C) {
 
 section('5. where it is mounted, and what SECURITY.md says it sends');
 {
-    const sec = read('SECURITY.md').replace(/\s+/g, ' ');
+    const sec = read('docs/SECURITY.md').replace(/\s+/g, ' ');
     const says = /Text you select in a lesson, in a question you have answered, on a flashcard whose answer is shown, or in a topic's overview, material or your notes on it goes there when you press Explain on it.*?the answer is not stored\./.exec(sec)?.[0] ?? '';
     const routeSrc = read('server/routes/quizzes.js');
     const capOf = name => Number(new RegExp(`${name} = (\\d+)`).exec(routeSrc)?.[1]).toLocaleString('en-US');
@@ -1329,7 +1332,7 @@ ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the fo
 // unanswered while it is still a test. Out: the mock exam (an exam: the host is
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
-    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !locked, item: currentQ \}\)/],
     ['placement, until its verdict (not uncounted while an answer is being checked)', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict && !busy \}\)/],
     ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],

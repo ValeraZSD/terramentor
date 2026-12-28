@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import express from 'express';
 import { HEADERS, LIMITS, checkList, prepare } from './prepare.mjs';
-import { PAGE_HEADERS } from '../../server/pageHeaders.js';
+import { PAGE_HEADERS, STUDY_ENGINE_HEADERS } from '../../server/pageHeaders.js';
 import { sendSandboxFrame } from '../../server/sandboxFrame.js';
 import { sendRunnerFrame } from '../../server/runnerFrame.js';
 
@@ -117,6 +117,14 @@ test('which of two builds is newer, and the oldest app it works in', async () =>
     const code = (text) => text.split('.').reduce((sum, part) => sum * 100 + Number(part), 0);
     assert.equal(shell.oldestShell, code(oldestShell));
     assert.ok(shell.oldestShell <= code(version), 'no app of this version could run its own client');
+});
+
+test("the study engine keeps its own policy: it may run SQLite's WebAssembly and load nothing", async () => {
+    const { dist, out } = client({ 'assets/study-engine-0a1b2c3d4e.js': 'study()' });
+    await prepare({ dist, out });
+    const shell = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.deepEqual(shell.headers['/assets/study-engine-0a1b2c3d4e.js'], { ...STUDY_ENGINE_HEADERS });
+    assert.equal(shell.headers['/assets/index-AbC1.js'], undefined);
 });
 
 test('every document has the headers and the text the server sends', async () => {

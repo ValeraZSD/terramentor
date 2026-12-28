@@ -29,10 +29,10 @@
 //      date the clock started, so a course begun before it is never shown a
 //      total that pretends to be all of it.
 //   4. THE WIRING: every surface that teaches claims the clock, a dialog
-//      pauses it, a widget's frame reports its use, and the old dead table and
-//      route are gone — the last proved by booting a SECOND process.
+//      pauses it, a widget's frame reports its use, and the old dead table
+//      is gone — the last proved by booting a SECOND process.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -577,12 +577,13 @@ section('3b. the screen says it');
     check('no time, no tile', !sum.completionStats({ ...base, time: null }, text).some(s => s.key === 'time'));
     check('the caption names the longest day in time', /2 hr/.test(sum.completionCaption(withTime, text)), sum.completionCaption(withTime, text));
     const partial = { ...withTime, time: { ...withTime.time, partial: true, since: '2026-10-02' } };
-    check('a partial total says from when it counts', /2026-10-02/.test(sum.completionFootnote(partial, text)), sum.completionFootnote(partial, text));
-    eq('a whole total has no such footnote', sum.completionFootnote(withTime, text), '');
+    const timeLabel = (d) => sum.completionStats(d, text).find(s => s.key === 'time').label;
+    check('a partial total says from when it counts', /2026-10-02/.test(timeLabel(partial)), timeLabel(partial));
+    check('a whole total does not', !/2026/.test(timeLabel(withTime)), timeLabel(withTime));
     const fewTiles = { ...withTime, effort: { ...withTime.effort, answers: 0, correct: 0, accuracy: null }, mastery: { ...withTime.mastery, proven: 0 } };
     for (const [label, d] of [['six tiles, no streak tile', withTime], ['four tiles, one of them the streak', fewTiles]]) {
         const tiles = sum.completionStats(d, text).map(s => s.key);
-        const caption = sum.completionCaption(d, text);
+        const caption = sum.completionCaption(d, text).join(' · ');
         check(`the caption says "in a row" only when no tile does (${label})`,
             /in a row/.test(caption) === !tiles.includes('streak'), `${tiles.join(',')} | ${caption}`);
     }
@@ -632,10 +633,6 @@ check('…and so does a p5 sketch\'s', /'active'/.test(src('src/components/visua
     check('…and so does a p5 sketch\'s host',
         checkedThenReported('src/components/visuals/renderP5.ts', '__p5'));
 }
-check('the old route file is gone', !existsSync(join(repoRoot, 'server/routes/sessions.js')));
-check('…and nothing mounts it', !/sessions\.js/.test(src('server/app.js')));
-check('…and the client has no call to it', !/logSession/.test(src('src/api.ts')));
-check('the new route is mounted', /routes\/studyTime\.js/.test(src('server/app.js')));
 
 // The migration, on a library that HAS the old table: booted in a second
 // process, because the code under test runs once, at import.

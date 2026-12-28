@@ -15,6 +15,7 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { uiLocale } from '../../utils/locale';
+import TalkLabs, { useTalkSwitchOffered } from './TalkLabs';
 import type { SettingsSnapshot } from './settingsSnapshot';
 
 /**
@@ -35,8 +36,9 @@ function monthOf(day: string): string {
 }
 
 /**
- * Labs: features that work and are still being shaped. One for now, the
- * screen teacher (src/components/live/TeacherView.tsx). Turning it on first
+ * Labs: features that work and are still being shaped. The screen teacher
+ * (src/components/live/TeacherView.tsx) and talking with the tutor (TalkLabs).
+ * Turning the screen teacher on first
  * says, in plain words, what it sends and to whom and what an hour costs on
  * the learner's key (LIVE_HOUR_USD, kept by hand), and asks the learner to
  * confirm the Gemini key is on a paid plan: Google offers no way to check, and
@@ -103,10 +105,12 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
+    const talkOffered = useTalkSwitchOffered(active);
+
     // A switch the server refuses is not offered. A teacher already on can still be used, so its
     // record switch stays while the server takes it; sessions from before stay to open or delete.
     const recordShown = on && !past.recordRefused;
-    if (past.switchRefused && !recordShown && !past.sessions.length) return null;
+    if (past.switchRefused && !recordShown && !past.sessions.length && !talkOffered) return null;
 
     return (
         <section className={active ? '' : 'hidden'}>
@@ -117,13 +121,17 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     label={t("Screen teacher")}
                     hint={<span id={hintId}>{t("Share one window and a teacher on Gemini Live talks you through it, marking the copy of the window shown in Terramentor.")}</span>}
                     control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
-                    more={on ? (
-                        <ActionLine>
-                            <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
-                        </ActionLine>
+                    more={on || failed ? (
+                        <div className="space-y-3">
+                            {failed && <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p>}
+                            {on && (
+                                <ActionLine>
+                                    <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
+                                </ActionLine>
+                            )}
+                        </div>
                     ) : null}
                 />
-                {failed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
                 </>)}
                 {recordShown && (
                     <SettingRow
@@ -131,9 +139,10 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         label={t("Keep a record of each session")}
                         hint={<span id={recordHintId}>{t("Keeps what was said, the marks, and the window as the teacher saw it at each reply, on this computer only. Open or delete each record under Past sessions.")}</span>}
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
+                        more={recordFailed ? <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p> : null}
                     />
                 )}
-                {recordShown && recordFailed && <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>}
+                {talkOffered && <TalkLabs snapshot={snapshot} />}
                 {past.sessions.length > 0 && (
                     <div className="px-gutter py-row">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />

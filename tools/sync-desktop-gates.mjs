@@ -127,6 +127,8 @@ function desktop(name) {
         now: () => clock,
         backupDir: dir,
         computerName: name,
+        // The app puts right there what rows arriving one by one leave; it failing must not fail the round.
+        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; if (d.appFails) throw new Error('of the app'); return d.putRight ?? 0; },
     });
     const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -435,13 +437,15 @@ console.log('--- "anything new?" ---');
     Bd.driver.syncNow();
     await Bd.idle();
     const before = A.net.requests.length;
-    const changesBefore = A.status().changes;
+    const changesBefore = A.status().changes, arrivedBefore = A.arrived ?? 0;
     clock += NEWS_EVERY_MS + 1000;
+    A.appFails = true;
     // A slow answer: idle() waits for the question too, not only for a round.
     A.net.hook = async (url) => { if (url.includes('/api/sync/news')) await new Promise(r => setTimeout(r, 100)); return null; };
     A.driver._tick();
     await A.idle();
     A.net.hook = null;
+    A.appFails = false;
     const asked = A.net.requests.slice(before);
     check('a minute on, the computer asks the mark, sees it moved, and runs a round', [asked[0], asked.includes('POST /api/sync/pull')], ['GET /api/sync/news', true]);
     check('the change arrived', A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, 'changed on B');
@@ -450,6 +454,51 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('…an empty round does not', A.status().changes - changesBefore, 1);
+    A.driver.syncNow();
+    await A.idle();
+    check('the app is told that rows arrived, again after its own failure, which stops nothing, and then no more', A.arrived - arrivedBefore, 2);
+    // The rows arrive, and then the round cannot be written down: what they leave is still owed, and the screens hear of it when it is done.
+    Bd.run("UPDATE flashcards SET back = 'changed on B once more' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const owedBefore = A.arrived, toldBefore = A.status().changes;
+    A.run("CREATE TRIGGER full_disk BEFORE UPDATE ON sync_meta WHEN NEW.name = 'last_round_at' BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    A.driver.syncNow();
+    await A.idle();
+    const cameIn = [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.arrived - owedBefore];
+    A.run('DROP TRIGGER full_disk');
+    A.putRight = 1;
+    A.driver.syncNow();
+    await A.idle();
+    A.putRight = 0;
+    check('rows of a round that failed after them are put right by the next one, and the screens reload', [...cameIn, A.arrived - owedBefore, A.status().changes - toldBefore], ['changed on B once more', 0, 1, 1]);
+    // What the rows leave cannot be put right just now, and nothing new comes: it is tried again on its own clock, then no more.
+    Bd.run("UPDATE flashcards SET back = 'changed on B, not put right' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const triesBefore = A.arrived, tries = [];
+    A.appFails = true;
+    A.driver.syncNow();
+    await A.idle();
+    const failed = A.status();
+    // A round the master stops brought no rows: putting right what is here would send it up over what they hold.
+    A.net.hook = (url) => (url.includes('/api/sync/hello')
+        ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender' }), { headers: { 'content-type': 'application/json' } }) : null);
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('a round the master stops puts nothing right', [A.status().phase, A.arrived - triesBefore], ['paused', 1]);
+    for (const fails of [true, false, false]) {
+        A.appFails = fails;
+        tries.push(A.arrived - triesBefore);
+        clock += 61_000;
+        A.driver._tick();
+        await A.idle();
+    }
+    tries.push(A.arrived - triesBefore);
+    check('a repair that failed is tried again with no news, and the round it was in is no failure', [failed.error, failed.retryAt, ...tries], [null, null, 1, 2, 3, 3]);
+    check('…and one that failed on its own moves the change count: part of it may be written', A.status().changes - failed.changes, 1);
+    const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
     Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");
@@ -465,7 +514,7 @@ console.log('--- "anything new?" ---');
     A.net.hook = null;
     check('…(the file step did fail)', fileAsks > 0, true);
     check('rows applied before the file step failed still move the change count',
-        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesBefore], ['changed on B again', 2]);
+        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesNow], ['changed on B again', 2]);
     A.driver.syncNow();
     await A.idle();
     const quiet = A.net.requests.length;
@@ -679,6 +728,8 @@ console.log('--- an edit made while a round runs survives it ---');
 // ============================================================================
 console.log('--- the clock, and a master that needs an update ---');
 {
+    // The three minutes the repair above waited for: turned back there, the next question for news would be as far away.
+    clock -= 3 * 61_000;
     clock += 10 * 60_000;
     A.driver.syncNow();
     await A.idle();
@@ -703,10 +754,85 @@ console.log('--- the app restarted while connected ---');
 {
     const logBefore = masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
     A.restart();
+    const arrivedBefore = A.arrived;
     check('a new start reads its connection', A.status().phase, 'idle');
     A.driver.syncNow();
     await A.idle();
     check('…and its first round asks nothing and sends nothing again', [A.status().choice, masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get()], [null, logBefore]);
+    A.driver.syncNow();
+    await A.idle();
+    check('…and the app puts right once what the last run may have left', A.arrived - arrivedBefore, 1);
+}
+
+// ============================================================================
+console.log('--- a file the other side lost, or has not got yet ---');
+{
+    const { mediaStorage } = await import(B + 'vaultStorage.js');
+    const HOUR = 3_600_000, DAY = 24 * HOUR;
+    const before = clock;
+    const picture = (seed) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 300 }, (_, i) => (i * seed) % 256)]);
+    const add = (d, buf, name) => {
+        const { hash, size } = d.stores.media.put(buf);
+        const pid = d.one('SELECT id FROM projects WHERE deleted_at IS NULL ORDER BY id').id;
+        d.run("INSERT INTO media_files (project_id, hash, filename, mime, kind, size) VALUES (?, ?, ?, 'image/jpeg', 'image', ?)", pid, hash, name, size);
+        return hash;
+    };
+    const round = async (d) => { d.driver.syncNow(); await d.idle(); };
+    const tickAt = async (d, ms) => { clock += ms; d.driver._tick(); await d.idle(); };
+    const fileAsks = (d) => d.net.requests.filter(r => r.endsWith('/api/sync/files')).length;
+
+    const kept = add(A, picture(3), 'kept.jpg');
+    await round(A);
+    check('a picture goes up', mediaStorage.exists(kept), true);
+    // The master goes back to files older than its rows: no number moved.
+    mediaStorage.remove(kept);
+    await round(A);
+    const asked = fileAsks(A);
+    A.restart();
+    await round(A);
+    check('an ordinary round, and a start the same day, ask about no settled file', [mediaStorage.exists(kept), fileAsks(A)], [false, asked]);
+    await tickAt(A, DAY);
+    check('a day later, with no edit and no news, the computer that has it sends it again', mediaStorage.exists(kept), true);
+    mediaStorage.remove(kept);
+    clock += DAY;
+    A.restart();
+    await round(A);
+    check('...and so does the first round of an app started a day later', mediaStorage.exists(kept), true);
+
+    // A row travels before its file: B takes the row while the upload still runs.
+    globalThis.__room = () => 'over_plan';
+    const late = add(A, picture(5), 'late.jpg');
+    await round(A);
+    globalThis.__room = null;
+    // Rounds for other reasons meanwhile do not put the next try off.
+    for (let i = 0; i < 6; i++) await round(Bd);
+    check('a row here before its file is counted as waiting', [Bd.stores.media.exists(late), Bd.status().files.waiting], [false, 1]);
+    await round(A);
+    check('...then the file is on the master', mediaStorage.exists(late), true);
+    await tickAt(Bd, 61_000);
+    check('...and the clock alone fetches it, a minute later', [Bd.stores.media.exists(late), Bd.status().files.waiting], [true, 0]);
+    Bd.stores.media.remove(late);
+    Bd.run('DELETE FROM sync_files WHERE hash = ?', late);
+    mediaStorage.remove(late);
+    await round(Bd);
+    mediaStorage.put(picture(5));
+    await tickAt(Bd, -2 * HOUR);
+    check('a clock set back two hours does not put the next try two hours off', Bd.stores.media.exists(late), true);
+
+    // One nobody has any more is asked for ever more rarely.
+    const lost = add(A, picture(7), 'lost.jpg');
+    await round(A);
+    mediaStorage.remove(lost);
+    A.stores.media.remove(lost);
+    await round(Bd);
+    const gets = () => Bd.net.requests.filter(r => r.endsWith('/api/sync/file')).length;
+    const first = gets();
+    for (let i = 0; i < 24 * 6; i++) await tickAt(Bd, 10 * 60_000);
+    check('a file nobody has: a few tries in a day, not one a minute', gets() - first > 3 && gets() - first < 12, true);
+    for (const d of [A, Bd]) d.run('DELETE FROM media_files WHERE hash = ?', lost);
+    await round(A);
+    await round(Bd);
+    clock = before;
 }
 
 // ============================================================================

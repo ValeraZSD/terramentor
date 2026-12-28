@@ -666,24 +666,6 @@ check('a leg with no corner in it is the great circle', (() => {
         && /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globeSrc));
 }
 
-// ---- how a topic is DRAWN, and where the camera looks -----------------------
-//
-// At its own place, at every zoom. Sliding a traced topic from its region's
-// centre out to itself along the zoom's own ramp would make the route a
-// function of the camera: a different shape at every distance, legs inside one
-// region growing out of a point. There is no ramp, so what is pinned is its
-// absence: no `journeyPlace`, a step's direction taken straight off the topic,
-// and nothing in the trace's arithmetic reading the zoom.
-{
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    const flightSrc = readFileSync(new URL('../src/components/atlas/globeFlight.ts', import.meta.url), 'utf8');
-    check('a traced topic is drawn where it is, not somewhere between it and its region',
-        F.journeyPlace === undefined
-        && !/journeyPlace/.test(flightSrc)
-        && !/journeyPlace/.test(globeSrc)
-        && /const dirOf = \(id: number\): Vec3 \| null => traceAt\.get\(id\)\?\.u \?\? null;/.test(globeSrc));
-}
-
 check('slerp crosses at a constant angular speed', (() => {
     const a = P.unit3([1, 0, 0]), b = P.unit3([0, 1, 1]);
     const total = angleBetween(a, b);

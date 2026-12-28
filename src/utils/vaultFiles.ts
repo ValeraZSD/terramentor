@@ -18,6 +18,13 @@ export function reportAdded(documents: UploadedDocument[], action?: Toast['actio
     const t = i18n.t.bind(i18n);
     const ok = documents.filter(d => d.ok).length;
     if (ok) addToast('success', t("Added {{count}} files to the vault", { count: ok }), undefined, action);
+    reportProblems(documents);
+}
+
+/** The rest of it, where the screen itself says how many were added. */
+export function reportProblems(documents: UploadedDocument[]): void {
+    const { addToast } = useStore.getState();
+    const t = i18n.t.bind(i18n);
     documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', t("Only the text of \"{{title}}\" is kept", { title: d.title }),
         t("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
     documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', t("Only part of \"{{title}}\" is used", { title: d.title }),

@@ -16,6 +16,8 @@ import { LABEL, MISSES } from '../plan/verdict';
 
 interface Props {
     header: FeedHeaderData;
+    /** A day off: only the date. What was done and what is due are for other days. */
+    resting?: boolean;
 }
 
 
@@ -44,7 +46,7 @@ function shortProjectName(name: string): string {
  * chip opens the plan that holds the date it names. The course itself opens from
  * its heading below (`CourseBlock`).
  */
-export default function FeedHeader({ header }: Props) {
+export default function FeedHeader({ header, resting = false }: Props) {
     const { t } = useTranslation();
     const openPlan = useStore(s => s.setShowScheduleModal);
     const [showActivity, setShowActivity] = useState(false);
@@ -63,7 +65,7 @@ export default function FeedHeader({ header }: Props) {
     const { stats, topics = [], deadline } = header;
     const listsNothing = showTopics && topics.length === 0;
     useEffect(() => { if (listsNothing) setShowTopics(false); }, [listsNothing, setShowTopics]);
-    const done = stats.itemsDoneToday;
+    const done = stats?.itemsDoneToday ?? 0;
     const time = studiedToday ? duration(studiedToday) : null;
     const doneText = t("{{itemsDoneToday}} done", { itemsDoneToday: done });
     // Time alone says what it is: "2 min" by itself was read as the last item's length.
@@ -90,7 +92,7 @@ export default function FeedHeader({ header }: Props) {
                 <div className="flex flex-col gap-y-1">
                     <h2 className="text-sm sm:text-lg font-bold text-strong truncate max-w-full">{dateLabel}</h2>
 
-                    <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                    {!resting && <div className="min-w-0 flex flex-wrap items-center gap-1.5">
                         {topics.length > 0 && (
                             <Chip
                                 tone="accent"
@@ -146,7 +148,7 @@ export default function FeedHeader({ header }: Props) {
                             </Chip>
                             );
                         })()}
-                    </div>
+                    </div>}
                 </div>
             </div>
         </div>

@@ -46,8 +46,9 @@ final class DueCount {
         if (account == Account.OUT) return new DueCount(Words.SIGN_IN, 0, 0);
         if (account == Account.ENDED) return new DueCount(Words.SIGN_IN_AGAIN, 0, 0);
         if (due == null) return new DueCount(Words.TIME, 0, 0);
-        long topics = due.topicsOn(dayOf(now, zone));
-        long cards = due.dueBy(now);
+        LocalDate today = dayOf(now, zone);
+        long topics = due.topicsOn(today);
+        long cards = due.dueBy(now, today);
         boolean fresh = now - contact <= FRESH_SECONDS && contact - now <= CLOCK_SLACK_SECONDS && now <= due.until;
         Words words = !fresh ? Words.TIME : topics == 0 && cards == 0 ? Words.NOTHING : Words.COUNT;
         return new DueCount(words, topics, cards);
@@ -74,8 +75,8 @@ final class DueCount {
         LocalDate today = dayOf(now, zone);
         // The numbers are good for 26 hours, so for two midnights at most.
         LocalDate other = today.plusDays(1);
-        if (due.topicsOn(other) == due.topicsOn(today)) other = other.plusDays(1);
-        long midnight = due.topicsOn(other) == due.topicsOn(today) ? 0 : other.atStartOfDay(zone).toEpochSecond();
+        if (due.sameOn(other, today)) other = other.plusDays(1);
+        long midnight = due.sameOn(other, today) ? 0 : other.atStartOfDay(zone).toEpochSecond();
         for (long end : new long[] { midnight, contact + FRESH_SECONDS + 1, due.until + 1 }) {
             if (end > now && (next == 0 || end < next)) next = end;
         }

@@ -6,6 +6,9 @@ import { api } from '../api';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { todayStr } from '../utils/tree';
+import DaysOffSection, { isDaysOff } from './breaks/DaysOffSection';
+import { useBreaks } from './breaks/useBreaks';
+import type { DaysOffDraft } from './breaks/breakData';
 import { isoDayShort } from '../utils/locale';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { CONTROL_BASE, CONTROL_VARIANT } from './ui/vocabulary';
@@ -54,6 +57,13 @@ export default function ScheduleModal() {
     const project = projects.find(p => p.id === projectId);
 
     const today = todayStr();
+    const daysOff = useBreaks(open);
+    // What this edit does to them, never a copy of them: days off another
+    // computer adds meanwhile are not in the edit and stay.
+    const [offGone, setOffGone] = useState<number[]>([]);
+    const [offFresh, setOffFresh] = useState<DaysOffDraft | null>(null);
+    const [offRefused, setOffRefused] = useState(false);
+    const offStored = daysOff.data?.breaks ?? [];
     const [start, setStart] = useState(today);
     const [deadline, setDeadline] = useState('');
     const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
@@ -99,6 +109,8 @@ export default function ScheduleModal() {
         setDeadline(project.deadline || '');
         setDays(savedDays);
         setFixedDraft(null);
+        setOffGone([]);
+        setOffFresh(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, projectId, known]);
 
@@ -156,8 +168,14 @@ export default function ScheduleModal() {
     const end = deadlineLocked && fixedDraft === null ? (project.deadline || '') : deadline;
     const datesEdited = start !== (project.start_date || today) || end !== (project.deadline || '');
     const markEdited = fixed !== savedFixed;
-    const dirty = datesEdited || markEdited
+    // Days off are every course's, so they are written on their own, before the
+    // course's dates.
+    const offRemoved = offStored.filter(b => offGone.includes(b.id));
+    const offAdded = offFresh && isDaysOff(offFresh, today) ? offFresh : null;
+    const offEdited = offRemoved.length > 0 || !!offAdded;
+    const courseEdited = datesEdited || markEdited
         || [...days].sort().join() !== [...savedDays].sort().join();
+    const dirty = offEdited || courseEdited;
     // Taking the mark off starts the field from the saved date; ticking it
     // again with that date untouched is no edit at all, so the locked field
     // goes back to following the saved date.
@@ -177,12 +195,21 @@ export default function ScheduleModal() {
     // past four letters (Polish "niedz") takes the smaller size, all seven at once.
     const dayNames = [1, 2, 3, 4, 5, 6, 7].map(isoDayShort);
     const longDayNames = dayNames.some(n => n.length > 4);
-    const canSave = dirty && !!start && !!end && !reversed && days.length > 0 && busy === null;
+    const canSave = busy === null && dirty && !offRefused && (!courseEdited || (!!start && !!end && !reversed && days.length > 0));
 
     async function save() {
         if (!projectId || !canSave) return;
         const s = session.current;
         setBusy('save');
+        // Some out and others in is one write: refused, all of them stay as they were.
+        if (offEdited && !await daysOff.write(api.addDaysOff(offAdded?.first, offAdded?.last, offRemoved.map(b => b.id)))) { setBusy(null); return; }
+        if (offEdited && session.current === s) { setOffGone([]); setOffFresh(null); }
+        if (!courseEdited) {
+            setBusy(null);
+            useStore.getState().addToast('success', t("Plan saved"));
+            if (session.current === s) loadPace();
+            return;
+        }
         // A course with nothing to lay out yet (no topics, no cards) still
         // takes its dates, as a plain write: the scheduler refuses an empty
         // course. Only a count known to be zero: an unknown one lays out.
@@ -253,7 +280,8 @@ export default function ScheduleModal() {
                 // A changed mark alone is saved without laying anything out
                 // (the server writes the mark by itself), so "Save and plan"
                 // would not plan: the offer returns once the mark is saved.
-                if (datesEdited || markEdited) return null;
+                // Days off typed and not saved yet move the topics by themselves once they are.
+                if (datesEdited || markEdited || offEdited) return null;
                 // With the study days edited, laying the topics out IS saving
                 // them (the one write path), so the button says it saves. A
                 // window that starts later is laid out from its start, not
@@ -397,7 +425,7 @@ export default function ScheduleModal() {
 
                     <section aria-labelledby={`${titleId}-dates`} className="space-y-3">
                         <h3 id={`${titleId}-dates`} className={label}>{t("Dates")}</h3>
-                        <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
+                        <div className="grid grid-cols-2 gap-2 sm:gap-3">
                             <div>
                                 <label htmlFor={`${titleId}-start`} className="block text-xs text-muted mb-1">{t("Start Date")}</label>
                                 {/* Held while a write is in flight: an edit made then
@@ -479,6 +507,9 @@ export default function ScheduleModal() {
                             })}
                         </div>
                     </section>
+
+                    <DaysOffSection saved={offStored.filter(b => !offGone.includes(b.id))} removed={offGone} fresh={offFresh} today={today}
+                        onRemove={id => setOffGone(gone => [...gone, id])} onFresh={setOffFresh} onRefused={setOffRefused} disabled={busy !== null} />
                 </div>
 
                 <div className="shrink-0 px-6 py-4 bg-raised border-t border-line flex items-center justify-end gap-3 max-sm:[&>button:only-child]:w-full">

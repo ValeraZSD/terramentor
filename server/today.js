@@ -1,6 +1,8 @@
 import db, { NOT_REPORTED, NOW_ISO } from './database.js';
 import { calculatePace, daysUntil, countStudyDays, readStudyDays } from './scheduling.js';
 import { reviewDue } from './decks.js';
+import { daysOffRanges, storedDaysOff } from './daysOff.js';
+import { catchUpView } from './catchUp.js';
 import { TOPIC_NODE, isPagination } from './nodeRole.js';
 import { dayStudyTime, recentDays, studyTimeSince } from './studyTime.js';
 import { isReadyToProve } from './readyToProve.js';
@@ -163,7 +165,7 @@ export function deadlineInfo(project, today) {
     let studyDaysLeft = null;
     if (daysLeft >= 0) {
         const studyDays = readStudyDays(project.study_days);
-        studyDaysLeft = countStudyDays(today, project.deadline, studyDays);
+        studyDaysLeft = countStudyDays(today, project.deadline, studyDays, daysOffRanges());
     } else {
         studyDaysLeft = 0;
     }
@@ -452,6 +454,15 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
             + `. ${projectTool} reads ${others.length === 1 ? 'it' : 'any of them'}.`
         : null;
 
+    // Days off set ahead, and the reviews shared out after days away: what the
+    // assistant may change with ```break and ```catchup.
+    const daysOff = storedDaysOff().filter(b => b.last >= data.date).map(b => ({ from: b.first, to: b.last }));
+    const plan = catchUpView();
+    const catchingUp = plan && {
+        waiting: plan.total, leftToday: plan.todayLeft, days: plan.days,
+        choices: plan.options.map(o => ({ days: o.days, cardsPerDay: o.perDay, until: o.until })),
+    };
+
     let learnerProfile = null;
     try {
         const profile = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
@@ -462,6 +473,8 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
     return {
         date: data.date,
         totals: data.totals,
+        ...(daysOff.length ? { daysOff } : {}),
+        ...(catchingUp ? { catchingUp } : {}),
         projects,
         ...(otherActiveProjects ? { otherActiveProjects } : {}),
         completedToday: data.completedToday.nodes.slice(0, BRIEFING_COMPLETED_TITLES).map(n => n.title),
@@ -501,10 +514,11 @@ export function buildTodayActivity(date) {
     const today = day.date;
 
     // A card with no words on its front (a photo's, a picture-only import) is
-    // named by its answer: the review is over.
+    // named by its answer: the review is over. So is one that asks for a part of
+    // a picture: its heading is every part's.
     const cardRows = db.prepare(`
         SELECT ${AS_ISO('rl.reviewed_at')} AS at, rl.rating, rl.card_id,
-               CASE WHEN length(trim(f.front)) > 0 THEN f.front ELSE f.back END AS front, n.id AS node_id, n.title AS node_title,
+               CASE WHEN length(trim(f.front)) > 0 AND (f.covers IS NULL OR length(trim(f.back)) = 0) THEN f.front ELSE f.back END AS front, n.id AS node_id, n.title AS node_title,
                p.id AS project_id, p.name AS project_name, p.color AS project_color
         FROM review_log rl
         JOIN live_flashcards f ON f.id = rl.card_id

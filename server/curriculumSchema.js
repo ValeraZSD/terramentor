@@ -27,6 +27,7 @@ import { userSearchWords } from './projectFields.js';
 import { KeyedError } from './clientError.js';
 import { normalizeSpeechMarks, MAX_MARK_TEXT } from './speechMarks.js';
 import { storedMarks } from './photoMarkShapes.js';
+import { coversFromFile } from './pictureCovers.js';
 
 export const VALID_NODE_STATUSES = ['not_started', 'in_progress', 'completed', 'skipped'];
 
@@ -120,7 +121,7 @@ export const ROUND_TRIP_NODE_FIELDS = ['role', 'generated_by', 'photos'];
 /** `nodes.role`, as server/nodeRole.js names it (that module opens the database, so it is not imported here). */
 const NODE_ROLES = ['topic', 'pagination'];
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** RFC-4122 v4, matching what `database.js` mints from randomblob(). */
 export function isValidUuid(value) {
@@ -380,7 +381,7 @@ export function normalizeImportTree(nodes, deps = {}) {
     if (cardBudget.marksDropped) {
         warnings.add(`Dropped ${cardBudget.marksDropped} speech mark(s) on the cards (${[...cardBudget.markReasons].join('; ')}); those cards keep their other marks, or none.`);
     }
-    return { nodes: tree, warnings: warnings.list(), count, questionCount: questionBudget.total, cardCount: cardBudget.total };
+    return { nodes: tree, warnings: warnings.list(), count, questionCount: questionBudget.total, cardCount: cardBudget.total, blankCards: cardBudget.blank ?? [] };
 }
 
 /**
@@ -507,6 +508,24 @@ function normalizeImportQuestions(questions, at, warnings, deps, budget, isNote)
 const MEDIA_SIDES = ['front', 'back'];
 export const CARD_MEDIA_KINDS = ['image', 'audio'];
 
+/**
+ * Take out the cards a missing file left with a blank side, and return them.
+ * `files`: what arrived, by name; null for a file that carries none. A covered
+ * part of a picture stays: whoever stores it says what a missing picture means.
+ */
+export function dropBlankCards(nodes, files, warnings) {
+    const dropped = [];
+    const walk = (list) => list.forEach(n => {
+        const whole = n.flashcards.filter(c => c.covers || MEDIA_SIDES.every(s => c[s] || c.media?.[s]?.some(m => files?.has(m.name))));
+        dropped.push(...n.flashcards.filter(c => !whole.includes(c)));
+        n.flashcards = whole;
+        walk(n.children);
+    });
+    walk(nodes);
+    if (dropped.length) warnings.push(`${dropped.length} card(s) were left out: one side is only a picture or a sound, and that file did not come along.`);
+    return dropped;
+}
+
 function normalizeCardMedia(raw, where, warnings) {
     if (raw == null) return null;
     if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -573,8 +592,19 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
         }
         const front = side(raw.front);
         const back = side(raw.back);
-        if (!front || !back) {
+        // A covered part of a picture (server/pictureCovers.js) asks with the
+        // picture: its heading and the part's name may both be empty.
+        const covers = raw.covers == null ? null : coversFromFile(raw.covers, isValidUuid);
+        if (raw.covers != null && !covers) {
+            warnings.add(`Dropped a flashcard at ${where}: its "covers" name no part of the picture to ask for.`);
+            continue;
+        }
+        const media = normalizeCardMedia(raw.media, where, warnings);
+        // A side may be a picture or a sound alone.
+        if (!covers && ((!front && !media?.front) || (!back && !media?.back))) {
             warnings.add(`Dropped a flashcard at ${where}: it needs both a front and a back.`);
+            // A plain course file carries no pictures, so this may be a card with one.
+            if (typeof raw.uuid === 'string') (budget.blank ??= []).push(raw.uuid);
             continue;
         }
         if (front.length > LIMITS.cardSide || back.length > LIMITS.cardSide) {
@@ -588,8 +618,8 @@ function normalizeImportFlashcards(cards, at, warnings, budget, isNote, learning
             continue;
         }
         const card = { front, back, extra: extra || null, extra_front: extraFront || null };
-        const media = normalizeCardMedia(raw.media, where, warnings);
         if (media) card.media = media;
+        if (covers) card.covers = covers;
         // What the card says aloud (server/speechMarks.js), checked against its
         // own lines and the language the file says the course teaches.
         if (raw.say != null) {
@@ -663,8 +693,8 @@ function declaredModel(value, where, warnings, field = 'generated_by', did = 'wr
 }
 
 /** The licences a kept photo may carry (server/topicPhotos.js `licenceOf`). */
-const FREE_PHOTO_LICENCE = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i;
-const NOT_FREE = /\b(nc|nd)\b/i;
+export const FREE_PHOTO_LICENCE = /^(cc0\b|public domain\b|cc by(-sa)? \d(\.\d)?\b)/i;
+export const NOT_FREE = /\b(nc|nd)\b/i;
 const MAX_PHOTOS_PER_NODE = 8;
 
 /** An https address on one of `hosts` (compared with any port), whose path

@@ -22,7 +22,7 @@ import { errorBody, keyed } from './clientError.js';
 import { freshPasswordWhen } from './reauth.js';
 import { settingSpec } from './settingsSchema.js';
 import { buildId } from './buildId.js';
-import { PAGE_HEADERS } from './pageHeaders.js';
+import { PAGE_HEADERS, STUDY_ENGINE_FILE, STUDY_ENGINE_HEADERS } from './pageHeaders.js';
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from './sandboxFrame.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
 import { appVersion } from './version.js';
@@ -35,6 +35,7 @@ import { loadInstanceKey } from './instanceKey.js';
 import { getSetting } from './settingsStore.js';
 import { ANSWER_OUTCOME_HEADER, LATE_ANSWERS_VERSION, answerClock } from './answerTime.js';
 import { learnerClock } from './studyDay.js';
+import { isOtherRow } from './rowIdentity.js';
 import { currentAppIcon, currentManifestColors } from './appIconSettings.js';
 import { assertEveryBlockMounted, mountRoutes, routeTable } from './routes/routeTable.js';
 import * as authApi from './routes/auth.js';
@@ -57,16 +58,19 @@ import * as flashcardsApi from './routes/flashcards.js';
 import * as bulkGenerationApi from './routes/bulkGeneration.js';
 import * as optimizersApi from './routes/optimizers.js';
 import * as todayApi from './routes/today.js';
+import * as breaksApi from './routes/breaks.js';
 import * as createProjectApi from './routes/createProject.js';
 import * as searchApi from './routes/search.js';
 import * as documentsApi from './routes/documents.js';
 import * as embeddingsApi from './routes/embeddings.js';
 import * as atlasApi from './routes/atlas.js';
 import * as studyTimeApi from './routes/studyTime.js';
+import * as offlineApi from './routes/offline.js';
 import * as importExportApi from './routes/importExport.js';
 import * as authoringApi from './routes/authoring.js';
 import * as mediaApi from './routes/media.js';
 import * as photosApi from './routes/photos.js';
+import * as coveredPicturesApi from './routes/coveredPictures.js';
 import * as pagePhotoApi from './routes/pagePhoto.js';
 import * as ankiApi from './routes/anki.js';
 import * as bundleApi from './routes/bundle.js';
@@ -85,6 +89,7 @@ import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
 import * as liveApi from './routes/live.js';
+import * as talkApi from './routes/talk.js';
 import * as syncApi from './routes/sync.js';
 
 const app = routeTable('app');
@@ -127,7 +132,8 @@ app.use((req, res, next) => withAnswerScope(next));
 // The page's headers (server/pageHeaders.js), set first so every response
 // carries them, refusals and parser errors included.
 app.use((req, res, next) => {
-    for (const [name, value] of Object.entries(PAGE_HEADERS)) res.setHeader(name, value);
+    const headers = STUDY_ENGINE_FILE.test(req.path) ? STUDY_ENGINE_HEADERS : PAGE_HEADERS;
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     next();
 });
 // The document sketch and widget frames start as, under its own policy
@@ -184,17 +190,6 @@ const headMiddleware = app.takeRoutes();
 // server/index.js).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, '..', 'dist');
-// Does the row number an answer names belong to another row by now
-// (server/answerTime.js)? A row in the bin keeps its number. A number no row has
-// is not another's: the route decides what a missing topic means.
-const ROW_UUID = {
-    nodes: 'SELECT uuid FROM nodes WHERE id = ? /* with deleted */',
-    flashcards: 'SELECT uuid FROM flashcards WHERE id = ? /* with deleted */',
-};
-const isOtherRow = (table, id, uuid) => {
-    const row = db.prepare(ROW_UUID[table]).get(id);
-    return !!row?.uuid && row.uuid !== uuid;
-};
 const servingSPA = !process.argv.includes('--api-only') && fs.existsSync(path.join(distDir, 'index.html'));
 
 // Which build is on disk. The page polls this and reloads when the answer changes
@@ -496,10 +491,12 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(embeddingsApi.routes);
     mount(atlasApi.routes);
     mount(studyTimeApi.routes);
+    mount(offlineApi.routes);
     mount(importExportApi.routes);
     mount(authoringApi.routes);
     mount(mediaApi.routes);
     mount(photosApi.routes);
+    mount(coveredPicturesApi.routes);
     mount(pagePhotoApi.routes);
     mount(ankiApi.routes);
     mount(bundleApi.routes);
@@ -515,6 +512,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(placementApi.routes);
     mount(itemReportsApi.routes);
     mount(todayApi.todayRoutes);
+    mount(breaksApi.routes);
     mount(feedApi.feedRoutes);
     mount(paperApi.routes);
     mount(mockExamsApi.routes);
@@ -523,6 +521,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
     mount(liveApi.routes);
+    mount(talkApi.routes);
     mount(syncApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);

@@ -392,15 +392,21 @@ console.log('\n=== a record the store could not delete ===');
     const rows = new Map();
     let failing = false;
     const stopped = { id: 'stopped-1', kind: 'today_chat', label: 'An old question', origin: { surface: 'assistant' }, meta: { conversationId: 1 }, createdAt: '2026-01-01T00:00:00.000Z', interruptedAt: '2026-01-01T00:01:00.000Z' };
-    rows.set(stopped.id, stopped);
+    // A project's own task the app stopped under, and one of a topic in that project.
+    const deckRun = { ...stopped, id: 'stopped-2', kind: 'flashcards', label: 'A deck', projectId: 7, meta: null };
+    const topicRun = { ...deckRun, id: 'stopped-3', nodeId: 70 };
+    for (const r of [stopped, deckRun, topicRun]) rows.set(r.id, r);
     tasks.setTaskStore({
         save(task) { rows.set(task.id, task); },
         started() { }, project() { }, origin() { },
         drop(id) { if (failing) throw new Error('disk I/O error'); rows.delete(id); },
-        interrupted() { return [stopped]; },
+        interrupted() { return [stopped, deckRun, topicRun]; },
     });
     const listed = () => tasks.listTasks().some(t => t.id === stopped.id);
     ok('the stopped record is listed', listed());
+    tasks.forgetFailed('word-list:7', { kind: 'flashcards', projectId: 7 });
+    ok('work that starts again takes its own stopped record along, and no other', !rows.has(deckRun.id) && !tasks.listTasks().some(t => t.id === deckRun.id) && rows.has(topicRun.id) && listed());
+    tasks.dismissTask(topicRun.id);
     failing = true;
     const refused = tasks.dismissTask(stopped.id);
     ok('a dismiss the store could not write is refused', refused?.ok === false && !!refused?.messageKey, JSON.stringify(refused));

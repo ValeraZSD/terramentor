@@ -413,6 +413,27 @@ section('the device list offers Remove only where the server would take it');
         check('control: the list shows', el.textContent.includes('Tablet'));
         check('…with Remove on every row it says nothing about removing', !el.textContent.includes(HOW_TO_REMOVE));
     });
+    // Removed, this device is signed out: that also takes the courses kept on it away (src/store.ts logout).
+    const did = [];
+    globalThis.__api = { getDevices: async () => { did.push('list'); return all; }, removeDevice: async (id) => { if (id === 3) throw new Error('No such device'); did.push(`remove ${id}`); return { ok: true }; } };
+    globalThis.__setState({ showConfirm: async () => true, logout: async () => { did.push('sign out'); }, addToast: (kind) => { did.push(kind); } });
+    await mounted('OtherDevices, Remove pressed', () => h(OtherDevices, { active: true }), async (el) => {
+        const removeOn = async (name) => {
+            await flush();
+            did.length = 0;
+            const row = [...el.querySelectorAll('li')].find(li => li.textContent.includes(name));
+            await act(async () => { [...row.querySelectorAll('button')].find(b => /^Remove$/.test(b.textContent.trim())).click(); });
+            await flush();
+            return did.join(', ');
+        };
+        const [other, own] = [await removeOn('Tablet'), await removeOn('Phone')];
+        check('another device removed: the list is read again', other === 'remove 2, list', other);
+        check('this device removed: it is signed out', own === 'remove 1, sign out', own);
+        all.devices[0].id = 3;
+        window.dispatchEvent(new window.Event('terramentor:devices-changed'));
+        const refused = await removeOn('Phone');
+        check('…and not when the server refuses it', refused === 'error', refused);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -445,6 +466,7 @@ section('a switch whose save fails goes where the stored value is, whatever orde
         check('on refused, off taken: OFF', await run([['a', false], ['b', true]]) === false);
         check('on taken, off refused: ON', await run([['a', true], ['b', false]]) === true);
         check('off refused first, then on taken: ON', await run([['b', false], ['a', true]]) === true);
+        check('both taken, the first press answered last: OFF, the last press', await run([['b', true], ['a', true]]) === false);
         let shown = false;
         const one = switchSaver();
         await one(true, (v) => { shown = v; }, async () => { throw new Error('offline'); }).catch(() => { });

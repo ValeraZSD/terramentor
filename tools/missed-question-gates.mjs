@@ -445,6 +445,7 @@ const PAIRS = [
     }
 
     const [, old, good] = PAIRS[0];
+    topic(pid, 'Before it');
     const a = await run('Accepted', old, { writer: [J({ point: 'Plants take in carbon dioxide.', ...good })], verifier: [ok(good)], judge: [same(true)] });
     check('a sound rewording on the same point is stored, ready', [a.row?.status, a.content?.question, a.meta?.missed], ['ready', good.question, a.miss.uuid]);
     check('...marked checked, with its format, its part and the model that wrote it', [a.meta?.verified, a.meta?.questionType, a.meta?.partIndex, a.meta?.model], [true, 'multiple_choice', 2, 'stub-model']);
@@ -453,6 +454,7 @@ const PAIRS = [
     check('the writer reads the missed question, its answer and what the learner said', [old.question, old.correct_answer, old.options[1]].map(s => w.includes(s)), [true, true, true]);
     check('the writer states the point before it writes, and the card never carries it: it is the answer', [seen.writer[0]?.system.includes('"point"'), 'point' in a.content, seen.verifier[0]?.user.includes('Plants take in')], [true, false, false]);
     check('...and the lesson part it was asked on', w.includes('The lesson of Accepted, part 2.'));
+    check('...and never the course around the topic', (seen.writer[0]?.system + w).includes('WHERE THIS TOPIC SITS'), false);
     check('the checker solves it cold: no key, no missed question', [seen.verifier[0]?.user.includes(old.question), seen.verifier[0]?.user.includes(good.question)], [false, true]);
     check('...with the lesson part to check it against', seen.verifier[0]?.user.includes('The lesson of Accepted, part 2.'));
     const j = seen.judge[0]?.user ?? '';

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
+import { valueSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock } from 'lucide-react';
@@ -9,6 +10,7 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain } from '../ui/Disclosure';
 import { ListSection } from '../ui/List';
+import { DaysOffSettings } from '../breaks/DaysOffSection';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import FeedSettingsPanel from './FeedSettingsPanel';
@@ -95,7 +97,6 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             await api.setSetting('user_profile', userProfile);
             savedProfileRef.current = userProfile;
             noteAboutYou(userProfile);
-            addToast('success', tr("Learner profile updated"), tr("The AI tutor will use it from your next message."));
         } catch (e: any) {
             addToast('error', tr("Failed to save learner profile"), e?.message);
         }
@@ -112,11 +113,10 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
     };
 
+    const gateSaver = useRef(valueSaver<'off' | 'advisory' | 'enforced'>()).current;
     const saveGateMode = async (mode: 'off' | 'advisory' | 'enforced') => {
-        setGateMode(mode);
         try {
-            await api.setSetting('mastery_gate_mode', mode);
-            addToast('success', tr("Saved"), tr("Mastery check settings updated."));
+            await gateSaver(mode, gateMode, setGateMode, () => api.setSetting('mastery_gate_mode', mode));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -237,10 +237,13 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                     <SubPageRow to="feed" hint={tr("Topics at once, reviews a day, lesson length")} />
                     <SubPageRow to="tuning" hint={tr("Optional: the defaults already work.")} />
                 </ListSection>
+                <ListSection id={settingTargetId('days-off')} heading={tr("Days off")} intro={tr("For all your courses. Nothing is planned, and reviews wait.")}>
+                <DaysOffSettings active={active} />
+                </ListSection>
                 <ListSection
                     id={settingTargetId('learner-profile')}
                     heading={tr("Learner profile")}
-                    intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent only to the AI provider you connect.")}
+                    intro={tr("Your background and experience, so the tutor pitches lessons at your level. Stored on this computer and sent to the AI provider you connect. If you turn on sync, the sync server gets a copy too.")}
                 >
                 <div className="p-4">
                     <div className="relative rounded-lg border border-control bg-field focus-within:ring-2 focus-within:ring-accent/60 focus-within:border-accent transition overflow-hidden">

@@ -13,7 +13,8 @@
 // The grade is the paper's own: a linear formula printed on its cover
 // (for example: grade = points / 79 * 9 + 1) and a pass grade, shown as the points it
 // takes. A single question has a points total and no grade: the formula is
-// for the whole paper.
+// for the whole paper. A Dutch central exam has one more number, its N-term
+// (gradeRuleFor below): a paper that has it is graded by the official rule.
 //
 // The clock lives here, not in the page: `elapsed` is banked seconds and
 // `running_since` the moment it last started, so a closed tab, a reload or a
@@ -29,6 +30,7 @@ import { ATTEMPT_ID_ERROR, readAttemptId, recordOnce, updateMasteryFromAttempt }
 import { WORK_LEAF } from './today.js';
 import { banksOfProject, logAsked, orderForAsking, shuffle } from './questionLog.js';
 import { isUnverified } from './questionTrust.js';
+import { spreadTopics } from './topicOrder.js';
 import { ANSWER_FORMATS, gradeLocally } from './answerFormats.js';
 import { logAnswers, readTiming, verdictOf, questionRefOf } from './answerLog.js';
 import { measureAnswer } from './answerMeasures.js';
@@ -67,9 +69,42 @@ function clockSeconds(seconds) {
 /** One decimal, as a grade is printed. */
 const oneDecimal = (x) => Math.round(x * 10 + 1e-9) / 10;
 
-/** The grade for `points` by the paper's own linear formula, or null when it has none. */
-export function gradeFor({ total, gradeMin, gradeMax }, points) {
+/** An N-term counts only on the 1 to 10 scale its rule is written for. */
+const usesNTerm = ({ nTerm, gradeMin, gradeMax }) => nTerm != null && gradeMin === 1 && gradeMax === 10;
+
+/**
+ * How a Dutch central exam's score becomes its grade, or null for a paper
+ * with no N-term. The official rule (Regeling omzetting scores in cijfers VO,
+ * supplement I, Staatscourant 2024 nr. 6552): grade = 9 x points / total + N,
+ * and, when N is not 1, a line of its own near each end, so that no points is
+ * always 1 and all points always 10. Those lines cap the grade when N is above
+ * 1 and hold it up when N is below 1.
+ *
+ * `kind` is the line that decided ('main', 'low' or 'high') and `factor` its
+ * slope: low = 1 + factor x points / total, high = 10 - factor x lost / total.
+ */
+export function gradeRuleFor(shape, points) {
+    const { total, nTerm } = shape;
+    if (!usesNTerm(shape) || !(total > 0)) return null;
+    const lowFactor = nTerm > 1 ? 18 : 4.5;
+    const highFactor = nTerm > 1 ? 4.5 : 18;
+    const main = { kind: 'main', factor: 9, exact: 9 * points / total + nTerm };
+    if (nTerm === 1) return main;
+    const ends = [
+        { kind: 'low', factor: lowFactor, exact: 1 + lowFactor * points / total },
+        { kind: 'high', factor: highFactor, exact: 10 - highFactor * (total - points) / total },
+    ];
+    // Where two lines meet, the main one names the grade.
+    const past = (line, best) => (nTerm > 1 ? line.exact < best.exact - 1e-9 : line.exact > best.exact + 1e-9);
+    return ends.reduce((best, line) => (past(line, best) ? line : best), main);
+}
+
+/** The grade for `points` by the paper's own formula, or null when it has none. */
+export function gradeFor(shape, points) {
+    const { total, gradeMin, gradeMax } = shape;
     if (gradeMin == null || gradeMax == null || !(total > 0)) return null;
+    const rule = gradeRuleFor(shape, points);
+    if (rule) return oneDecimal(rule.exact);
     return oneDecimal(gradeMin + (gradeMax - gradeMin) * points / total);
 }
 
@@ -83,13 +118,15 @@ export function gradeFor({ total, gradeMin, gradeMax }, points) {
 export function passPointsFor(shape) {
     const { total, gradeMin, gradeMax, passGrade } = shape;
     if (passGrade == null || gradeMin == null || gradeMax == null || !(total > 0)) return null;
-    const exact = (passGrade - gradeMin) / (gradeMax - gradeMin) * total;
-    // Rounding to one decimal moves the line by under a point: start a point
-    // below the exact share and step up a half at a time.
-    for (let pts = Math.max(0, Math.floor(exact * 2) / 2 - 1); pts <= total; pts += 0.5) {
-        if (gradeFor(shape, pts) >= passGrade) return pts;
+    // The grade never falls as points rise, so halving finds the first half
+    // point that passes, whatever the total and with an N-term's three lines.
+    let low = 0, high = total * 2;
+    while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (gradeFor(shape, mid / 2) >= passGrade) high = mid; else low = mid + 1;
     }
-    return total;
+    // A pass grade with two decimals can lie above every printed grade.
+    return gradeFor(shape, high / 2) >= passGrade ? high / 2 : null;
 }
 
 // ---- papers ----------------------------------------------------------------
@@ -103,7 +140,7 @@ const partsOf = (paperId) => stmt(`
 function paperView(row) {
     const parts = partsOf(row.id);
     const total = parts.reduce((a, p) => a + p.points, 0);
-    const shape = { total, gradeMin: row.grade_min, gradeMax: row.grade_max, passGrade: row.pass_grade };
+    const shape = { total, gradeMin: row.grade_min, gradeMax: row.grade_max, passGrade: row.pass_grade, nTerm: row.n_term };
     return {
         id: row.id,
         uuid: row.uuid,
@@ -113,6 +150,7 @@ function paperView(row) {
         gradeMin: row.grade_min,
         gradeMax: row.grade_max,
         passGrade: row.pass_grade,
+        nTerm: row.n_term,
         paperDocumentId: row.paper_document_id,
         solutionDocumentId: row.solution_document_id,
         // A PDF opens beside the points; a picture opens in its own tab.
@@ -141,6 +179,17 @@ const optNumber = (v, refusal) => {
     if (!finite(v) || v < 0 || v > MAX_GRADE) throw bad(refusal, { max: MAX_GRADE });
     return v;
 };
+/** The official range is 0.0 to 2.0, "incidentally higher" (2.6 in 2026); past this it is a slip. */
+const MAX_N_TERM = 4;
+/** An N-term as published: one decimal, on the 1 to 10 scale it is defined for; null for none. */
+function readNTerm(v, { gradeMin, gradeMax }) {
+    if (v == null) return null;
+    if (!finite(v) || v < 0 || v > MAX_N_TERM || Math.abs(v * 10 - Math.round(v * 10)) > 1e-9) {
+        throw bad('The N-term is a number from 0 to {{max}} with one decimal', { max: MAX_N_TERM });
+    }
+    if (gradeMin !== 1 || gradeMax !== 10) throw bad('An N-term goes with grades from 1 to 10');
+    return v;
+}
 /** The kinds a browser shows inline, so the paper and its solution open beside the points. */
 const SHOWN_KINDS = ['pdf', 'jpg', 'png', 'webp'];
 const SHOWN_KINDS_SQL = SHOWN_KINDS.map(k => `'${k}'`).join(', ');
@@ -159,6 +208,7 @@ function readPaperInput(projectId, input) {
     if (passGrade != null && (gradeMin == null || passGrade < gradeMin || passGrade > gradeMax)) {
         throw bad('The pass grade must lie between the lowest and the highest grade');
     }
+    const nTerm = readNTerm(input.nTerm, { gradeMin, gradeMax });
     const doc = (v, refusal) => {
         if (v == null) return null;
         if (!Number.isInteger(v) || !stmt(`
@@ -202,7 +252,7 @@ function readPaperInput(projectId, input) {
         const sum = parts.reduce((a, p) => a + p.points, 0);
         if (sum !== printed) throw bad('The parts add up to {{sum}} points, but the paper prints {{printed}}', { sum, printed });
     }
-    return { title, minutes, gradeMin, gradeMax, passGrade, paperDocumentId, solutionDocumentId, parts };
+    return { title, minutes, gradeMin, gradeMax, passGrade, nTerm, paperDocumentId, solutionDocumentId, parts };
 }
 
 export function createPaper(projectId, input) {
@@ -210,14 +260,27 @@ export function createPaper(projectId, input) {
     const p = readPaperInput(projectId, input);
     const id = db.transaction(() => {
         const paperId = Number(stmt(`
-            INSERT INTO exam_papers (project_id, title, minutes, grade_min, grade_max, pass_grade, paper_document_id, solution_document_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(projectId, p.title, p.minutes, p.gradeMin, p.gradeMax, p.passGrade, p.paperDocumentId, p.solutionDocumentId).lastInsertRowid);
+            INSERT INTO exam_papers (project_id, title, minutes, grade_min, grade_max, pass_grade, n_term, paper_document_id, solution_document_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(projectId, p.title, p.minutes, p.gradeMin, p.gradeMax, p.passGrade, p.nTerm, p.paperDocumentId, p.solutionDocumentId).lastInsertRowid);
         p.parts.forEach((part, i) => stmt(`
             INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id) VALUES (?, ?, ?, ?, ?, ?)
         `).run(paperId, i, part.question, part.part, part.points, part.nodeId));
         return paperId;
     })();
+    return getPaper(id);
+}
+
+/**
+ * Write, change or (null) take away a paper's N-term. It is published weeks
+ * after the exam, so a paper can be added and written before it is known; a
+ * grade is worked out when it is read, so finished mocks follow it.
+ */
+export function setNTerm(id, nTerm) {
+    const row = paperRow(id);
+    if (!row || row.source !== 'paper') throw new MockExamError(404, 'Paper not found');
+    if (nTerm === undefined) throw bad('The N-term is a number from 0 to {{max}} with one decimal', { max: MAX_N_TERM });
+    stmt('UPDATE exam_papers SET n_term = ? WHERE id = ?').run(readNTerm(nTerm, { gradeMin: row.grade_min, gradeMax: row.grade_max }), id);
     return getPaper(id);
 }
 
@@ -409,8 +472,9 @@ function resultOf(s, paper) {
     const total = scope.reduce((a, p) => a + p.points, 0);
     const earned = parts.reduce((a, p) => a + (p.earned ?? 0), 0);
     const whole = s.question == null;
-    const shape = { total, gradeMin: paper.gradeMin, gradeMax: paper.gradeMax, passGrade: paper.passGrade };
+    const shape = { total, gradeMin: paper.gradeMin, gradeMax: paper.gradeMax, passGrade: paper.passGrade, nTerm: paper.nTerm };
     const passPoints = whole ? passPointsFor(shape) : null;
+    const rule = whole ? gradeRuleFor(shape, earned) : null;
 
     // Questions by points lost, the largest first; an unmarked part has lost
     // all its points. Ties keep the paper's order.
@@ -445,6 +509,8 @@ function resultOf(s, paper) {
         total,
         unmarked: parts.filter(p => p.earned == null).length,
         grade: whole ? gradeFor(shape, earned) : null,
+        // Which line of the N-term rule gave the grade; null on a paper without one.
+        gradeRule: rule && { kind: rule.kind, factor: rule.factor },
         passPoints,
         passed: passPoints == null ? null : earned >= passPoints,
         parts,
@@ -668,7 +734,9 @@ function askedKeys(entries) {
  * Start a mock of `size` questions from the course, with a clock of `minutes`
  * or none (null). Never-asked questions come before any asked one, even where
  * that leaves the spread uneven; within each tier topics take turns, so none
- * takes more than one more than another. The order on screen is mixed. Fewer
+ * takes more than one more than another. The order on screen is mixed, two of
+ * one topic in a row only when the set leaves no other way or is mostly
+ * two topics (topicOrder.js). Fewer
  * ready than asked: the mock is what there is, and says so.
  */
 export function drawCourseMock(projectId, { size, minutes = null, now = Date.now(), lookBack = false } = {}) {
@@ -707,7 +775,15 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         }
     }
     if (!picked.length) throw new MockExamError(409, 'This course has no questions ready for a mock exam yet');
-    shuffle(picked);
+    // Mixed anew, so the order says nothing of what was picked first, topics
+    // kept apart by spreadTopics. Written to the paper, so a mock opened again
+    // asks in the same order.
+    const byTopic = new Map();
+    for (const b of shuffle(picked)) {
+        if (!byTopic.has(b.nodeId)) byTopic.set(b.nodeId, []);
+        byTopic.get(b.nodeId).push(b);
+    }
+    const laid = spreadTopics([...byTopic.values()]);
 
     const exam = getExam(projectId);
     // A pass line only when this mock copies an on-screen exam's length; a look back has none.
@@ -716,7 +792,7 @@ export function drawCourseMock(projectId, { size, minutes = null, now = Date.now
         const paperId = Number(stmt(`
             INSERT INTO exam_papers (project_id, title, minutes, source, pass_right, look_back) VALUES (?, ?, ?, 'course', ?, ?)
         `).run(projectId, lookBack ? 'Look back' : 'From this course', minutes ?? Math.max(1, Math.ceil(picked.length * 1.5)), passRight, lookBack ? 1 : 0).lastInsertRowid);
-        picked.forEach((b, i) => stmt(`
+        laid.forEach((b, i) => stmt(`
             INSERT INTO exam_paper_parts (paper_id, position, question, part, points, node_id, item, quiz_id, question_index)
             VALUES (?, ?, ?, '', 1, ?, ?, ?, ?)
         `).run(paperId, i, String(i + 1), b.nodeId, JSON.stringify(b.question), b.quizId, b.index));

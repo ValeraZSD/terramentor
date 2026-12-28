@@ -40,7 +40,9 @@ export function creationState(project) {
 //
 // The subqueries are pre-aggregated per project: nodes × flashcards fans out, and
 // COUNT(DISTINCT) over that product hides the cost.
-export const PROJECT_SUMMARY_SQL = `
+// Built per read, never at load: the cards asked for change with the day
+// (server/catchUp.js).
+const projectSummarySql = () => `
     SELECT
         p.*,
         COALESCE(nc.node_count, 0) as node_count,
@@ -51,7 +53,10 @@ export const PROJECT_SUMMARY_SQL = `
         COALESCE(fc.due_flashcard_count, 0) as due_flashcard_count,
         COALESCE(cc.card_count, 0) as card_count,
         COALESCE(cc.seen_card_count, 0) as seen_card_count,
-        COALESCE(ph.phase_count, 0) as phase_count
+        COALESCE(ph.phase_count, 0) as phase_count,
+        -- A word list of it still waits for words or meanings
+        -- (server/wordListDeck.js): with no card yet it is a deck all the same.
+        EXISTS (SELECT 1 FROM settings s WHERE s.key = 'word_list_pending_' || p.uuid) as list_waiting
     FROM live_projects p
     LEFT JOIN (
         SELECT n.project_id,
@@ -111,7 +116,7 @@ export const PROJECT_SUMMARY_SQL = `
 
 /** Load every project with its summary counts + schedule, dashboard-ready. */
 export function loadProjectSummaries() {
-    const projects = db.prepare(PROJECT_SUMMARY_SQL).all();
+    const projects = db.prepare(projectSummarySql()).all();
     // One pass for the whole grid (server/progress.js), not a query per card.
     const progress = projectProgressById(projects.map(p => p.id));
     const shown = celebratedProjects();

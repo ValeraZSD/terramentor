@@ -148,12 +148,17 @@ final class PhoneState {
             if (read == null || !list.has("topics")) return read;
             JSONObject plan = list.getJSONObject("topics");
             JSONArray days = plan.getJSONArray("days");
-            long[] topics = new long[Math.min(days.length(), DueTimes.MOST)];
-            for (int i = 0; i < topics.length; i++) topics[i] = days.getLong(i);
-            return read.withTopics(LocalDate.parse(plan.getString("from")), topics);
+            JSONArray most = plan.has("reviews") ? plan.getJSONArray("reviews") : new JSONArray();
+            return read.withPlan(LocalDate.parse(plan.getString("from")), numbers(days), numbers(most));
         } catch (DateTimeException e) {
             return null;
         }
+    }
+
+    private static long[] numbers(JSONArray list) throws JSONException {
+        long[] read = new long[Math.min(list.length(), DueTimes.MOST)];
+        for (int i = 0; i < read.length; i++) read[i] = list.getLong(i);
+        return read;
     }
 
     DueCount count(long now) {

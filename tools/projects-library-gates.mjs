@@ -169,9 +169,10 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     w.MessageChannel = MessageChannel;
     const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
     let current = lib;
-    const asked = [];
+    const asked = [], saved = [];
     w.fetch = (url, init = {}) => {
         const u = String(url);
+        if (init.method === 'PUT') saved.push([u.replace(/^https?:\/\/[^/]+/, ''), JSON.parse(init.body)]);
         asked.push(`${(init.method || 'GET').toUpperCase()} ${u.replace(/^https?:\/\/[^/]+/, '')}`);
         if (/\/api\/projects(\?|$)/.test(u)) return json(current);
         if (/\/api\/short-courses(\?|$)/.test(u)) return json({ courses: current.filter(p => p.made_from && !p.phase_count && p.status !== 'archived').map(rowOf) });
@@ -200,7 +201,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     const card = (name) => [...(grid()?.children ?? [])].find(c => c.querySelector(`button[aria-label="Open ${name}"]`)) ?? null;
     const press = async (node) => { await act(async () => { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }); await settle(act); };
     return {
-        text, radios, radio, find, fill, el, grid, card, press, asked, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
+        text, radios, radio, find, fill, el, grid, card, press, asked, saved, doc: w.document, where: () => w.__where, store: () => useStore.getState(),
         /** The library changes under the page (a course deleted, moved, finished). */
         setLib: async (next) => { current = next; await act(async () => { useStore.setState({ projects: next }); }); await settle(act); },
         /** The list comes back from the server: what is on screen is then known. */
@@ -688,6 +689,10 @@ section('the page stays usable when the library changes under it');
     // CSS in the second count's start padding, clipped when that count starts
     // a line, so a wrap never leaves "·" hanging at a line's end (Dutch at
     // laptop width did).
+    const empty = await page('/projects', [P(32, 'In the kitchen', { topic_count: 1, completed_topic_count: 0, phase_count: 0, card_count: 0, list_waiting: 1, teaches: false })]);
+    const waits = empty.card('In the kitchen');
+    check('a deck whose words are not there yet says "No cards yet" and offers no Study', /No cards yet/.test(waits?.textContent ?? '') && !waits.querySelector('button[title^="Study"]'), waits?.textContent ?? 'no card');
+    empty.close();
     const both = [...LIB, P(31, 'Dutch verbs', { topic_count: 41, completed_topic_count: 6, card_count: 297, seen_card_count: 63, teaches: true })];
     const pg = await page('/projects', both);
     const row = pg.card('Dutch verbs')?.querySelector('[data-row="counts"]');
@@ -715,6 +720,19 @@ section('the page stays usable when the library changes under it');
     const rule = css.match(/@container \(min-width: 40rem\) \{\s*\[data-card-grid\]\[data-few\] \[data-card-desc\] \{[^}]*display: -webkit-box/);
     check('the description is hidden unless the grid is few and at least 40rem wide (index.css)',
         !!rule && /\[data-card-desc\] \{\s*display: none;/.test(css) && /\[data-card-grid\]\[data-few\] \{\s*container-type: inline-size;/.test(css), rule ? 'rule found' : 'no rule');
+}
+{
+    // The fields of Edit are as old as the moment it opened, and the course can change under them.
+    const pg = await page('/projects');
+    const button = (name, within = pg.doc) => [...within.querySelectorAll('button, [role="menuitem"]')].find(b => (b.getAttribute('aria-label') || b.textContent).trim() === name);
+    await pg.press(button('Course options', pg.card('Linear algebra')));
+    await pg.press(button('Edit'));
+    await pg.setLib(LIB.map(p => (p.id === 2 ? { ...p, description: 'Written on a phone.', color: '#112233', search_words: 'matrix, vector' } : p)));
+    const name = [...pg.doc.querySelectorAll('[role="dialog"] input')].find(i => i.value === 'Linear algebra');
+    await pg.fill(name, 'Matrices');
+    await pg.press(button('Save Changes'));
+    check('Edit saves what was changed in it, and leaves what another device wrote meanwhile', same(pg.saved.map(s => JSON.stringify(s)), ['["/api/projects/2",{"name":"Matrices"}]']), JSON.stringify(pg.saved));
+    pg.close();
 }
 {
     // An imported course can carry any string as a date.

@@ -1,4 +1,4 @@
-import { ReactNode, useId, useRef } from 'react';
+import { type ReactNode, type RefObject, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -7,8 +7,8 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { ArrowLeft, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from './ui/Button';
-import { CONTROL_SIZE_ICON } from './ui/vocabulary';
 import { DIALOG_BODY, DIALOG_SHELL, DialogFooter } from './ui/Dialog';
+import { CONTROL_SIZE_ICON } from './ui/vocabulary';
 
 interface Props {
     isOpen: boolean;
@@ -40,8 +40,7 @@ interface Props {
      *  installed): no ✕, and Escape and the backdrop do nothing, rather than a
      *  close button that closes nothing. */
     closable?: boolean;
-    /** False while the dialog's own foot holds a Close button that says more
-     *  (a creation run: "Close — creation carries on"): no ✕ beside it, but
+    /** False while the dialog's own foot holds the way out: no ✕ beside it, but
      *  Escape and the backdrop still close. */
     closeButton?: boolean;
     /** The stacking class. `z-50` sits under the drill (`z-[60]`) and the
@@ -52,9 +51,11 @@ interface Props {
      *  step. In the head, not a row of its own in the body: one small button
      *  took a whole line there. */
     onBack?: () => void;
+    /** Where the keyboard starts, when that is not the first text field. */
+    initialFocus?: RefObject<HTMLElement | null>;
 }
 
-export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, closeButton = true, layer = 'z-50', onBack }: Props) {
+export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, closeButton = true, layer = 'z-50', onBack, initialFocus }: Props) {
     const { t } = useTranslation();
     // The dialog's name, focus, Tab containment, Escape (topmost only), the
     // counted scroll lock and the focus hand-back: `useDialogFocus`, shared with
@@ -66,6 +67,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
     useDialogFocus(isOpen, dialogRef, {
         onEscape: () => { if (closable) onClose(); },
         onBack: () => { if (onBack) onBack(); else if (closable) onClose(); },
+        initialFocus,
     });
 
     // Dismiss on a backdrop TAP, not on any click that happens to land there —
@@ -134,9 +136,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
                                     className="-me-1.5"
                                 />
                             )}
-                            {/* The ✕'s box without it (the same size class and
-                                margin), so neither the head's height nor the
-                                title's width changes when the ✕ comes and goes. */}
+                            {/* The ✕'s box without it, so the head keeps its height. */}
                             {closable && !closeButton && <span aria-hidden="true" className={`${CONTROL_SIZE_ICON.sm} -me-1.5 shrink-0`} />}
                         </div>
                         <div className={fill ? 'flex min-h-0 flex-1 flex-col' : `${DIALOG_BODY} px-6 py-4`}>

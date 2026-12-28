@@ -90,6 +90,10 @@ public class PhoneStateTest {
         assertEquals(4, kept.topicsOn(LocalDate.of(2027, 1, 15)));
         assertEquals(0, kept.topicsOn(LocalDate.of(2027, 1, 16)));
         assertEquals(2, kept.topicsOn(LocalDate.of(2027, 1, 17)));
+        assertTrue(keep(",\"topics\":{\"from\":\"2027-01-15\",\"days\":[4,0],\"reviews\":[2,-1]}"));
+        assertEquals(2, state.due().dueBy(1800003600, LocalDate.of(2027, 1, 15)));
+        assertEquals(5, state.due().dueBy(1800003600, LocalDate.of(2027, 1, 16)));
+        assertFalse(keep(",\"topics\":{\"from\":\"2027-01-15\",\"days\":[4,0],\"reviews\":[2]}"));
         // An older site says nothing about them.
         assertTrue(keep(""));
         assertEquals(0, state.due().topicsOn(LocalDate.of(2027, 1, 15)));

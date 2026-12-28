@@ -150,7 +150,7 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
             exercise: item.exercise,
             imageBuffer: req.file.buffer,
             timing: readTimingField(req.body?.timing),
-            // Its topic deleted while the model had the photo: nothing is written.
+            // Its topic deleted while the model had the photo: no mark is written.
             claim: (grade) => isLiveTopic(item.row.node_id) && !consumeFeedItem({
                 key: `fi-${feedItemId}`, kind: 'practice', feedItemId,
                 nodeId: item.row.node_id,
@@ -166,15 +166,15 @@ app.post('/api/paper/:feedItemId/grade', rejectOversizedBody(12 * 1024 * 1024), 
         if (!isLiveTopic(item.row.node_id)) {
             return res.status(404).json(keyed('Practice item not found'));
         }
-        // An unmarkable photo asks for a retake, unless the exercise went
-        // meanwhile; then the learner is told so.
+        // An unmarkable photo asks for a retake, unless the exercise went or was
+        // marked meanwhile; then the learner is told so.
         const retake = result.status === 'unreadable' || result.status === 'error';
-        const gone = retake && !db.prepare('SELECT 1 FROM feed_items WHERE id = ?').get(feedItemId);
+        const gone = retake && !db.prepare('SELECT 1 FROM feed_items f WHERE id = ? AND NOT EXISTS (SELECT 1 FROM paper_attempts WHERE feed_item_id = f.id)').get(feedItemId);
         const taken = result.status === 'duplicate' || gone;
         // Marked already by another answer, gone, or nothing on the photo to
         // read: sending the same photo again changes none of these. No model,
-        // or one that failed, may.
-        if (taken || result.status === 'unreadable') answerIs('refused');
+        // or one that failed or gave no reading (`again`), may.
+        if (taken || (result.status === 'unreadable' && !result.again)) answerIs('refused');
         res.json(taken ? storedPaperResult(feedItemId) : result);
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));

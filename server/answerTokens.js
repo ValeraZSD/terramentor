@@ -59,7 +59,7 @@ export function answerTokens(s) {
         .replace(/\p{Cf}/gu, '')
         // Markdown around a copied option: code ticks or bold around the
         // whole answer. Inside an answer "**" is a power, so it stays.
-        .replace(/^\s*(`+|\*\*)(.+)\1\s*$/u, '$2')
+        .replace(/^\s*(`+(?!`)|\*\*)(.+)\1\s*$/u, '$2')
         .replace(/\$/g, '')
         // Unicode minus / en-dash / figure-dash all mean "minus" here.
         .replace(/[−‒–]/g, '-')

@@ -31,7 +31,9 @@
 //     "card schedules" below);
 //   - a topic's estimate is the master's own fold of the evidence, claims and
 //     head starts it receives (server/syncMastery.js): a copy sends only the
-//     head start, and every evidence row or claim new here is folded once.
+//     head start, and every evidence row or claim new here is folded once;
+//   - study time adds up: a row never gets shorter, and an hour measured a
+//     second time after a restore is a second row (see "study time" below).
 //
 // Not here: files (syncFiles.js), which computer may connect and how often
 // (the site, H1).
@@ -40,13 +42,13 @@
 
 import { randomUUID } from 'node:crypto';
 import { FSRS7_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-7';
-import { CONTENT_TABLES, GONE_LINE, NEW_LINE } from './syncTables.js';
+import { CONTENT_TABLES, GONE_LINE, NEW_LINE, derivedUuid } from './syncTables.js';
 import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels, settingsKept } from './extension.js';
 import { deviceId, enableSync } from './syncChanges.js';
 import { SEED_COLUMNS, claimWritten, evidenceWritten, takeSeeds } from './syncMastery.js';
 import {
-    DECLARATION_DIGESTS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
+    DECLARATION_DIGESTS, HOUR_MS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, checkProtocol, encodeByKey, isRowFault, isUuid,
     readRow, readableTime, timeMs, wireContext, writeRow,
 } from './syncWire.js';
 import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
@@ -412,10 +414,11 @@ const refusedAnswer = (ctx, t, k, reason, column, detail) => ({
 /**
  * The newest change by another device to the same group of row (t, k) after
  * `base`. A whole new row meets every group; a gravestone meets only a row put
- * back after it (`new`).
+ * back after it (`new`). A rating letting go of its text (`place`) is no word
+ * on the rating, so a new tap does not meet it.
  */
 function rivalOf(ctx, t, k, g, base, device) {
-    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? '1' : "(grp = ? OR grp = 'new')";
+    const groups = g === GONE_LINE ? "grp = 'new'" : g === NEW_LINE ? "(tbl <> 'lesson_ratings' OR grp <> 'place')" : "(grp = ? OR grp = 'new')";
     const args = [t, k, base ?? 0, device, ...(g === GONE_LINE || g === NEW_LINE ? [] : [g])];
     return ctx.prep(`SELECT at, device FROM sync_log WHERE tbl = ? AND row_key = ? AND seq > ? AND device <> ? AND ${groups}
         ORDER BY at DESC, seq DESC LIMIT 1`).get(...args) ?? null;
@@ -683,6 +686,44 @@ function judgeEstimate(ctx, device, line, at, final) {
     return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
 }
 
+// ---- study time ----------------------------------------------------------------------------
+//
+// One row holds what one device measured for a topic and activity in one clock
+// hour, under the row's own uuid. A copy back from a backup has lost its last
+// rows and may measure the same hour again, under a new uuid: two rows then
+// claim one place, and both stretches were studied. The row that arrives second
+// is stored under a device name made from its own uuid, so both stay and add
+// up, and the same row sent again lands where it is. The desktop takes that
+// name with the answer (`merged`).
+//
+// A row only ever grows on the copy that measures it, so of two lengths of one
+// row the longer is the later one, whatever the clocks say.
+
+/**
+ * The device name study-time row `k` can have here: its own, unless that place
+ * is taken, or it is another device's and that hour is full (filled again since
+ * a restore). The sender's own time past an hour in one hour keeps its name, and
+ * is refused by it: that catches a clock gone wrong, it is no limit on a
+ * computer that sends rows under other names.
+ */
+function studyDeviceFor(ctx, sender, k, v) {
+    if (![v.node_id, v.hour, v.activity, v.device].every(x => typeof x === 'string')) return v.device;
+    const taken = ctx.prep(`SELECT 1 FROM study_time WHERE node_id = (SELECT id FROM nodes /* with deleted */ WHERE uuid = ?)
+        AND hour = ? AND activity = ? AND device = ? AND uuid IS NOT ?`).get(v.node_id, v.hour, v.activity, v.device, k);
+    const full = Number.isSafeInteger(v.active_ms) && v.active_ms <= HOUR_MS
+        && ctx.prep('SELECT COALESCE(SUM(active_ms), 0) FROM study_time WHERE device = ? AND hour = ? AND uuid IS NOT ?')
+            .pluck().get(v.device, v.hour, k) + v.active_ms > HOUR_MS;
+    return (v.device === sender ? taken && !full : taken || full) ? derivedUuid(['study_time', 'device', k]) : v.device;
+}
+
+/** The columns to write for study-time line `line`; `here`: the row as it stands here, or null. */
+function studyTimeToWrite(ctx, device, line, here, rival, at) {
+    const v = { ...here, ...(here && rival && !(at > rival.at) ? {} : line.v) };
+    if (here && Number.isSafeInteger(line.v.active_ms) && line.v.active_ms >= 0) v.active_ms = Math.max(here.active_ms, line.v.active_ms);
+    v.device = studyDeviceFor(ctx, device, line.k, v);
+    return v;
+}
+
 /** An answer or claim row as it stands here, before a line changes it; null when it is not here or another table. */
 const learnerRowHere = (ctx, t, k) => (t === 'mastery_evidence' || t === 'mastery_claims'
     ? ctx.prep(`SELECT * FROM ${t} WHERE uuid = ?`).get(k) ?? null : null);
@@ -701,6 +742,12 @@ function claimMarkHere(ctx, v) {
     const prev = ctx.prep(`SELECT uuid FROM mastery_evidence WHERE node_id = ? AND julianday(created_at) <= julianday(?)
         ORDER BY julianday(created_at) DESC, uuid DESC LIMIT 1`).pluck().get(node, v.created_at);
     return { ...v, evidence_mark: prev ?? 0 };
+}
+
+/** A rating given on a lesson text removed here names no text, as the row's own link lets go of it. */
+function ratingHere(ctx, v) {
+    const l = v.lesson_id;
+    return isUuid(l) && !ctx.prep('SELECT 1 FROM lessons WHERE uuid = ?').get(l) && headOf(ctx, 'lessons', l)?.gone ? { ...v, lesson_id: null } : v;
 }
 
 /**
@@ -769,7 +816,10 @@ function judge(ctx, device, line, now, final) {
         if (g !== NEW_LINE) return refusedAnswer(ctx, t, k, 'bad_value', null, 'no such row here');
     }
     let before = null;
-    if (exists && rival) {
+    let v = t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : t === 'lesson_ratings' ? ratingHere(ctx, line.v) : line.v;
+    if (t === 'study_time') {
+        v = studyTimeToWrite(ctx, device, line, exists ? encodeByKey(ctx, t, k)?.v ?? null : null, rival, at);
+    } else if (exists && rival) {
         before = encodeByKey(ctx, t, k)?.v ?? null;
         // The master's version is newer (or as new: a tie keeps what is here).
         if (!(at > rival.at)) {
@@ -777,7 +827,7 @@ function judge(ctx, device, line, now, final) {
             return { s: 'merged', lost: true, ...standing(ctx, t, k) };
         }
     }
-    const r = readRow(ctx, { t, k, v: t === 'mastery_claims' ? claimMarkHere(ctx, line.v) : line.v });
+    const r = readRow(ctx, { t, k, v });
     if (!r.ok) {
         if (r.reason === 'parent_missing' && !final) return null;
         return refusedAnswer(ctx, t, k, r.reason, r.column, r.detail);
@@ -805,7 +855,7 @@ function judge(ctx, device, line, now, final) {
     }
     const after = encodeByKey(ctx, t, k)?.v ?? null;
     const seq = headOf(ctx, t, k)?.seq ?? null;
-    if (rival || !after || !sameValues(after, line.v, sent)) {
+    if ((rival && t !== 'study_time') || !after || !sameValues(after, line.v, sent)) {
         return { s: 'merged', lost: false, seq, row: after, ...(after ? {} : { gone: true }) };
     }
     return { s: 'accepted', seq };

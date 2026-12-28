@@ -20,6 +20,8 @@ export interface ExamPaper {
     gradeMin: number | null;
     gradeMax: number | null;
     passGrade: number | null;
+    /** A Dutch central exam's N-term; null on every other paper. */
+    nTerm: number | null;
     paperDocumentId: number | null;
     solutionDocumentId: number | null;
     /** The solution's file kind ('pdf', 'png'...): only a PDF is shown beside the points. */
@@ -64,6 +66,8 @@ export interface MockResult {
     total: number;
     unmarked: number;
     grade: number | null;
+    /** With an N-term, the line that gave the grade: low = 1 + factor × points / total, high = 10 − factor × lost / total. */
+    gradeRule: { kind: 'main' | 'low' | 'high'; factor: number } | null;
     passPoints: number | null;
     passed: boolean | null;
     parts: (ExamPart & { earned: number | null })[];
@@ -92,6 +96,7 @@ export interface ExamPaperInput {
     gradeMin: number | null;
     gradeMax: number | null;
     passGrade: number | null;
+    nTerm: number | null;
     paperDocumentId: number | null;
     solutionDocumentId: number | null;
     /** The total printed on the paper: the parts must add up to it. */

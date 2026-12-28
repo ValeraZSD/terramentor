@@ -243,7 +243,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
     const footer = step === 'form' ? (
         <>
             {!editing && !initialKind && (
-                <Button variant="quiet" className="me-auto" onClick={() => setStep('pick')} disabled={busy} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
+                <Button variant="quiet" edge className="me-auto" onClick={() => setStep('pick')} disabled={busy} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
             )}
             {kind === 'chatgpt' ? (
                 <Button variant="primary" onClick={chatgpt} busy={busy} icon={<LogIn className="w-4 h-4" aria-hidden="true" />}>
@@ -424,7 +424,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                     {kind !== 'chatgpt' && (
                         <p className="text-xs text-muted">
                             {local
-                                ? t("A model on this computer: your studying does not leave it.")
+                                ? t("With a model on this computer, lessons and answers are written here.")
                                 : t("The key is stored on this computer and sent only to {{name}}, which bills your account for what you use. Terramentor itself charges nothing.", { name })}
                         </p>
                     )}

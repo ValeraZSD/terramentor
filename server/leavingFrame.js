@@ -6,6 +6,7 @@
  * Not the boundary: `frame-src` and the frame's first script
  * (src/components/visuals/sandboxLockdown.ts) stop these in the browser. This
  * catches plain spellings early.
+ * @type {[RegExp, string][]}
  */
 export const LEAVING_FRAME = [
     [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)location\s*=(?!=)/,
@@ -17,7 +18,10 @@ export const LEAVING_FRAME = [
         'a nested frame — a visual draws in the frame it was given'],
 ];
 
-/** What `code` does to leave its frame (for the repair loop), or null. */
+/**
+ * What `code` does to leave its frame (for the repair loop), or null.
+ * @param {unknown} code
+ */
 export function leavesTheFrame(code) {
     for (const [re, why] of LEAVING_FRAME) if (re.test(String(code ?? ''))) return why;
     return null;

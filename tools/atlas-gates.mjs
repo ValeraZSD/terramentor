@@ -19,9 +19,11 @@
 // embeddings are at grouping real curricula.
 
 import http from 'node:http';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'atlas-gates-'));
@@ -57,10 +59,12 @@ const orthoVec = (t) => {
     v[i] = 1;
     return v;
 };
+const namesAsked = [];    // when a model was asked to name a region
 const stub = http.createServer((req, res) => {
     let body = '';
     req.on('data', c => { body += c; });
     req.on('end', () => {
+        if (body.includes('You name a region on a map')) namesAsked.push(Date.now());
         const { input } = JSON.parse(body || '{}');
         const texts = Array.isArray(input) ? input : [input];
         res.setHeader('content-type', 'application/json');
@@ -174,6 +178,46 @@ check('the baking region is single-project',
 check('topics are ordered by how representative they are',
     waves.topics.every((t, i, a) => i === 0 || a[i - 1].centrality >= t.centrality));
 
+// The server draws the map 25 s after it starts. An extension's quiet start asks no model
+// by itself, so the names wait there for whoever opens the map.
+console.log('\n--- the map drawn at start-up ---');
+for (const quiet of [false, true]) {
+    const dir = mkdtempSync(join(scratch, 'start-')), file = (name) => join(dir, name);
+    await db.backup(file('test.db'));
+    const copy = new db.constructor(file('test.db'));
+    copy.prepare("INSERT INTO settings (key, value) VALUES ('ai_provider', 'ollama'), ('ai_model', 'stub-chat') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    copy.close();
+    writeFileSync(file('quiet.mjs'), 'export default { quietStart: true };\n');
+    writeFileSync(file('sooner.mjs'), 'const wait = setTimeout; globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms === 25000 ? 500 : ms, ...rest);\n');
+    namesAsked.length = 0;
+    const env = { ...process.env, DB_PATH: file('test.db'), VAULT_ROOT: file('vault'), DATA_DIR: dir, SECRETS_PATH: file('secrets.json'), PORT: String(40000 + process.pid % 9000), PORT_FALLBACK: '1', HOST: '127.0.0.1', NODE_ENV: 'production', TERRAMENTOR_EXTENSION: quiet ? file('quiet.mjs') : '' };
+    const child = spawn(process.execPath, ['--import', pathToFileURL(file('sooner.mjs')).href, fileURLToPath(new URL('../server/index.js', import.meta.url))], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    process.once('exit', () => child.kill());    // also when a line below throws
+    let out = '';
+    for (const pipe of [child.stdout, child.stderr]) pipe.setEncoding('utf8').on('data', (c) => { out += c; });
+    const until = async (seen, ms) => { for (const end = Date.now() + ms; !seen() && Date.now() < end;) await new Promise((r) => setTimeout(r, 50)); return seen(); };
+    const port = await until(() => out.match(/Server running at \S+:(\d+)/)?.[1], 60_000);
+    if (!quiet) check('a normal start has a model name the regions', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    else {
+        await until(() => namesAsked.length, 7000);
+        const early = namesAsked.length, opened = Date.now();
+        const open = async () => (await fetch(`http://127.0.0.1:${port}/api/atlas`)).json();
+        const live = new db.constructor(file('test.db'));
+        const mapping = (on) => live.prepare("INSERT INTO settings (key, value) VALUES ('embedding_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on);
+        mapping('false');
+        const none = await open();
+        await new Promise((r) => setTimeout(r, 1500));
+        check('a map that cannot be drawn asks for no names', none.available === false && namesAsked.length === early, `available ${none.available}, ${namesAsked.length} asked`);
+        mapping('true');
+        live.close();
+        const map = await open();
+        check('a quiet start draws the map and asks no model for names', Date.parse(map.builtAt) < opened && early === 0, `${early} asked, built ${map.builtAt}`);
+        check('...and they are asked for once the map is opened', !!await until(() => namesAsked.length, 20_000), out.slice(-300));
+    }
+    child.kill();
+    await new Promise((r) => (child.exitCode !== null || child.signalCode ? r() : child.once('exit', r)));
+}
+
 console.log('\n--- the numbers add up ---');
 const s = atlas.stats;
 check('every mapped topic lands in exactly one region',
@@ -205,9 +249,18 @@ check('distinct regions do not sit on top of each other',
 console.log('\n--- determinism (a map must be recognisable next visit) ---');
 invalidateAtlas();
 const again = await buildAtlas({ refresh: true });
-const shape = (a) => JSON.stringify(a.regions.map(r => [r.label, r.size, r.x.toFixed(6), r.y.toFixed(6)]));
-check('two independent builds draw the identical map', shape(atlas) === shape(again),
+const shape = (a) => JSON.stringify(a.regions.map(r => [r.label, r.size, r.x.toFixed(6), r.y.toFixed(6), r.u, r.cap, r.topics.map(t => [t.id, t.x, t.y])]));
+check('two builds draw the identical map', shape(atlas) === shape(again),
     `${shape(atlas)}\n      vs ${shape(again)}`);
+// The places are stored (`mapPlaces.js`), so the layout itself is only seen with none stored.
+const forgetPlaces = () => {
+    db.exec('DELETE FROM map_state; DELETE FROM map_regions');
+    invalidateAtlas();
+};
+forgetPlaces();
+const afresh = await buildAtlas({ refresh: true });
+check('two whole layouts of one library are identical', shape(atlas) === shape(afresh),
+    `${shape(atlas)}\n      vs ${shape(afresh)}`);
 check('bridges come out in the same order',
     JSON.stringify(atlas.bridges.map(b => [b.a.id, b.b.id])) ===
     JSON.stringify(again.bridges.map(b => [b.a.id, b.b.id])));
@@ -678,7 +731,7 @@ invalidateAtlas();
 // produces a PICTURE when it is wrong — the canvas cannot report a journey in
 // the wrong order, it can only draw one.
 const coursePaths = await bundleTs('src/components/atlas/coursePaths.ts', scratch,
-    { what: 'course paths', needs: ['listCourses', 'traceCourse'] });
+    { what: 'course paths', needs: ['listCourses', 'traceCourse', 'onOwnLand'] });
 
 if (coursePaths) {
     const fresh = await buildAtlas({ refresh: true });
@@ -698,6 +751,15 @@ if (coursePaths) {
     check('...and reports the one it cannot', courses.find(c => c.id === course)?.undated === 1);
     check('a project with nothing on the map cannot be traced',
         coursePaths.traceCourse(fresh.regions, 99999) === null);
+
+    // The view a new course opens in: `n` topics of course 1 beside `m` of course 2 in each region.
+    {
+        let id = 0;
+        const land = (...pairs) => pairs.map(([n, m], r) => ({ id: r, projects: [], topics: [...Array(n).fill(1), ...Array(m).fill(2)].map(projectId => ({ id: ++id, projectId, projectName: 'x', x: 0, y: 0 })) }));
+        const framed = (...pairs) => { const l = land(...pairs), t = coursePaths.traceCourse(l, 1), own = coursePaths.onOwnLand(l, t); return [own.points.size, new Set([...own.points.values()].map(p => p.regionId)).size, t.points.size]; };
+        check('a new course is framed on its own land, without its guests far away', String(framed([5, 0], [4, 1], [1, 9], [1, 20])) === '9,2,11', String(framed([5, 0], [4, 1], [1, 9], [1, 20])));
+        check('...and whole when most of it are guests', String(framed([3, 0], [2, 9], [2, 9])) === '7,3,7', String(framed([3, 0], [2, 9], [2, 9])));
+    }
 
     check('a trace holds only its own course',
         !!traced && [...traced.points.values()].every(p => p.topic.projectId === course));
@@ -1038,7 +1100,7 @@ if (coursePaths) {
         /const takeCamera = useCallback\(\(\) => \{[\s\S]{0,400}?camVelRef\.current = \{ yaw: 0, pitch: 0, lk: 0 \}/.test(globe)
         && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onDown = (e: PointerEvent) => {'))?.[0].includes('takeCamera()')
         && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onWheel = (e: WheelEvent) => {'))?.[0].includes('takeCamera()')
-        && /\b(ArrowLeft|left): \(\) => \{ takeCamera\(\);/.test(globe));
+        && /const nudge = \([^)]*\) => \{[^}\n]*takeCamera\(\);[^}\n]*pan\(dx, dy\);/.test(globe) && /\bleft: \(\) => nudge\(/.test(globe));
     // What counts as a cut is WHO moved the target, not how far it is from the
     // arrow: a distance rule cannot tell a reader pressing Restart from a
     // browser that skipped half a second of frames, and it read the second as
@@ -1348,7 +1410,7 @@ arc = false;
 // are exact by construction, so the placement rules are checked as arithmetic.
 console.log('\n--- names land somewhere readable ---');
 const names = await bundleTs('src/components/atlas/countryNames.ts', scratch,
-    { what: 'where a country\'s name stands', needs: ['nameSpot'] });
+    { what: 'where a country\'s name stands', needs: ['nameSpot', 'nameSpots'] });
 const sphere = await bundleTs('src/components/atlas/globeProjection.ts', scratch,
     { what: 'the screen a country is seen on', needs: ['rotate', 'unrotate', 'faceOn'] });
 if (names && sphere) {
@@ -1356,7 +1418,7 @@ if (names && sphere) {
     // projection at 1000 px to the radian. The ground is told by where it is on
     // SCREEN, so a place on the wrong side of the country shows. A name is 120
     // by 14 in one line and 60 by 28 in two.
-    const { nameSpot } = names, { rotate, unrotate, faceOn } = sphere;
+    const { nameSpot, nameSpots } = names, { rotate, unrotate, faceOn } = sphere;
     const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w, h: 14 * n, lineH: 14 });
     const layouts = [layout(1, 120), layout(2, 60)], SCALE = 1000, OCEAN = -1;
     const unit = (x, y, z) => { const n = Math.hypot(x, y, z); return [x / n, y / n, z / n]; };
@@ -1385,6 +1447,14 @@ if (names && sphere) {
         check('…one full of circles keeps it near its middle', Math.hypot(amid.x, amid.y) < 60, JSON.stringify(amid));
         const narrow = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 38 && Math.abs(y) < 200 ? 1 : 2; } }));
         check('…a tall narrow one takes two lines', narrow.layout === layouts[1] && Math.abs(seen(narrow.u).x) < 12, JSON.stringify(boxOf(narrow)));
+        // A small island with the open course's circles over it, that course's own land above it.
+        const isle = top => v => { const { x, y } = seen(v); return y < top ? 3 : Math.abs(x) < 70 && Math.abs(y) < 45 ? 1 : OCEAN; };
+        const full = []; for (let px = -55; px <= 55; px += 27) for (let py = -30; py <= 20; py += 25) full.push([px, py]);
+        const hangs = (top, circles, keepOff) => nameSpots(ask({ cap: 0.08, ownerAt: isle(top), circles: circles.map(m => spotOn(...m)), covered: 4, keepOff })).map(boxOf);
+        const hung = hangs(-60, full, o => o === 3), low = full.map(([px, py]) => [px, py + 35]);
+        check('…one with no free ground hangs its name from its coast, off the circles', hung.length > 1 && full.every(m => !covers(hung[0], m)) && hung[0].y0 < 45 && hung[0].y1 > 45, JSON.stringify(hung[0]));
+        const off = hangs(-30, low, o => o === 3), over = hangs(-30, low, () => false), reach = b => Math.round(Math.min(...b.map(x => x.y0)));
+        check('…and stays off the open course\'s land, but for a step of the grid', off.length > 1 && reach(off) > -34 && reach(over) < -34, `${reach(off)} ${reach(over)}`);
     }
     const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
     check('a country too thin to be found on the grid is named at its middle', thin.u.join() === '0,1,0');
@@ -2018,7 +2088,7 @@ if (viewer) {
 // whole box, a course ran under it: on a 390px phone the replayed path went
 // under the player and the zoom row (s-phone-light-paper-map-2replay, round 2).
 const framing = await bundleTs('src/components/atlas/framing.ts', scratch,
-    { what: 'course framing', needs: ['viewAbove', 'discView', 'MAX_INSET_SHARE'] });
+    { what: 'course framing', needs: ['viewAbove', 'discView', 'liftAt', 'liftLeft', 'seatOf', 'MAX_INSET_SHARE'] });
 if (framing) {
     console.log('\n--- a framed course stays above the player ---');
     const { viewAbove, discView, MAX_INSET_SHARE } = framing;
@@ -2041,10 +2111,47 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift : 0;/.test(globeSrc)
+        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
+    // A course let go leaves the sheet's middle where it stands, whatever the frame's height does
+    // next (the land itself is measured in tools/harness). Its scale is worked out for the box
+    // above the strip, `h - 2 * lift`, which is then the same box.
+    {
+        const stands = [[564, 61, 564], [564, 61, 431], [564, 61, 620], [745, 48, 745]].map(([h, lift, to]) => {
+            const was = discView(390, h, lift).cy, now = framing.liftAt(to, was);
+            return Math.abs(discView(390, to, now).cy - was) + Math.abs((to - 2 * now) - (h - 2 * lift));
+        });
+        check('a course let go leaves the middle and the box its scale is for', Math.max(...stands) < 1e-9, stands.join(', '));
+        // The zoom gives it back: a little for a little, all of it where the sheet just fills the frame.
+        let left = 1, most = 0, R = 300;
+        for (; R > 200; R /= 1.01) { const next = framing.liftLeft(left, R, R / 1.01, 300, 200); most = Math.max(most, left - next); left = next; }
+        check('…and zooming out gives it back by the time the sheet just fills the frame', left === 0 && most < 0.08, `left ${left}, ${most.toFixed(3)} in one step`);
+        check('…zooming in as well, and never the other way', framing.liftLeft(1, 300, 600, 300, 200) === 0 && framing.liftLeft(0.4, 250, 300, 300, 200) <= 0.4);
+        const jump = 1 - framing.liftLeft(1, 201, 200, 201, 200);
+        check('…with no jump from just above there', jump > 0 && jump < 0.05, jump.toFixed(3));
+    }
+    // On a phone the switch is over the right half of the map's top, and far out the sheet does
+    // not tip: a course in the north opened with its top behind it.
+    {
+        const { seatOf } = framing, sw = { x0: 228, x1: 378, y1: 59 };
+        const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y1 }];
+        const seat = (main, rest = [], s = sw, bottom = 440) => seatOf(main, rest, 390, bottom, s);
+        const north = seat(box(110, 40, 340, 300));
+        check('a course behind the switch comes down until it is clear of it', north.dy >= 59 - 40 && north.dy < 40, JSON.stringify(north));
+        check('…and stands in the middle of the width', Math.abs(north.dx + 30) < 1e-9);
+        check('one that is clear of everything keeps its height', seat(box(110, 120, 340, 300)).dy === 0);
+        check('…also beside the switch, on its row', seat(box(60, 40, 190, 300), [], { ...sw, x0: 300 }).dy === 0);
+        check('with no switch it only keeps off the edge', seat(box(110, 40, 340, 300), [], null).dy === 0 && seat(box(110, 4, 340, 300), [], null).dy > 0);
+        check('land it merely reaches comes down with it only while there is room below',
+            seat(box(110, 200, 340, 420), box(300, 30, 340, 60)).dy < 10 && seat(box(110, 200, 340, 300), box(300, 30, 340, 60)).dy > 28);
+        check('…and never keeps the main land behind the switch', seat(box(110, 40, 340, 470)).dy >= 19);
+        check('…unless it is taller than the map, where a move would clear nothing', seat(box(110, -200, 340, 600)).dy === 0);
+        check('a course wider than the map is centred on its main land', Math.abs(seat(box(100, 120, 300, 300), box(-60, 120, 380, 300)).dx + 5) < 1e-9);
+        check('…and the map measures the switch, and frames by it',
+            /onSwitch=\{onSwitch\}/.test(globeSrc) && /seatOf\(main, rest, w, h - 2 \* above\.lift, switchRef\.current\)/.test(globeSrc));
+    }
     check('the map hears the strip\'s height',
         (globeSrc.match(/<MapOverlay [^>]*onInset=\{onInset\}/g) || []).length === 1
         && /onInset\(Math\.max\(0, stage\.getBoundingClientRect\(\)\.bottom - el\.getBoundingClientRect\(\)\.top/.test(overlaySrc));

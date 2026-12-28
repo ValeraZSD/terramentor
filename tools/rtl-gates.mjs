@@ -37,8 +37,8 @@ import { readFileSync, globSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
-/** The lucide names a file imports by name (`X as Y` → X). no-sparkle-gates.mjs
- *  follows every other way of reaching an icon and fails closed on them. */
+/** The lucide names a file imports by name (`X as Y` → X). Any other
+ *  way of reaching an icon is refused below, so no arrow gets past rule 7. */
 function lucideImports(source) {
     const names = [];
     for (const m of source.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]lucide-react['"]/g)) {
@@ -64,6 +64,7 @@ const ISLANDS = {
     'src/components/plan/PaceHistory.tsx': 'a time chart drawn in pixels from the left (dir="ltr"), as EstimateChart',
     'src/components/plan/PlanStrip.tsx': 'a timeline from today forward, placed in pixels from the left (dir="ltr"); its labels have dir="auto"',
     'src/components/attachments/MarkedImage.tsx': 'a box on a picture, placed in the picture\'s own left-to-right space (dir="ltr"); its label has dir="auto", so a logical inset would follow the label\'s language',
+    'src/components/covers/CoverStage.tsx': 'covers on a picture, in the picture\'s own left-to-right space (dir="ltr"); an arrow key moves a cover the way it points',
     'src/components/answer/CodeEditor.tsx': 'program code reads left to right (.cm-editor is direction: ltr)',
     'src/components/visuals/scene3dKit.ts': 'a 3D stage in its own frame document: names placed in pixels from the canvas\'s left, and the arrow keys turn the model the way they point in every language',
 };
@@ -71,6 +72,7 @@ const CSS_ALLOWED = {
     'pre': 'program code reads left to right',
     'html[data-larger-ui] [data-checkbox] > input': 'centred on its box, the same offset either way',
     'body > div[id^="dvisual-mermaid-"]': 'parked off screen while a diagram is measured',
+    '.vb-plot-reset': 'a corner of a graph, whose scales stay at the left and below in every language',
 };
 /** Sideways-looking icons that must NOT turn round, each with its reason. */
 const STAYS = {
@@ -229,7 +231,8 @@ for (const f of SOURCES) {
         ok(`${r}: no position read from offsetLeft`, !/\.offsetLeft\b/.test(text.replace(/\bvv\?\.offsetLeft\b/g, '')), 'reads .offsetLeft');
     }
     ok(`${r}: a sideways drag goes through inlineDelta()`, rawDeltaX(text) === 0, 'reads .delta.x raw');
-    for (const name of lucideImports(raw)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
+    ok(`${r}: icons come from lucide by a named import only`, !lucideImports(text).includes('icons') && (text.match(/['"`]lucide-react(?:\/[^'"`]*)?['"`]/g) || []).length === (text.match(/import\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"]lucide-react['"]/g) || []).length, 'rule 7 cannot read which icon it draws');
+    for (const name of lucideImports(text)) if (SIDEWAYS.test(name)) iconsUsed.set(name, r);
 }
 
 // ------------------------------------------------------------------ 4. stylesheets

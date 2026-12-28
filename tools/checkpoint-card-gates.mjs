@@ -18,7 +18,7 @@
 //   3. a drill round played above it is asked about once its write resolved;
 //   4. a card drawn again after another screen asks again, done or not.
 //
-// The paper exercise card beside it in the feed (Retake opens the file picker;
+// The paper exercise card beside it in the feed (Retake photo opens the file picker;
 // the worked solution stays on screen after a self-mark) is mounted the same
 // way. What the card says in each state: `finish-topic-gates.mjs`.
 //
@@ -80,6 +80,7 @@ const stubs = {
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const setSignedOutHandler = () => { };
         export const EVIDENCE_CHANGED = 'evidence-changed';
         let attempts = 0; export const newAttemptId = () => 'a'.repeat(31) + (++attempts % 10);`,
     // The player plays one full round as soon as it mounts.
@@ -369,8 +370,8 @@ if (PracticeCard) {
     let opened = 0;
     const pickerNow = host.querySelector('input[type=file]');
     if (pickerNow) pickerNow.click = () => { opened++; };
-    await act(() => button('Retake')?.click());
-    ok('"Retake" opens the file picker', !!pickerNow && opened === 1, pickerNow ? `${opened} click(s)` : 'no file input on the corner screen');
+    await act(() => button('Retake photo')?.click());
+    ok('"Retake photo" opens the file picker', !!pickerNow && opened === 1, pickerNow ? `${opened} click(s)` : 'no file input on the corner screen');
     await act(() => r.unmount());
     host.remove();
 

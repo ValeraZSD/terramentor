@@ -33,6 +33,8 @@
 import { phoneApp } from '../phoneApp';
 import { newBuildInApp } from './appBuild';
 
+import { serverDown } from './serverReach';
+
 const CHECK_URL = '/api/build';
 
 /** Slow enough not to be a poll, quick enough that a desktop window that never
@@ -178,7 +180,12 @@ export function watchFreshness(stale: () => void): () => void {
 
 /** Reload onto the build that is on disk, throwing away every cached asset of
  *  the old one first. Without the cache purge a reload can be served the old
- *  bundle straight back out of the service worker's store. */
+ *  bundle straight back out of the service worker's store.
+ *
+ *  Not where that store is what the app opens from when the computer is gone: it
+ *  is gone now, or this device keeps courses. The old build is replaced there
+ *  once a new one is whole (src/sw-template.js), and what this page lacks comes
+ *  from the network all the same, by its new name. */
 export async function reloadOntoNewBuild(): Promise<void> {
     if (phoneApp()) {
         // No worker and no cache of the old build stands in between.
@@ -186,9 +193,8 @@ export async function reloadOntoNewBuild(): Promise<void> {
         return;
     }
     try {
-        if ('caches' in window) {
-            const keys = await caches.keys();
-            await Promise.all(keys.map((k) => caches.delete(k)));
+        if ('caches' in window && !serverDown() && !(await caches.has('terramentor-offline'))) {
+            await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
         }
     } catch { /* private mode, or storage denied: the reload still helps */ }
     window.location.reload();

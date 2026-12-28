@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { extractWords, findMatchRanges, prepareFields, rankPrepared } from './search.js';
 import { settingRefused } from './extension.js';
+import { signsStay } from './signs.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingHref } from './settingsIndex.js';
 
 /** @typedef {import('./settingsIndex.js').SettingsIndexEntry} SettingsIndexEntry */
@@ -76,7 +77,7 @@ function tableOf(base) {
         const own = {};
         try {
             const all = JSON.parse(readFileSync(new URL(`${base}.json`, LOCALES), 'utf8'));
-            for (const key of KEYS) if (typeof all[key] === 'string' && all[key]) own[key] = all[key];
+            for (const key of KEYS) if (typeof all[key] === 'string' && all[key]) own[key] = signsStay(all[key], base);
         } catch { /* no file for this language: English */ }
         table = own;
         tables.set(base, table);

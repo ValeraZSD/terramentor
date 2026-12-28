@@ -114,8 +114,24 @@ final class DueCountTests: XCTestCase {
         XCTAssertEqual(after, DueCount.nextChange(.in, due: spring, contact: morning, now: morning, zone: amsterdam))
     }
 
+    func testNoMoreCardsThanTheDayAsksFor() {
+        // 3 now and 5 from one o'clock; tomorrow is a day off, the day after asks for all.
+        let planned = due?.with(topics: [0, 0, 0], reviews: [4, 0, -1], from: friday)
+        says(.count, 3, at(planned, noon))
+        says(.count, 4, at(planned, noon + hour))
+        says(.nothing, 0, at(planned, midnight + 9 * hour))
+        XCTAssertFalse(at(planned, midnight + 9 * hour).worthAReminder)
+        says(.count, 10, at(planned, contact: midnight, midnight + day))
+        // Past the days it was told about, all of it.
+        XCTAssertTrue(at(planned, noon + 9 * day).worthAReminder)
+        XCTAssertEqual(midnight, next(planned, noon + hour))
+        XCTAssertEqual(midnight + day, next(planned, contact: midnight, midnight + 7 * hour))
+    }
+
     func testAPlanTheSiteWouldNotSendIsRefused() throws {
         let list = try XCTUnwrap(due)
+        XCTAssertNil(list.with(topics: [1, 1], reviews: [1], from: friday))
+        XCTAssertNil(list.with(topics: [1], reviews: [-2], from: friday))
         XCTAssertNil(list.with(topics: [], from: friday))
         XCTAssertNil(list.with(topics: [1, -1], from: friday))
         XCTAssertNil(list.with(topics: [10_000_001], from: friday))
@@ -153,6 +169,9 @@ final class DueCountTests: XCTestCase {
         let read = try JSONDecoder().decode(DueTimes.self, from: Data(text.utf8))
         XCTAssertEqual(none?.with(topics: [3, 5, 0], from: friday), read)
         XCTAssertEqual(read, try JSONDecoder().decode(DueTimes.self, from: JSONEncoder().encode(read)))
+        let shared = try JSONDecoder().decode(DueTimes.self, from: Data(text.replacingOccurrences(of: "[3,5,0]", with: "[3,5,0],\"reviews\":[20,0,-1]").utf8))
+        XCTAssertEqual(none?.with(topics: [3, 5, 0], reviews: [20, 0, -1], from: friday), shared)
+        XCTAssertEqual(shared, try JSONDecoder().decode(DueTimes.self, from: JSONEncoder().encode(shared)))
         for (part, wrong) in [("2027-01-15\"", "yesterday\""), ("[3,5,0]", "[]"), ("[3,5,0]", "[3,-5]"), ("[3,5,0]", "[\"three\"]"), ("\"from\"", "\"since\"")] {
             XCTAssertThrowsError(try JSONDecoder().decode(DueTimes.self, from: Data(text.replacingOccurrences(of: part, with: wrong).utf8)), wrong)
         }

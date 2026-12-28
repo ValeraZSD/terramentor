@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the site told about the days ahead: the reviews owed at one moment and when more comes due, in seconds since 1970, and how many topics each day has.
+/// What the site told about the days ahead: the reviews owed at one moment and when more comes due, in seconds since 1970, how many topics each day has, and the most reviews each day asks for.
 public struct DueTimes: Equatable {
 
     public static let most = 4000
@@ -17,6 +17,9 @@ public struct DueTimes: Equatable {
     /// The first day of the plan as `PhoneDay` counts them, or nil when the site told none; `topics` has a number for it and for each day after it.
     private(set) var from: Int64?
     private(set) var topics: [Int64] = []
+    /// The most reviews each of those days asks for (0 on a day off, a share while catching up), or `all`. As many as `topics`, or none when the site told none.
+    private(set) var reviews: [Int64] = []
+    private static let all: Int64 = -1
 
     /// Nil when the list is not one the site would send.
     public init?(at: Int64, owed: Int64, when: [Int64], many: [Int64], until: Int64) {
@@ -30,16 +33,33 @@ public struct DueTimes: Equatable {
     }
 
     /// The same with a plan. Nil when it is not one the site would send.
-    func with(topics: [Int64], from: Int64) -> DueTimes? {
+    func with(topics: [Int64], reviews: [Int64] = [], from: Int64) -> DueTimes? {
         guard !topics.isEmpty, topics.count <= Self.mostDays, topics.allSatisfy({ $0 >= 0 && $0 <= Self.mostAtOnce }) else { return nil }
+        guard reviews.isEmpty || reviews.count == topics.count, reviews.allSatisfy({ $0 >= Self.all && $0 <= Self.mostAtOnce }) else { return nil }
         var planned = self
         planned.from = from
         planned.topics = topics
+        planned.reviews = reviews
         return planned
     }
 
-    func dueBy(_ now: Int64) -> Int64 {
-        zip(when, many).prefix { $0.0 <= now }.reduce(owed) { $0 + $1.1 }
+    /// What is due by then, and no more than its day asks for.
+    func dueBy(_ now: Int64, day: Int64) -> Int64 {
+        let count = zip(when, many).prefix { $0.0 <= now }.reduce(owed) { $0 + $1.1 }
+        let limit = mostOn(day)
+        return limit == Self.all ? count : min(count, limit)
+    }
+
+    /// Past the last day nothing is known to hold any back.
+    private func mostOn(_ day: Int64) -> Int64 {
+        guard let from else { return Self.all }
+        let index = max(0, day - from)
+        return index < Int64(reviews.count) ? reviews[Int(index)] : Self.all
+    }
+
+    /// Whether the words of these two days are the same with nothing coming due between them.
+    func same(on one: Int64, as other: Int64) -> Bool {
+        topicsOn(one) == topicsOn(other) && mostOn(one) == mostOn(other)
     }
 
     /// Before the first day it is the first day's number, as on the site; after the last one the last day's, for what is not done stays planned.
@@ -54,8 +74,8 @@ public struct DueTimes: Equatable {
     }
 }
 
-/// Written and read in the site's own shape: `{v: 1, at: ISO, owed, due: [[seconds, how many]], until, topics: {from: 'YYYY-MM-DD', days: [how many]}}`,
-/// the last one optional.
+/// Written and read in the site's own shape: `{v: 1, at: ISO, owed, due: [[seconds, how many]], until, topics: {from: 'YYYY-MM-DD', days: [how many], reviews: [the most, or -1]}}`,
+/// `topics` and its `reviews` optional.
 extension DueTimes: Codable {
 
     private enum Key: String, CodingKey {
@@ -65,6 +85,7 @@ extension DueTimes: Codable {
     private struct Plan: Codable {
         let from: String
         let days: [Int64]
+        let reviews: [Int64]?
     }
 
     public init(from decoder: Decoder) throws {
@@ -78,7 +99,7 @@ extension DueTimes: Codable {
             self = read
             return
         }
-        guard let from = PhoneDay.read(plan.from), let planned = read.with(topics: plan.days, from: from) else { throw wrong }
+        guard let from = PhoneDay.read(plan.from), let planned = read.with(topics: plan.days, reviews: plan.reviews ?? [], from: from) else { throw wrong }
         self = planned
     }
 
@@ -89,7 +110,7 @@ extension DueTimes: Codable {
         try list.encode(owed, forKey: .owed)
         try list.encode(zip(when, many).map { [$0, $1] }, forKey: .due)
         try list.encode(until, forKey: .until)
-        try list.encodeIfPresent(from.map { Plan(from: PhoneDay.text($0), days: topics) }, forKey: .topics)
+        try list.encodeIfPresent(from.map { Plan(from: PhoneDay.text($0), days: topics, reviews: reviews.isEmpty ? nil : reviews) }, forKey: .topics)
     }
 
     private static func seconds(_ text: String) -> Int64? {

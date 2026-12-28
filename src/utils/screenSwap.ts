@@ -75,6 +75,13 @@ let swapSeq = 0;
 let holding = 0;
 export const holdingScreen = () => holding > 0;
 
+/** The move made now is drawn at once, holding nothing: it leaves the welcome,
+ *  which is not one of the app's screens. What would be held is Today, drawn
+ *  for a moment under the old address, or a picture of the water that covers
+ *  the page. For that one move, and only if it comes within the second. */
+let atOnceUntil = 0;
+export function moveAtOnce(): void { atOnceUntil = performance.now() + 1000; }
+
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
  *  draws. */
@@ -137,11 +144,13 @@ const FRAMES_UNDER_MARK = 4;
  * seconds on a slow phone.
  *
  * Resolves when it is shown. `covered`: something opaque is over the whole page
- * meanwhile (the film of an update, utils/updateMoment.ts). Then everything is
- * waited for up to the cap, the stream's cards too, so that it never leaves to
- * show a spinner; and nothing fades, since what covers the page reveals it.
+ * meanwhile (the film of an update, utils/updateMoment.ts, or the water of a
+ * reload, utils/reloadWater.ts). Then every read is waited for up to the cap,
+ * and nothing fades, since what covers the page reveals it. `cards`: the
+ * stream's cards too, so that a film never leaves to show a spinner; a reload
+ * does not keep anyone for a model that is writing them.
  */
-export function revealFirstScreen({ covered = false } = {}): Promise<void> {
+export function revealFirstScreen({ covered = false, cards = covered }: { covered?: boolean; cards?: boolean } = {}): Promise<void> {
     const root = document.documentElement;
     const marked = root.hasAttribute('data-starting');
     let shown = () => {};
@@ -198,7 +207,7 @@ export function revealFirstScreen({ covered = false } = {}): Promise<void> {
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
         if (waited >= FIRST_SCREEN_CAP_MS && (drawn || !marked)) return reveal();
         const unfinished = covered || waited < FIRST_SCREEN_READS_MS
-            ? readsOpenSince(0) > 0 || screenBusy('#root') || (covered && !!document.querySelector('#root [data-feed-building]'))
+            ? readsOpenSince(0) > 0 || screenBusy('#root') || (cards && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
@@ -216,12 +225,15 @@ type ViewTransitionStart = (update: () => Promise<void>) => {
 /**
  * Draw the next screen with `draw` (which must render it synchronously, e.g.
  * through `flushSync`), keeping the current one on view until the new one is
- * whole. `draw` always runs, exactly once, whatever the browser supports.
+ * whole. `draw` always runs, exactly once, whatever the browser supports; at
+ * once when the move asked for that (`moveAtOnce`).
  */
 export function swapScreen(draw: () => void): void {
     const seq = ++swapSeq;
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
-    if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
+    const atOnce = performance.now() < atOnceUntil;
+    atOnceUntil = 0;
+    if (atOnce || typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
     holding = seq;
     try {

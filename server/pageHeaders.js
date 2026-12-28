@@ -31,7 +31,7 @@ export const CSP_REPORT_ONLY = [
 // made would run without the frame's first script.
 //
 // `connect-src` and `worker-src`: the client talks only to this server (other hosts go through
-// netSafety.js), and its one worker, the atlas GIF encoder, is a built file.
+// netSafety.js), and its workers, the atlas GIF encoder and the study engine, are built files.
 //
 // `script-src 'self'`: script that got in as markup does not run, and strings are not turned into
 // code. index.html has no inline script, and formulas and chart data are read by interpreters,
@@ -66,3 +66,14 @@ export const PAGE_HEADERS = Object.freeze({
 
 /** What a built file is sent, caching aside: the same as the page. */
 export const FILE_HEADERS = PAGE_HEADERS;
+
+// The worker that opens a downloaded course (src/offline/engine) runs SQLite as WebAssembly, which
+// `script-src 'self'` refuses. It is a file of its own, so it gets a policy of its own and the page's
+// stays as it is: this one may compile WebAssembly, no string as code, and may load and ask nothing.
+/** Its name, as the build gives it (tools/vite-plugin-engine.mjs). */
+export const STUDY_ENGINE_FILE = /^\/assets\/study-engine-[\w-]+\.js$/;
+export const STUDY_ENGINE_HEADERS = Object.freeze({
+    'X-Content-Type-Options': PAGE_HEADERS['X-Content-Type-Options'],
+    'Referrer-Policy': PAGE_HEADERS['Referrer-Policy'],
+    'Content-Security-Policy': "default-src 'none'; script-src 'wasm-unsafe-eval'",
+});

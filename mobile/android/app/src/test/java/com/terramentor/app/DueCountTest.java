@@ -149,7 +149,26 @@ public class DueCountTest {
     }
 
     @Test
+    public void noMoreCardsThanTheDayAsksFor() {
+        // 3 now and 5 from one o'clock; tomorrow is a day off, the day after asks for all.
+        DueTimes planned = due.withPlan(FRIDAY, new long[] { 0, 0, 0 }, new long[] { 4, 0, -1 });
+        says(DueCount.Words.COUNT, 3, at(DueCount.Account.IN, planned, NOON, NOON));
+        says(DueCount.Words.COUNT, 4, at(DueCount.Account.IN, planned, NOON, NOON + HOUR));
+        DueCount off = at(DueCount.Account.IN, planned, NOON, MIDNIGHT + 9 * HOUR);
+        says(DueCount.Words.NOTHING, 0, off);
+        assertFalse(off.worthAReminder());
+        says(DueCount.Words.COUNT, 10, at(DueCount.Account.IN, planned, MIDNIGHT, MIDNIGHT + DAY));
+        // Past the days it was told about, all of it.
+        assertTrue(at(DueCount.Account.IN, planned, NOON, NOON + 9 * DAY).worthAReminder());
+        assertEquals(MIDNIGHT, nextChange(DueCount.Account.IN, planned, NOON, NOON + HOUR));
+        assertEquals(MIDNIGHT + DAY, nextChange(DueCount.Account.IN, planned, MIDNIGHT, MIDNIGHT + 7 * HOUR));
+    }
+
+    @Test
     public void aPlanTheSiteWouldNotSendIsRefused() {
+        assertNull(due.withPlan(FRIDAY, new long[] { 1, 1 }, new long[] { 1 }));
+        assertNull(due.withPlan(FRIDAY, new long[] { 1 }, new long[] { -2 }));
+        assertNull(due.withPlan(FRIDAY, new long[] { 1 }, new long[] { 10_000_001 }));
         assertNull(due.withTopics(FRIDAY, new long[0]));
         assertNull(due.withTopics(FRIDAY, new long[] { 1, -1 }));
         assertNull(due.withTopics(FRIDAY, new long[] { 10_000_001 }));

@@ -50,8 +50,9 @@ public struct DueCount: Equatable {
         case .in: break
         }
         guard let due else { return DueCount(words: .time, topics: 0, cards: 0) }
-        let topics = due.topicsOn(PhoneDay.of(now, zone: zone))
-        let cards = due.dueBy(now)
+        let today = PhoneDay.of(now, zone: zone)
+        let topics = due.topicsOn(today)
+        let cards = due.dueBy(now, day: today)
         let fresh = now - contact <= freshSeconds && contact - now <= clockSlackSeconds && now <= due.until
         return DueCount(words: !fresh ? .time : topics == 0 && cards == 0 ? .nothing : .count, topics: topics, cards: cards)
     }
@@ -67,7 +68,7 @@ public struct DueCount: Equatable {
         guard account == .in, let due, at(account, due: due, contact: contact, now: now, zone: zone).words != .time else { return nil }
         let today = PhoneDay.of(now, zone: zone)
         // The numbers are good for 26 hours, so for two midnights at most.
-        let midnight = (1...2).first { due.topicsOn(today + $0) != due.topicsOn(today) }.map { PhoneDay.moment(today + $0, zone: zone) }
+        let midnight = (1...2).first { !due.same(on: today + $0, as: today) }.map { PhoneDay.moment(today + $0, zone: zone) }
         let moments: [Int64?] = [due.nextAfter(now), midnight, contact + freshSeconds + 1, due.until + 1]
         return moments.compactMap { $0 }.filter { $0 > now }.min()
     }

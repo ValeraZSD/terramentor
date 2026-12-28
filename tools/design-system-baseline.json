@@ -125,12 +125,12 @@
   "dark": 7
  },
  "src/components/FlashcardView.tsx": {
-  "raw": 14,
-  "dark": 8
+  "raw": 12,
+  "dark": 7
  },
  "src/components/GlobalFlashcardReview.tsx": {
   "raw": 55,
-  "dark": 36,
+  "dark": 34,
   "hex": 1,
   "tiny": 4
  },
@@ -156,8 +156,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 72,
-  "dark": 42
+  "raw": 50,
+  "dark": 26
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -256,10 +256,6 @@
   "dark": 22,
   "hex": 1,
   "tiny": 1
- },
- "src/components/SourceList.tsx": {
-  "raw": 4,
-  "dark": 2
  },
  "src/components/StatusBadge.tsx": {
   "raw": 7,
@@ -461,8 +457,8 @@
   "dark": 12
  },
  "src/components/completion/CompletionSummary.tsx": {
-  "raw": 34,
-  "dark": 16,
+  "raw": 26,
+  "dark": 12,
   "tiny": 2
  },
  "src/components/creation/AppearancePicker.tsx": {
@@ -483,10 +479,6 @@
  "src/components/creation/CreationRunParts.tsx": {
   "raw": 22,
   "dark": 16
- },
- "src/components/creation/CreationRunView.tsx": {
-  "raw": 12,
-  "dark": 6
  },
  "src/components/creation/SourceFiles.tsx": {
   "raw": 27,
@@ -535,10 +527,6 @@
  "src/components/deck/RetentionTarget.tsx": {
   "raw": 17,
   "dark": 8
- },
- "src/components/deck/WordListWaiting.tsx": {
-  "raw": 4,
-  "dark": 2
  },
  "src/components/deck/deckPalette.ts": {
   "dark": 12
@@ -638,8 +626,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 41,
-  "dark": 23,
+  "raw": 39,
+  "dark": 22,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
@@ -794,10 +782,6 @@
  "src/components/visuals/ExportVisualModal.tsx": {
   "raw": 29,
   "dark": 14
- },
- "src/components/visuals/PlotReadoutPanel.tsx": {
-  "raw": 26,
-  "dark": 17
  },
  "src/components/visuals/ScrollMeter.tsx": {
   "raw": 4,

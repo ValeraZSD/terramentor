@@ -103,6 +103,7 @@ console.log('\n--- a session with nothing on a ladder ---');
     check('an empty session is not "complete"', mountQueue(0).q.isComplete === false);
     h.act(q => q.advance());
     check('advance moves on and counts the card', h.q.index === 1 && h.q.reviewedCount === 1);
+    check('…and its place and progress move with it', h.q.place === 2 && h.q.progress === 1);
     check('nothing is pending', h.q.pendingCount === 0);
     h.act(q => q.advance());
     h.act(q => q.advance());
@@ -118,6 +119,7 @@ console.log('\n--- a card rated Again comes back in the same session ---');
     const soon = Date.now() + 10 * MIN;
     h.act(q => q.advance(soon));
     check('a requeued card is NOT counted as reviewed', h.q.reviewedCount === 0, String(h.q.reviewedCount));
+    check('…but the next card is the second, and the bar has moved by half a card', h.q.place === 2 && h.q.progress === 0.5, `${h.q.place} ${h.q.progress}`);
     check('it is on the ladder instead', h.q.pendingCount === 1);
     check('the queue moves to the next unseen card', h.q.index === 1);
     h.act(q => q.advance());
@@ -346,6 +348,36 @@ console.log('\n--- forgetLast drops the newest step and nothing else ---');
         `index ${h.q.index}, reviewed ${h.q.reviewedCount}`);
     check('the step before it can still be taken back', h.q.canGoBack === true && h.q.peekBack === 0, `peekBack ${h.q.peekBack}`);
     h.unmount();
+}
+
+// Reviewed on another device while a downloaded course was studied here: those
+// cards are not asked again. The one on the screen is, and so is one that this
+// session itself brings back.
+console.log('\n--- dropUnseen takes out what is still to come ---');
+{
+    const h = mountQueue(6);
+    const dropped = (gone) => { let out; h.act(q => { out = q.dropUnseen(i => gone.includes(i)); }); return [...out].join(); };
+    h.act(q => q.advance());
+    h.act(q => q.advance(Date.now() + 5 * MIN));
+    check('only those still to come are named', dropped([0, 1, 2, 4]) === '4', `reviewed ${h.q.reviewedCount}`);
+    check('the card on the screen stays', h.q.index === 2 && !h.q.isComplete);
+    const seen = [];
+    while (!h.q.isComplete && seen.length < 9) { h.act(q => q.advance()); if (!h.q.isComplete) seen.push(h.q.index); }
+    check('...the one it took out is not served, the one on the ladder is', seen.join() === '3,5,1', seen.join());
+    check('none that is out already is taken out again', dropped([0, 1, 2, 3, 4, 5]) === '');
+    h.unmount();
+
+    // Skipped before it was taken out: the way back does not lead to it.
+    const s = mountQueue(5);
+    s.act(q => q.advance());
+    s.act(q => q.skip());
+    s.act(q => q.skip());
+    s.act(q => q.dropUnseen(i => i === 1));
+    check('fixture: two were skipped, and the first of them is out', s.q.index === 3 && s.q.reviewedCount === 2, `index ${s.q.index}, reviewed ${s.q.reviewedCount}`);
+    const back = [];
+    while (s.q.canGoBack) { s.act(q => q.back()); back.push(s.q.index); }
+    check('a step back goes to the other one skipped, then to the one rated', back.join() === '2,0', back.join());
+    s.unmount();
 }
 
 rmSync(scratch, { recursive: true, force: true });

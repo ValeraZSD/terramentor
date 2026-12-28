@@ -154,6 +154,7 @@ const replyFor = (system, user) => {
     // arbiter that settles a disagreement runs too.
     if (/"answers"/.test(system) || /\banswers\b.*\bn\b/s.test(system) && /cold|without|your own answer/i.test(system)) {
         const n = (user.match(/^\s*\d+[.)]/gm) || []).length || 2;
+        if (user.includes(OPEN_FRONT)) return JSON.stringify({ answers: [{ n: 1, answer: 'AMBIGUOUS' }] });
         return JSON.stringify({ answers: Array.from({ length: n }, (_, i) => ({ n: i + 1, answer: `another answer ${i + 1}` })) });
     }
     if (/"verdicts"/.test(system)) {
@@ -348,6 +349,7 @@ const scenarios = (C, tag) => [
  * drops the course language with it.
  */
 const ORIGIN = (C) => ({ surface: 'topic', detail: 'overview', nodeId: C.topic });
+const OPEN_FRONT = 'What becomes of a locked moon?';
 const itemScenarios = (C) => [
     // A content task (no `testsForm`), as the feed and the quiz send it.
     ['grade', () => post('/api/ai/check-answer', { question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'Because it stopped spinning', nodeId: C.topic }), () => 'grade.answer'],
@@ -359,6 +361,8 @@ const itemScenarios = (C) => [
         { nodeId: C.topic, front: 'Locked moon', back: 'Spins once per orbit' },
         { nodeId: C.topic, front: 'Near side', back: 'Always faces the planet' },
     ]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_arbiter')],
+    // A front the cold pass calls ambiguous is read once more with its back.
+    ['card check, open question', () => checkCards([{ nodeId: C.topic, front: OPEN_FRONT, back: 'It stays locked' }]), (c, i) => (i === 0 ? 'verify.card' : /checking flashcards before a learner keeps them/.test(c.system) ? 'verify.card_open' : 'verify.card_arbiter')],
     ['caption', () => post('/api/ai/visual/caption', { kind: 'mermaid', spec: 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', nodeId: C.topic }), () => 'visual.caption'],
     // A background task: the stream ends when the model call has.
     ['revise', () => post('/api/ai/repair-visual', { kind: 'mermaid', code: 'graph TD; A-->B', feedback: 'label the torque', origin: ORIGIN(C) }), () => 'visual.revise'],
@@ -367,6 +371,7 @@ const itemScenarios = (C) => [
 
 // The rows not driven here, and why. A new row is driven or named here.
 const NOT_DRIVEN = {
+    'talk.start': 'a spoken talk: its words go over the voice engine\'s socket, covered by talk-gates',
     'create.identity': 'course creation: a run of its own, covered by the creation gates',
     'create.shape': 'course creation',
     'create.thinking': 'course creation',
@@ -381,6 +386,7 @@ const NOT_DRIVEN = {
     'create.search_words': 'course creation',
     'short.write_now': 'course creation',
     'short.build': 'course creation',
+    'wordlist.choose': 'a word-list deck: no topic context',
     'wordlist.batch': 'a word-list deck: no topic context',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
     'feed.photo_parts': 'runs only when a topic learned by sight has photos and a lesson of several parts: part titles and photo names, covered by tools/topic-photos-gates.mjs',
@@ -395,6 +401,7 @@ const NOT_DRIVEN = {
     'vision.describe': 'a picture on a card',
     'visual.author': 'draws from a self-contained brief, cached by the brief alone',
     'widget.compile': 'compiles a widget from its spec',
+    'covers.picture_searches': 'the learner\'s words with the course, section and topic titles, covered by tools/cover-cards-gates.mjs',
     'photos.plan': 'course creation: the course goal and topic titles, covered by tools/topic-photos-gates.mjs',
     'photos.choose': 'picks among an archive\'s search results by number: no topic context',
     'photos.look': 'a picture checked against its example\'s name',
