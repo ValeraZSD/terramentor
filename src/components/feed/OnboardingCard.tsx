@@ -272,7 +272,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                 `ui/ActionLine` does. Every label's line is then as high as one
                 with a (?), so each button is as far from its own label. */}
             <div className="mt-2 [container-type:inline-size]">
-            <ol role="list" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2 [@container_(max-width:20rem)]:grid-cols-[auto_minmax(0,1fr)]">
+            <ol role="list" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 touch:gap-y-2 [@container_(max-width:20rem)]:gap-y-2 [@container_(max-width:20rem)]:grid-cols-[auto_minmax(0,1fr)]">
                 {STEPS.map(step => {
                     const done = !!status.steps[step.key];
                     const act = done ? null : action(step.key);
@@ -289,7 +289,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                             >
                                 {done && <Check className="w-3 h-3" />}
                             </span>
-                            <span className={`${button ? '' : 'col-[2/-1]'} flex-1 min-w-0 flex items-center gap-1 [@container_(max-width:20rem)]:min-h-9 touch:[@container_(max-width:20rem)]:min-h-11 larger-ui:[@container_(max-width:20rem)]:min-h-11`}>
+                            <span className={`${button ? '' : 'col-[2/-1]'} flex-1 min-w-0 flex items-center gap-1 min-h-9 touch:min-h-11 larger-ui:min-h-11`}>
                                 {/* The strike goes on the label, never on the row:
                                     text-decoration propagates to every child and is
                                     placed by the ancestor's font. */}
@@ -309,7 +309,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
                                 )}
                             </span>
                             {button && (
-                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2 [@container_(max-width:20rem)]:mb-2 touch:[@container_(max-width:20rem)]:mb-0">
+                                <Button size="sm" variant="neutral" onClick={button.run} aria-describedby={labelId} className="w-full [@container_(max-width:20rem)]:col-start-2">
                                     {button.text}
                                 </Button>
                             )}
