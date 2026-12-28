@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * settings-vocabulary-gates.mjs — what a SETTING looks like, as a rule.
+ * settings-vocabulary-lint.mjs — what a SETTING looks like, as a rule.
  *
  * `control-gates.mjs` settled what a CONTROL looks like and the page obeys it.
  * What it cannot see is everything AROUND the control, and that is where the
@@ -22,8 +22,8 @@
  * is not a rule, it is a comment — and the rules here are cheap string checks,
  * which is exactly the kind that silently stops matching after a refactor.
  *
- *   node tools/settings-vocabulary-gates.mjs
- *   node tools/settings-vocabulary-gates.mjs --json
+ *   node tools/settings-vocabulary-lint.mjs
+ *   node tools/settings-vocabulary-lint.mjs --json
  */
 import { readFileSync, globSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -557,8 +557,8 @@ if (process.argv.includes('--json')) {
         console.log(`        ${C.d}${f.file}:${f.line}${C.x}`);
         console.log(`        ${C.d}→ ${f.fix}${C.x}`);
     }
-    // run-gates.mjs reads this line: a suite that prints no count is a suite
-    // that might be asserting nothing.
+    // The count shows the rules still read something: a run that prints none
+    // might be asserting nothing.
     const asserts = checked + PRE_FIX.length;
     if (!findings.length && !blind.length) {
         console.log(`  ${C.g}${asserts} passed, 0 failed${C.x} ${C.d}· nothing shouts, one disclosure shape, every disclosure named, the control on the right, laid out by its own width${C.x}`);

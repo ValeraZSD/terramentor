@@ -33,7 +33,7 @@ import { cx } from './vocabulary';
  * to read: capitals lose the ascenders and descenders that give a word its
  * silhouette, so a heading in capitals is a grey brick where the same words in
  * sentence case are a shape. The rule holds for every label in the app, not just this
- * one — guard: `tools/settings-vocabulary-gates.mjs`.
+ * one — guard: `tools/settings-vocabulary-lint.mjs`.
  *
  * Sentence case, not Title Case: the caption is translated into every
  * language the app ships, and Title Case is an English typographic rule that is

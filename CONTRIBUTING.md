@@ -204,6 +204,7 @@ rather than passing or failing, which is why CI does not gate on them:
 ```bash
 node tools/contrast-audit.mjs       # WCAG AA/AAA, light + dark
 node tools/style-lint.mjs           # hardcoded colours, accent misuse
+node tools/settings-vocabulary-lint.mjs  # Settings rows: casing, disclosures
 node tools/a11y-lint.mjs            # keyboard + screen reader
 ```
 
@@ -243,7 +244,7 @@ a second question, and it stays only when both hold:
 A rule checked across every file (no server file reads a response without a size limit, every
 dialog keeps its buttons outside the scroll) still has to clear both, and counts as one check:
 one assertion per rule that names the files breaking it. A rule of taste belongs in the
-advisory linters (`tools/style-lint.mjs`), not in `npm test`.
+advisory linters (`tools/style-lint.mjs`, `tools/settings-vocabulary-lint.mjs`), not in `npm test`.
 
 Leave out the wording, class names and layout of one component pinned as source text, what a
 type already guarantees, a check that something removed stays removed (a retired screen, file
