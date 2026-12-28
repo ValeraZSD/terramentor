@@ -203,13 +203,14 @@ function entrySettings(entry, inUse = null) {
  * the learner can say where that work goes now.
  *
  * An extension has the last word (server/extension.js `modelChain`): it may
- * change the list, or throw.
+ * change the list, or throw. It is also told the `operation` the call names, so
+ * it can tell a course's outline from its lessons, which are one job.
  */
 export function chainFor(job, options = {}) {
     const decide = extension().modelChain;
     const chain = chainOf(job, options, typeof decide === 'function');
     if (typeof decide !== 'function') return chain;
-    const changed = decide(chain, job);
+    const changed = decide(chain, job, options.operation);
     if (!Array.isArray(changed) || changed.length === 0 || !changed.every((s) => s && typeof s === 'object')) {
         throw new Error('The extension\'s modelChain hook answered no list of connections');
     }
