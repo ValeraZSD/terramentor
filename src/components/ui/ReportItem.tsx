@@ -231,7 +231,11 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
  * the item stands reported it is the reported line, in the same type. The
  * surface decides WHEN: an answer the learner gave, marked wrong.
  */
-export function ReportLink({ className }: { className?: string }) {
+export function ReportLink({ ask, className }: {
+    /** The question before "Report it", where no answer was marked wrong. The caller has the live region. */
+    ask?: string;
+    className?: string;
+}) {
     const { t } = useTranslation();
     const flag = useContext(ScopeFlag);
     const report = useReportOn(flag?.ref ?? null);
@@ -241,8 +245,8 @@ export function ReportLink({ className }: { className?: string }) {
     // change to what the report did once it is filed.
     if (report) return <p aria-live="polite" className={line}>{reportedLine(t, report)}</p>;
     return (
-        <p aria-live="polite" className={line}>
-            {t("Think the app got this one wrong?")}{' '}
+        <p aria-live={ask ? undefined : 'polite'} className={line}>
+            {ask ?? t("Think the app got this one wrong?")}{' '}
             <TextLink name="report" onClick={flag.open}>{t("Report it")}</TextLink>
         </p>
     );

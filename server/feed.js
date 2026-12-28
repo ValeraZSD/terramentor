@@ -39,6 +39,7 @@ import { lookBackOffer } from './lookBack.js';
 import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
+import { ratingFields, ratingOf } from './lessonRatings.js';
 import { courseLeaves } from './courseContext.js';
 import { readCitations } from './passageLinks.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
@@ -854,6 +855,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (excluded(key)) return;
             cards.push({
                 key, kind: 'lesson', feedItemId: p.feedItemId, ...cardBase(f),
+                lessonId: p.lessonId, rating: ratingOf(p.lessonId),
                 partIndex: p.partIndex,
                 partCount: p.partCount ?? parts.length,
                 partTitle: p.partTitle,
@@ -1046,6 +1048,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             partCount: meta.partCount ?? 1,
                             partTitle: meta.partTitle || null,
                             markdown: row.content,
+                            ...ratingFields(f.nodeId, (row.seq + 1) / 2, row.content),
                             // Each marked sentence and the words that support it (passageLinks.js).
                             ...(citations ? { citations } : {}),
                             degraded: false,
