@@ -571,7 +571,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                     <Phases stands={stands} words={phrases} shown={!pictured} comes={live} beside={beside} />
 
                     <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : pictured ? 'mt-auto' : 'mb-auto')}>
-                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[13rem]' : 'min-h-[13.625rem]')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[13.25rem]' : 'min-h-[13.625rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
                                 <div className="mt-1 flex w-full flex-1 flex-col">
