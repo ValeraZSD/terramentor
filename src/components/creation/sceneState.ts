@@ -35,7 +35,6 @@ export interface SceneTopic {
     n: number;
     title: string;
     at: number;
-    atDur: number;
     /** When it was written; null while it is not. */
     doneAt: number | null;
     doneDur: number;
@@ -46,7 +45,6 @@ export interface SceneSection {
     i: number;
     title: string;
     at: number;
-    atDur: number;
     topics: SceneTopic[];
 }
 
@@ -55,7 +53,6 @@ export interface ScenePhase {
     i: number;
     title: string;
     at: number;
-    atDur: number;
     /** A short course: its topics stand in one phase that has no name of its own. */
     plain: boolean;
     sections: SceneSection[];
@@ -118,7 +115,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): S
         && (prev.unread || run.attempt > 0 || (prev.end !== null && end !== null && t - endedAt > READ_S)));
     const stamp = met ? LONG_AGO : t;
 
-    const known = new Map<string, { title: string; at: number; atDur: number; doneAt?: number | null; doneDur?: number }>();
+    const known = new Map<string, { title: string; at: number; doneAt?: number | null; doneDur?: number }>();
     for (const p of prev?.tree ?? []) {
         known.set(p.id, p);
         for (const s of p.sections) {
@@ -159,10 +156,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): S
     const doneDur = landing > 1 ? CROWD_S : Math.min(CALM_S, Math.max(CROWD_S, t - lastDone));
 
     let n = 0;
-    const arrive = (id: string) => {
-        const was = known.get(id);
-        return { id, at: was?.at ?? stamp, atDur: was?.atDur ?? CALM_S };
-    };
+    const arrive = (id: string) => ({ id, at: known.get(id)?.at ?? stamp });
     const tree: ScenePhase[] = outline.map((p, pi) => ({
         ...arrive(`p${pi}`), i: pi, title: p.title, plain,
         sections: p.sections.map(({ si, ...s }, i) => ({
