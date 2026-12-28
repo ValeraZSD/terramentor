@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 // Scanned pages of a PDF (server/scannedPages.js): found for free, read only
 // when asked, paid for once, and never filled with a guess.
-// The scans are made here: the app's own renderer draws a page of text (with
-// its bundled fonts, so no system font matters) and it goes into a PDF as a
-// JPEG. The model is a stub on loopback that counts what it is sent.
+// The model is a stub on loopback that counts what it is sent.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 
 const scratch = mkdtempSync(join(tmpdir(), 'scanned-pages-gates-'));
 process.env.DB_PATH = join(scratch, 'scratch.db');
@@ -19,7 +18,8 @@ const check = (label, cond, extra = '') => {
     if (cond) { pass++; console.log(`  ok    ${label}`); }
     else { fail++; console.log(`  FAIL  ${label} — ${JSON.stringify(extra)}`); }
 };
-const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+const { createCanvas, GlobalFonts, loadImage, PDFDocument } = await import('@napi-rs/canvas');
+GlobalFonts.registerFromPath(fileURLToPath(new URL('../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf', import.meta.url)), 'Page');
 const { DIGITS } = await import('../server/sightTest.js');
 
 /** The model of every page the stub was sent, and of every sight test. */
@@ -62,33 +62,30 @@ const db = (await import('../server/database.js')).default;
 const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, scanSummary, stopReading } = await import('../server/scannedPages.js');
 const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
-const { drawPage, openPdf } = await import('../server/pdfRecovery.js');
 
-/** A PDF of these pages: `{ text }` in its text layer, `{ jpeg }` as a picture, `{}` empty.
- *  It has no cross-reference table: pdf.js finds the objects itself. */
+/** A PDF of these pages: `{ text }` typed, `{ scan }` as a picture without text, `{}` empty. */
 let made = 0;
 function pdf(pages) {
-    const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
-    const stream = (head, body) => objects.push(Buffer.concat([Buffer.from(`<< ${head} /Length ${body.length} >>\nstream\n`), body, Buffer.from('\nendstream')]));
-    const kids = pages.map(({ text, jpeg }) => {
-        const picture = jpeg && stream(`/Type /XObject /Subtype /Image /Width ${jpeg.w} /Height ${jpeg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, jpeg.data);
-        const drawn = stream('', Buffer.from(text ? `BT /F 14 Tf 60 780 Td 20 TL ${text.split('\n').map(l => `(${l}) Tj T*`).join(' ')} ET`
-            : jpeg ? 'q 595 0 0 842 0 0 cm /I Do Q' : ' '));
-        return objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${drawn} 0 R /Resources << /Font << /F 3 0 R >> ${picture ? `/XObject << /I ${picture} 0 R >>` : ''} >> >>`);
-    });
-    objects[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map(n => `${n} 0 R`).join(' ')}] >>`;
-    // The count makes each file a different one, so nothing read before is reused.
-    return Buffer.concat([`%PDF-1.4\n% ${++made}\n`, ...objects.flatMap((o, i) => [`${i + 1} 0 obj\n`, o, '\nendobj\n']), 'trailer << /Root 1 0 R >>\n%%EOF'].map(b => Buffer.from(b)));
+    const doc = new PDFDocument({ title: `${++made}` }); // each file a different one, so no reading is reused
+    for (const { text, scan } of pages) {
+        const ctx = doc.beginPage(595, 842);
+        if (scan) ctx.drawImage(scan, 0, 0, 595, 842);
+        ctx.font = '14px Page';
+        text?.split('\n').forEach((line, i) => ctx.fillText(line, 60, 60 + i * 20));
+        doc.endPage();
+    }
+    return doc.close();
 }
-async function scanOf(text) {
-    const doc = await openPdf(pdf([{ text }]));
-    const canvas = await drawPage(doc, 1, () => 2);
-    await doc.destroy();
-    return { jpeg: { w: canvas.width, h: canvas.height, data: canvas.toBuffer('image/jpeg', 80) } };
+function scanOf(text) {
+    const scan = createCanvas(1190, 1684);
+    const ctx = scan.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, 1190, 1684);
+    ctx.fillStyle = 'black';
+    ctx.font = '28px Page';
+    text.split('\n').forEach((line, i) => ctx.fillText(line, 120, 120 + i * 40));
+    return { scan };
 }
-const english = await scanOf('The heart is a pump that pushes blood\nthrough the body. It has four parts, and\neach of them has walls that are strong.\nBlood comes back to the heart from the\nlungs, where it takes up the oxygen.');
-const dutch = await scanOf('Het hart is een pomp die het bloed door\nhet lichaam duwt. Het heeft vier delen en\nelk van deze delen heeft een sterke wand.\nHet bloed komt terug naar het hart uit de\nlongen, waar het de zuurstof opneemt.');
-const latin = await scanOf('Gallia est omnis divisa in partes tres,\nquarum unam incolunt Belgae, aliam\nAquitani, tertiam qui ipsorum lingua\nCeltae, nostra Galli appellantur.');
 const typed = { text: 'This page has a text layer of its own, with enough\nwords on it to be a page nobody has to read from a picture.' };
 
 const stage = (pages) => staged.stageFile(Buffer.isBuffer(pages) ? pages : pdf(pages), 'scan.pdf');
