@@ -170,6 +170,8 @@ export interface LinkFixes {
     /** A video with nothing to read: its title names the course instead. */
     onUseTitle: (key: string) => void;
     onScan: (key: string, scan: FileScan) => void;
+    /** Asked before a way out of the window (Settings): true once it has closed. */
+    mayLeave: () => Promise<boolean>;
     /** A run on its scanned pages ended. */
     onScanned: (key: string) => void;
 }
@@ -482,9 +484,10 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
         // confirmed read as "I did something wrong", amber text as a failure.
         // An amber FILE mark, the row's name quieter than the files that are
         // used, and one clause that says what happens to it.
-        icon = <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
-        // Pages that can still be read say so themselves, below.
-        line = doc.scan?.running || doc.scan?.unread ? null : t("No text found, so it will be skipped.");
+        // A scan's pages say for themselves, below, what is not read.
+        const scan = scanOpen(doc.scan);
+        icon = scan ? refusedIcon(false) : <FileX className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />;
+        line = scan ? null : t("No text found, so it will be skipped.");
     } else if (doc?.ok && source) {
         // A link, as a person would name it: what it is, how long, where.
         const Kind = source.kind === 'video' ? SquarePlay : source.kind === 'page' ? Globe : source.kind === 'pdf' ? FileText : File;
@@ -523,7 +526,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
     const failed = !isLink && !!(file.error || (doc && !doc.ok));
     const refused = whyRefused(file, t) != null;
     const scanned = doc?.ok && doc.scan && scanOpen(doc.scan) ? doc.scan : null;
-    const leftOut = !!(doc?.ok && doc.noText);
+    const leftOut = !!(doc?.ok && doc.noText && !scanned);
     const name = rowName(file);
     return (
         // Every row is the height of a two-line one, and a one-line row
@@ -541,7 +544,7 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                     {kept && <p className="text-sm text-slate-500 dark:text-slate-400">{kept}</p>}
                     {fix && <div className="mt-2">{fix}</div>}
                     {scanned && (
-                        <ScanReader scan={scanned} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
+                        <ScanReader scan={scanned} mayLeave={fixes.mayLeave} onScan={scan => fixes.onScan(file.key, scan)} onDone={() => fixes.onScanned(file.key)} />
                     )}
                 </div>
                 <IconButton size="sm" label={t("Remove {{name}}", { name })} icon={<X className="h-4 w-4" />} onClick={onRemove} />

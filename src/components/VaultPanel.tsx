@@ -471,9 +471,9 @@ export default function VaultPanel({
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    {/* On a phone the buttons of a refused file go under its
-                                        name, so what is wrong with it is read whole. */}
-                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
+                                    {/* On a phone the buttons of a file with something to
+                                        settle go under its name, so both are read whole. */}
+                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' || scanOpen(doc.scan) ? 'basis-40' : ''}`}>
                                         <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
                                         {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}

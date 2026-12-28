@@ -390,6 +390,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     }, [pumpReads, addToast, t]);
 
     const linkFixes = {
+        mayLeave: async () => { const may = await mayLeave(); if (may) onCancel(); return may; },
         onScan: (key: string, scan: FileScan) => {
             setFiles(prev => prev.map(f => (f.key === key && f.doc?.ok ? { ...f, doc: { ...f.doc, scan } } : f)));
         },
@@ -432,7 +433,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
 
     const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
-    const unreadPages = files.reduce((n, f) => n + (f.doc?.ok ? f.doc.scan?.unread ?? 0 : 0), 0);
+    // Scanned pages the course would be made without, said beside the button.
+    const pages = (of: 'unread' | 'unreadable') => files.reduce((n, f) => n + (f.doc?.ok ? f.doc.scan?.[of] ?? 0 : 0), 0);
+    const missingPages = pages('unread') ? t("{{count}} scanned pages are not read yet.", { count: pages('unread') })
+        : pages('unreadable') ? t("{{count}} scanned pages could not be read.", { count: pages('unreadable') }) : '';
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';
     const name = newName.trim();
@@ -442,8 +446,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)
-            : !name && !usable.length && unreadPages ? t("{{count}} scanned pages are not read yet.", { count: unreadPages })
-            : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
+            : !name && !usable.length ? missingPages || t("Type a name, or add a link or a file, to start.")
                 : '';
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
@@ -720,8 +723,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         KEEPS its room when there is nothing to say: hidden, it
                         would move the foot's top edge on a phone the moment a
                         file was read. */}
-                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && 'invisible')} aria-live="polite">
-                        {blockedAI || t("Type a name, or add a link or a file, to start.")}
+                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && !missingPages && 'invisible')} aria-live="polite">
+                        {blockedAI || missingPages || t("Type a name, or add a link or a file, to start.")}
                     </p>
                     {/* Import is the window's other first choice (Back), so the
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and

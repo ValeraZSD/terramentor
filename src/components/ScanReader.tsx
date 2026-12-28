@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
+import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import type { FileScan } from '../types';
 import { serverText } from '../utils/serverText';
@@ -17,14 +18,17 @@ export const scanOpen = (scan?: FileScan | null) => !!scan && (!!scan.running ||
  * that starts it. Reading may cost money, so nothing starts by itself. Draws
  * nothing for a file whose pages are all read.
  */
-export default function ScanReader({ scan: given, onScan, onDone }: {
+export default function ScanReader({ scan: given, onScan, onDone, mayLeave }: {
     scan: FileScan;
+    /** Asked before the way to Settings, by a window holding work it would lose. */
+    mayLeave?: () => Promise<boolean>;
     /** Each state read from the server, so the parent knows a run is on. */
     onScan?: (scan: FileScan) => void;
     /** A run ended: the file's text may have changed. */
     onDone: () => void;
 }) {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
     const addToast = useStore(s => s.addToast);
     const aiConfigRev = useStore(s => s.aiConfigRev);
     const [scan, setScan] = useState(given);
@@ -88,6 +92,11 @@ export default function ScanReader({ scan: given, onScan, onDone }: {
     const waiting = scan.unread + (reader?.kind === 'model' ? scan.ocrOnly : 0);
     const failed = scan.unread + scan.unreadable - waiting;
     const stuck = reader && serverText(reader);
+    // Another try with the same reader ends the same way: only a model helps.
+    const needsModel = reader?.kind === 'none' || (reader?.kind === 'ocr' && waiting === 0);
+    const toSettings = async () => {
+        if (!mayLeave || await mayLeave()) navigate(reader?.kind === 'none' ? '/settings#jobs' : '/settings#ai');
+    };
     return (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
@@ -95,14 +104,15 @@ export default function ScanReader({ scan: given, onScan, onDone }: {
                 {failed > 0 && <p>{t("{{count}} scanned pages could not be read.", { count: failed })}</p>}
                 <div role="status">{ending && <p className="text-warning">{serverText(ending)}</p>}</div>
                 {stuck ? <p className="text-warning">{stuck}</p>
-                    : reader?.kind === 'model' ? <p className="break-words">{t("{{model}} will do the reading.", { model: reader.model })}</p>
+                    : reader?.kind === 'model' ? waiting > 0 && <p className="break-words">{t("{{model}} will do the reading.", { model: reader.model })}</p>
                         : reader?.kind === 'ocr' && (!ending || !!ending.params?.model) && <p>{t("Without a model that reads pictures, only clear English pages can be read.")}</p>}
             </div>
             <ActionLine>
-                <Button size="sm" variant="neutral" busy={sending} disabled={!reader || reader.kind === 'none'}
-                    onClick={() => void send(() => api.readScan(hash, waiting === 0))}>
-                    {waiting === 0 ? t("Try again") : scan.read + scan.blank + failed > 0 || ending ? t("Continue") : t("Start reading")}
-                </Button>
+                {needsModel ? <Button size="sm" variant="neutral" onClick={() => void toSettings()}>{t("Open Settings")}</Button>
+                    : <Button size="sm" variant="neutral" busy={sending} disabled={!reader}
+                        onClick={() => void send(() => api.readScan(hash, waiting === 0))}>
+                        {waiting === 0 ? t("Try again") : scan.read + scan.blank + failed > 0 || ending ? t("Continue") : t("Start reading")}
+                    </Button>}
             </ActionLine>
         </div>
     );
