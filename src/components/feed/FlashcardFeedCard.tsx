@@ -201,7 +201,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // other controls stay outside the face it is about.
             subtitle={(
                 <>
-                    <span className={`${FLAG_FLOAT_XS} -me-1.5 flex items-center gap-2`}>
+                    <span className={`${FLAG_FLOAT_XS} flex items-center gap-2`}>
                         <ReadAloudButton key={String(flipped)} target={faceRef} />
                         <ReportItem itemRef={ref} surface="review" onReported={() => { if (!done) setAside(); onDone(card.key); }}
                             onEdit={() => setEditing(true)} hideKey={!flipped} inStream />

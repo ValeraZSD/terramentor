@@ -253,7 +253,6 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 inStream
                 // Taken off the feed: the stream moves on past it.
                 onReported={() => { if (!done) setAside(); onDone(card.key); }}
-                className="-me-1"
             />
         </span>
     );
@@ -409,7 +408,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
-            {rate && (read || card.saved) && <div className="mt-5">{rate}</div>}
+            {rate && (read || card.saved) && <div className="mt-5 [container-type:inline-size]">{rate}</div>}
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : card.saved ? (
@@ -433,23 +432,27 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex flex-wrap items-start justify-end gap-x-4 gap-y-3">
-                    {/* From the top: the line a thumb-down adds moves no button. */}
-                    {rate && <div className="me-auto">{rate}</div>}
-                    {/* Under "Not there yet" a primary "Got it" read as the
-                        right answer to a wrong one: the way on stays, quietly,
-                        and says what it is. Two buttons rather than a variant
-                        prop, so each state's group is read whole by the
-                        button-group check. */}
-                    {weakExplain ? (
-                        <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Continue anyway")}
-                        </Button>
-                    ) : (
-                        <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Got it, continue")}
-                        </Button>
-                    )}
+                // One line on a wide card; a narrow one stacks them, each its
+                // full width, so every edge is shared.
+                <div className="mt-5 [container-type:inline-size]">
+                    <div className="flex flex-col gap-3 [@container_(min-width:30rem)]:flex-row [@container_(min-width:30rem)]:items-start [@container_(min-width:30rem)]:justify-end">
+                        {/* From the top: the line a thumb-down adds moves no button. */}
+                        {rate && <div className="min-w-0 [@container_(min-width:30rem)]:me-auto">{rate}</div>}
+                        {/* Under "Not there yet" a primary "Got it" read as the
+                            right answer to a wrong one: the way on stays, quietly,
+                            and says what it is. Two buttons rather than a variant
+                            prop, so each state's group is read whole by the
+                            button-group check. */}
+                        {weakExplain ? (
+                            <Button onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Continue anyway")}
+                            </Button>
+                        ) : (
+                            <Button variant="primary" onClick={handleContinue} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Got it, continue")}
+                            </Button>
+                        )}
+                    </div>
                 </div>
             )}
             </>)}

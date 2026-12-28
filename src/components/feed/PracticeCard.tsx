@@ -372,7 +372,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                             surface="paper"
                             inStream
                             onReported={() => onDone(card.key)}
-                            className="-my-1.5 -me-1.5"
+                            className="-my-1.5"
                         />
                     </div>
                 </div>
