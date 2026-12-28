@@ -265,8 +265,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             } else {
                 addToast('error', serverText(result) || tr("Cannot reach SearXNG"));
             }
-        } catch {
-            addToast('error', tr("Cannot reach SearXNG at this URL"));
+        } catch (e: any) {
+            addToast('error', tr("Cannot reach SearXNG at this URL"), e?.message);
         }
     };
 

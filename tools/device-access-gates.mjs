@@ -396,6 +396,7 @@ let phoneCookie = '';
         ['DELETE', '/api/ai/connections/1', undefined], ['PUT', '/api/ai/key', { apiKey: 'sk-test', baseUrl: 'https://elsewhere.example/v1' }],
         ['DELETE', '/api/ai/key', undefined], ['POST', '/api/ai/openrouter/start', {}], ['POST', '/api/ai/openrouter/finish', { code: 'x' }],
         ['POST', '/api/embeddings/settings', { provider: 'openai' }],
+        ['POST', '/api/searxng/test', { url: 'http://127.0.0.1:9' }],
         ['PUT', '/api/ai/jobs/conversation', { route: [{ connectionId: 1, model: 'elsewhere' }] }], ['DELETE', '/api/ai/jobs', undefined],
         // What is installed on the computer's own model server, the hosted
         // search keys (whose account the search terms go to) and the ChatGPT
@@ -406,7 +407,7 @@ let phoneCookie = '';
     ]) {
         rerouted.push(`${method} ${path} ${(await call(path, { method, from: PHONE, cookie: phoneCookie, body })).status}`);
     }
-    ok('a connected device may not add, edit, choose or remove a model connection, give a job its models, bind a key, or pick the embeddings provider',
+    ok('a connected device may not add, edit, choose or remove a model connection, give a job its models, bind a key, try a search address, or pick the embeddings provider',
         rerouted.every((r) => r.endsWith(' 403')), rerouted.join(', '));
     ok('…nor did the embeddings provider move', (db.prepare(`SELECT value FROM settings WHERE key = 'embedding_provider'`).get()?.value ?? '') !== 'openai');
     // A connection this computer saved (a local server that is off: nothing
