@@ -2,8 +2,7 @@
  * What a course being made asks when the goal leaves open which parts of the
  * files it means: the parts with the app's own choice ticked. The run waits for
  * the answer for a while (server/routes/createProject.js `askParts`), so closing
- * this only puts it off, and what was ticked stays ticked and is sent when the
- * wait ends.
+ * this only puts it off: each tick is kept there, and taken when the wait ends.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,13 +11,10 @@ import { Button } from '../ui/Button';
 import { useStore } from '../../store';
 import { failureText } from '../../utils/failureText';
 import { uiLocale } from '../../utils/locale';
-import PartsList, { samePicked, startOpen } from './PartsList';
+import PartsList, { startOpen } from './PartsList';
 import { splitUnsure } from './unsureParts';
-import { answerParts } from './creationRuns';
+import { answerParts, draftParts } from './creationRuns';
 import type { PartsQuestion as Question } from '../../types';
-
-/** How long before the wait ends the changed ticks are sent. */
-const SEND_EARLY_MS = 3000;
 
 /** The time of day the run goes on without an answer. */
 export const untilTime = (q: Question) => new Intl.DateTimeFormat(uiLocale(), { hour: 'numeric', minute: '2-digit' }).format(q.until);
@@ -37,23 +33,25 @@ export default function PartsQuestion({ runKey, question, isOpen, onClose }: { r
     }, [question.files, t]);
     const [open, setOpen] = useState(() => startOpen([...unsure, ...rest], question.picked));
     const [busy, setBusy] = useState(false);
+    const notSent = (e: unknown) => addToast('error', t("Couldn't send your choice"), failureText(e, '') || undefined);
+    // One after the other, so that the last tick is the one that stands.
+    const sending = useRef(Promise.resolve());
+    const kept = useRef(picked);
+    useEffect(() => {
+        if (kept.current === picked) return;
+        kept.current = picked;
+        sending.current = sending.current.then(() => draftParts(runKey, question.id, [...picked])).catch(notSent);
+    });
     const answer = async () => {
         setBusy(true);
         try {
+            await sending.current;
             await answerParts(runKey, question.id, [...picked]);
         } catch (e) {
-            addToast('error', t("Couldn't send your choice"), failureText(e, '') || undefined);
+            notSent(e);
             setBusy(false);
         }
     };
-    const last = useRef(answer);
-    last.current = answer;
-    useEffect(() => {
-        const left = question.until - SEND_EARLY_MS - Date.now();
-        if (busy || !picked.size || samePicked(picked, question.picked) || left <= 0) return;
-        const timer = setTimeout(() => { void last.current(); }, left);
-        return () => clearTimeout(timer);
-    }, [busy, picked, question]);
     return (
         <Modal isOpen={isOpen} onClose={onClose} title={t("Which parts should it teach?")} maxWidth="max-w-md" className="h-[min(44rem,90dvh)]"
             footer={<Button variant="primary" busy={busy} disabled={busy || !picked.size} onClick={() => { void answer(); }}>{t("Teach these parts")}</Button>}>

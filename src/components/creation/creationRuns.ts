@@ -236,6 +236,12 @@ export async function answerParts(key: string, questionId: string, picked: strin
     patch(key, run => (run.question?.id === questionId ? { question: null } : {}));
 }
 
+/** The ticks as they stand, which the run takes when no answer comes. */
+export async function draftParts(key: string, questionId: string, picked: string[]) {
+    patch(key, run => (run.question?.id === questionId ? { question: { ...run.question, picked } } : {}));
+    await api.answerCreationParts(useCreationRuns.getState().runs[key]?.runId ?? '', questionId, picked, true);
+}
+
 /** Fold one stream frame into the run: the same code for every run. */
 function applyFrame(key: string, f: AIProjectProgress) {
     const now = Date.now();

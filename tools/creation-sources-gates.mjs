@@ -750,6 +750,8 @@ ok('one chapter of a part is taught from its own pages, and the rest is left out
     && ask.left === JSON.stringify(['2.2 Transplanting', FORGED_TITLE.replace(/\n/g, ' ')]), JSON.stringify([pagesIn, ask.left]));
 ask = await askedFor(null);
 ok('with no answer in time the run goes on with its own choice', !!r.done && ask.asks === 1 && ask.answered === false && ask.plans === 1 && ask.left === '["Part II Sowing"]', says(ask));
+ask = await askedFor((q, runId) => api('ai/creation-parts', { runId, questionId: q.id, picked: unitsOf(q, 'Part II '), draft: true }).then(() => null));
+ok('...or with the ticks changed but never sent', !!r.done && ask.answered === true && ask.plans === 2 && ask.sowing && ask.left.includes('Part I Soil'), says(ask));
 ask = await askedFor((q) => { planFails = true; return [...q.picked, ...unitsOf(q, 'Part II ')]; });
 planFails = false;
 const resumed = await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: r.row.id }) })).text();

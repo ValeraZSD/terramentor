@@ -1073,8 +1073,8 @@ export const api = {
             question?: PartsQuestion | null;
         }>;
     }>('/ai/creation-status'),
-    answerCreationParts: (runId: string, questionId: string, picked: string[]) =>
-        request<{ success: boolean }>('/ai/creation-parts', { method: 'POST', body: JSON.stringify({ runId, questionId, picked }) }),
+    answerCreationParts: (runId: string, questionId: string, picked: string[], draft = false) =>
+        request<{ success: boolean }>('/ai/creation-parts', { method: 'POST', body: JSON.stringify({ runId, questionId, picked, draft }) }),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
     createProject: (projectData: Partial<Project>) => request<Project>('/projects', { method: 'POST', body: JSON.stringify(projectData) }),
     updateProject: (id: number, updates: ProjectUpdate) => request<Project>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(updates) }),

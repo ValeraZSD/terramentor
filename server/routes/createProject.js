@@ -493,15 +493,20 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         }));
     };
 
-    /** Shows the parts and waits, with no model slot held: the units ticked, or null when no answer came in time. */
+    /** Shows the parts and waits, with no model slot held: the units ticked, or null when nothing was changed in time. */
     const askParts = async ({ files, picked }) => {
         const id = randomUUID();
         const signal = abortController.signal;
-        let timer, stopped;
+        let timer, stopped, draft = null;
         try {
             const answer = new Promise((resolve, reject) => {
-                cancelHandle.answer = (questionId, units) => questionId === id && (resolve(units), true);
-                timer = setTimeout(resolve, ANSWER_MS, null);
+                cancelHandle.answer = (units, isDraft) => {
+                    if (!isDraft) return resolve(units);
+                    draft = units.length ? units : null;
+                    // A page opened from now on shows these ticks.
+                    cancelHandle.status.question = { ...cancelHandle.status.question, picked: units };
+                };
+                timer = setTimeout(() => resolve(draft), ANSWER_MS);
                 stopped = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
                 signal.addEventListener('abort', stopped, { once: true });
             });
@@ -1629,13 +1634,14 @@ app.post('/api/ai/cancel-creation', (req, res) => {
 
 // The learner's answer to a run that asks which parts of the files to teach.
 app.post('/api/ai/creation-parts', (req, res) => {
-    const { runId, questionId, picked } = req.body || {};
+    // `draft`: ticks that are not sent yet, taken when the wait ends.
+    const { runId, questionId, picked, draft } = req.body || {};
     const units = Array.isArray(picked) ? [...new Set(picked)] : [];
     const run = [...activeGenerations.values()].find(h => h.runId === runId);
     const known = new Set(run?.status.question?.files.flatMap(f => f.parts.flatMap(p => p.units)));
     if (!known.size || run.status.question.id !== questionId) return res.status(409).json(keyed('The course is no longer waiting for this answer.'));
-    if (!units.some(u => known.has(u))) return res.status(400).json(keyed('Keep at least one part.'));
-    run.answer(questionId, units.filter(u => known.has(u)));
+    if (!draft && !units.some(u => known.has(u))) return res.status(400).json(keyed('Keep at least one part.'));
+    run.answer(units.filter(u => known.has(u)), draft === true);
     res.json({ success: true });
 });
 
