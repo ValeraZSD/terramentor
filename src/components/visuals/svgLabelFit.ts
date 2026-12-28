@@ -62,18 +62,17 @@ export function fitViewBox(frame: Box, labels: Box[], pad = LABEL_FIT_PAD): Box 
 /**
  * One label at each sampled instant, less its way on and off the stage. A word
  * that waits outside the frame and slides in is not cut off: a frame grown to
- * hold it there leaves an empty margin and makes a phone scroll. Only a label
- * that is whole inside at one instant and has its middle outside at another
- * counts as arriving; any other keeps every box.
+ * hold it there leaves an empty margin and makes a phone scroll. For a label
+ * seen whole at some instant, the instants wholly outside are dropped, and a
+ * cut one next to such an instant, where it is on its way. A label cut where
+ * it stops keeps its box.
  */
 export function onStage(frame: Box, boxes: Box[]): Box[] {
-    const inside = boxes.filter(b => b.x >= frame.x && b.y >= frame.y
-        && b.x + b.w <= frame.x + frame.w && b.y + b.h <= frame.y + frame.h);
-    const waits = boxes.some(b => {
-        const x = b.x + b.w / 2, y = b.y + b.h / 2;
-        return x < frame.x || y < frame.y || x > frame.x + frame.w || y > frame.y + frame.h;
-    });
-    return waits && inside.length ? inside : boxes;
+    const right = frame.x + frame.w, bottom = frame.y + frame.h;
+    const whole = boxes.map(b => b.x >= frame.x && b.y >= frame.y && b.x + b.w <= right && b.y + b.h <= bottom);
+    if (!whole.includes(true)) return boxes;
+    const away = boxes.map(b => b.x + b.w <= frame.x || b.y + b.h <= frame.y || b.x >= right || b.y >= bottom);
+    return boxes.filter((_, i) => whole[i] || !(away[i] || away[i - 1] || away[i + 1]));
 }
 
 /** Clock values SMIL accepts: "2s", "500ms", "1.5", "0:03". */

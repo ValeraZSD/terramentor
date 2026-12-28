@@ -187,11 +187,15 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
     const svgEl = el.querySelector('svg');
     if (svgEl) {
         // Mermaid centres a group's title, where the arrow into the group's
-        // first box comes down through the words: it starts at the left edge.
+        // first box comes down through the words: it starts at the left edge,
+        // as far in as it is in the middle where the words fill the group. A
+        // title turned on its side, or written from the right, stays.
         for (const group of Array.from(svgEl.querySelectorAll('.cluster'))) {
-            const box = group.querySelector('rect'), title = group.querySelector<SVGGElement>('.cluster-label');
-            const at = /translate\(\s*[-\d.]+[\s,]+([-\d.]+)/.exec(title?.getAttribute('transform') || '');
-            if (box && title && at) title.setAttribute('transform', `translate(${parseFloat(box.getAttribute('x') || '0') + 10}, ${at[1]})`);
+            const box = group.querySelector(':scope > rect'), title = group.querySelector(':scope > .cluster-label');
+            const at = /^\s*translate\(\s*([-\d.]+)[\s,]+([-\d.]+)\s*\)\s*$/.exec(title?.getAttribute('transform') || '');
+            if (!box || !title || !at || group.hasAttribute('transform') || /[\u0590-\u08ff]/.test(title.textContent || '')) continue;
+            const left = parseFloat(box.getAttribute('x') || '');
+            if (parseFloat(at[1]) > left + 10) title.setAttribute('transform', `translate(${left + 10}, ${at[2]})`);
         }
         svgEl.style.height = 'auto';
         svgEl.style.display = 'block';
