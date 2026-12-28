@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, ExternalLink, Loader2 } from 'lucide-react';
+import { BookOpen, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
@@ -216,20 +216,16 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                 </div>
             )}
 
-            <StepBar>
-                {heading === 'ask' || heading === 'checking' ? <Button variant="quiet" edge onClick={() => void back()} disabled={busy || checking} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>{t("Back")}</Button>
-                    : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
+            <StepBar onBack={heading === 'ask' || heading === 'checking' ? () => void back() : undefined} backDisabled={busy || checking}>
+                {heading === 'here' && !courses ? <Button variant="neutral" className="me-auto" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
-                    : heading === 'choose' || heading === 'stopped' ? <Button variant="quiet" edge onClick={() => onDone(true)}>{t("Not now")}</Button> : <span />}
-                {/* Its own group, as in the other steps (`StepActions`): not one row of like buttons with Back. */}
-                <div className="ms-auto flex flex-wrap justify-end gap-2">
+                    : heading === 'choose' || heading === 'stopped' ? <Button variant="neutral" className="me-auto" onClick={() => onDone(true)}>{t("Not now")}</Button> : null}
                     {heading === 'checking' ? unread >= LIST_TRIES && <Button variant="neutral" onClick={() => onDone(true)}>{t("Continue")}</Button> : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
                         ? phase === 'waiting' ? state?.handover?.page && <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
                         : <Button variant="primary" onClick={() => void signIn()} busy={busy} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the sign-in page")}</Button>
                         // A wrong account costs more than one press too many: its courses would be made in it.
                         : heading === 'here' && !courses ? <Button variant="primary" onClick={() => void otherAccount()} busy={busy}>{t("Use another account")}</Button>
                         : <Button variant={heading === 'copying' ? 'neutral' : 'primary'} onClick={() => onDone(true)}>{t("Continue")}</Button>}
-                </div>
             </StepBar>
         </div>
     );

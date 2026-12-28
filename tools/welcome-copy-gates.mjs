@@ -419,6 +419,29 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     p.close();
 }
 {
+    // A phone's Back is the header's arrow. In the row it pushed a long label to
+    // a second line, and each stood beside a hole.
+    const p = await welcomeAt(0, NONE);
+    const arrows = () => [...p.w.document.querySelectorAll('header button[aria-label="Back"]')];
+    const line = () => [...p.w.document.querySelectorAll('.step-bar [data-action-line] button')].filter(b => !b.closest('.hidden')).map(b => b.textContent.trim());
+    check('the first step has no arrow to a step before it', arrows().length === 0);
+    for (const [step, label] of [['About you', 'Skip for now'], ['the model step', 'Skip for now']]) {
+        await p.press(step === 'About you' ? 'Continue' : 'Skip for now');
+        check(`...${step} has one Back in the header, for a phone only`, arrows().length === 1 && !!arrows()[0].closest('.sm\\:hidden'));
+        check('...and its row fills with the way on alone', same(line(), [label]), JSON.stringify(line()));
+    }
+    const inRow = p.button('Back');
+    // In the line, not beside it: the line measures itself, and a Back beside it
+    // left a desktop card's under 30rem, where its buttons stretch.
+    check('...the worded Back stands in that same line, from a tablet up', !!inRow?.closest('[data-action-line]') && !!inRow.closest('.hidden.sm\\:block'));
+    await p.act(async () => { arrows()[0].click(); await settle(); });
+    check('...and the arrow goes one step back', p.text().includes('2 / 3') && !!p.field());
+    // Its floor replaced the line's `min-w-fit`, and a long label was squeezed out of its button.
+    const floor = [...readFileSync('src/index.css', 'utf8').matchAll(/html\[data-larger-ui\][^{}]*\{\s*min-width: var\(--target-floor\)/g)];
+    check('...and larger controls leave the line\'s buttons as wide as their words', floor.length === 1 && floor[0][0].includes('[data-action-line] > *'));
+    p.close();
+}
+{
     const p = await welcomeAt(0, FIXED);
     await p.press('Set up later');
     check('Set up later lands on Today, which asks for About you later', same(p.at(), { path: '/', state: null }) && p.store.welcome_done === 'true' && p.store.about_you_ask === 'true', JSON.stringify([p.at(), p.store]));
@@ -457,7 +480,8 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('before the status answers, no step count is drawn', !/\d \/ \d/.test(p.text()));
     await p.press('Continue');
     await p.press('Skip for now');
-    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly && p.button('Back')?.disabled === true);
+    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly && p.button('Back')?.disabled === true
+        && p.w.document.querySelector('header button[aria-label="Back"]')?.disabled === true);
     await p.act(async () => { answer(); await settle(); });
     check('...then opens Courses once the server is known to set the model', same(p.at(), COURSES), JSON.stringify(p.at()));
     p.close();
