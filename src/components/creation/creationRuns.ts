@@ -22,7 +22,7 @@ import type { AITaskSummary, StagedDocument } from '../../types';
 import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
 import { storedError } from '../../utils/serverText';
-import { refreshCourse, useStore } from '../../store';
+import { useStore } from '../../store';
 import {
     type LiveNode, addCategories, addElements, addSubElements, markSubElementDone, markSubElementGenerating,
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
@@ -344,10 +344,13 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     controllers.delete(key);
     const run = useCreationRuns.getState().runs[key];
     forgetSavedLog(run?.runId ?? null);
-    const { loadProjects, addToast, currentProjectId } = useStore.getState();
+    const { loadProjects, addToast, currentProjectId, refreshNodes, loadDashboard } = useStore.getState();
     loadProjects({ silent: true });
     // The course it wrote into may be the open one.
-    if (run?.projectId && run.projectId === currentProjectId) void refreshCourse().catch(() => { /* the next load of the page has it */ });
+    if (run?.projectId && run.projectId === currentProjectId) {
+        void refreshNodes().catch(() => { /* the next load of the page has it */ });
+        void loadDashboard(run.projectId);
+    }
     // The toast is for a learner who is not watching: the open run screen says
     // the same thing in its own headline, and on a phone the toast sat on the
     // dialog's title (and stayed there through a Continue).
