@@ -53,6 +53,7 @@ function stripLabels(t: (k: string) => string): Record<string, string> {
         reconnecting: t("Reconnecting…"),
         live: t("Sharing {app} with the teacher"),
         paused: t("Paused: the teacher sees and hears nothing"),
+        limit: t("Paused at your spending limit. Resume allows more."),
         held: t("Hidden while you type a password"),
         muted: t("Your microphone is off"),
         keyHint: t("{key} pauses"),
@@ -583,7 +584,9 @@ export function useLiveTeacher() {
     /** The microphone alone (a window session: the helper pictures the window). Null (with the problem shown) when refused. */
     const captureMic = useCallback(async (ctx: AudioContext): Promise<Omit<Media, 'worker' | 'micNode' | 'sends'> | null> => {
         try {
-            const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+            // 'all' takes the teacher's own voice out of the microphone too, as in a talk (talk.ts).
+            const echoCancellation = 'all' as unknown as boolean;
+            const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
             return { display: null, mic, ctx };
         } catch {
             setProblem({ kind: 'mic' });

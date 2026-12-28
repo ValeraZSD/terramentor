@@ -78,6 +78,18 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
                             </g>
                         );
                     }
+                    if (m.kind === 'sketch' && m.strokes) {
+                        // A finer pen on a small copy, or a small sketch fills up.
+                        const pen = Math.min(2.5, Math.max(1.25, width / 270));
+                        // One path, so where two lines cross the see-through rim is not laid twice.
+                        const d = m.strokes.map(s => s.map((v, i) => `${i === 0 ? 'M' : i % 2 ? '' : 'L'}${(v / 1000) * (i % 2 ? height : width)}`).join(' ')).join(' ');
+                        return (
+                            <g key={m.id} fill="none" strokeLinecap="round" strokeLinejoin="round">
+                                <path d={d} stroke={RIM} strokeWidth={2 * pen} />
+                                <path d={d} stroke={INK} strokeWidth={pen} />
+                            </g>
+                        );
+                    }
                     if (m.kind === 'point' && m.at) {
                         const p = px(m.at);
                         const c = { x: inX(p.x, 19), y: inY(p.y, 19) };
@@ -95,28 +107,26 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
             </svg>
             {marks.filter(m => m.kind === 'label' && m.at && m.text).map((m) => {
                 const p = px(m.at!);
-                // Kept inside the frame: a label opens to the right unless it would not fit there and the
-                // left has more room, and it is never wider than the room on its side, so a long word
-                // wraps instead of being cut off by the frame.
-                const toRight = width + room.right - p.x - 4, toLeft = p.x + room.left - 4;
-                const openLeft = toRight < labelMax && toLeft > toRight;
-                const maxWidth = Math.max(0, Math.min(labelMax, openLeft ? toLeft : toRight));
-                return <MarkLabel key={m.id} text={m.text!} x={p.x} top={(half) => inY(p.y, half + 2)} maxWidth={maxWidth} maxHeight={labelTall} openLeft={openLeft} />;
+                // Kept inside the frame: a label opens to the right, moved left by no more than it lacks there,
+                // so it stays at its own thing. Never wider than the frame: a long word wraps instead.
+                const across = width + room.left + room.right - 8;
+                return <MarkLabel key={m.id} text={m.text!} left={(wide) => Math.max(4 - room.left, Math.min(p.x, width + room.right - 4 - wide))} top={(half) => inY(p.y, half + 2)} maxWidth={Math.max(0, Math.min(labelMax, across))} maxHeight={labelTall} />;
             })}
         </div>
     );
 }
 
 /**
- * A label centred on its place, moved in by what its drawn height needs (a long one wraps to several
- * lines), so its top and bottom stay inside the frame too. `top` takes half that height. In a frame
+ * A label centred on its place, moved in by what its drawn size needs (a long one wraps to several
+ * lines), so all of it stays inside the frame. `left` takes its width, `top` half its height. In a frame
  * too short for every line, the label keeps the lines that fit and ends the last one in an ellipsis.
  */
-function MarkLabel({ text, x, top, maxWidth, maxHeight, openLeft }: { text: string; x: number; top: (half: number) => number; maxWidth: number; maxHeight: number; openLeft: boolean }) {
+function MarkLabel({ text, left, top, maxWidth, maxHeight }: { text: string; left: (wide: number) => number; top: (half: number) => number; maxWidth: number; maxHeight: number }) {
     const ref = useRef<HTMLDivElement>(null);
     const textRef = useRef<HTMLSpanElement>(null);
     // One line until it is measured; every line until the frame is measured against.
     const [half, setHalf] = useState(14);
+    const [wide, setWide] = useState(0);
     const [lines, setLines] = useState<number | undefined>(undefined);
     useLayoutEffect(() => {
         const box = ref.current, words = textRef.current;
@@ -130,13 +140,15 @@ function MarkLabel({ text, x, top, maxWidth, maxHeight, openLeft }: { text: stri
         if (fit !== lines) setLines(fit);
         const h = box.offsetHeight;
         if (h && Math.abs(h / 2 - half) > 0.5) setHalf(h / 2);
+        const w = box.offsetWidth;
+        if (w && Math.abs(w - wide) > 0.5) setWide(w);
     });
     return (
         <div
             ref={ref}
             dir="auto"
             className="absolute w-max rounded-lg px-2.5 py-1 text-sm font-medium text-white shadow-lg [overflow-wrap:anywhere]"
-            style={{ left: x, top: top(half), maxWidth, transform: openLeft ? 'translate(-100%, -50%)' : 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
+            style={{ left: left(wide), top: top(half), maxWidth, transform: 'translate(0, -50%)', background: LABEL, boxShadow: `0 0 0 2px ${RIM}` }}
         >
             {/* Clamped inside the padding, so no line past the last kept one shows in it. */}
             <span ref={textRef} style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' }}>{text}</span>

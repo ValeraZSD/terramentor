@@ -9,12 +9,13 @@ import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
 import { ListSection } from '../ui/List';
-import PastSessions, { usePastSessions } from '../live/PastSessions';
+import PastSessions, { usePastSessions, useUsd } from '../live/PastSessions';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { uiLocale } from '../../utils/locale';
+import SpendingLimitRow, { useSpendingLimit } from './SpendingLimit';
 import TalkLabs, { useTalkSwitchOffered } from './TalkLabs';
 import type { SettingsSnapshot } from './settingsSnapshot';
 
@@ -22,12 +23,12 @@ import type { SettingsSnapshot } from './settingsSnapshot';
  * What an hour of live session costs on the learner's own Gemini key, in USD, and the day
  * Google's price list was read (aistudio.google.com/docs/pricing, Gemini 4 Live, paid tier per
  * 1M tokens: in 0.75 text, 3.00 audio, 1.00 image/video; out 4.50 text, 12.00 audio). Every
- * turn bills the whole context, which the session compresses between 12k and 24k tokens: one
- * measured 14-minute session projects to about 2.3 an hour once the context has grown, and about
- * 3.05 with the context held at its 24k cap at the same pace of turns. Re-read the page and
- * change all three together when Google changes its prices.
+ * turn bills the whole context, which the session compresses between 12k and 24k tokens, so the
+ * hour follows how often the teacher speaks: two measured sessions came to about 1 an hour (few
+ * replies) and about 17 (five replies a minute). Re-read the page and change all three together
+ * when Google changes its prices.
  */
-const LIVE_HOUR_USD = { low: 2, high: 3, pricedAt: '2026-12-16' };
+const LIVE_HOUR_USD = { low: 1, high: 17, pricedAt: '2026-12-16' };
 
 /** "December 2026", in the interface language, from a `YYYY-MM-DD` day. */
 function monthOf(day: string): string {
@@ -105,6 +106,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
+    const limit = useSpendingLimit('labs_screen_teacher_limit', snapshot);
+    const usd = useUsd();
     const talkOffered = useTalkSwitchOffered(active);
 
     // A switch the server refuses is not offered. A teacher already on can still be used, so its
@@ -133,6 +136,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     ) : null}
                 />
                 </>)}
+                {on && <SpendingLimitRow id={settingTargetId('labs-screen-teacher-limit')} label={t("Spending limit for one session")} limit={limit} />}
                 {recordShown && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
@@ -167,7 +171,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
                         : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
-                    <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
+                    <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })} {t("The more it speaks and draws, the more it costs. A session pauses at {{limit}}, and you can change that amount here.", { limit: usd(Number(limit.limit)) })}</p>
                     <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
                         <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>

@@ -26,7 +26,8 @@ function readable(e: unknown): e is LiveRecordEntry {
             const m = x.mark as Record<string, unknown> | null;
             return !!m && typeof m === 'object' && words(m.why) && words(m.text) && typeof m.kind === 'string';
         }
-        case 'clear': case 'look': case 'state': return true;
+        case 'missed': return typeof x.what === 'string';
+        case 'clear': case 'look': case 'state': case 'cut': return true;
         default: return false;
     }
 }
@@ -64,7 +65,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
     }, [id, asked]);
 
     const levelName = (l: LiveHelpLevel) => (l === 'ask' ? t("Only when I ask") : l === 'coach' ? t("Coach me") : t("When I'm stuck"));
-    const markName = (k: string) => (k === 'point' ? t("a dot") : k === 'ring' ? t("a ring") : k === 'arrow' ? t("an arrow") : k === 'label' ? t("a caption") : k);
+    const markName = (k: string) => (k === 'point' ? t("a dot") : k === 'ring' ? t("a ring") : k === 'arrow' ? t("an arrow") : k === 'label' ? t("a caption") : k === 'sketch' ? t("a sketch") : k);
 
     const remove = async () => {
         const sure = await showConfirm({
@@ -88,14 +89,18 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
                 <img src={api.liveRecordPicture(id, e.n)} alt={t("The window as the teacher saw it")} loading="lazy" decoding="async"
                     className="w-full rounded-lg border border-line" />
             );
-            case 'mark': return <p className="text-normal">{t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
+            case 'missed': return <p className="text-muted">{t("Did not find: {{what}}", { what: e.what })}</p>;
+            case 'cut': return <p className="text-muted">{t("Interrupted")}</p>;
+            case 'mark': return <p className="text-normal">{e.mark.kind === 'sketch' ? t("Sketched: {{what}}", { what: e.mark.why || markName('sketch') }) : t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
             case 'clear': return <p className="text-muted">{t("Cleared its marks")}</p>;
             case 'note': return <p className="text-normal">{t("Noted: {{text}}", { text: e.text })}</p>;
             case 'look': return <p className="text-muted">{t("Looked closer at part of the window")}</p>;
             case 'state':
                 if (e.level) return <p className="text-muted">{t("Speaks up: {{level}}", { level: levelName(e.level) })}</p>;
+                if (e.state === 'paused' && e.why === 'limit') return <p className="text-muted">{t("Paused at your spending limit")}</p>;
                 if (e.state === 'paused') return <p className="text-muted">{t("Paused")}</p>;
                 if (e.state === 'live') return <p className="text-muted">{t("Resumed")}</p>;
+                if (e.state === 'ended' && e.why === 'teacher') return <p className="text-muted">{t("The teacher ended the session")}</p>;
                 if (e.state === 'ended') return <p className="text-muted">{t("Ended")}</p>;
                 return null;
         }

@@ -1111,6 +1111,28 @@ async function realHelper(exe, fixtureExe) {
         ok('on the button, found by name and role', ringOn?.element?.role === 'button' && ringOn.element.name === 'Export', `${JSON.stringify(ringOn?.element)} / ${logs.join('|')}`);
         r = await link.request('mark', { mark: { kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2', seconds: 30, why: '' }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
         ok('an arrow is drawn where it was put, on no control', r?.shown === true && !r.element, JSON.stringify(r));
+        // A place found in the picture is kept: a control takes it over only when it fits it.
+        const markHere = (mark) => link.request('mark', { mark: { seconds: 30, why: '', ...mark }, n: frame0?.n ?? 1 }, 3000).catch(e => e);
+        const wide = { left: Math.max(0, ringBox.left - 60), top: ringBox.top, right: ringBox.right + 60, bottom: Math.min(1000, ringBox.bottom + 40) };
+        r = await markHere({ kind: 'ring', box: wide, id: 'x1', exact: true });
+        ok('a ring round something larger than the button it lies on stays where it was found', r?.shown === true && !r.element, JSON.stringify(r));
+        const away = { left: 5, top: 900, right: 60, bottom: 960 };
+        r = await markHere({ kind: 'ring', box: away, id: 'x2', exact: true, element: { role: 'button', name: 'Export' } });
+        ok('...and one found elsewhere does not jump to a control of the name the teacher gave', r?.shown === true && r.element?.name !== 'Export', JSON.stringify(r));
+        link.send('clear', { id: null });
+        const overlayInk = async () => { await wait(300); const d = await pixelsOf(readFileSync(join(snaps, 'overlay.png'))); let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i] > 200 && d[i + 1] < 90 && d[i + 2] > 100) ink++; return ink; };
+        // (With no mark left the marks window is not painted again: its last picture stays.)
+        const before = await overlayInk();
+        r = await markHere({ kind: 'sketch', strokes: [[300, 300, 500, 200, 700, 300, 500, 700, 300, 300], [500, 200, 500, 700]], id: 'x3', why: 'a kite' });
+        const drawnInk = await overlayInk();
+        ok('a sketch is drawn, line by line', r?.shown === true && !r.element && drawnInk > 1000 && drawnInk !== before, `${JSON.stringify(r)} ${before} ${drawnInk}`);
+        if (process.env.KEEP_SKETCH) writeFileSync(process.env.KEEP_SKETCH, readFileSync(join(snaps, 'overlay.png')));
+        r = await markHere({ kind: 'sketch', strokes: [[300], 'x', [1, 'two', 3, 4]], id: 'x4', why: '' });
+        ok('one with no line in it is not', r?.shown === false && r.why?.length <= 40, JSON.stringify(r));
+        link.send('clear', { id: null });
+        // The two the checks below look at, again.
+        await markHere({ kind: 'ring', box: ringBox, id: 'm1', why: 'Export' });
+        await markHere({ kind: 'arrow', from: { x: 900, y: 900 }, to: { x: 600, y: 600 }, id: 'm2' });
 
         const geo = await until(() => { try { const g = JSON.parse(readFileSync(join(snaps, 'geometry.json'), 'utf8')); return g.marks?.length >= 2 ? g : null; } catch { return null; } }, 3000);
         ok('the marks window covers the watched window', geo && geo.overlay.x <= ext.l && geo.overlay.y <= ext.t && geo.overlay.x + geo.overlay.w >= ext.r && geo.overlay.y + geo.overlay.h >= ext.b, JSON.stringify(geo?.overlay));

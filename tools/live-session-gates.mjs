@@ -11,10 +11,11 @@
 // (nothing billed, nothing leaves the machine) and a scratch library, this
 // asserts:
 //
-//   1. the tools the teacher may call (point, ring, arrow, label, clear,
-//      look_closer, note) take positions from 0 to 1000 across the shared
-//      picture, and a call outside that, or with text too long, is refused
-//      with a reason the model can read;
+//   1. the tools the teacher may call (point, ring, arrow, label, sketch,
+//      clear, look_closer, note, end_session) take what a mark is about in
+//      words, or positions from 0 to 1000 across the shared picture, and a
+//      call outside that, or with text too long, is refused with a reason the
+//      model can read;
 //   2. the learner's help level decides whether the engine may speak up on
 //      what it sees: "only when I ask" turns it off;
 //   3. the Gemini adapter's first message asks for a capped context window,
@@ -36,6 +37,14 @@
 //      second; a picture from before a pause is neither sent nor cropped
 //      after it, a close-up asked for as the session pauses is refused, and
 //      a turn cut off by a pause is not counted as the next one;
+//   5b. a mark described in words lands where a second model finds the thing
+//      in the newest picture, never where the teacher guessed; a thing not
+//      there draws nothing and the teacher is told; a sketch is drawn as
+//      strokes; what that costs is counted; a call cancelled, cleared, paused
+//      or overtaken by a password field draws nothing;
+//   5c. the teacher can end the session itself: once its goodbye has been
+//      heard, and not when the learner speaks first;
+//   5d. a session pauses at its spending limit, and Resume allows as much again;
 //   6. live time is counted by the server while the engine link is up, and
 //      only then; a session whose page is gone is ended (a slow connect does
 //      not count as gone), one with no change on screen and nothing heard for
@@ -95,7 +104,7 @@ const { createLiveSession } = await import('../server/live/session.js');
 section('1. the teacher\'s tools');
 {
     const names = LIVE_TOOLS.map(t => t.name).sort();
-    ok('the seven tools are offered', JSON.stringify(names) === JSON.stringify(['arrow', 'clear', 'label', 'look_closer', 'note', 'point', 'ring']), names);
+    ok('the nine tools are offered', JSON.stringify(names) === JSON.stringify(['arrow', 'clear', 'end_session', 'label', 'look_closer', 'note', 'point', 'ring', 'sketch']), names);
     ok('every tool has a description and an object of parameters',
         LIVE_TOOLS.every(t => t.description.length > 20 && t.parameters?.type === 'object'));
 
@@ -121,6 +130,18 @@ section('1. the teacher\'s tools');
     ok('look_closer takes a box', look.kind === 'look' && look.box.bottom === 500);
     ok('a note keeps its words', readToolCall('note', { text: 'Tried unlinking twice' }).text === 'Tried unlinking twice');
     ok('an empty note is refused', !!readToolCall('note', { text: '   ' }).error);
+    const named = readToolCall('ring', { what: 'the blue Export button, top right' });
+    ok('a ring needs only words for what it goes round', named.kind === 'mark' && !named.mark.box && named.find?.[0]?.what === 'the blue Export button, top right' && named.mark.why === 'the blue Export button, top right', JSON.stringify(named));
+    const near = readToolCall('ring', { what: 'the sun', box: { top: 100, left: 200, bottom: 200, right: 400 } });
+    ok('a place given with the words is kept as a rough one', near.find?.[0]?.near?.x === 300 && near.find[0].near.y === 150 && near.mark.box.left === 200, JSON.stringify(near));
+    ok('a mark with neither words nor a place is refused', ['ring', 'point', 'arrow'].every(n => !!readToolCall(n, {}).error) && !!readToolCall('label', { text: 'Hat' }).error);
+    const drag = readToolCall('arrow', { from_what: 'the clip', to_what: 'the timeline' });
+    ok('an arrow takes both its ends in words', drag.find?.length === 2 && drag.find.some(f => f.end === 'from' && f.what === 'the clip') && drag.find.some(f => f.end === 'to' && f.what === 'the timeline'), JSON.stringify(drag));
+    const draw = readToolCall('sketch', { what: 'a butterfly', where: 'in the empty sky, left of the sun' });
+    ok('a sketch takes what and where in words', draw.kind === 'sketch' && draw.what === 'a butterfly' && draw.where.startsWith('in the empty sky') && draw.seconds > 60, JSON.stringify(draw));
+    ok('a sketch of nothing is refused', !!readToolCall('sketch', { where: 'in the sky' }).error);
+    ok('end_session needs nothing, with or without arguments', readToolCall('end_session', {}).kind === 'end' && readToolCall('end_session', undefined).kind === 'end');
+    ok('the teacher is told that only it sees a close-up', /only you see/i.test(LIVE_TOOLS.find(t => t.name === 'look_closer').description));
     ok('an unknown tool is refused by name', /unknown/i.test(readToolCall('click', {}).error || ''));
     ok('arguments that are not an object are refused', !!readToolCall('point', null).error);
 }
@@ -134,6 +155,10 @@ section('2. help levels');
     const texts = HELP_LEVELS.map(l => teacherInstructions({ level: l }));
     ok('each level gives the teacher different instructions', new Set(texts).size === 3);
     const withNotes = teacherInstructions({ level: 'stuck', notes: ['Learner mixes up J-cut and L-cut'] });
+    for (const where of ['copy', 'window']) {
+        const told = teacherInstructions({ level: 'ask', where });
+        ok(`(${where}) the teacher knows it can end the session, and claims nothing before the answer says so`, /end_session/.test(told) && /never say .* before its answer/i.test(told), told);
+    }
     ok('notes ride in the instructions', withNotes.includes('Learner mixes up J-cut and L-cut'));
 }
 
@@ -683,6 +708,290 @@ section('5. the session: marks, notes, a closer look, frames');
     ok('it lets a reloaded page\'s count from 1 in', s.frame(Buffer.from('reloaded'), { epoch: 2, n: 1 }) === true && String(f.frames.at(-1)) === 'reloaded');
     ok('a picture counted on the old count and still on its way is refused', s.frame(Buffer.from('late'), { epoch: 1, n: 10 }) === false && !f.frames.some(b => String(b) === 'late'));
     ok('every state the session makes is numbered after the one before', states.length >= 3 && states.every((e, i) => i === 0 || e.seq > states[i - 1].seq) && s.state().seq > states.at(-1).seq, states.map(e => e.seq).join(','));
+    s.end('learner');
+}
+
+section('5b. marks that land: the thing is found in the picture');
+/** A stand-in for the second model: boxes by what was asked, or whatever `next` says. */
+function fakeFinder(boxes = {}) {
+    const g = { asked: [], drawn: [], boxes, next: null, strokes: [[100, 100, 200, 150, 300, 100]] };
+    const usage = { promptTokenCount: 1300, candidatesTokenCount: 40, thoughtsTokenCount: 60 };
+    g.finder = {
+        find: async (jpeg, things, signal) => {
+            g.asked.push({ jpeg: String(jpeg), things, signal });
+            if (g.next) await g.next(signal);
+            return { boxes: things.map(t => g.boxes[t.what] ?? null), usage };
+        },
+        draw: async (jpeg, what, where, signal) => {
+            g.drawn.push({ jpeg: String(jpeg), what, where, signal });
+            if (g.next) await g.next(signal);
+            return { strokes: g.strokes, usage };
+        },
+    };
+    return g;
+}
+const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
+{
+    const f = fakeEngine();
+    const g = fakeFinder({ hat: { top: 429, left: 142, bottom: 544, right: 246 }, sun: { top: 225, left: 594, bottom: 400, right: 816 }, edge: { top: 5, left: 10, bottom: 60, right: 200 } });
+    const kept = [];
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), finder: g.finder, onRecord: (e) => kept.push(e) });
+    await s.start();
+    const page = [];
+    s.attach((e) => page.push(e));
+    const marks = () => page.filter(e => e.type === 'mark').map(e => e.mark);
+    const said = (id) => f.answers.find(a => a.id === id);
+    const use = async (id, name, args) => { f.emit({ type: 'tool', id, name, args }); await settle(); return JSON.stringify(said(id)?.response ?? null); };
+
+    let r = await use('a0', 'ring', { what: 'hat' });
+    ok('with no picture yet there is nothing to find it in, and the teacher is told', /no picture/i.test(r) && !g.asked.length && !marks().length, r);
+    s.frame(Buffer.from('window-1'));
+    r = await use('a1', 'ring', { what: 'hat', box: { top: 320, left: 140, bottom: 440, right: 245 } });
+    ok('a ring goes where the thing is, not where the teacher guessed', JSON.stringify(marks()[0]?.box) === JSON.stringify(g.boxes.hat), JSON.stringify(marks()[0]));
+    ok('it is looked for in the newest picture, with the guess as a hint', g.asked[0]?.jpeg === 'window-1' && g.asked[0].things[0].what === 'hat' && g.asked[0].things[0].near?.y === 380, JSON.stringify(g.asked[0]));
+    ok('the teacher is told the place it landed on', /142,429 to 246,544/.test(r) && said('a1').scheduling === 'SILENT', r);
+    ok('looking for it is paid for, and counted', Math.abs(s.state().usd - findUsd) < 1e-12, s.state().usd);
+    r = await use('a2', 'point', { what: 'sun' });
+    ok('a point goes to its middle', marks()[1]?.at?.x === 705 && marks()[1]?.at?.y === 313, JSON.stringify(marks()[1]));
+    r = await use('a3', 'arrow', { from_what: 'hat', to_what: 'sun' });
+    const arrow = marks()[2];
+    ok('an arrow runs between the near edges of the two, not through them', arrow?.from?.x >= 246 && arrow.to.x <= 594 && arrow.to.x > 560 && arrow.to.y >= 225 && arrow.to.y <= 400, JSON.stringify(arrow));
+    r = await use('a4', 'arrow', { to_what: 'sun' });
+    const lone = marks()[3];
+    ok('an arrow with no start begins outside what it points at', lone?.kind === 'arrow' && Math.hypot(lone.from.x - lone.to.x, lone.from.y - lone.to.y) >= 80 && [lone.from.x, lone.from.y].every(v => v >= 0 && v <= 1000) && !(lone.from.x > 594 && lone.from.x < 816 && lone.from.y > 225 && lone.from.y < 400), JSON.stringify(lone));
+    r = await use('a5', 'label', { what: 'sun', text: 'The light' });
+    ok('a caption goes beside its thing, not over it', marks()[4]?.text === 'The light' && (marks()[4].at.y < 225 || marks()[4].at.y > 400), JSON.stringify(marks()[4]));
+    r = await use('a6', 'label', { what: 'edge', text: 'Menu' });
+    ok('...under it when there is no room above', marks()[5]?.at.y > 60 && marks()[5].at.y < 130, JSON.stringify(marks()[5]));
+    const helped = s.state().help.marks;
+    r = await use('a7', 'ring', { what: 'the Undo button', box: { top: 1, left: 1, bottom: 50, right: 50 } });
+    ok('a thing that is not there gets no mark, whatever place was guessed, and the teacher is told', marks().length === 6 && /not found/i.test(r) && /Undo/.test(r) && said('a7').scheduling === 'WHEN_IDLE' && s.state().help.marks === helped, r);
+    ok('and the record says what was not found', kept.some(e => e.kind === 'missed' && e.what === 'the Undo button'), JSON.stringify(kept));
+    r = await use('a8', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
+    ok('a place with no words is drawn as given, with nobody asked', marks().length === 7 && g.asked.length === 7, `${marks().length} ${g.asked.length}`);
+
+    g.next = async () => { throw new Error('timeout'); };
+    r = await use('a9', 'ring', { what: 'hat', box: { top: 320, left: 140, bottom: 440, right: 245 } });
+    ok('when it cannot be looked for, the teacher\'s own place is used and it is told that may be off', marks().at(-1)?.box?.top === 320 && /may be off/.test(r), r);
+    r = await use('a10', 'ring', { what: 'hat' });
+    ok('...and with no place of its own, nothing is drawn', marks().length === 8 && /not shown/.test(r), r);
+
+    const before = s.state().usd;
+    g.next = async () => { throw Object.assign(new Error('unreadable'), { usage: { promptTokenCount: 1300, candidatesTokenCount: 100 } }); };
+    await use('a11', 'ring', { what: 'hat' });
+    ok('an answer that could not be read is paid for all the same', Math.abs(s.state().usd - before - findUsd) < 1e-12, s.state().usd - before);
+
+    // What happens while it is being looked for.
+    let release = () => { };
+    const slow = () => { g.next = () => new Promise(res => { release = res; }); };
+    const during = async (id, act) => { slow(); f.emit({ type: 'tool', id, name: 'ring', args: { what: 'hat' } }); await settle(); const n = marks().length; act(); release(); await settle(); return { drew: marks().length > n, told: JSON.stringify(said(id)?.response ?? null) }; };
+    let d = await during('b1', () => f.emit({ type: 'cancel', ids: ['b1'] }));
+    ok('a mark the engine cancelled is neither drawn nor answered', !d.drew && d.told === 'null' && g.asked.at(-1).signal.aborted, JSON.stringify(d));
+    d = await during('b2', () => f.emit({ type: 'tool', id: 'b2c', name: 'clear', args: {} }));
+    ok('a clear of every mark also stops one still being looked for', !d.drew && /cleared/.test(d.told), JSON.stringify(d));
+    d = await during('b3', () => { s.pause(); s.resume(); s.frame(Buffer.from('window-2')); });
+    ok('a pause does too', !d.drew && /paused/.test(d.told) && g.asked.at(-1).signal.aborted, JSON.stringify(d));
+    d = await during('b4', () => s.held(true));
+    ok('and a password field', !d.drew && /password/.test(d.told) && g.asked.at(-1).signal.aborted, JSON.stringify(d));
+    r = await use('b5', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
+    ok('...which also keeps back a mark that needs no looking for', /password/.test(r), r);
+    s.held(false);
+    s.frame(Buffer.from('window-2b'));
+    d = await during('b6', () => { s.held(true); s.held(false); });
+    ok('...and one it cut off, when it is left again at once', !d.drew && /password/.test(d.told), JSON.stringify(d));
+    s.frame(Buffer.from('window-3'));
+
+    g.next = null;
+    r = await use('c1', 'sketch', { what: 'a butterfly', where: 'in the sky' });
+    const drawn = marks().at(-1);
+    ok('a sketch reaches the page as strokes', drawn?.kind === 'sketch' && drawn.strokes?.[0]?.length === 6 && drawn.why === 'a butterfly' && g.drawn[0].where === 'in the sky' && g.drawn[0].jpeg === 'window-3', JSON.stringify(drawn));
+    ok('the teacher is told it is drawn, and may say so', /butterfly/.test(r) && said('c1').scheduling === 'WHEN_IDLE', r);
+    g.strokes = [];
+    r = await use('c2', 'sketch', { what: 'a cat', where: 'on the grass' });
+    ok('a sketch that came to nothing is said so', /not drawn/.test(r) && marks().at(-1) === drawn, r);
+    slow();
+    f.emit({ type: 'tool', id: 'c3', name: 'ring', args: { what: 'hat' } });
+    await settle();
+    s.end('learner');
+    release();
+    await settle();
+    ok('nothing is looked for or answered after the end', g.asked.at(-1).signal.aborted && !said('c3'));
+}
+{
+    // The second model itself: what is sent, and how its answer is read.
+    const { createFinder, FINDER_MODEL } = await import('../server/live/locate.js');
+    const calls = [];
+    let reply = {};
+    let status = 200;
+    const finder = createFinder({
+        key: KEY,
+        fetch: async (url, init) => { calls.push({ url: String(url), init, body: JSON.parse(init.body) }); return new Response(JSON.stringify(reply), { status, headers: { 'content-type': 'application/json' } }); },
+    });
+    const says = (o) => ({ candidates: [{ content: { parts: [{ text: 'hm', thought: true }, { text: JSON.stringify(o) }] } }], usageMetadata: { promptTokenCount: 9 } });
+    reply = says({ things: [{ n: 2, found: false, box_2d: [] }, { n: 1, found: true, box_2d: [429, 142, 544, 246] }] });
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff]);
+    const { boxes, usage } = await finder.find(jpeg, [{ what: 'the hat', near: { x: 190, y: 380 } }, { what: 'a dog' }]);
+    ok('it goes to Google\'s own address with the key in a header only', calls[0].url === `${GEMINI_KEY_ORIGIN}/v1beta/models/${FINDER_MODEL}:generateContent` && calls[0].init.headers['x-goog-api-key'] === KEY && !calls[0].init.body.includes(KEY), calls[0].url);
+    ok('a redirect is refused, so the picture and key go nowhere else', calls[0].init.allowRedirect?.(new URL('https://example.com')) === false);
+    const parts = calls[0].body.contents[0].parts;
+    ok('the picture and the words are sent, and JSON asked for', parts.some(p => p.inlineData?.mimeType === 'image/jpeg' && p.inlineData.data === jpeg.toString('base64')) && parts.some(p => p.text?.includes('the hat') && p.text.includes('a dog')) && calls[0].body.generationConfig.responseMimeType === 'application/json');
+    ok('boxes come back in the order asked, a missing thing as none', boxes[0]?.top === 429 && boxes[0].left === 142 && boxes[0].bottom === 544 && boxes[0].right === 246 && boxes[1] === null && usage.promptTokenCount === 9, JSON.stringify(boxes));
+    reply = says({ things: [{ n: 1, found: true, box_2d: [10, 10, 10, 4000] }] });
+    ok('a box with no area is none', (await finder.find(jpeg, [{ what: 'x' }])).boxes[0] === null);
+    reply = says({ strokes: [[-50, 10, 2000, 20, 30], [5], 'x', [1, 'a', 2, 3], ...Array.from({ length: 40 }, () => Array.from({ length: 200 }, (_, i) => i))] });
+    const { strokes } = await finder.draw(jpeg, 'a cat', 'on the grass');
+    ok('strokes are kept inside the picture, whole points only, and not without end', strokes.length <= 24 && strokes.every(l => l.length >= 4 && l.length % 2 === 0 && l.length <= 80 && l.every(v => Number.isInteger(v) && v >= 0 && v <= 1000)) && strokes[0].join() === '0,10,1000,20', JSON.stringify(strokes).slice(0, 200));
+    status = 403;
+    reply = { error: { message: `bad key ${KEY}` } };
+    const err = await finder.find(jpeg, [{ what: 'x' }]).then(() => null, (e) => e);
+    ok('a refusal is an error that does not hold the key', err instanceof Error && !err.message.includes(KEY) && /403/.test(err.message), err?.message);
+    status = 200;
+    reply = { candidates: [] };
+    ok('an answer with nothing in it is an error, not "not there"', await finder.find(jpeg, [{ what: 'x' }]).then(() => false, () => true));
+    for (const [text, why] of [['{"things": [', 'cut short'], ['{}', 'naming no things']]) {
+        reply = { candidates: [{ content: { parts: [{ text }] } }], usageMetadata: { promptTokenCount: 1300, thoughtsTokenCount: 100 } };
+        const lost = await finder.find(jpeg, [{ what: 'x' }]).then(() => null, (e) => e);
+        ok(`an answer ${why} still says what it cost`, lost?.usage?.promptTokenCount === 1300, String(lost));
+    }
+}
+
+section('5c. the teacher ends the session itself');
+{
+    const start = async () => {
+        const f = fakeEngine();
+        const t = { now: 1_000_000, waits: [] };
+        const later = (fn, ms) => { const w = { at: t.now + ms, fn, on: true }; t.waits.push(w); return () => { w.on = false; }; };
+        /** Lets `ms` pass, running what falls due. */
+        const pass = (ms) => {
+            const until = t.now + ms;
+            for (;;) {
+                const w = t.waits.filter(x => x.on && x.at <= until).sort((a, b) => a.at - b.at)[0];
+                if (!w) break;
+                w.on = false; t.now = Math.max(t.now, w.at); w.fn();
+            }
+            t.now = until;
+        };
+        const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => t.now, later, crop: async () => Buffer.from('crop') });
+        await s.start();
+        const page = [];
+        s.attach((e) => page.push(e));
+        const bye = async () => { f.emit({ type: 'tool', id: 'e1', name: 'end_session', args: {} }); await settle(); };
+        return { f, s, pass, page, bye };
+    };
+    /** `ms` of 24 kHz 16-bit voice. */
+    const voice = (ms) => ({ type: 'audio', data: Buffer.alloc(48 * ms).toString('base64') });
+    let x = await start();
+    x.f.emit(voice(2000));
+    await x.bye();
+    ok('the teacher is told it closes once the goodbye is heard, without another word from it', x.f.answers[0]?.scheduling === 'SILENT' && /goodbye/i.test(JSON.stringify(x.f.answers[0].response)), JSON.stringify(x.f.answers[0]));
+    x.f.emit({ type: 'turn' });
+    x.pass(1500);
+    ok('it stays open while the goodbye is still playing', x.s.state().state === 'live');
+    x.pass(1500);
+    ok('then it ends, and says the teacher did it', x.s.state().state === 'ended' && x.page.find(e => e.type === 'ended')?.summary?.why === 'teacher', x.s.state().why);
+    x = await start();
+    await x.bye();
+    x.pass(1000);
+    x.f.emit(voice(3000));
+    x.f.emit({ type: 'turn' });
+    x.pass(2500);
+    ok('a goodbye said after the call is heard out too', x.s.state().state === 'live');
+    x.pass(1500);
+    ok('...and then it ends', x.s.state().state === 'ended');
+    x = await start();
+    await x.bye();
+    x.pass(3000);
+    ok('with nothing said it ends after a moment', x.s.state().state === 'ended');
+    x = await start();
+    x.f.emit(voice(3000));
+    await x.bye();
+    x.f.emit({ type: 'interrupted' });
+    x.pass(20_000);
+    ok('the learner breaking in keeps it open', x.s.state().state === 'live');
+    x = await start();
+    x.f.emit(voice(4000));
+    await x.bye();
+    x.f.emit({ type: 'heard', text: 'bye' });
+    x.pass(2000);
+    x.f.emit({ type: 'turn' });
+    x.f.emit({ type: 'heard', text: 'wait, one more question' });
+    x.pass(20_000);
+    ok('so do words after it, but not the goodbye they answered', x.s.state().state === 'live');
+    x = await start();
+    x.f.emit({ type: 'audio', data: Buffer.alloc(480).toString('base64') });
+    await x.bye();
+    x.f.emit({ type: 'heard', text: 'bye' });
+    x.f.emit({ type: 'turn' });
+    x.pass(3000);
+    ok('the learner\'s own goodbye, written down late, does not', x.s.state().state === 'ended');
+    x = await start();
+    x.f.emit(voice(500));
+    await x.bye();
+    x.f.emit({ type: 'turn' });
+    x.pass(900);
+    x.f.emit({ type: 'heard', text: 'Wait,' });
+    x.pass(700);
+    x.f.emit({ type: 'heard', text: ' one more question' });
+    x.pass(20_000);
+    ok('words begun right after a short goodbye are waited for, and keep it open', x.s.state().state === 'live');
+    x.s.end('learner');
+    x = await start();
+    x.f.emit(voice(500));
+    await x.bye();
+    x.pass(20_000);
+    ok('a turn the engine never closes does not keep it open', x.s.state().state === 'ended');
+    x = await start();
+    await x.bye();
+    x.s.pause();
+    x.pass(20_000);
+    ok('a pause takes the end back', x.s.state().state === 'paused');
+    x.s.end('learner');
+}
+
+section('5d. the spending limit');
+{
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), limitUsd: 1 });
+    await s.start();
+    s.attach(() => { });
+    // Voice in at USD 3 a million tokens.
+    const spend = (usd) => f.emit({ type: 'usage', usage: { promptTokenCount: usd / 3 * 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: usd / 3 * 1e6 }] } });
+    spend(0.9);
+    ok('under its limit it goes on, and the page knows the limit', s.state().state === 'live' && s.state().limitUsd === 1);
+    spend(0.2);
+    ok('at its limit it pauses, and says why', s.state().state === 'paused' && s.state().why === 'limit' && f.paused === 1, JSON.stringify(s.state()));
+    s.resume();
+    ok('Resume allows as much again', s.state().state === 'live' && Math.abs(s.state().limitUsd - 2.1) < 1e-4, s.state().limitUsd);
+    s.pause();
+    s.resume();
+    ok('a pause of the learner\'s own allows nothing more', Math.abs(s.state().limitUsd - 2.1) < 1e-4);
+    spend(1.05);
+    ok('and it pauses there again', s.state().state === 'paused' && s.state().why === 'limit');
+    s.resume();
+    spend(0.9);
+    s.pause();
+    const before = s.state();
+    spend(0.2);
+    ok('reached by a reply counted after a pause, the pause says it is the limit', before.why === 'learner' && s.state().why === 'limit', s.state().why);
+    s.resume('p1.1', before.seq);
+    ok('...and a Resume pressed before that was shown spends nothing more', s.state().state === 'paused' && s.state().limitUsd === before.limitUsd, JSON.stringify(s.state()));
+    s.resume();
+    ok('...while one pressed after it goes on', s.state().state === 'live' && s.state().limitUsd > before.limitUsd);
+    s.end('learner');
+}
+{
+    // The window closed at the limit: another one picked is no yes to more money.
+    const f = fakeEngine();
+    const surface = { mark: async () => ({ shown: true }), clear() { }, state() { }, caption() { } };
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), limitUsd: 1, surface, window: { app: 'a', title: 'a' } });
+    await s.start();
+    s.attach(() => { });
+    f.emit({ type: 'usage', usage: { promptTokenCount: 4e5, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 4e5 }] } });
+    s.windowGone();
+    s.useWindow({ app: 'b', title: 'b' });
+    ok('picking another window at the limit stays paused there', s.state().state === 'paused' && s.state().why === 'limit' && s.state().limitUsd === 1 && s.state().window?.app === 'b', JSON.stringify(s.state()));
+    s.resume();
+    ok('...until Resume', s.state().state === 'live' && s.state().limitUsd > 2);
     s.end('learner');
 }
 

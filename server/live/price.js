@@ -33,13 +33,18 @@ export const LIVE_1_PRICE = Object.freeze({
     cached: Object.freeze({ TEXT: 0.0375, AUDIO: 0.15, IMAGE: 0.05, VIDEO: 0.05, DOCUMENT: 0.0375 }),
 });
 
+/** The model that finds a mark's place and draws sketches (server/live/locate.js), a plain request each:
+ *  pictures and words in at one price, everything out, thinking included, at another. */
+export const FINDER_PRICE = Object.freeze({ model: 'gemini-4-hydrogen', pricedAt: '2026-12-28', in: 1.5, out: 7.5 });
+
 /** @typedef {{ model: string, pricedAt: string, in: Readonly<Record<string, number>>, out: Readonly<Record<string, number>>, thoughts: number, cached?: Readonly<Record<string, number>> }} LivePrice */
 
 /** A kind the table does not know is priced at the dearest of its side, so a new kind never reads low. */
 const dearest = (/** @type {Readonly<Record<string, number>>} */ table) => Math.max(...Object.values(table));
 
 /** `cached` counts the part of `in` the engine read from its cache.
- *  @typedef {{ in: Record<string, number>, cached: Record<string, number>, out: Record<string, number>, thoughts: number, usd: number }} LiveUsage */
+ *  `finder`: what finding marks and sketching took, once anything was looked for.
+ *  @typedef {{ in: Record<string, number>, cached: Record<string, number>, out: Record<string, number>, thoughts: number, usd: number, finder?: { calls: number, in: number, out: number, usd: number } }} LiveUsage */
 
 /** @returns {LiveUsage} */
 export const emptyUsage = () => ({ in: {}, cached: {}, out: {}, thoughts: 0, usd: 0 });
@@ -112,4 +117,13 @@ export function addUsage(totals, usage, price = LIVE_PRICE) {
     usd += thought * price.thoughts / 1e6;
     totals.usd += usd;
     return usd;
+}
+
+/** Adds one request to the finder to `totals`. @param {LiveUsage} totals @param {any} u its `usageMetadata` */
+export function addFinderUsage(totals, u) {
+    const f = (totals.finder ??= { calls: 0, in: 0, out: 0, usd: 0 });
+    const read = tokens(u?.promptTokenCount), wrote = tokens(u?.candidatesTokenCount) + tokens(u?.thoughtsTokenCount);
+    const usd = (read * FINDER_PRICE.in + wrote * FINDER_PRICE.out) / 1e6;
+    f.calls++; f.in += read; f.out += wrote; f.usd += usd;
+    totals.usd += usd;
 }

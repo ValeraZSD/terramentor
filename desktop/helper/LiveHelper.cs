@@ -158,6 +158,29 @@ namespace Terramentor.LiveHelper {
             object v;
             return d != null && d.TryGetValue(k, out v) ? v : null;
         }
+        /** Lines of points, each written x, y, x, y...: at most 40 lines of 80 points, one of fewer than two points left out. */
+        public static List<PointF[]> Lines(Dictionary<string, object> d, string k, Func<double, double, PointF> place) {
+            var lines = new List<PointF[]>();
+            var all = Get(d, k) as System.Collections.IEnumerable;
+            if (all == null || all is string) return lines;
+            foreach (var one in all) {
+                var flat = one as System.Collections.IEnumerable;
+                if (flat == null || one is string) continue;
+                var points = new List<PointF>();
+                double? x = null;
+                foreach (var v in flat) {
+                    if (!(v is int || v is long || v is decimal || v is double)) { points.Clear(); break; }
+                    double n = Convert.ToDouble(v);
+                    if (x == null) { x = n; continue; }
+                    points.Add(place(Math.Max(0, Math.Min(1000, x.Value)), Math.Max(0, Math.Min(1000, n))));
+                    x = null;
+                    if (points.Count == 80) break;
+                }
+                if (points.Count > 1) lines.Add(points.ToArray());
+                if (lines.Count == 40) break;
+            }
+            return lines;
+        }
         public static string Cap(string s, int max) {
             if (s == null) return "";
             s = s.Trim();
@@ -216,7 +239,7 @@ namespace Terramentor.LiveHelper {
                         StopWatch();
                         break;
                     case "state":
-                        if (watch != null) watch.SetState(J.Str(m, "state"), (int)J.Num(m, "epoch", 0), J.Bool(m, "link"), J.Bool(m, "muted"));
+                        if (watch != null) watch.SetState(J.Str(m, "state"), (int)J.Num(m, "epoch", 0), J.Bool(m, "link"), J.Bool(m, "muted"), J.Bool(m, "limit"));
                         break;
                     case "mark":
                         if (watch == null) wire.Send(J.Obj("t", "marked", "re", q, "id", J.Str(J.Sub(m, "mark"), "id") ?? "", "shown", false, "why", "no window is watched"));
@@ -346,6 +369,8 @@ namespace Terramentor.LiveHelper {
         public string Id, Kind, Text;
         // Positions in physical pixels from the window's top left (its drawn frame).
         public double X0, Y0, X1, Y1;
+        // A sketch's lines, each at least two points, in the same pixels.
+        public List<PointF[]> Strokes;
         // How long it shows, from when it is drawn (a lookup may take most of a short mark's time).
         public double Seconds;
         public DateTime Until;
@@ -456,7 +481,7 @@ namespace Terramentor.LiveHelper {
 
         bool Live { get { return state == "live" && !localPause; } }
 
-        public void SetState(string s, int e, bool link, bool muted) {
+        public void SetState(string s, int e, bool link, bool muted, bool limit) {
             bool wasLive = Live;
             if (localPause && (s != "live" || e != pauseEpoch)) localPause = false;
             state = s ?? "connecting";
@@ -469,6 +494,7 @@ namespace Terramentor.LiveHelper {
             cap.Sending = Live;
             // Back to live, or live in a new epoch: the window goes whole on the next beat, changed or not.
             if (Live && (changed || !wasLive)) cap.RequestWhole();
+            strip.AtLimit = limit;
             strip.SetState(state, link, muted, localPause);
             marksDirty = true;
             Place(false);
@@ -544,6 +570,9 @@ namespace Terramentor.LiveHelper {
             } else if ((kind == "point" || kind == "label") && J.Sub(m, "at") != null) {
                 PointF a = at(J.Sub(m, "at"));
                 mark.X0 = mark.X1 = a.X; mark.Y0 = mark.Y1 = a.Y;
+            } else if (kind == "sketch" && J.Get(m, "strokes") != null) {
+                mark.Strokes = J.Lines(m, "strokes", (x, y) => new PointF((float)(geo.OffX + x / 1000.0 * geo.W), (float)(geo.OffY + y / 1000.0 * geo.H)));
+                if (mark.Strokes.Count == 0) { Reply(q, id, false, "the sketch has no lines", null, null); return; }
             } else { Reply(q, id, false, "a mark the helper cannot draw", null, null); return; }
             var named = J.Sub(m, "element");
             string wantName = J.Str(named, "name");
@@ -554,7 +583,7 @@ namespace Terramentor.LiveHelper {
                 Pid = pid, ContentPid = Native.ContentPid(Target, pid), Target = Target, Popups = Native.PopupsOf(Target, pid, tid, ext),
                 Ring = kind == "ring",
                 Left = ext.L + mark.X0, Top = ext.T + mark.Y0, Right = ext.L + mark.X1, Bottom = ext.T + mark.Y1,
-                Name = wantName, WindowArea = (double)ext.W * ext.H,
+                Name = wantName, Exact = J.Bool(m, "exact"), WindowArea = (double)ext.W * ext.H,
             };
             int gen = clearGen, paused = pauseGen;
             ThreadPool.QueueUserWorkItem(_ => {
@@ -816,7 +845,7 @@ namespace Terramentor.LiveHelper {
                 var r = new RectangleF((float)Math.Min(m.X0, m.X1) + ox - pad, (float)Math.Min(m.Y0, m.Y1) + oy - pad,
                     (float)Math.Abs(m.X1 - m.X0) + 2 * pad, (float)Math.Abs(m.Y1 - m.Y0) + 2 * pad);
                 using (var path = Rounded(r, 10 * s)) {
-                    using (var p = new Pen(Rim, 7 * s)) g.DrawPath(p, path);
+                    using (var p = new Pen(Rim, 5 * s)) g.DrawPath(p, path);
                     using (var p = new Pen(InkColor, 4 * s)) g.DrawPath(p, path);
                 }
             } else if (m.Kind == "point") {
@@ -836,6 +865,10 @@ namespace Terramentor.LiveHelper {
                 using (var b = new SolidBrush(Rim)) g.FillPolygon(b, new[] { p1, p2, p3 });
                 using (var p = new Pen(InkColor, 4 * s)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawLine(p, ax, ay, end.X, end.Y); }
                 using (var b = new SolidBrush(InkColor)) g.FillPolygon(b, new[] { p1, p2, p3 });
+            } else if (m.Kind == "sketch" && m.Strokes != null) {
+                // Every rim first, so no line's rim lies over another line's ink.
+                Lines(g, m.Strokes, ox, oy, Rim, 5 * s);
+                Lines(g, m.Strokes, ox, oy, InkColor, 2.5f * s);
             } else if (m.Kind == "label" && !string.IsNullOrEmpty(m.Text)) {
                 float x = (float)m.X0 + ox, y = (float)m.Y0 + oy;
                 using (var f = new Font(FontFor(m.Text), 14 * s, FontStyle.Regular, GraphicsUnit.Pixel))
@@ -845,8 +878,9 @@ namespace Terramentor.LiveHelper {
                     SizeF size = g.MeasureString(m.Text, f, (int)max, sf);
                     float padX = 10 * s, padY = 4 * s;
                     float bw = size.Width + 2 * padX, bh = size.Height + 2 * padY;
-                    bool left = x + bw > w && x - bw > 0;
-                    var r = new RectangleF(left ? x - bw : x, y - bh / 2, bw, bh);
+                    // Moved left by no more than it lacks on the right, so it stays at its own thing.
+                    float lx = Math.Max(2 * s, Math.Min(x, w - bw - 2 * s));
+                    var r = new RectangleF(lx, y - bh / 2, bw, bh);
                     using (var path = Rounded(r, 8 * s)) {
                         using (var b = new SolidBrush(LabelColor)) g.FillPath(b, path);
                         using (var p = new Pen(Rim, 2 * s)) g.DrawPath(p, path);
@@ -856,10 +890,24 @@ namespace Terramentor.LiveHelper {
             }
         }
 
+        /** All the lines in one stroke of the pen: where two cross, a see-through colour is not laid twice. */
+        static void Lines(Graphics g, List<PointF[]> strokes, float ox, float oy, Color color, float width) {
+            using (var path = new GraphicsPath())
+            using (var p = new Pen(color, width)) {
+                p.StartCap = p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                foreach (var one in strokes) {
+                    path.StartFigure();
+                    path.AddLines(Array.ConvertAll(one, q => new PointF(q.X + ox, q.Y + oy)));
+                }
+                g.DrawPath(p, path);
+            }
+        }
+
         static void Circle(Graphics g, float x, float y, float s) {
             float r = 15 * s, outer = 22 * s;
             using (var p = new Pen(Color.FromArgb(140, InkColor), 3 * s)) g.DrawEllipse(p, x - outer, y - outer, 2 * outer, 2 * outer);
-            using (var p = new Pen(Rim, 7 * s)) g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
+            using (var p = new Pen(Rim, 5 * s)) g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
             using (var p = new Pen(InkColor, 4 * s)) g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
         }
 
@@ -1035,6 +1083,9 @@ namespace Terramentor.LiveHelper {
         public float ScaleNow { get { return scale; } }
         public bool Rtl { get { return rtl; } }
 
+        /** Paused because the session came to its spending limit: Resume then allows more, so the strip says it. */
+        public bool AtLimit;
+
         public void SetState(string s, bool link, bool muted, bool pausedHere) {
             state = s;
             this.link = link;
@@ -1076,7 +1127,7 @@ namespace Terramentor.LiveHelper {
             }
             total += gap * (buttons.Length - 1);
             int textNeed = 0;
-            foreach (var s in new[] { L("connecting"), L("live").Replace("{app}", app), L("reconnecting"), L("held"), L("paused") })
+            foreach (var s in new[] { L("connecting"), L("live").Replace("{app}", app), L("reconnecting"), L("held"), L("paused"), L("limit") })
                 textNeed = Math.Max(textNeed, TextRenderer.MeasureText(s, statusFont, Size.Empty, TextFormatFlags.NoPadding).Width);
             textNeed += P(32) + P(12);
             int w = Math.Min(fitWidth, Math.Max(P(560), Math.Min(P(760), total + edge + textNeed)));
@@ -1092,7 +1143,7 @@ namespace Terramentor.LiveHelper {
 
         string Status() {
             if (held && state == "live" && !paused) return L("held");
-            if (paused) return L("paused");
+            if (paused) return L(AtLimit ? "limit" : "paused");
             if (state == "live" && !link) return L("reconnecting");
             if (state == "live") return L("live").Replace("{app}", app);
             return L("connecting");
@@ -1684,6 +1735,8 @@ namespace Terramentor.LiveHelper {
             public IntPtr Target;
             public List<IntPtr> Popups;
             public bool Ring;
+            // The mark's place was found in the picture, not guessed: only a control that fits it takes it over.
+            public bool Exact;
             public double Left, Top, Right, Bottom, WindowArea;
             public string Name;
         }
@@ -1795,6 +1848,9 @@ namespace Terramentor.LiveHelper {
             return false;
         }
 
+        /** How much a control and a ring's box must share for the ring to take the control's place. */
+        static double Fits(Ask a) { return a.Exact ? 0.6 : 0.25; }
+
         static Found Find(Ask a) {
             var want = new System.Windows.Rect(new System.Windows.Point(Math.Min(a.Left, a.Right), Math.Min(a.Top, a.Bottom)), new System.Windows.Point(Math.Max(a.Left, a.Right), Math.Max(a.Top, a.Bottom)));
             var centre = new System.Windows.Point((a.Left + a.Right) / 2, (a.Top + a.Bottom) / 2);
@@ -1810,7 +1866,7 @@ namespace Terramentor.LiveHelper {
                 if (Usable(at, a, out r)) {
                     bool named = SameName(at.Current.Name, a.Name);
                     bool control = Array.IndexOf(Controls, RoleOf(at)) >= 0 && !string.IsNullOrEmpty(at.Current.Name);
-                    if (a.Ring ? (named || Overlap(r, want) >= 0.25) : (named || (control && r.Contains(centre)))) return Make(at, r);
+                    if (a.Ring ? (named || Overlap(r, want) >= Fits(a)) : (named || (control && !a.Exact && r.Contains(centre)))) return Make(at, r);
                 }
                 try { at = walker.GetParent(at); } catch (Exception) { at = null; }
                 // A provider's logical parent may sit under another window of the program: not this one's.
@@ -1828,6 +1884,8 @@ namespace Terramentor.LiveHelper {
                     foreach (AutomationElement e in all) {
                         System.Windows.Rect r;
                         if (!Usable(e, a, out r)) continue;
+                        // One of that name elsewhere in the window is not the one the picture shows here.
+                        if (a.Exact && !r.Contains(centre) && !r.IntersectsWith(want)) continue;
                         double dx = (r.Left + r.Right) / 2 - centre.X, dy = (r.Top + r.Bottom) / 2 - centre.Y, d = dx * dx + dy * dy;
                         if (d < bestD) { bestD = d; best = Make(e, r); }
                     }
@@ -1837,7 +1895,7 @@ namespace Terramentor.LiveHelper {
             // 3. For a ring: the control that best matches the box, among the first few hundred.
             if (!a.Ring) return null;
             Found match = null;
-            double bestO = 0.25;
+            double bestO = Fits(a);
             var cache = new CacheRequest();
             cache.Add(AutomationElement.BoundingRectangleProperty);
             cache.Add(AutomationElement.ProcessIdProperty);
