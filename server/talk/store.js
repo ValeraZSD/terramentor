@@ -22,7 +22,7 @@ const EARLIER_MESSAGES = 20;
 export function earlierTurns(conversationId) {
     if (!db.prepare('SELECT 1 FROM chat_conversations WHERE id = ?').get(conversationId)) return null;
     const rows = /** @type {{ role: string, content: string }[]} */ (db.prepare(`
-        SELECT role, content FROM chat_messages WHERE conversation_id = ? AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT ?
+        SELECT role, content FROM chat_messages WHERE conversation_id = ? AND role IN ('user', 'assistant') AND declined IS NULL ORDER BY id DESC LIMIT ?
     `).all(conversationId, EARLIER_MESSAGES));
     return rows.reverse().map(r => ({ role: r.role, text: r.role === 'assistant' ? asWords(r.content) : r.content })).filter(r => r.text.trim());
 }
