@@ -1973,8 +1973,13 @@ const inSettings = {
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
     /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
     openerAt: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
+        // The app's own settings, read late with the computer off, write the saved size over this one: set again until it holds.
+        const px = `${16 * pct / 100}px`, root = document.documentElement;
+        for (let held = 0, i = 0; held < 3 && i < 60; i++) {
+            held = root.style.fontSize === px ? held + 1 : 0;
+            root.style.fontSize = px;
+            await new Promise((ok) => requestAnimationFrame(ok));
+        }
         const row = document.querySelector('[data-opens="downloads"]');
         const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
         const at = (words) => {
