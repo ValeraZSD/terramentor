@@ -2508,6 +2508,7 @@ async function runBurst() {
             attempts: err?.attempts ?? null,
             looped: err?.looped === true ? true : null,
             emptyReply: err?.emptyReply === true ? true : null,
+            finishReason: err?.finishReason || null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
             // The app's own sentence (a sign-in that ended, a connection removed).

@@ -105,9 +105,11 @@ different latency contracts and would starve each other.
 | The vector chain (`embeddings.js`) | Document indexing, topic-embedding sweeps | Nobody is waiting. Must never block the assistant. |
 | `feedGen.js` | Lesson/question pre-generation | Runs *ahead* of the reader, and yields to any interactive task before every model call. |
 
-Three smaller jobs follow the same rule on serial chains of their own, each
+Four smaller jobs follow the same rule on serial chains of their own, each
 yielding to interactive work: `bulkGen.js` (bulk mastery checks and cards),
-`pdfRecovery.js` (math recovery for uploaded PDFs) and `mediaDescribe.js`
+`pdfRecovery.js` (math recovery for uploaded PDFs), `scannedPages.js` (scanned
+pages, only when the learner starts it; it gives way for up to a minute a page, and only
+for a model on this computer or network) and `mediaDescribe.js`
 (vision descriptions of card images).
 
 Every task on any lane records its **origin** — the surface it was started from

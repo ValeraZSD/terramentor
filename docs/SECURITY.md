@@ -218,6 +218,12 @@ other limits.
   (`@tesseract.js-data/eng`, pointed at by `server/pdfRecovery.js`) and there is deliberately no
   CDN fallback: a fallback would fire on the machine least able to want it. That is what lets
   the "OCR only" recovery mode call itself fully offline.
+- **A scanned page is sent only after you press.** Adding a PDF looks for pages that are
+  pictures, on this computer. When you start reading them, each page goes as one picture to
+  the model of the "Reading files" job (Settings → AI & Models; it follows "Reading pictures"
+  until it has its own). A model of unknown sight first reads a number from a test picture,
+  and gets no page if it cannot; "Prefer vision model" skips that test. With no model that reads
+  pictures, or in "OCR only", pages are read by the OCR in the app and go nowhere.
 - **The server binds `127.0.0.1` by default.** It is not reachable from your network unless you
   deliberately put something in front of it.
 - **Only pages served from a name you could plausibly be reaching the app by may call `/api`**
@@ -1930,7 +1936,7 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+config sets that option, so it was not reachable). For 2.0.0: `parse5` 7.3 → 8.1.1 through
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
