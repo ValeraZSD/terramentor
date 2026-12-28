@@ -14,6 +14,7 @@ import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
+import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
@@ -318,7 +319,7 @@ export default function WelcomeFlow() {
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
                             <StepBar>
-                                {canSignIn && <Button variant="neutral" className="me-auto" onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>}
+                                {canSignIn && <Button variant="neutral" className="me-auto" style={ON_ITS_OWN} onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>}
                                 <Button variant="primary" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
                             </StepBar>
                         </div>

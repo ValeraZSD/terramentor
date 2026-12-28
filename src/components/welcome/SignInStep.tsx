@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { refreshSyncState, takeSyncState } from '../../hooks/useSyncState';
 import { k } from '../../i18n';
 import { Button, ButtonLink } from '../ui/Button';
+import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { ConnectProblem } from '../settings/SyncSettings';
@@ -217,9 +218,9 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
             )}
 
             <StepBar onBack={heading === 'ask' || heading === 'checking' ? () => void back() : undefined} backDisabled={busy || checking}>
-                {heading === 'here' && !courses ? <Button variant="neutral" className="me-auto" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
+                {heading === 'here' && !courses ? <Button variant="neutral" className="me-auto" style={ON_ITS_OWN} onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
-                    : heading === 'choose' || heading === 'stopped' ? <Button variant="neutral" className="me-auto" onClick={() => onDone(true)}>{t("Not now")}</Button> : null}
+                    : heading === 'choose' || heading === 'stopped' ? <Button variant="neutral" className="me-auto" style={ON_ITS_OWN} onClick={() => onDone(true)}>{t("Not now")}</Button> : null}
                     {heading === 'checking' ? unread >= LIST_TRIES && <Button variant="neutral" onClick={() => onDone(true)}>{t("Continue")}</Button> : heading === 'choose' ? <Button variant="primary" onClick={onChoose}>{t("Open Settings")}</Button> : heading === 'stopped' && state ? <ArrivalAction state={state} onSettings={onChoose} /> : heading === 'ask'
                         ? phase === 'waiting' ? state?.handover?.page && <ButtonLink href={state.handover.page} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the page")}</ButtonLink>
                         : <Button variant="primary" onClick={() => void signIn()} busy={busy} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Open the sign-in page")}</Button>

@@ -113,7 +113,7 @@ export default function StepBar({ onBack, backDisabled = false, children }: {
                         <ChevronDown className="h-5 w-5" />
                     </button>
                 )}
-                <ActionLine className="justify-end">
+                <ActionLine stack className="justify-end">
                     {/* Inside the line: it measures its own width, and beside Back it would
                         take a desktop card for a phone's and stretch the button. */}
                     {onBack && (

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { cx } from './vocabulary';
 
 /**
@@ -16,21 +16,31 @@ import { cx } from './vocabulary';
  * under 30rem and a negative one (read as 0) over it, where `min-w-fit` holds
  * the button at its words.
  *
+ * `stack`: on a narrow card the last button, the main one, takes the first line
+ * and the one before it, given `ON_ITS_OWN`, a line under it.
+ *
  * Beside a text in a wrapping row, give the text `ACTION_LINE_TEXT`: beside it
  * the buttons keep their own width, and once they wrap under it the line is
  * theirs. A dialog's foot is not this: its buttons sit at the end
  * (`DialogFooter`).
  */
-export default function ActionLine({ children, className }: { children: ReactNode; className?: string }) {
+export default function ActionLine({ children, className, stack }: { children: ReactNode; className?: string; stack?: boolean }) {
     return (
         <div
             data-action-line=""
+            style={stack ? STACK : undefined}
             className={cx('flex min-w-0 grow flex-wrap items-center gap-2 [&>*]:min-w-fit [&>*]:max-w-[calc((30rem-100%)*999)] [&>*]:flex-1', className)}
         >
             {children}
         </div>
     );
 }
+
+const STACK: CSSProperties = { flexWrap: 'wrap-reverse' };
+
+/** For a button in a `stack`: the whole line under 30rem, its own width over it.
+ *  Styles, not classes: first-load CSS has a budget. */
+export const ON_ITS_OWN: CSSProperties = { flexBasis: 'max(0px, (30rem - 100%) * 999)' };
 
 /** The text an `ActionLine` stands beside: it takes the row's spare width, so
  *  the buttons get none of it until they have a line of their own. */
