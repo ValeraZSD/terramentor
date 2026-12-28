@@ -2,13 +2,15 @@
 // cards, course and topic changes, saved links and files — with the checks
 // run before any of it is offered.
 import { addAssistantCard, undoAssistantCard } from '../assistantWrites.js';
-import { applyAssistantEdit, currentValues, editBySource, EditError, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
+import { applyAssistantEdit, currentValues, editBySource, EditError, makeAssistantWordList, saveAssistantAttachment, saveAssistantLink, undoAssistantEdit } from '../assistantEdits.js';
 import { checkCards, checkLink, peekLink } from '../assistantChecks.js';
 import { applyOutline, planOutline } from '../outlineEdits.js';
 import { applyPressed, notePressed } from '../settingChanges.js';
 import { addRememberLine, checkRememberLine, undoRememberLine } from '../rememberLine.js';
 import { routeTable } from './routeTable.js';
-import { errorBody, keyed } from '../clientError.js';
+import { apiError, errorBody, keyed } from '../clientError.js';
+import { requestOrigin } from './taskStream.js';
+import { isSupportedLanguage } from '../language.js';
 
 const app = routeTable('assistantWrites');
 
@@ -25,7 +27,7 @@ app.post('/api/assistant/cards', async (req, res) => {
     try {
         if (front && back && !byLearner) {
             const [check] = await checkCards([{ nodeId, front: String(front), back: String(back) }]);
-            if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: check.reason }), check });
+            if (check?.verdict === 'disputed') return res.status(409).json({ ...keyed('Not added: {{reason}}.', { reason: String(check.reason ?? '').replace(/[.]$/, '') }), check });
         }
         res.json(addAssistantCard({ nodeId, front, back, extra, byLearner }));
     } catch (e) {
@@ -129,6 +131,19 @@ app.post('/api/assistant/outline', (req, res) => {
     const { projectId, ops, stamp, source } = req.body || {};
     try {
         res.json(applyOutline({ projectId, ops, stamp, source }));
+    } catch (e) {
+        sendEditError(res, e);
+    }
+});
+
+// A word list the assistant proposed: the deck is made on the press and a task
+// chooses its words and writes its cards (server/wordListDeck.js).
+app.post('/api/assistant/word-lists', (req, res) => {
+    for (const field of ['wordLanguage', 'translateTo']) {
+        if (!req.body?.[field] || !isSupportedLanguage(req.body[field])) return res.status(400).json(apiError(`${field} is not a language this app knows`));
+    }
+    try {
+        res.json(makeAssistantWordList(req.body || {}, { origin: requestOrigin(req, { surface: 'assistant' }) }));
     } catch (e) {
         sendEditError(res, e);
     }

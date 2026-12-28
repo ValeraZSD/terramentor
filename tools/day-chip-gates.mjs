@@ -40,6 +40,7 @@ const STUBS = {
             return globalThis.__day[name] ? globalThis.__day[name](...a) : [];
         } });
         export const EVIDENCE_CHANGED = 'evidence-changed';
+        export const setSignedOutHandler = () => {};
         export const newAttemptId = () => 'attempt';
         export const setAuthRequiredHandler = () => {};
         export const goToSiteSignIn = () => {};

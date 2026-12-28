@@ -22,7 +22,12 @@
 //      learner was writing;
 //   9. one the learner asked in search is sent once, by itself, and never late, twice, or
 //      together with something they were still writing.
+//  10. what a talk could not save is said once it is over, in the panel or, with the panel
+//      closed, under the page's header, with a press that copies those words.
+//  11. a change the tutor prepared in a talk is said under the header while nobody has seen it,
+//      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
@@ -59,6 +64,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
+            import * as talk from './src/components/talk/talk'; import TalkLine, { TalkLineOverPage } from './src/components/talk/TalkLine'; import { useInertPage } from './src/hooks/useInertPage'; import TalkGuide from './src/components/talk/TalkGuide';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -73,7 +79,12 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, act, drawer };`,
+            const mountTalk = (el, Part = TalkLine) => {
+                const root = createRoot(el);
+                act(() => root.render(createElement(MemoryRouter, null, createElement(Part))));
+                return root;
+            };
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, Review: () => { useInertPage(true); return createElement(TalkLineOverPage, { canOpen: false }); } };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -86,7 +97,7 @@ const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r =>
 const encoder = new TextEncoder();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const conv = (id, title) => ({ id, title, created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z', message_count: 2 });
-const msg = (id, role, content) => ({ id, role, content, created_at: '2026-11-20T10:00:00Z' });
+const msg = (id, role, content, more = {}) => ({ id, role, content, created_at: '2026-11-20T10:00:00Z', ...more });
 
 function page({ tasks = [] } = {}) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>',
@@ -166,7 +177,7 @@ function page({ tasks = [] } = {}) {
             });
         },
         /** The panel closed or opened again, still mounted, as Layout does it. */
-        show: async (open) => { await act(async () => { r.render(w.__gate.drawer({ open, onClose: () => { }, docked: true, width: 420, onResize: () => { } })); await settle(); }); },
+        show: async (open, docked = true) => { await act(async () => { r.render(w.__gate.drawer({ open, onClose: () => { }, docked, width: 420, onResize: () => { } })); await settle(); }); },
         mountOverlay: (name, props) => mountOverlay(el, name, props),
         text: () => w.document.body.textContent,
         themeWrites: () => requests.filter(q => /\/settings\/theme$/.test(q.url) && q.method === 'PUT').length,
@@ -676,6 +687,11 @@ section('a photo and a change in the same answer');
         await p.answer(/\/ai\/conversations\/7\/messages$/, json(history));
         return p;
     };
+    for (const [name, block] of [['days off', '```break\nfrom: 2030-06-20\nto: 2030-06-22\n```'], ['a pace', '```catchup\ndays: 5\n```']]) {
+        const only = await open([msg(41, 'user', 'I need some time'), msg(42, 'assistant', block)]);
+        check(`an answer that is only ${name} to confirm is an answer`, !/gave no answer/.test(only.text()), only.text().slice(-200));
+        only.close();
+    }
     const live = await open([]);
     await live.type('show me one, and make it dark');
     const s = live.stream();
@@ -1704,6 +1720,586 @@ if (!BASE) {
     await arrive();
     check('its code arrives: it hears of the selection already made', heard === 1, `${heard} times`);
     o.close(); p.close();
+}
+
+section('the words a talk could not save');
+{
+    // The real panel, and the line under the page's header beside it.
+    const p = page();
+    const { useTalk, mountTalk } = p.w.__gate;
+    const copied = [];
+    Object.defineProperty(p.w.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
+    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text, talk: 't1', sure: true });
+    const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    const line = () => header.querySelector('[data-talk-line="lost"]');
+    const panel = () => p.w.document.querySelector('#root [data-lost-words]');
+    const notice = () => p.w.document.querySelector('#root [data-talk-notice]');
+    const tick = () => notice()?.querySelector('.lucide-circle-check, .lucide-circle-check-big');
+    const over = { why: '', liveMs: 90_000, usd: 0.1 };
+    await p.mount();
+    let root = null;
+    await p.act(async () => { root = mountTalk(header); await settle(); });
+    await open(true);
+
+    const newChat = () => p.text().includes('Ask about your day') || p.text().includes('What should I do today?');
+    await set({ over, lost: [] });
+    check('a talk that left no words leaves the new chat as it was', newChat(), p.text());
+    check('a talk that kept everything ends with its tick and no warning', !!tick() && !panel() && !line());
+    const lost = [turn(2, null, 'user', 'Why green?'), turn(3, null, 'assistant', 'Chlorophyll.')];
+    await set({ lost, turns: lost });
+    const times = p.text().split('The last words could not be saved').length - 1;
+    check('words lost: the open panel says so, once, and no tick stands beside it', times === 1 && !!panel() && !line() && !!notice() && !tick(), p.text());
+    check('...and the words do not stand in a chat that calls itself new', !newChat(), p.text());
+    await set({ lost: lost.map(x => ({ ...x, sure: false })) });
+    check('...which it does not claim before the server has said so', p.text().includes('The last words may not have been saved') && !p.text().includes('could not be saved'), p.text());
+    await set({ lost });
+    await p.fire(notice().querySelector('[aria-label="Dismiss"]'), 'click');
+    check('putting the cost away leaves the warning', !notice() && !!panel());
+    await open(false);
+    check('with the panel closed, the line under the header says it', !!line());
+    const copy = () => [...line().querySelectorAll('button')].find(b => /^Cop(y|ied)$/.test(b.textContent));
+    check('...and which words', line().textContent.includes('Why green?'), line().textContent);
+    await p.fire(copy(), 'click');
+    check('its press says that it copied', copy()?.textContent === 'Copied', copy()?.textContent);
+    check('...and all the words that were lost', copied[0] === 'You said: Why green?\n\nAssistant said: Chlorophyll.', JSON.stringify(copied));
+    await set({ phase: 'live' });
+    check('a talk that runs takes no line of the page: the assistant\'s button shows it', !line() && !header.querySelector('[data-talk-line]'));
+    const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
+    const goes = said();
+    await set({ speaking: true });
+    const talks = said();
+    await set({ speaking: false, phase: 'paused', why: 'quiet' });
+    check('...a screen reader is told that it goes on and that it paused, and never whose turn it is', goes === 'The talk goes on.' && talks === goes && said() === 'Paused: nobody spoke for 3 minutes', [goes, talks, said()].join(' / '));
+    // A card review covers the page and the assistant, and makes the page inert.
+    const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    let review = null;
+    await p.act(async () => { review = mountTalk(cover, p.w.__gate.Review); await settle(); });
+    const region = p.w.document.querySelectorAll('[data-talk-said]');
+    check('over a card review it is still told, by one region outside the inert page', region.length === 1 && region[0].parentElement === p.w.document.body && /nobody spoke/.test(said()), `${region.length}: ${said()}`);
+    await p.act(async () => { p.useStore.setState({ assistantOpen: true }); await settle(); });
+    check('...also with the assistant open under the review', /nobody spoke/.test(said()), said());
+    await p.act(async () => { review.unmount(); await settle(); });
+    check('...and not twice once the assistant is in sight again', said() === '', said());
+    await p.act(async () => { p.useStore.setState({ assistantOpen: false }); await settle(); });
+    await set({ phase: 'idle', problem: { kind: 'server', text: '', reason: 'key' } });
+    await p.fire(line().querySelector('[aria-label="Dismiss"]'), 'click');
+    await open(true);
+    check('its Dismiss puts away the words and not the reason the talk ended', !line() && !panel() && notice()?.dataset.talkNotice === 'key', p.text());
+    const box = { ...turn(5, null, 'assistant', ''), changes: 1 };
+    await set({ problem: null, over, lost: [box], turns: [] });
+    const only = panel()?.textContent ?? '';
+    await set({ lost: [turn(4, null, 'user', 'Make a card.'), box] });
+    const both = panel()?.textContent ?? '';
+    check('a prepared change that could not be saved is said, with nothing to copy', /A change the tutor prepared could not be saved/.test(only) && !/last words|Copy/.test(only), only);
+    await set({ lost: [{ ...box, sure: false, open: true }] });
+    check('a change nobody can speak for any more may be lost, and where to look for it is said', /may not have been saved. If it is not in the conversation/.test(panel()?.textContent ?? '') && !/Copy/.test(panel()?.textContent ?? ''), panel()?.textContent);
+    await set({ lost: [{ ...box, sure: false }] });
+    check('...and one that may still be saved is not spoken of', !panel() && !!tick(), panel()?.textContent);
+    await set({ lost: [turn(4, null, 'user', 'Make a card.'), box] });
+    check('...and beside the words that were lost', /A change the tutor prepared could not be saved/.test(both) && /The last words could not be saved/.test(both) && /Make a card\./.test(both), both);
+    await p.fire(panel().querySelector('[aria-label="Dismiss"]'), 'click');
+    await set({ problem: null, over });
+    check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
+    await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('a change the tutor prepared, with the assistant closed');
+{
+    const p = page();
+    const { useTalk, mountTalk } = p.w.__gate;
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    /** The answer 41 of conversation 7, with one change. */
+    const B7 = [{ id: 41, in: 7, n: 1 }];
+    // Everything fills the view until a test says where it stands.
+    p.w.Element.prototype.getBoundingClientRect = () => ({ top: 0, bottom: 300, height: 300, left: 0, right: 0, width: 0 });
+    /** An answer at `rect`, its box with it: the row of small buttons under the box is `foot` lower. */
+    const put = (row, rect, foot = 0) => {
+        if (!row) return;
+        row.getBoundingClientRect = () => { const r = rect(); return { ...r, bottom: r.bottom + foot, height: r.height + foot }; };
+        const box = row.querySelector('[data-answer-foot]')?.previousElementSibling;
+        if (box) box.getBoundingClientRect = rect;
+    };
+    const watched = new Map();
+    p.w.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { watched.set(this, [...(watched.get(this) ?? []), el]); } unobserve() { } disconnect() { watched.delete(this); } };
+    /** What is in view is looked at from the next frame. */
+    const frame = () => p.act(async () => { await new Promise(r => setTimeout(r, 40)); await settle(); });
+    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); await frame(); };
+    const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
+    const press = (name, at) => [...line(at).querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
+    const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
+    const card = 'It is on your screen.\n\n```card\ntopic: 1:12\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
+    const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); await frame(); };
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await read();
+    let root = null;
+    await p.act(async () => { root = mountTalk(header); await settle(); });
+    await open(false);
+    check('with no talk a screen reader hears nothing', said() === '', said());
+    // Open, the box in view at once: seen by the eye, so a screen reader is told once.
+    await open(true);
+    await set({ phase: 'live', conversationId: 7, begun: 1, prepared: B7, kept: 1 });
+    await read();
+    await frame(); await frame();
+    const once = p.w.document.querySelector('[data-talk-said]').firstElementChild;
+    await set({ prepared: [{ id: 42, in: 7, n: 1 }] });
+    const anew = p.w.document.querySelector('[data-talk-said]').firstElementChild;
+    check('the next one right after it is told anew, in the same words', !!anew && anew !== once && /Nothing changes until/.test(anew.textContent), anew?.outerHTML);
+    await set({ prepared: [] });
+    check('...and once: the words stand while it is seen', p.w.document.querySelector('[data-talk-said]').firstElementChild === anew);
+    check('a change seen at once is still told to a screen reader', useTalk.getState().prepared.length === 0 && /Nothing changes until you confirm it/.test(said()), `${useTalk.getState().prepared.length}: ${said()}`);
+    await open(false);
+    check('...and not again once the assistant closes', !/Nothing changes until/.test(said()), said());
+    await set({ phase: 'live', conversationId: 7, begun: 1, prepared: B7, kept: 1 });
+    check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
+    check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());
+    await set({ prepared: [{ id: 41, in: 7, n: 2 }] });
+    check('more than one is counted', /: 2\. Nothing changes until you confirm them/.test(line()?.textContent ?? ''), line()?.textContent);
+    await set({ prepared: B7 });
+    await set({ phase: 'paused', why: 'quiet' });
+    check('a talk that paused by itself is said in the same line', /nobody spoke/.test(line()?.textContent ?? ''), line()?.textContent);
+    check('...who also hears that the talk paused meanwhile', /Nothing changes until/.test(said()) && /nobody spoke/.test(said()), said());
+    await set({ phase: 'live', why: '' });
+    // A card review lies over the assistant too: opening it would show nothing.
+    const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    let review = null;
+    await p.act(async () => { review = mountTalk(cover, p.w.__gate.Review); await settle(); });
+    check('over a card review it is said without a press that would show nothing', !!line(cover) && !press('Show', cover) && !!press('Dismiss', cover), line(cover)?.textContent);
+    await open(true); await read();
+    check('...and an assistant open under the review has not shown it', !!line(cover) && useTalk.getState().prepared.length === 1);
+    await p.act(async () => { review.unmount(); await settle(); });
+    await frame();
+    check('seen in the open assistant, it is not said any more', !line() && useTalk.getState().prepared.length === 0 && p.text().includes('It is on your screen.'), p.text().slice(-300));
+
+    // The talk is over, and the reader is in another conversation when the line is pressed.
+    await set({ phase: 'idle', over: null, turns: [] });
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await p.fire(p.button(/Waves/), 'click');
+    await read();
+    await set({ prepared: B7 });
+    check('another conversation on screen is not the one that holds it', useTalk.getState().prepared.length === 1 && p.text().includes('A wave carries energy.'), p.text().slice(-300));
+    await open(false);
+    await p.fire(press('Show'), 'click');
+    await p.show(true); await read();
+    check('Show opens the conversation that holds it', p.useStore.getState().assistantOpen && p.text().includes('It is on your screen.') && useTalk.getState().prepared.length === 0, p.text().slice(-300));
+
+    // The box grows while its change is checked: the button under it stays in sight, until the reader takes over.
+    let log = null, height = 900;
+    /** The panel's log, a new one each time it opens. */
+    const findLog = () => { log = p.w.document.querySelector('#root [role="log"]'); Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height }); };
+    findLog();
+    const grow = (to) => p.act(async () => { height = to; for (const [one, els] of [...watched]) if (els.some(el => log.contains(el))) one.f([]); await settle(); });
+    await grow(1000);
+    check('the box is kept whole in sight while it grows', log.scrollTop === 1000, log.scrollTop);
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('pointerdown', { bubbles: true })); await settle(); });
+    await grow(1300);
+    check('...and nothing moves once the reader has touched the log', log.scrollTop === 1000, log.scrollTop);
+
+    // Left and opened again: it was seen, so nothing holds the log at its end any more.
+    await open(false);
+    await set({ prepared: B7 });
+    await open(true); await read(); findLog();
+    await grow(1500);
+    const held = log.scrollTop;
+    await open(false); await open(true); await read(); findLog();
+    log.scrollTop = 200;
+    await grow(1700);
+    check('opened again later, the log stays where the reader is', held === 1500 && log.scrollTop === 200, [held, log.scrollTop]);
+
+    // Words after the box (a spoken yes, the tutor's answer) push it up the log: the press brings the box itself, not the log's end.
+    const placed = async (boxTop, boxHeight) => {
+        await open(false);
+        await set({ prepared: B7 });
+        await p.fire(press('Show'), 'click');
+        await open(true); await read(); findLog();
+        Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+        log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
+        const box = log.querySelector('[data-message-id="41"]');
+        put(box, () => ({ top: 50 + boxTop - log.scrollTop, bottom: 50 + boxTop - log.scrollTop + boxHeight, height: boxHeight }));
+        await grow(2000);
+        return log.scrollTop;
+    };
+    const tops = [await placed(1500, 200), await placed(1500, 700), await placed(1900, 100)];
+    check('...and one at the very end stands there whole', tops[2] === 1900, tops);
+    check('Show brings the whole box into view, not the words after it', tops[0] === 1500, tops);
+    check('...the foot of one taller than the view, where its button is', tops[1] === 1900, tops);
+    check('...which stays there while the talk goes on, and is let go at a touch', await (async () => {
+        await placed(1500, 200); await grow(2600); const kept = log.scrollTop === 1500;
+        await p.act(async () => { log.dispatchEvent(new p.w.Event('wheel', { bubbles: true })); await settle(); });
+        log.scrollTop = 900; await grow(2700);
+        return kept && log.scrollTop === 900;
+    })(), log.scrollTop);
+    // The window made narrower or wider rebuilds the log: a reader who left the box is not taken back to it.
+    await placed(1500, 200);
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('wheel', { bubbles: true })); log.scrollTop = 900; log.dispatchEvent(new p.w.Event('scroll', { bubbles: true })); await settle(); });
+    await p.show(true, false); findLog();
+    const undocked = log.scrollTop;
+    await p.show(true, true); findLog();
+    check('...nor is it held again when the panel is docked or let loose', undocked === 900 && log.scrollTop === 900, [undocked, log.scrollTop]);
+    await placed(1500, 200);
+    // Words run on under the box, so the button that goes on to them is there.
+    const under = log.firstElementChild.lastElementChild;
+    under.getBoundingClientRect = () => ({ top: 1550 - log.scrollTop, bottom: 2050 - log.scrollTop, height: 200 });
+    await grow(2050);
+    const down = p.button(/^More below$/);
+    log.scrollTo = ({ top }) => { log.scrollTop = top; };
+    await p.fire(down, 'click');
+    log.scrollTop = 1700;
+    await grow(2600);
+    check('"More below" goes on from the box, and nothing pulls the reader back', !!down && log.scrollTop === 1700, [!!down, log.scrollTop]);
+
+    // While the talk goes on, and the reader had scrolled up in it before leaving.
+    await set({ phase: 'live', conversationId: 7, title: 'Leaves', nodeId: 12, turns: [] });
+    await open(true); await read(); findLog();
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+    log.scrollTop = 0;
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('scroll', { bubbles: true })); await settle(); });
+    const live = await placed(1500, 200);
+    check('Show brings the box up in a running talk too, also for a reader who had scrolled up', live === 1500, live);
+
+    // The message box is hidden while a talk goes on: the keyboard goes to the talk's bar.
+    await open(false);
+    const cheap = p.w.matchMedia;
+    p.w.matchMedia = (q) => ({ ...cheap(q), matches: /hover|pointer/.test(q) ? /hover: ?hover|pointer: ?fine/.test(q) : cheap(q).matches });
+    await open(true);
+    const at = p.w.document.activeElement;
+    check('opened in a talk, the keyboard is on its bar and not in the hidden message box', at !== p.w.document.body && at?.tagName !== 'TEXTAREA' && !at?.closest('.hidden') && !!at?.closest('#root'), at?.outerHTML.slice(0, 160));
+    p.w.matchMedia = cheap;
+
+    // The words at the top name the topic only while the learner is on it: the tutor goes along to the next one.
+    const top = () => [...p.w.document.querySelectorAll('#root *')].map(e => e.childElementCount ? '' : e.textContent).find(x => /^Google Gemini/.test(x ?? ''));
+    const on = (id) => p.act(async () => { p.useStore.setState({ selectedNodeId: id }); await settle(); });
+    await on(12); const there = top();
+    await on(13); const next = top();
+    await on(null);
+    check('the topic the talk began on is not named on another topic', there === 'Google Gemini · Leaves' && next === 'Google Gemini · Talk with the tutor', [there, next]);
+
+    // Prepared while the list lay over the conversation: it waited there as well.
+    await open(true);
+    await set({ phase: 'idle', over: null });
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await set({ prepared: B7 });
+    await p.fire(p.button(/Leaves/), 'click');
+    await read(); findLog();
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+    log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
+    const behind = log.querySelector('[data-message-id="41"]');
+    put(behind, () => ({ top: 1550 - log.scrollTop, bottom: 1750 - log.scrollTop, height: 200 }));
+    await grow(2000);
+    check('a box that waited behind the list of conversations is brought up as well', log.scrollTop === 1500, log.scrollTop);
+
+    // Several answers with boxes, one of them only a setting (a row of its own, no words in the answer): the first
+    // unseen is brought up, and what is below the view still waits.
+    const NINE = [msg(61, 'assistant', 'I prepared that.', { actions: [{ tool: 'change_setting', arg: 'x', change: { ref: 'r1', what: 'setting', state: 'waiting', entry: 'cards', key: 'new_cards_per_day', label: 'New cards', before: null, after: '30' } }] }), msg(62, 'user', 'And?'), msg(63, 'assistant', 'Which one?\n\n```choices\nRed\nBlue\n```'), msg(64, 'assistant', card)];
+    const nine = async (tops, clientHeight = 300, foot = 0) => {
+        for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/9\/messages$/, json(NINE));
+        findLog();
+        Object.defineProperty(log, 'clientHeight', { configurable: true, value: clientHeight });
+        log.getBoundingClientRect = () => ({ top: 50, bottom: 50 + clientHeight, height: clientHeight });
+        for (const [id, top] of Object.entries(tops)) {
+            const row = log.querySelector(`[data-message-id="${id}"]`);
+            put(row, () => ({ top: 50 + top - log.scrollTop, bottom: 250 + top - log.scrollTop, height: 200 }), foot);
+        }
+    };
+    const left = () => useTalk.getState().prepared.map(b => b.id).join();
+    const scrollTo = (top) => p.act(async () => { log.dispatchEvent(new p.w.Event('wheel', { bubbles: true })); log.scrollTop = top; log.dispatchEvent(new p.w.Event('scroll', { bubbles: true })); await settle(); });
+    await open(false);
+    // Not on screen until the conversation is read: its rows have their places by then.
+    p.w.Element.prototype.getBoundingClientRect = function () { return this.matches?.('[data-message-id]') ? { top: 9000, bottom: 9200, height: 200, left: 0, right: 0, width: 0 } : { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 }; };
+    await set({ prepared: [{ id: 61, in: 9, n: 1 }, { id: 64, in: 9, n: 1 }] });
+    await p.fire(press('Show'), 'click');
+    await p.show(true);
+    await nine({ 61: 400, 64: 1500 });
+    await grow(2000);
+    check('Show brings up a setting that waits, the first of two answers', log.scrollTop === 400 && left() === '64', [log.scrollTop, left()]);
+    await open(false);
+    check('...and the one still below the view goes on being said', !!line(), left());
+    await p.fire(press('Show'), 'click');
+    await p.show(true);
+    await nine({ 61: 400, 64: 1500 });
+    await grow(2000);
+    check('...and is what the next press brings up', log.scrollTop === 1500 && left() === '', [log.scrollTop, left()]);
+
+    // The reader is up in the log when it comes: it stays unseen, and they are not moved, also not by End.
+    await open(true);
+    await set({ phase: 'live', conversationId: 9, title: 'Waves', turns: [] });
+    await nine({ 61: 400, 64: 1500 });
+    await scrollTo(300);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
+    await grow(2000);
+    const during = [log.scrollTop, left()];
+    await set({ phase: 'idle' });
+    await grow(2050);
+    check('...it is said to a screen reader, whose log is silent', /Nothing changes until you confirm it/.test(said()), said());
+    check('a change that comes while the reader is further up moves nobody, nor does the end of the talk', during.join() === '300,64' && log.scrollTop === 300 && left() === '64', [during, log.scrollTop, left()]);
+    await scrollTo(1500);
+    check('...and is seen once they scroll to it', left() === '', left());
+
+    // Only what stands under the box is in view, or only its last line: the box is not seen. The box whole, with that under it out of view: it is.
+    await nine({ 61: 400, 64: 1500 }, 300, 60);
+    await set({ prepared: [] });
+    await scrollTo(1730);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
+    await frame();
+    const footOnly = left();
+    await scrollTo(1695);
+    const lastLine = left();
+    await scrollTo(1400);
+    check('a box is seen when its own foot is, whatever stands under it', footOnly === '64' && lastLine === '64' && left() === '', [footOnly, lastLine, left()]);
+    await nine({ 61: 400, 64: 1500 });
+
+    // Read before it was stored: read again, and a change that is not in its conversation any more is not said for ever.
+    await open(false);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }, { id: 99, in: 9, n: 1 }] });
+    await open(true);
+    await p.answer(/\/ai\/conversations\/9\/messages$/, json(NINE)); await nine({ 61: 400, 64: 1500 });
+    await scrollTo(1500);
+    check('a change that is no longer in its conversation is let go', left() === '', left());
+
+    // Two came while something lay over the open conversation, its reader at the end of the talk: the first is
+    // brought up, also when the second stood in view at the log's end before that and a frame is drawn before the log moves.
+    const TWO = [{ id: 61, in: 9, n: 1 }, { id: 64, in: 9, n: 1 }];
+    const under9 = async (then) => {
+        let lid = null;
+        await p.act(async () => { lid = mountTalk(cover, p.w.__gate.Review); await settle(); });
+        await then();
+        await p.act(async () => { lid.unmount(); await settle(); });
+        await frame();
+    };
+    await set({ phase: 'live', conversationId: 9, title: 'Waves', begun: 2, turns: [] });
+    await nine({ 61: 400, 64: 1500 });
+    await set({ phase: 'idle', over: null });
+    await nine({ 61: 400, 64: 1500 });
+    await grow(2000);
+    const drawn = p.w.requestAnimationFrame; await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; p.w.requestAnimationFrame = (f) => setImmediate(f, 0); });
+    await grow(2050);
+    check('of two that waited under a card review the first is brought up, and the second still waits', log.scrollTop === 400 && left() === '64', [log.scrollTop, left()]);
+
+    // A page that is not looked at draws no frames: what comes then has not been seen.
+    await set({ prepared: [] });
+    await scrollTo(1500);
+    const draws = p.w.requestAnimationFrame = drawn;
+    const waiting = [];
+    p.w.requestAnimationFrame = (f) => waiting.push(f);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
+    const hidden = left();
+    p.w.requestAnimationFrame = draws;
+    await p.act(async () => { for (const f of waiting) f(0); await settle(); });
+    check('a change that comes while the page is in the background waits until the page is looked at', hidden === '64' && left() === '', [hidden, left()]);
+
+    // Asked again for a conversation that lacked it, and a question goes out before the answer: what is on screen says nothing about it.
+    await open(false);
+    await set({ prepared: [{ id: 65, in: 9, n: 1 }] });
+    await open(true);
+    await frame();
+    const asked = p.requests.some(q => !q.answered && /\/ai\/conversations\/9\/messages$/.test(q.url));
+    await p.type('And then?');
+    await p.answer(/\/ai\/conversations\/9\/messages$/, json([...NINE, msg(65, 'assistant', card)]));
+    check('an older reading of the conversation does not take a change for deleted', asked && left() === '65', [asked, left()]);
+    const reply = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, reply.response);
+    await reply.frame({ taskId: 't9' });
+    await reply.frame({ conversationId: 9 });
+    await reply.frame({ done: true, content: 'Next.', assistantMessageId: 67 });
+    await nine({ 61: 400, 64: 1500 });
+
+    // A press the assistant could not follow yet is over with what it was for, and with the assistant closed again.
+    await set({ prepared: B7, showPrepared: true });
+    await p.act(async () => { p.w.__gate.talk.preparedSeen([41]); await settle(); });
+    check('a press for a change that was seen meanwhile is over', useTalk.getState().showPrepared === false);
+    await under9(async () => {
+        await set({ prepared: B7, showPrepared: true });
+        await open(false);
+        check('...as is one whose assistant was closed again', useTalk.getState().showPrepared === false && left() === '41', left());
+    });
+
+    // Pressed while an answer is still being written in another conversation: the line stays until the assistant can go there.
+    await open(false);
+    await set({ prepared: B7, showPrepared: false });
+    await p.act(async () => { useTalk.setState({ showPrepared: true }); p.useStore.setState({ assistantOpen: true }); await settle(); });
+    check('until the assistant can show it, its line stays, without a second Show', !!line() && !press('Show'), line()?.textContent);
+    await p.show(true); await read();
+    check('...and goes once it is there', !line() && p.text().includes('It is on your screen.'), [useTalk.getState().prepared, p.text().slice(-200)]);
+
+    // On the feed no topic is open: the card in view says where the learner is.
+    await open(true);
+    await set({ phase: 'live', conversationId: 7, title: 'Leaves', nodeId: 12, feedItemId: 5, turns: [], prepared: [] });
+    const onCard = (id) => p.act(async () => { p.useStore.setState({ selectedNodeId: null, feedFocusItemId: id }); await settle(); });
+    await onCard(5); const same = top();
+    await onCard(6); const card6 = top();
+    await onCard(null);
+    check('the topic is not named on another card of the feed', same === 'Google Gemini · Leaves' && card6 === 'Google Gemini · Talk with the tutor', [same, card6]);
+    await set({ phase: 'idle', over: null });
+
+    const assistant = p.w.document.body.appendChild(p.w.document.createElement('button'));
+    assistant.setAttribute('data-assistant', '');
+    assistant.getBoundingClientRect = () => ({ left: 980, right: 1020, top: 700, bottom: 740, width: 40, height: 40, x: 980, y: 700 });
+    p.w.document.elementFromPoint = () => assistant;
+    await open(false);
+    await set({ prepared: B7 });
+    press('Dismiss').focus();
+    await p.fire(press('Dismiss'), 'click');
+    await p.act(async () => { await new Promise(r => setTimeout(r, 60)); });
+    check('the keyboard goes on at the assistant\'s own button', p.w.document.activeElement === assistant, p.w.document.activeElement?.outerHTML.slice(0, 200));
+    check('Dismiss puts the line away', !line() && useTalk.getState().prepared.length === 0);
+
+    // An answer that is only the change: no empty words around it, in the talk's log or above the next question.
+    await open(true);
+    await set({ phase: 'live', conversationId: 7, turns: [{ key: 'k1', n: 1, id: 77, role: 'assistant', text: '' }] });
+    check('an answer without words draws no empty paragraph', !p.w.document.querySelector('#root [data-talk-log] p'), p.w.document.querySelector('#root [data-talk-log]')?.outerHTML);
+    await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('an answer that is only a setting to change');
+{
+    const p = page();
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Leaves')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'Bigger text.'), msg(42, 'assistant', '[[set:ui_scale:120]]')]));
+    check('it is not called an answer that was never given', /120%/.test(p.text()) && !/gave no answer/.test(p.text()), p.text().slice(-300));
+    p.close();
+}
+
+section('a line about the talk points at its button');
+{
+    const p = page();
+    const { useTalk, mountTalk, TalkGuide } = p.w.__gate;
+    const doc = p.w.document;
+    // The one button on the screen, and whether a screen lies over it.
+    const button = doc.body.appendChild(doc.createElement('button'));
+    let covered = false, presses = 0;
+    button.addEventListener('click', () => { presses++; });
+    p.w.Element.prototype.getBoundingClientRect = () => ({ left: 980, right: 1020, top: 700, bottom: 740, width: 40, height: 40, x: 980, y: 700 });
+    doc.elementFromPoint = () => (covered ? doc.body : button);
+    const is = (name, value) => { for (const a of ['data-talk-way', 'data-assistant']) button.removeAttribute(a); button.setAttribute(name, value); };
+    const hint = () => doc.querySelector('[data-talk-hint]');
+    const shown = () => (hint() && hint().style.visibility !== 'hidden' ? hint().textContent : null);
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const open = (yes) => p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); });
+    const later = (ms) => p.act(async () => { await new Promise(r => setTimeout(r, ms)); await settle(); });
+    let root = null;
+    await p.act(async () => { root = mountTalk(doc.body.appendChild(doc.createElement('div')), TalkGuide); await settle(); });
+    await open(true);
+    is('data-talk-way', ''); covered = true;
+    await set({ phase: 'live' });
+    await open(false); await later(1200);
+    check('a line with nothing to point at goes by itself, unseen', !hint());
+    covered = false;
+    await open(true); await open(false);
+    check('...so it is still said the first time the button can be seen', /The talk goes on/.test(shown()), shown());
+    await later(200);
+    await open(true); await open(false);
+    check('...and again when the assistant was opened before it came into sight', /The talk goes on/.test(shown()), shown());
+    await later(800);
+    await open(true); await open(false);
+    check('...and never again', !hint(), shown());
+    is('data-talk-way', 'here');
+    await set({ phase: 'paused', why: 'quiet' });
+    check('a talk that paused by itself is said over a card review too', /nobody spoke/.test(shown()), shown());
+    await p.fire(hint().querySelector('button'), 'click');
+    check('...and its press is the press of the button it points at', presses === 1 && !hint(), presses);
+    is('data-assistant', '');
+    await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 }, prepared: [{ id: 41, in: 7, n: 1 }] });
+    check('it does not lie over the line that says a change waits', !hint(), shown());
+    await set({ prepared: [] });
+    check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
+    await open(true); await open(false);
+    check('...and not again once the assistant was open', !hint(), shown());
+    // A phone's topic page covers the bar, so the button in its own header is the one in sight.
+    check('the topic page marks its own assistant button for it', /<IconButton[^<]*data-assistant=""[^<]*openAssistant\(\)/.test(readFileSync(new URL('../src/components/DetailPanel.tsx', import.meta.url), 'utf8')));
+    await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('a talk and the conversation on screen');
+{
+    const p = page();
+    const { useTalk } = p.w.__gate;
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const kept = () => useTalk.getState().kept + 1;
+    const list = [conv(7, 'Leaves'), conv(9, 'Waves')];
+    const read = async () => {
+        for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', 'What does a leaf need?')]))
+            || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')]));
+    };
+    const box = () => p.w.document.querySelector('textarea');
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([]));
+
+    // A new talk; its End saves the first words, which make the conversation.
+    await set({ phase: 'live', begun: 1, conversationId: null, turns: [], draft: 'And the stroma?' });
+    await set({ phase: 'idle', conversationId: 7, kept: kept(), over: { why: 'learner', liveMs: 60_000, usd: 0.1 } });
+    await read();
+    check('a conversation made by the End of its talk comes on screen', p.text().includes('What does a leaf need?'), p.text().slice(-300));
+    check('...and what was typed and not sent waits in the message box', box()?.value === 'And the stroma?', box()?.value);
+
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await p.fire(p.button(/Waves/), 'click');
+    await read();
+    await set({ kept: kept() });
+    await read();
+    check('once a talk is over, its words put away or saved late do not take the reader back to it', p.text().includes('A wave carries energy.') && !p.text().includes('What does a leaf need?'), p.text().slice(-300));
+    p.close();
+}
+for (const [how, changed, left] of [['is taken out of the message box again', false, 'My note'], ['stays when it was changed there', true, 'My note\n\nWhy green? And red?']]) {
+    // Typed to the tutor, ended before the answer came: the tutor did get it.
+    const p = page();
+    const { talk } = p.w.__gate;
+    p.w.AudioContext = class { constructor() { this.currentTime = 0; this.destination = {}; this.audioWorklet = { addModule: async () => { } }; } createMediaStreamSource() { return { connect: (to) => to, disconnect() { } }; } createGain() { return { gain: {}, connect: (to) => to, disconnect() { } }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } };
+    p.w.AudioWorkletNode = class { constructor() { this.port = { postMessage() { } }; } connect(to) { return to; } disconnect() { } };
+    Object.defineProperty(p.w.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }), enumerateDevices: async () => [], addEventListener() { }, removeEventListener() { } } });
+    const state = (over = {}) => json({ id: 't1', seq: 1, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, turns: 0, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
+    const box = () => p.w.document.querySelector('textarea');
+    const write = (text) => p.act(async () => { Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(box(), text); box().dispatchEvent(new p.w.Event('input', { bubbles: true })); await settle(); });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([]));
+    await write('My note');
+    await p.act(async () => { void talk.startTalk({ nodeId: 5 }); await settle(); });
+    await p.answer(/\/api\/talk$/, state(), { method: 'POST' });
+    await p.act(async () => { talk.typeInTalk('Why green?'); void talk.sayInTalk('Why green?'); await settle(); });
+    await p.act(async () => { void talk.endTalk(); await settle(); });
+    await p.answer(/\/talk\/t1\/end$/, state({ seq: 2, state: 'ended', lost: [] }));
+    const offered = box()?.value;
+    if (changed) await write('My note\n\nWhy green? And red?');
+    await p.answer(/\/talk\/t1\/say$/, json({ ok: true }));
+    check(`a question the tutor got after the talk ended ${how}`, offered === 'My note\n\nWhy green?' && box()?.value === left, JSON.stringify([offered, box()?.value]));
+    p.close();
+}
+{
+    // The last read after a talk is still on its way when the next question is sent.
+    const p = page();
+    const { useTalk } = p.w.__gate;
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Leaves')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'Why green?')]));
+    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text });
+    await p.act(async () => { useTalk.setState({ conversationId: 7, over: { why: 'learner', liveMs: 60_000, usd: 0.1 }, turns: [turn(1, 41, 'user', 'Why green?'), turn(2, 42, 'assistant', 'Chlorophyll reflects it.')] }); await settle(); });
+    await p.type('And in autumn?');
+    const text = p.text(), at = (words) => text.indexOf(words);
+    check('a saved word of a talk, not read back yet, stays above the next question', at('Chlorophyll reflects it.') > at('Why green?') && at('And in autumn?') > at('Chlorophyll reflects it.'), text.slice(-300));
+    check('...and each is there once', text.split('Why green?').length === 2 && text.split('Chlorophyll reflects it.').length === 2, text.slice(-300));
+    p.close();
+}
+{
+    // A turn started elsewhere, followed once its history is read; a talk begins before that.
+    const p = page({ tasks: [{ id: 't9', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    const { useTalk } = p.w.__gate;
+    const history = async () => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))) { /* every reload */ } };
+    const follows = () => p.requests.filter(q => /\/tasks\/t9\/stream$/.test(q.url)).length;
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    await p.act(async () => { useTalk.setState({ phase: 'live', begun: 1, conversationId: 7 }); await settle(); });
+    await history();
+    check('a turn is not followed into a talk that began while it was read', follows() === 0, `${follows()} requests`);
+    await p.act(async () => { useTalk.setState({ phase: 'idle' }); await settle(); });
+    await history();
+    check('...and is once the talk is over', follows() === 1, `${follows()} requests`);
+    p.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -239,6 +239,7 @@ const CHECKLISTS = {
     'src/components/settings/ServingEndpointsPicker.tsx': 1, // endpoints picked from a table, in order
     'src/components/settings/VisualKindsPanel.tsx': 1,       // the gallery: a card's picture is its switch
     'src/components/settings/LabsPanel.tsx': 1,              // a confirmation in the turn-on dialog, not a setting
+    'src/components/settings/TalkLabs.tsx': 1,               // the same confirmation, for talking
 };
 function switchesNotTicks(raw, file) {
     const src = blindComments(raw);
@@ -275,6 +276,8 @@ const STORE_ACTION = Symbol('store action');
 /** The body of what `name` names in this file, STORE_ACTION, or null when it cannot be found. */
 function handlerNamed(src, name) {
     if (new RegExp(`const ${name} = useStore\\(`).test(src)) return STORE_ACTION; // judged where it lives
+    // The state's own setter: a form's draft, which its Save button writes.
+    if (new RegExp(`const \\[\\w+, ${name}\\] = useState\\b`).test(src)) return `${name}(`;
     const arrow = new RegExp(`const ${name} = (?:useCallback\\(\\s*)?(?:async\\s+)?(?:\\([^)]*\\)|\\w+)(?:\\s*:\\s*[\\w<>\\[\\]|]+)?\\s*=>\\s*`).exec(src);
     if (arrow) {
         const at = arrow.index + arrow[0].length;

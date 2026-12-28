@@ -527,7 +527,7 @@ check('a retake offers neither Skip nor "Mark done anyway"',
 // Every way out of the result screen goes through `leave` (Continue, the X,
 // Escape); clicked through, check-pass-close-gates.mjs.
 check('a passed retake closes rather than completing the topic again',
-    /const leave = submitted && !retake && \(shownResult\?\.passed \|\| completedHere\) \? \(\) => onPassed\(completedHere, !!shownResult\?\.passed\) : onClose;/.test(gateSrc));
+    /const leave = submitted && !retake && !checkRefused && \(shownResult\?\.passed \|\| \(completedHere && result\?\.passed\)\) \? \(\) => onPassed\(completedHere, !!shownResult\?\.passed\) : onClose;/.test(gateSrc));
 
 section('a turn is drawn in the order it happened');
 // With native tool calls, text from consecutive rounds runs together
@@ -704,15 +704,28 @@ section('the log reads like a page: the question goes up once, the answer never 
     // list and a new chat (top), a question just asked (anchor), and the
     // question leaving the list (release; retarget only renames its row), and
     // the reader's own press of "More below" (nextPage, its onClick only), and
-    // a search result opened at its message (toRow, once per open). A new call, or any hand-set scrollTop/scrollTo/scrollIntoView, is a new
+    // a search result opened at its message (toRow, once per open), and a talk
+    // running aloud, whose newest words stay in sight until the reader scrolls
+    // up (the second toBottom, checked on its own below), and a change the tutor
+    // prepared, whose box is kept whole in sight until the reader touches the log
+    // (holdBottom; assistant-drawer-gates.mjs checks that it lets go). A new call, or any hand-set scrollTop/scrollTo/scrollIntoView, is a new
     // reason for the log to move on its own, and needs its own case here.
     // Focus that asks not to scroll (`focus({ preventScroll: true })`, after
     // a tapped answer) moves nothing, so it is the one use of the log's
-    // element left out.
-    const calls = (drawerSrc.match(/scroll\.(?:anchor|toTop|toBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
-    check('only opening, the list, a new chat, a new question, a dropped one, a search result and the reader\'s press move the log',
-        JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toRow', 'scroll.toTop', 'scroll.toTop'])
+    // element left out, with the one that hands it to a size watcher: the bar
+    // under a talk grows, and what the watcher calls is the checked toBottom;
+    // whether a prepared box is in view is only measured.
+    const watched = 'const log = scroll.ref.current;';
+    const calls = (drawerSrc.replaceAll(watched, '').match(/scroll\.(?:anchor|toTop|toBottom|holdBottom|toRow|release|retarget|nextPage|ref\.current(?!\?\.focus\(\{ preventScroll: true \}\)))\b/g) || []).sort();
+    check('only opening, the list, a new chat, a new question, a dropped one, a search result, a running talk, a prepared change and the reader\'s press move the log',
+        JSON.stringify(calls) === JSON.stringify(['scroll.anchor', 'scroll.holdBottom', 'scroll.nextPage', 'scroll.release', 'scroll.retarget', 'scroll.toBottom', 'scroll.toBottom', 'scroll.toRow', 'scroll.toTop', 'scroll.toTop'])
+        && drawerSrc.split(watched).length === 3 && (drawerSrc.match(/\blog\.(?!getBoundingClientRect\b|addEventListener\b|removeEventListener\b)\w+/g) || []).length === 0
         && !/\.scrollTop\s*=|\.scrollTo\(|\.scrollBy\(|\.scrollIntoView\(/.test(drawerSrc), calls.join(', '));
+    check('a running talk moves the log only while the reader is at its end',
+        drawerSrc.includes('if (followTalkRef.current) scroll.toBottom();')
+        && drawerSrc.includes('if (talkOnScreen) keepTalkInSight();')
+        && drawerSrc.includes('new ResizeObserver(keepTalkInSight)')
+        && /onScroll=\{talkOnScreen \? [\s\S]{0,200}followTalkRef\.current = el\.scrollHeight - el\.scrollTop - el\.clientHeight < TALK_FOLLOWS_PX/.test(drawerSrc));
     // A conversation cleared for another gives up the question sent here, or
     // the same words put back for another device's failed turn would move the
     // view. A question that merely left the list keeps them: a refused turn

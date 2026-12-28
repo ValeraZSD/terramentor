@@ -7,6 +7,7 @@ import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
 import { stopWithin } from './shutdown.js';
 import { endLiveSession } from './routes/live.js';
+import { endTalk } from './routes/talk.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -26,7 +27,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
-import { resumeWordListWork } from './wordListDeck.js';
+import { scheduleWordListResume } from './wordListDeck.js';
 import { settleStalePhotos } from './topicPhotos.js';
 import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
@@ -234,6 +235,7 @@ serverReady.catch((err) => {
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
     endLiveSession('shutdown');
+    endTalk('shutdown');
     void stopSync();
     stopWithin(server, { closeDatabase });
 }
@@ -298,7 +300,7 @@ if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch {
 
 // A word list's translations and example sentences a restart interrupted: the
 // words still waiting are kept per deck (server/wordListDeck.js).
-if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
+if (startsModelWork) scheduleWordListResume({ delay: 9000 });
 
 // Topic photos a stopped process left waiting: no run survives a restart
 // (server/topicPhotos.js), so they read as none and offer Look again.
@@ -321,12 +323,14 @@ const sweepStagedQuietly = () => { try { sweepStaged(); } catch (e) { console.er
 setTimeout(sweepStagedQuietly, 14000);
 setInterval(sweepStagedQuietly, 60 * 60 * 1000).unref();
 // Draw the atlas before anyone asks: a cold build takes seconds on a large
-// library, so otherwise whoever opens the map first after a restart waits. It
-// reads vectors already on disk and calls no model; a library with no
+// library, so otherwise whoever opens the map first after a restart waits. The
+// map itself comes from vectors already on disk; regions that have no name yet
+// are then named in the background by the chosen model (regionNaming.js); after
+// a quiet start they wait until someone opens the map. A library with no
 // embeddings resolves with `available:false`. Behind the embedding sweep, which
 // may change the answer.
 setTimeout(() => {
-    buildAtlas().catch(() => { /* nothing has asked yet: a failure is not news */ });
+    buildAtlas({ names: startsModelWork }).catch(() => { /* nothing has asked yet: a failure is not news */ });
 }, 25000);
 
 // Search words for every course that has none yet (server/searchWords.js):

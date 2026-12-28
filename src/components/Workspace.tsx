@@ -4,6 +4,8 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
 import DetailPanel from './DetailPanel';
+import { TalkLineOverPage } from './talk/TalkLine';
+import { TalkEdgeOverPage } from './talk/TalkWay';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
@@ -15,8 +17,11 @@ import MockExamView from './mockExam/MockExamView';
 import PhotoPractice from './PhotoPractice';
 import { LayoutGrid, CalendarDays, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { countsInCards, treeIsOneRow } from '../utils/projectShape';
+import { cardsOrWaiting, countsInCards, treeIsOneRow } from '../utils/projectShape';
 import { outlineShape } from '../utils/outlineShape';
+import { taskStateKey } from '../utils/taskList';
+import { useLeaveGoneProject } from '../hooks/useLeaveGoneProject';
+import { useReloadWithTasks } from '../hooks/useReloadWithTasks';
 import { isRtl, scrolledFromStart } from '../utils/direction';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -98,6 +103,11 @@ export default function Workspace() {
     useDialogFocus(isMobile && !studyView && navDrawerOpen, drawerRef, { onEscape: () => setNavDrawerOpen(false) });
 
     const project = projects.find(p => p.id === currentProjectId);
+    // A deck being written is read again as its task moves; one that got no words by
+    // then leaves for the list, rather than offering to study what is not there.
+    const closeProject = useStore(s => s.closeProject);
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards')));
+    useLeaveGoneProject(currentProjectId, project, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);
     // What this project HAS decides what it is shown — never where it came from.
@@ -109,7 +119,7 @@ export default function Workspace() {
     // topics with no tree, no plan and no way to ask for one.
     // The rule is the Projects grid card's (`countsInCards`), not a copy of it.
     const cardsOnly = !!project && countsInCards({
-        teaches: project.teaches, topics: project.topic_count, cards: project.card_count,
+        teaches: project.teaches, topics: project.topic_count, cards: cardsOrWaiting(project),
     });
     // A deck that is one part has nothing to navigate: its tree column would
     // list only the deck's own name. The column and the phone's menu button
@@ -554,35 +564,35 @@ export default function Workspace() {
                     DetailPanel's header carries both on every platform, so the phone
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
-                    isMobile ? (
-                        // It ends above the task bar, which then has the
-                        // home indicator's strip under it (`TaskDock`), and
-                        // stacks over the bar at rest, so a dialog opened in
-                        // here covers it.
-                        <div
-                            className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
-                            style={{ bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }}
-                        >
-                            <DetailPanel />
-                        </div>
-                    ) : (
-                        <aside
-                            ref={panelRef}
-                            className={`bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
-                            style={{ width: fit.panel }}
-                        >
-                            {/* Only while there is width to trade with the
-                                middle view: standing in its place, the panel
-                                already has the whole room. */}
-                            {fit.panelMax > PANEL_MIN && (
-                                <div
-                                    className="absolute top-0 start-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors z-10"
-                                    onMouseDown={handleMouseDown}
-                                />
-                            )}
-                            <DetailPanel />
-                        </aside>
-                    )
+                    // ONE element at every width: a phone turned on its side, or a
+                    // window dragged narrower, crosses the breakpoint, and a second
+                    // element would mount the panel anew, with the open tab, the
+                    // dialog over it and everything unsaved in them gone.
+                    <aside
+                        ref={panelRef}
+                        className={isMobile
+                            // It ends above the task bar and the places, which stay
+                            // in reach under it as on every page, and stacks over
+                            // both, so a dialog opened in here covers them.
+                            ? 'fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface'
+                            : `bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
+                        style={isMobile
+                            ? { bottom: 'calc(var(--phone-nav-h, 0px) + var(--phone-task-h, 0px))', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-nav-h, 0px) - var(--phone-task-h, 0px))' }
+                            : { width: fit.panel }}
+                    >
+                        {/* Only while there is width to trade with the
+                            middle view: standing in its place, the panel
+                            already has the whole room. */}
+                        {!isMobile && fit.panelMax > PANEL_MIN && (
+                            <div
+                                className="absolute top-0 start-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors z-10"
+                                onMouseDown={handleMouseDown}
+                            />
+                        )}
+                        {isMobile && <TalkLineOverPage />}
+                        <div className={isMobile ? 'min-h-0 flex-1' : 'contents'}><DetailPanel /></div>
+                        {isMobile && <TalkEdgeOverPage />}
+                    </aside>
                 )}
             </div>
         </div>

@@ -22,7 +22,7 @@
 
 import Database from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
-import { readCardTemplates } from './ankiTemplates.js';
+import { protobufNumber, readCardTemplates } from './ankiTemplates.js';
 import { FIELD_SEP, notesToCards } from './ankiNotes.js';
 import { runIsolated } from './isolatedProcess.js';
 
@@ -143,14 +143,22 @@ function readDecks(handle) {
     return out;
 }
 
-/** Note type id → { name, fields[] }. Never touches the protobuf config. */
+/** Where a schema-18 field's `config` keeps its tag. */
+const FIELD_TAG = 10;
+
+/**
+ * Note type id → { name, fields[], tags[] }. A tag says what a field of one of
+ * Anki's own note types is for, whatever its name: only picture covers have
+ * them (ankiCoverNotes.js). null where a field has none.
+ */
 function readNoteTypes(handle) {
     const out = new Map();
     if (hasTable(handle, 'notetypes') && hasTable(handle, 'fields')) {
-        const fieldsOf = handle.prepare('SELECT name FROM fields WHERE ntid = ? ORDER BY ord');
+        const configured = !!handle.prepare("SELECT 1 FROM pragma_table_info('fields') WHERE name = 'config'").get();
+        const fieldsOf = handle.prepare(`SELECT name, ${configured ? 'config' : 'NULL AS config'} FROM fields WHERE ntid = ? ORDER BY ord`);
         for (const nt of handle.prepare('SELECT id, name FROM notetypes').all()) {
-            const fields = fieldsOf.all(nt.id).map(f => f.name);
-            out.set(Number(nt.id), { name: String(nt.name ?? 'Note'), fields });
+            const fields = fieldsOf.all(nt.id);
+            out.set(Number(nt.id), { name: String(nt.name ?? 'Note'), fields: fields.map(f => f.name), tags: fields.map(f => protobufNumber(f.config, FIELD_TAG)) });
         }
         if (out.size) return out;
     }
@@ -160,6 +168,7 @@ function readNoteTypes(handle) {
             out.set(Number(id), {
                 name: String(m?.name ?? 'Note'),
                 fields: Array.isArray(m?.flds) ? m.flds.map(f => String(f?.name ?? '')) : [],
+                tags: Array.isArray(m?.flds) ? m.flds.map(f => (Number.isInteger(f?.tag) ? f.tag : null)) : [],
             });
         }
     } catch { /* both sources absent — fields fall back to positional in ankiImport.js */ }
@@ -227,7 +236,8 @@ export function readCollection(path) {
             SELECT id, nid, did, ord, ivl, factor, reps, lapses, due, type, ${loan}
             FROM cards ORDER BY nid, ord
         `).all();
-        const noteRows = handle.prepare('SELECT id, mid, flds, tags FROM notes').all();
+        const hasGuid = !!handle.prepare("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'guid'").get();
+        const noteRows = handle.prepare(`SELECT id, mid, ${hasGuid ? 'guid' : 'NULL AS guid'}, flds, tags FROM notes`).all();
         // The deck's review HISTORY (`revlog`, one row per answer) for
         // server/reviewLog.js and the optimiser. `type = 4` is a manual
         // reschedule, skipped as Anki's optimiser does.

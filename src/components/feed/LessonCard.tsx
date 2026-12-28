@@ -3,12 +3,14 @@ import ReadAloudButton from '../ui/ReadAloudButton';
 import ReadingLine from '../ui/ReadingLine';
 import { explainRegion } from '../../utils/lessonSelection';
 import { ExplainBack, PreQuestions } from './LessonPrompts';
+import LessonRating from './LessonRating';
 import { useStreamHeading } from './streamCourse';
 import { useStore } from '../../store';
 import { api, newAttemptId } from '../../api';
 import Markdown from '../Markdown';
 import { TopicPhotoFigure, TopicPhotoGrid } from '../TopicPhoto';
 import { photoSegments } from '../../utils/photoMarkers';
+import { pieceCitations } from '../../utils/citeMarks';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
@@ -142,6 +144,7 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
                             className="text-[0.9375rem] sm:text-base leading-7 text-slate-700 dark:text-slate-200"
                             autoBuild={false}
                             surface="feed-lesson-read"
+                            citations={pieceCitations(p.citations, headingOf(p.markdown ?? '', body), body)}
                         />
                     </section>
                 );
@@ -156,6 +159,9 @@ function EarlierParts({ card }: { card: FeedLessonCard }) {
 const norm = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 /** Two titles that say the same words; one with no words at all restates nothing. */
 const sameTitle = (a: string, b: string) => a === b || (norm(a) !== '' && norm(a) === norm(b));
+
+/** What `splitLessonHeading` took off the top: a sentence said there and in the body is counted twice. */
+const headingOf = (markdown: string, body: string) => markdown.slice(0, markdown.length - body.length);
 
 /**
  * Split the lesson's own leading heading off its body.
@@ -283,6 +289,13 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
         requestAnimationFrame(reread);
     };
 
+    // Asked at the end of a part's own card, read or not (the earlier parts
+    // folded above a card have none); never of a part the learner reported,
+    // which is out of the lesson.
+    const rate = card.lessonId != null && !reported
+        ? <LessonRating lessonId={card.lessonId} rating={card.rating ?? null} />
+        : null;
+
     return (
         // One item: the line under a weak explain-back verdict opens this
         // part's own flag.
@@ -355,7 +368,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* A topic learned by sight: the text is cut where it places a
                 photo, and the photo is drawn there from the card's own list
                 (a marker naming a photo the card does not carry draws nothing). */}
-            {photoSegments(body).map((seg, i) => 'photo' in seg ? (
+            {photoSegments(body).map((seg, i, all) => 'photo' in seg ? (
                 placed.get(seg.photo) && (
                     <div key={`p${i}`} className="my-5">
                         <TopicPhotoFigure photo={placed.get(seg.photo)!} />
@@ -374,6 +387,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                     // missed its pre-build shows a "Build widget" button instead.
                     autoBuild={false}
                     surface="feed-lesson"
+                    citations={pieceCitations(card.citations, [headingOf(card.markdown, body), ...all.slice(0, i).map(s => ('text' in s ? s.text : ''))].join('\n'), seg.text)}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)}
                 />
             ))}
@@ -395,6 +409,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                 <ExplainBack feedItemId={card.feedItemId} onVerdict={v => setWeakExplain(v === 'weak' || v === 'asking')} />
             )}
 
+            {rate && (read || card.saved) && <div className="mt-5">{rate}</div>}
             {reported ? (
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, reported)}</p>
             ) : card.saved ? (
@@ -418,7 +433,9 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                         : t("Read")}
                 </p>
             ) : (
-                <div className="mt-5 flex justify-end">
+                <div className="mt-5 flex flex-wrap items-start justify-end gap-x-4 gap-y-3">
+                    {/* From the top: the line a thumb-down adds moves no button. */}
+                    {rate && <div className="me-auto">{rate}</div>}
                     {/* Under "Not there yet" a primary "Got it" read as the
                         right answer to a wrong one: the way on stays, quietly,
                         and says what it is. Two buttons rather than a variant

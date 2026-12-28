@@ -543,6 +543,26 @@ section('a pace answer from before a plan change is not drawn after it');
         `${JSON.stringify(s.get().paceData)} loading ${s.get().paceLoading}`);
 }
 
+{
+    // Course 7's plan changed; course 8 is opened while 7's outline is on its way.
+    for (const [name, change] of [['days off', s => s.get().planMoved(false)], ['a schedule', s => s.get().scheduleProject(7, {})], ['a removed schedule', s => s.get().removeSchedule(7)]]) {
+        const s = freshStore();
+        const pace = deferred(), nodes = deferred();
+        s.api.getProjectPace = pace.fn;
+        s.api.scheduleProject = s.api.removeSchedule = async () => ({ success: true });
+        s.useStore.setState({ currentProjectId: 7, loadProjects: async () => { }, refreshNodes: nodes.fn, loadDashboard: async () => { } });
+        const moved = change(s); await settle();
+        s.useStore.setState({ currentProjectId: 8 });
+        const other = s.get().loadPaceData(8);
+        nodes.calls[0].res(); await settle();
+        const asked = pace.calls.map(c => c.args[0]).join();
+        for (const c of pace.calls) c.res({ tag: `course ${c.args[0]}` });
+        await moved; await other; await settle();
+        check(`${name}: the course opened meanwhile keeps its own pace`, asked === '8' && s.get().paceData?.tag === 'course 8' && s.get().paceLoading === false,
+            `${asked} ${JSON.stringify(s.get().paceData)} loading ${s.get().paceLoading}`);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // addToast(type, message, details?) — the two update setters had the first two
 // swapped, so the toast's TYPE was the failure text and its message "error".

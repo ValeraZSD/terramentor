@@ -6,7 +6,7 @@ it uses are defined in the [glossary](#glossary) at the end.
 ## Before you start
 
 **Install.** Download the zip for Windows, macOS (Apple Silicon) or Linux from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases), unpack it into a folder where it can stay (not Downloads) and start
+[latest release](https://github.com/ValeraZSD/terramentor/releases/latest), unpack it into a folder where it can stay (not Downloads) and start
 it; it carries its own runtime, so nothing else is installed. Its window is drawn by a
 Chromium-family browser already on the computer (Edge, Chrome and the like); with none, it opens
 in your default browser as a tab and works the same. The steps for each system, and
@@ -141,7 +141,8 @@ material is too long for one level. For a
 full course the model drafts the whole curriculum; with files, the course follows their chapters
 and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
-background: its screen shows each stage and the time left, closing it does not stop it, and the
+background: its screen shows the course growing topic by topic and the time left (**Outline** there
+lists the topics, and its **Activity log** every stage), closing it does not stop it, and the
 task bar at the bottom of every page shows how far it has got. You can start studying as soon as
 the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
 a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
@@ -215,7 +216,8 @@ Learning something once is not knowing it. Three mechanisms fight the forgetting
   one you have answered right before. Answering one refreshes both the estimate and the timer.
 - **Look back**: every two weeks or so, or when you have just finished a part of a course, the
   stream opens with an offer of ten questions from across the course, the topics you practised
-  longest ago first. It has no clock and no pass line, and it shows the right answers at the end.
+  longest ago first, mixed so that two on one topic follow each other only when there is no
+  other way, or when nearly all come from two topics. It has no clock and no pass line, and it shows the right answers at the end.
   A topic you answer wrong (here or on a mock exam) comes back as a recall card the next day you
   study, until you answer it
   right. In the three weeks before an exam whose date cannot move, or one you have described, the
@@ -242,7 +244,8 @@ Ways to bring things in, and to ask about them:
   whatever is on screen; with a topic open it knows that topic, your notes on it and its
   documents, and teaches it. It can look up a course's progress for itself and read the documents
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
-  from a link, a change to a course (its name, colour, description, a topic's title) or to its
+  from a link, a list of words to learn (up to 100, without the ones you have, made into a new
+  deck), a change to a course (its name, colour, description, a topic's title) or to its
   outline (topics added, moved, described anew, removed or skipped, each step listed under its
   section first), or a problem report, but nothing is added, changed or sent until you press the
   button under its answer, and a change can be undone. A topic you have started or studied, or
@@ -266,7 +269,7 @@ Ways to bring things in, and to ask about them:
   and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
-& Models. Your library itself stays on this machine.
+& Models. Your library itself stays on this machine unless you turn on sync.
 
 ## What to do next
 

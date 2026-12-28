@@ -205,7 +205,7 @@ what got in the way.
 A report is treated as a bug, whichever way it arrives. A report filed on GitHub is labelled
 `accessibility`. The tracker is public, so do not put private details in it.
 
-[SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
+[The security policy](../.github/SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
 not one; use the form or the email address above.
 
 ## How it is checked
@@ -372,7 +372,7 @@ has nothing the criterion is about.
 
 | Criterion | Conformance level | Remarks |
 |---|---|---|
-| 1.2.4 Captions (Live) | Not applicable | The app has no live audio or video. |
+| 1.2.4 Captions (Live) | Not applicable | The app has no live video with sound. Talk with the tutor is a two-way call; both sides' words appear as text, and you can type instead of speaking. |
 | 1.2.5 Audio Description (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
 | 1.3.4 Orientation | Supports | Works in portrait and landscape; no orientation is locked. |
 | 1.3.5 Identify Input Purpose | Supports | Password and one-time code fields declare their purpose. |
@@ -393,6 +393,6 @@ has nothing the criterion is about.
 | 3.2.3 Consistent Navigation | Supports | The header and its tabs are the same on every screen. |
 | 3.2.4 Consistent Identification | Supports | One set of shared controls, held by `control-gates.mjs`. |
 | 3.3.3 Error Suggestion | Not evaluated | Not yet reviewed form by form. |
-| 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating and an assistant change can be undone. |
+| 3.3.4 Error Prevention (Legal, Financial, Data) | Supports | Deleting something you study asks first, and a deleted course, topic, note, card, quiz or link comes back from Recently deleted in Settings; a card rating, an assistant change and a removed search link can be undone. |
 | 3.3.8 Accessible Authentication (Minimum) | Supports | Password fields accept pasting and password managers; there is no puzzle. |
 | 4.1.3 Status Messages | Partially supports | Card answers on every card surface, feed and drill verdicts, drill and mastery check results, assistant answers and the notice that the computer cannot be reached are announced; a rating and Undo in a review session are not. |

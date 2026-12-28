@@ -12,11 +12,12 @@ import { AI_PROMPTS, aiProvenance } from './ai.js';
 import { parseCreationJson } from './agentic.js';
 import { learnerError } from './clientError.js';
 import { structureCall } from './creationCalls.js';
+import { textMark } from './creationContext.js';
 import { BATCH_MAX, BATCH_MIN } from './creationEta.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, keepNew, readCourseSize, titleKey } from './courseSize.js';
 import { rangesWithin, sizeByDate } from './courseTime.js';
 import { findResourcesForSubElement, planSectionQueries } from './resourceSearch.js';
-import { buildSourceMap } from './sourceMap.js';
+import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
 import {
     coverTopLevel, creationSources, hasSources, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
@@ -52,6 +53,25 @@ export const buildProjectDescription = (summary = '') => {
     const clean = truncateWords(stripCodeFences(summary), 24) || 'AI-generated learning project';
     return clean;
 };
+
+/**
+ * What the learner wants from a course, from its row. A course made with no
+ * goal stores its name there, then the first words of its summary: neither is
+ * something they asked for, so it reads as none, as it did to the first run.
+ * `oldName`: the name such a course had, when it was renamed since. `saved`:
+ * the goal its first run read, which stays one when the summary repeats it, as
+ * does a description that `generated_by` does not name as the model's.
+ */
+export function learnerGoal({ name = '', description = '', summary = '', oldName = '', saved = '', generated_by = null } = {}) {
+    const text = String(description || '').trim();
+    if (text && text === saved) return text;
+    const isName = (n) => text.toLowerCase() === String(n || '').trim().toLowerCase();
+    if (!text || isName(name) || isName(oldName)) return '';
+    if (!summary || text !== buildProjectDescription(summary)) return text;
+    let written;
+    try { written = JSON.parse(generated_by ?? 'null')?.fields; } catch { /* no stamp to read */ }
+    return Array.isArray(written) && !written.includes('description') ? text : '';
+}
 
 export function cleanSummary(text) {
     if (!text || typeof text !== 'string') return '';
@@ -278,18 +298,24 @@ export function outlineGapsError(gaps) {
 /**
  * The files a project was built from, read again for a run that continues it.
  *
- * Once claimed, files are the project's documents and the staged map is gone,
- * so the map is rebuilt from the stored text (printed contents or headings,
+ * `kept` is what the stopped run left (creationContext.js): the maps the files
+ * had when they were dropped and the parts each node was given, so every §
+ * number means what it meant to that run (`asBefore` in the answer). It holds
+ * while every file is there with the text it had, or with the same pages.
+ *
+ * Else the map is rebuilt from the stored text (printed contents or headings,
  * never PDF bookmarks). A node's parts are read back from the page or character
  * ranges in its `node_sources` rows: every section that starts inside one,
  * minus those already under a section taken. § numbers may differ from the
  * first run's. No documents means no source blocks.
  *
- * Documents: those some node's source rows point at (a file added later never
- * shaped the outline). A run that stopped `beforeOutline` has no rows, so it
- * uses all the project's files.
+ * Documents then: those some node's source rows point at (a file added later
+ * never shaped the outline). A run that stopped `beforeOutline` has no rows, so
+ * it uses all the project's files.
  */
-export function projectSources(projectId, { beforeOutline = false } = {}) {
+export function projectSources(projectId, { beforeOutline = false, kept = null } = {}) {
+    const before = keptSources(projectId, kept);
+    if (before) return before;
     const docs = db.prepare(`
         SELECT d.id, d.title, d.content, d.file_type, d.page_count, d.original_filename
         FROM live_documents d
@@ -311,27 +337,55 @@ export function projectSources(projectId, { beforeOutline = false } = {}) {
         const doc = src.docs[n - 1];
         return doc ? Number(doc.stagedId.slice(4)) : null;
     };
-    const rangesOf = db.prepare('SELECT document_id, page_from, page_to, char_from, char_to FROM node_sources WHERE node_id = ?');
-    const sectionsOf = (nodeId) => {
-        if (!hasSources(src)) return [];
-        const hits = new Set();
-        for (const r of rangesOf.all(nodeId)) {
-            const n = docN.get(r.document_id);
-            if (!n) continue;
-            for (const id of src.docs[n - 1].sectionIds) {
-                const s = src.byId.get(id);
-                const inPages = r.page_from != null && s.from != null && s.from >= r.page_from && s.from <= (r.page_to ?? r.page_from);
-                const inChars = r.char_from != null && s.start != null && s.start >= r.char_from && s.start < (r.char_to ?? r.char_from + 1);
-                if (inPages || inChars) hits.add(id);
-            }
+    return { src, documentIdOf, sectionsOf: (nodeId) => partsInRanges(src, docN, nodeId), asBefore: false };
+}
+
+const rangesOfStmt = db.prepare('SELECT document_id, page_from, page_to, char_from, char_to FROM node_sources WHERE node_id = ?');
+
+/** The parts of `src` a node's stored ranges start in; `docN`: a document's number in `src`. */
+function partsInRanges(src, docN, nodeId) {
+    if (!hasSources(src)) return [];
+    const hits = new Set();
+    for (const r of rangesOfStmt.all(nodeId)) {
+        const n = docN.get(r.document_id);
+        if (!n) continue;
+        for (const id of src.docs[n - 1].sectionIds) {
+            const s = src.byId.get(id);
+            const inPages = r.page_from != null && s.from != null && s.from >= r.page_from && s.from <= (r.page_to ?? r.page_from);
+            const inChars = r.char_from != null && s.start != null && s.start >= r.char_from && s.start < (r.char_to ?? r.char_from + 1);
+            if (inPages || inChars) hits.add(id);
         }
-        const out = [];
-        for (const id of [...hits].sort((a, b) => a - b)) {
-            if (!out.some(top => subtree(src, top).includes(id))) out.push(id);
-        }
-        return out;
+    }
+    const out = [];
+    for (const id of [...hits].sort((a, b) => a - b)) {
+        if (!out.some(top => subtree(src, top).includes(id))) out.push(id);
+    }
+    return out;
+}
+
+/** The files as the stopped run saw them, or null when it left no maps, or a file is gone or changed past its pages. */
+function keptSources(projectId, kept) {
+    if (!kept?.files.length) return null;
+    const docOf = db.prepare('SELECT id, title, content, page_count FROM live_documents WHERE id = ? AND project_id = ? AND node_id IS NULL');
+    const rows = [];
+    for (const file of kept.files) {
+        // No text then, so no number then: text recovered since would move the others.
+        if (!file.mark) continue;
+        const d = docOf.get(file.documentId, projectId);
+        if (!d || !Array.isArray(file.map?.sections)) return null;
+        const map = textMark(d.content) === file.mark ? file.map : mapOnText(file.map, d.content, file.kind);
+        if (!map) return null;
+        rows.push({ id: String(d.id), title: d.title, file_type: file.kind, content: d.content, page_count: d.page_count, map });
+    }
+    const src = creationSources(rows);
+    const docN = new Map(src.docs.map(doc => [Number(doc.stagedId), doc.n]));
+    return {
+        src,
+        documentIdOf: (n) => (src.docs[n - 1] ? Number(src.docs[n - 1].stagedId) : null),
+        // A node with no kept parts was written by a run that could not use these maps, or on another copy.
+        sectionsOf: (nodeId) => kept.parts[nodeId]?.filter(id => src.byId.has(id)) ?? partsInRanges(src, docN, nodeId),
+        asBefore: true,
     };
-    return { src, documentIdOf, sectionsOf };
 }
 
 const insertNodeStmt = db.prepare(`
@@ -479,9 +533,10 @@ export async function writeSections(ctx, catIdx, category) {
  * sections, topics[]>`, saving a round trip per section. Not tried for one
  * section or an unusually wide phase (truncation risk); any section it misses
  * gets its own call in `writeTopics`. Null when not tried; an empty map when
- * nothing could be placed.
+ * nothing could be placed. `written`: the phase's sections that have topics
+ * already (`{ title, topics: title[] }`), named so they are not written again.
  */
-export async function batchTopics(ctx, catIdx, category, elements) {
+export async function batchTopics(ctx, catIdx, category, elements, written = []) {
     if (elements.length < BATCH_MIN || elements.length > BATCH_MAX) return null;
     let batchedSubs = new Map();
     const { send, src, signal } = ctx;
@@ -499,7 +554,7 @@ export async function batchTopics(ctx, catIdx, category, elements) {
         const batchPrompt = AI_PROMPTS.generate_sub_elements_batch(
             ctx.name, ctx.projectSummary, ctx.description || '',
             category.title, category.description, elements,
-            { lang: ctx.lang, sources: topicsBlock(src, elements), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx) }
+            { lang: ctx.lang, sources: topicsBlock(src, elements), size: shapeOf(ctx), earlier: earlierSections(ctx, catIdx), written }
         );
         ctx.startCall('topics_batch');
         // A timeout is asked again before the per-topic fallback, which costs
@@ -648,6 +703,9 @@ export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }
         message: `Finding resources for ${topic.title}...`,
         messageKey: 'Finding links for "{{title}}"…',
         params: { title: topic.title },
+        categoryIndex: catIdx,
+        elementIndex: elIdx,
+        subElementIndex: seIdx,
         currentSubElement: topic.title,
         currentElement: element.title,
         currentCategory: category.title,
@@ -661,12 +719,12 @@ export async function linkTopic(ctx, { catIdx, elIdx, seIdx, category, element }
         if (curate) {
             ctx.startCall('links');
             if (plan.queries === undefined) {
-                plan.queries = await planQueries(element.title, plan.topics, signal, ctx.lang, ctx.name);
+                plan.queries = await planQueries(element.title, plan.topics, signal, ctx.lang, ctx.name, ctx.description);
             }
             resources = await findLinks(
                 ctx.name, category.title, element.title,
                 topic.title, topic.description,
-                signal, ctx.projectSummary, ctx.lang,
+                signal, ctx.description, ctx.lang,
                 plan.queries?.[seIdx] ?? null, answered
             );
             // Timed even when it found nothing: a search that comes back

@@ -56,7 +56,7 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 // The exporter reads through the live_* views (server/database.js), so a
 // hand-made schema carries the soft-delete column and the views too.
 const LIVE = ['projects', 'nodes', 'flashcards'].map(t =>
-    `ALTER TABLE ${t} ADD COLUMN deleted_at TEXT; CREATE VIEW live_${t} AS SELECT * FROM ${t} WHERE deleted_at IS NULL;`).join('\n');
+    `ALTER TABLE ${t} ADD COLUMN deleted_at TEXT; ALTER TABLE ${t} ADD COLUMN deleted_by TEXT; CREATE VIEW live_${t} AS SELECT * FROM ${t} WHERE deleted_at IS NULL;`).join('\n');
 
 // ---------------------------------------------------------------------------
 // 1. Text conversion — the plain-text/HTML boundary
@@ -117,6 +117,7 @@ eq(mediaTags([{ kind: 'image', name: 'cat.jpg' }]), '<img src="cat.jpg">', 'imag
 eq(mediaTags([{ kind: 'audio', name: 'a.mp3' }]), '[sound:a.mp3]', 'sound tag');
 eq(mediaTags([{ kind: 'image', name: 'c.jpg' }, { kind: 'audio', name: 'a.mp3' }]),
     '[sound:a.mp3]<img src="c.jpg">', 'audio is emitted before the picture, as on the card');
+eq(mediaTags([{ kind: 'image', name: 'c.jpg', hash: 'h' }], undefined, [{ hash: 'h' }]), '<img class="again" src="c.jpg">', 'a picture on both sides is shown once');
 eq(mediaTags([]), '', 'no media, no tags');
 eq(mediaTags(null), '', 'null media is safe');
 eq(mediaTags([{ kind: 'image' }]), '', 'a nameless entry emits nothing');
@@ -310,11 +311,11 @@ try {
     const scratch = new Database(dbFile);
     scratch.exec(`
         CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE nodes (id INTEGER PRIMARY KEY, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
         CREATE TABLE flashcards (
             id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT,
             media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT,
-            next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT
+            next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT, cover_set TEXT, covers TEXT
         );
         ${LIVE}
         INSERT INTO projects (id, name) VALUES (1, 'Round Trip');
@@ -413,8 +414,8 @@ try {
     const empty = new Database(join(work, 'empty.db'));
     empty.exec(`
         CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE nodes (id INTEGER PRIMARY KEY, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
-        CREATE TABLE flashcards (id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT, media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT, next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, uuid TEXT, project_id INTEGER, parent_id INTEGER, title TEXT, is_note INTEGER DEFAULT 0);
+        CREATE TABLE flashcards (id INTEGER PRIMARY KEY, node_id INTEGER, front TEXT, back TEXT, extra TEXT, media TEXT, ease_factor REAL, last_interval INTEGER, last_reviewed TEXT, next_review TEXT, review_count INTEGER, lapses INTEGER, photo_uuid TEXT, cover_set TEXT, covers TEXT);
         ${LIVE}
         INSERT INTO projects (id, name) VALUES (2, 'Nothing Here');
     `);

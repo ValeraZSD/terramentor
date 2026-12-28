@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ExternalLink, FolderOpen, Loader2 } from 'lucide-react';
+import { ExternalLink, FolderOpen } from 'lucide-react';
 import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
 import { desktopApi } from '../../desktopApi';
@@ -10,6 +10,7 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSyncState';
 import { uiLocale } from '../../utils/locale';
 import { settingTargetId } from '../../utils/settingTarget';
+import { goesToOf, hostOf, OUR_HOST, OUR_ORIGIN } from '../../utils/syncHost';
 import Modal from '../Modal';
 import QrCode from '../QrCode';
 import Switch from '../ui/Switch';
@@ -19,6 +20,7 @@ import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import SyncComputers from './SyncComputers';
+import { CopyRow, REPLACED_AT_THE_END } from './SyncCopy';
 import { StateRow } from './SettingsParts';
 import SyncKeptList from './SyncKeptList';
 import type { SyncBeginRefusal, SyncLibraryCounts, SyncState } from '../../types';
@@ -74,8 +76,10 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     // With two libraries and the question open, nothing is being copied yet.
     const firstCopy = phase === 'choose' ? null : state.firstCopy;
     const locale = uiLocale();
-    const defaultHost = hostOf(state.defaultMaster ?? '') ?? 'learn.terramentor.com';
+    const defaultHost = hostOf(state.defaultMaster ?? '') ?? OUR_HOST;
     const typedHost = hostOf(address);
+    // Where the copy would go: the default only while no address is typed, and null for one that cannot be read.
+    const goesTo = goesToOf(address, state);
     const host = state.connection?.host ?? state.handover?.host ?? typedHost ?? defaultHost;
     const press = state.mayPress;
     const canConnect = state.onComputer && press;
@@ -147,7 +151,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         <div id={hintId}>
                             {/* First: under the pitch and the server fold, it was missed. */}
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
-                            <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            <p>{t("Your library online at {{host}}: open it on your phone or in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            {/* Before the first press: where the copy is, and for our own site when we open it, as its
+                                privacy policy promises. "We can read it" read as a threat, with the when beside it too.
+                                Nothing is said of an address that cannot be read: no copy goes anywhere. */}
+                            <WhoCanRead origin={goesTo} host={typedHost ?? defaultHost} className="mt-1" />
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")
@@ -229,7 +237,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         onNow={() => void syncNow()} onConnect={() => void connect()} canConnect={canConnect}
                         onUpdates={() => navigate('/settings#library')}
                         problem={phase === 'removed' && pending !== 'connect'
-                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again /> : null} />
+                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again={RETURN_AGAIN_TEXT} /> : null} />
                 )}
 
                 {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
@@ -390,10 +398,19 @@ const RETURN_AGAIN_TEXT: Record<string, string> = {
     'refused': k("The server did not accept this computer. Press Connect again."),
 };
 
-/** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
-function ConnectProblem({ refusal, error, host, again = false }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string; again?: boolean }) {
+/** Where the copy online is kept and when we open it, said before anything goes there: `origin`, null for an address that cannot be read. */
+export function WhoCanRead({ origin, host, className }: { origin: string | null; host: string; className?: string }) {
     const { t } = useTranslation();
-    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? (again && RETURN_AGAIN_TEXT[error]) || RETURN_TEXT[error] : null;
+    if (!origin) return null;
+    return <p className={className}>{origin === OUR_ORIGIN
+        ? t("Your online copy is kept on our server in Germany. We never open it unless you ask us for help or the law requires it.")
+        : t("Your online copy is kept on {{host}}, by whoever runs that server.", { host })}</p>;
+}
+
+/** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
+export function ConnectProblem({ refusal, error, host, again }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string; again?: Record<string, string> }) {
+    const { t } = useTranslation();
+    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? again?.[error] || RETURN_TEXT[error] : null;
     if (!text) return null;
     return <p role="status" className="mb-2 font-medium text-warning">{t(text, { host })}</p>;
 }
@@ -457,36 +474,6 @@ function Counts({ counts }: { counts: SyncLibraryCounts }) {
     ];
     if (counts.files) parts.push(t("{{count}} files", { count: counts.files }));
     return <>{parts.map((p, i) => <span key={i}>{i > 0 && ' · '}<span className="whitespace-nowrap">{p}</span></span>)}</>;
-}
-
-const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
-
-function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
-    const { t } = useTranslation();
-    const up = copy.way === 'up';
-    const done = up ? copy.up.total - copy.up.left : copy.down.done;
-    const total = up ? copy.up.total : copy.down.total;
-    const label = up ? t("Putting your library online") : t("Copying your library to this computer");
-    // A share, not "40 of 100 items": nobody knew what an item was. Rounded
-    // down, so it never reads 100% while the last rows still go.
-    const percent = total > 0 ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(Math.floor((done / total) * 100) / 100) : null;
-    return (
-        <div className="px-4 py-3">
-            <div role="status">
-            <p className="font-medium text-strong">{label}</p>
-            {/* The bar counts rows. How far the files are is not known: a full
-                bar over them read as done, or as stuck. */}
-            {!copy.files && <ProgressBar className="mt-2" value={done} max={Math.max(total, 1)} unknown={total === 0} minVisible={3} label={label} />}
-            <p className="mt-1.5 text-help text-muted">
-                {copy.files && <Loader2 className="me-1.5 inline h-4 w-4 animate-spin align-text-bottom motion-off:animate-none" aria-hidden="true" />}
-                {copy.files ? t("Copying the files…") : percent ? t("{{percent}} done", { percent }) : t("Starting…")}
-                {!copy.replacing && <>{' · '}{t("You can keep using Terramentor meanwhile.")}</>}
-            </p>
-            </div>
-            {/* Outside the live part: read out again at every percent otherwise. */}
-            {copy.replacing && <SettingNote className="mt-1">{t(REPLACED_AT_THE_END)}</SettingNote>}
-        </div>
-    );
 }
 
 function StatusRow({ state, host, locale, press, pending, canConnect, onNow, onConnect, onUpdates, problem }: {
@@ -740,12 +727,6 @@ function BackupRow({ backup, locale, onComputer }: { backup: { file: string; at:
 }
 
 // ---- words for times and sizes -------------------------------------------------------
-
-function hostOf(address: string): string | null {
-    const raw = address.trim();
-    if (!raw) return null;
-    try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`).host || null; } catch { return null; }
-}
 
 /** "just now", "3 minutes ago", "yesterday", in the app's language. */
 function ago(at: number, locale: string, t: (key: string) => string): string {

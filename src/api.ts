@@ -1,3 +1,5 @@
+import type { TimeLeft } from '../server/timeLeft.js';
+import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
@@ -12,17 +14,22 @@ import { readSse } from './utils/sse';
 import type { WaitingAnswer } from './offline/answerStore';
 import { readServerClock } from './offline/serverClock';
 import { noteTopic } from './offline/topicNames';
-import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
+import { noteSource } from './offline/fromDevice';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import type { Cover, FoundLabel, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
+import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
+import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
+import type { Citation, OpenedPassage } from './types';
 
 const BASE = '/api';
 
@@ -47,7 +54,15 @@ export function setReauthHandler(fn: (() => Promise<ReauthAnswer>) | null) {
     onReauthRequired = fn;
 }
 
+// Told of every such reply, whoever handles it: what this device keeps of the
+// courses is shut (src/offline/courses.ts).
+let onSignedOut: (() => void) | null = null;
+export function setSignedOutHandler(fn: () => void) {
+    onSignedOut = fn;
+}
+
 function authRequired(body: Record<string, unknown> | null | undefined) {
+    onSignedOut?.();
     // A client extension may take a signed-out answer elsewhere (src/clientExtension.ts).
     if (clientExtension.onSignedOut?.(body ?? {}) === true) return;
     onAuthRequired?.();
@@ -73,12 +88,22 @@ function clientTimeZone(): string | undefined {
 }
 
 /**
+ * Answers a read from a course kept on this device when the computer does not
+ * (src/offline/deviceReplies.ts registers it). Null: not one it could answer.
+ */
+type DeviceReplies = (url: string, init: RequestInit & { headers: Headers }, network: (signal?: AbortSignal) => Promise<Response>) => Promise<Response> | null;
+let onDevice: DeviceReplies | null = null;
+export function setDeviceReplies(fn: DeviceReplies | null) {
+    onDevice = fn;
+}
+
+/**
  * `fetch` for this app's API, carrying the device's zone (server/studyDay.js):
  * a phone in another zone than the desktop is served its own day. Headers the
  * caller passes are kept as passed; a FormData body still gets no
  * Content-Type, so the browser writes its boundary.
  */
-function apiFetch(url: string, init: RequestInit = {}, background = false): Promise<Response> {
+function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, background = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const zone = clientTimeZone();
     if (zone && !headers.has('X-Time-Zone')) headers.set('X-Time-Zone', zone);
@@ -86,24 +111,28 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // which decides when to say the computer cannot be reached. A request the
     // caller (or our own timeout) aborted is not a silence here: `sendRequest`
     // reports its timeouts itself, and a caller's abort says nothing.
-    return fetch(url, { ...init, headers }).then(
+    const network = (signal = init.signal) => fetch(url, { ...init, headers, signal }).then(
         (res) => {
             if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
         (err) => {
-            if (!init.signal?.aborted) {
+            if (!signal?.aborted) {
                 noteNoAnswer(undefined, background);
                 markUnreached(err, background);
             }
             throw err;
         },
     );
+    return (init.own ? null : onDevice?.(url, { ...init, headers }, network)) ?? network();
 }
 
-/** `seen`: called with the head of the server's reply, whatever its status and before its body. */
-type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void };
+/**
+ * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself.
+ * `own`: only the computer's word will do, not that of a course kept on this device.
+ */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown>; own?: boolean };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
@@ -173,7 +202,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
 
         let body: T;
         try {
-            body = await res.json();
+            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -186,7 +215,9 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             }
             throw err;
         }
-        noteEvidenceWrite(url, options?.method);
+        noteEvidenceWrite(url, options);
+        // Back while this device's reply was being read: no screen would ask the computer any more.
+        if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
     } finally {
         clearTimeout(timeoutId);
@@ -199,13 +230,15 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
  * answer given beside it shows without reopening the topic. A placement
  * probe's finish applies its seeds and a DELETE of the placement withdraws them.
  */
-const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
+const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|covered-pictures\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
+/** The event's detail, where this page wrote it: what was sent, and where. */
+export interface EvidenceWrite { path: string; body?: unknown }
 
 /** After a successful write: tell the evidence readers if it was evidence. */
-function noteEvidenceWrite(url: string, method?: string) {
-    const m = method?.toUpperCase();
-    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+function noteEvidenceWrite(url: string, options?: RequestInit) {
+    const m = options?.method?.toUpperCase();
+    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new CustomEvent<EvidenceWrite>(EVIDENCE_CHANGED, { detail: { path: url, body: options?.body } }));
 }
 
 /** How far a quiz being written and checked is, in questions. */
@@ -229,6 +262,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;
@@ -612,13 +647,20 @@ export interface CreationTrack {
     topicsTotal: number | null;
     topicsExact: boolean;
     linksOn: boolean;
-    /** Milliseconds left, or null while the run cannot yet say (never a guess). */
+    /** The number of topics to say: rounded and calm until it is exact. */
+    topicsAbout: { n: number; exact: boolean } | null;
+    /** The raw estimate, or null while the run cannot yet say (never a guess). It jumps; show `left`. */
     etaMs: number | null;
     /** What is left after the call in flight — a countdown never dips under it. */
     etaFloorMs: number | null;
+    /** What a person is shown: read with `leftAt`, `noteAt`, `lateAt` (server/timeLeft.js). Null while estimating. */
+    left: TimeLeft | null;
     etaMeasured: boolean;
-    fraction: number | null;
+    /** The part of the topics written, for the bar; never goes back. */
+    share: number | null;
     activeMs: number;
+    /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
+    carriedOn?: boolean;
     at: number;
 }
 
@@ -650,7 +692,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null; citations?: Citation[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -824,6 +866,7 @@ async function* streamChatSse(
                 settingsBefore: json.settingsBefore ?? null,
                 // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
                 photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
+                citations: Array.isArray(json.citations) ? json.citations as Citation[] : null,
             });
             return;
         }
@@ -917,6 +960,42 @@ function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
+
+/** What the cover editor saves: the drawing, and what every card of the picture shares. */
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string; /** The one the edit was made on: a save on an older one is refused. */ revision?: string }
+/** A picture with covered parts and the card each part has. */
+export interface CoverSet extends CoverSetEdit {
+    set: string;
+    cardId: number;
+    nodeId: number;
+    projectId: number;
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
+    cards: { id: number; n: number; name: string; reviews: number }[];
+    /** The highest number the picture ever gave a part, removed ones included. */
+    highest: number;
+}
+
+/** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
+export interface FoundPicture {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    /** The archive's name. */
+    source: string;
+    credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
+    /** The topic has cards from it already. */
+    used: boolean;
+}
 
 export const api = {
     /** Selectable study languages. Served from server/language.js so the catalog
@@ -1100,7 +1179,34 @@ export const api = {
         for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as LiveEvent;
     },
 
-    getSettings: () => request<Record<string, string>>('/settings'),
+    /** Talking with the tutor (Labs): its switch, whether a Gemini key is saved, the talk running. */
+    talkStatus: () => request<TalkStatus>('/talk'),
+    /** Waits for the engine to be ready, so longer than a plain call. Letting go of it calls the start off. */
+    talkStart: (about: { nodeId: number } | { feedItemId: number }, conversationId: number | null, signal: AbortSignal, page: LearnerPage | null) =>
+        request<TalkShown>('/talk', { method: 'POST', body: JSON.stringify({ ...about, conversationId, page }), timeout: 45000, signal }),
+    /** The learner went to another page while the talk goes on. */
+    talkPage: (id: string, page: LearnerPage) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/page`, { method: 'POST', body: JSON.stringify({ page }) }),
+    /** `keepalive`: the end sent as the page goes away outlives the page. `heard`, here and below: how much of
+     *  the tutor's voice the page has played, in ms; null when it cannot tell. */
+    talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false, heard: number | null = null) =>
+        request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ heard }), keepalive }),
+    /** Ends the talk another page or device runs: the one the `busy` answer named, not one begun since. */
+    talkEndRunning: (talk: number | null) => request<{ ok: true }>('/talk/end', { method: 'POST', body: JSON.stringify({ talk }) }),
+    talkStop: (id: string, heard: number | null) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ heard }) }),
+    /** A turn typed instead of said. */
+    talkSay: (id: string, text: string, heard: number | null) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text, heard }) }),
+    /** Microphone sound (16 kHz 16-bit) captured in `epoch`; a lost piece is not sent again. */
+    talkAudio: (id: string, pcm: ArrayBuffer, epoch: number, signal?: AbortSignal, heard: number | null = null) =>
+        apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/audio?e=${epoch}${heard === null ? '' : `&h=${heard}`}`, { method: 'POST', body: pcm, signal, headers: { 'Content-Type': 'application/octet-stream' } }, true),
+    /** The talk's events, as `liveEvents` reads the screen teacher's. */
+    talkEvents: async function* (id: string, signal: AbortSignal, { onBytes }: { onBytes?: () => void } = {}): AsyncGenerator<TalkEvent> {
+        const res = await apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/events`, { signal }, true);
+        if (!res.ok || !res.body) throw Object.assign(new Error(`API error: ${res.status}`), { status: res.status });
+        for await (const json of readSse(res.body, { signal, endOnAbort: true, staleMs: LIVE_STALE_MS, onBytes })) yield json as TalkEvent;
+    },
+
+    /** As the computer has them: a form filled from an older copy would save that copy. `here`: a downloaded course's will do. */
+    getSettings: ({ here = false } = {}) => request<Record<string, string>>('/settings', { own: !here }),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
 
@@ -1226,7 +1332,23 @@ export const api = {
     // server only assembles the prompt text and, later, merges the reply the
     // learner brings back.
     /** The study week and pace a new course with a deadline is sized with. */
-    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null }>('/pace/new-course'),
+    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null; daysOff: { first: string; last: string }[] }>('/pace/new-course'),
+
+    // Days off, and the reviews shared out after days away (server/routes/breaks.js).
+    // Every write answers with the whole view.
+    getBreaks: () => request<BreaksData>('/breaks'),
+    previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
+    /** `without`: ids taken out in the same write. With no dates, only that. */
+    addDaysOff: (first?: string, last?: string, without?: number[]) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last, without }) }),
+    /** `whole`: Undo. Otherwise the days of it that passed stay days off. */
+    removeDaysOff: (id: number, whole = false) => request<BreaksData>(`/breaks/${id}${whole ? '?whole=1' : ''}`, { method: 'DELETE' }),
+    endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),
+    studyOnDayOff: (id: number) => request<BreaksData>(`/breaks/${id}/study`, { method: 'POST' }),
+    previewSpread: (days: number) => request<CatchUpChoice | null>(`/breaks/spread?days=${days}`),
+    spreadReviews: (days: number) => request<BreaksData>('/breaks/spread', { method: 'POST', body: JSON.stringify({ days }) }),
+    /** Back to the plan stored before (`to`), while `from` is still the one in force. */
+    undoSpread: (from: string, to: string) => request<BreaksData>('/breaks/spread/undo', { method: 'POST', body: JSON.stringify({ from, to }) }),
+    reviewMoreToday: () => request<BreaksData>('/breaks/more', { method: 'POST' }),
     outlineBrief: (fields: OutlineBriefFields) =>
         request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
     authoringPhases: (projectId: number) =>
@@ -1262,8 +1384,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -1346,6 +1468,10 @@ export const api = {
     /** Is this project finished, and what did finishing it take? */
     getProjectCompletion: (projectId: number) =>
         request<ProjectCompletion>(`/projects/${projectId}/completion`),
+
+    /** The course as a dated walk, for the globe on that screen. */
+    getCompletionScene: (projectId: number) =>
+        request<CompletionScene>(`/projects/${projectId}/completion/scene`),
 
     /** "I have seen the summary." Does NOT change the project's status — moving
      *  it to Completed is a separate decision, made with a separate button. */
@@ -1704,7 +1830,13 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{
+            size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[];
+            /** The smallest check the server judges; an older one does not say. */
+            minQuestions?: number;
+            /** Drawn on this device: so many of the bank only the computer can mark, and they are left out. */
+            needsComputer?: number;
+        }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 
@@ -1758,6 +1890,23 @@ export const api = {
     /** `false` brings the checklist back (the Undo on its dismissal). */
     dismissOnboarding: (dismissed = true) =>
         request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
+
+    /**
+     * A card the learner wrote, with its files, in one request. `existed`: the
+     * topic had this very card already. Rejects with `same`, the card that is
+     * there, when only the answer differs; `again` adds it all the same.
+     */
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(card));
+        for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        if (res.ok) return res.json();
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
+        throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
+    },
 
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
@@ -1875,6 +2024,14 @@ export const api = {
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
+
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
 
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {
@@ -2240,6 +2397,45 @@ export const api = {
 
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
 
+    // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
+    /** `attempt` names the picture on the page, so a save sent again makes no second set. */
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number; removedIds?: number[] }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { status: res.status });
+        }
+        return res.json();
+    },
+    findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+    foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
+    foundPicture: async (id: string): Promise<Blob> => {
+        const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
+        if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
+        return res.blob();
+    },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    /** The labels of a picture, found on this machine (server/labelFinder.js). */
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const form = new FormData();
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
+        return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
+    updateCoverSet: (cardId: number, data: CoverSetEdit) =>
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
+
     // Documents
     uploadDocument: (data: { nodeId?: number; projectId?: number; title: string; content: string; fileType?: string }) =>
         request<{ id: number; chunks: number }>('/documents', {
@@ -2331,6 +2527,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2376,6 +2575,9 @@ export const api = {
         for (const e of entries) q.append('entry', e);
         return request<CitedDocument[]>(`/documents/cited?${q}`);
     },
+    // The document a citation points at, open at its words.
+    openPassage: ({ doc, from = 0, to, text = '', begins = '' }: Citation) =>
+        request<OpenedPassage>('/documents/passage', { method: 'POST', body: JSON.stringify({ doc, from, to, text, begins }) }),
 
     deleteDocument: (id: number) => request<{ success: boolean }>(`/documents/${id}`, { method: 'DELETE' }),
 
@@ -2420,6 +2622,13 @@ export const api = {
             seen: (res) => said(res.headers.get('X-Answer-Outcome')),
             keepalive,
         }),
+    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
+    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
+        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+            headers: tag ? { 'If-None-Match': tag } : {},
+            timeout: 120_000,
+            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+        }).catch((err) => { if (err?.status === 304) return null; throw err; }),
     /** The build on the server's disk, and which late answers it can date. */
     getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
 
@@ -2533,14 +2742,18 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
     // Name a region by hand, or hand it back to the map. Addressed by the
-    // region's member-set signature, because a region has no id that survives a
-    // rebuild. Both invalidate the atlas server-side, so the next load draws it.
+    // region's signature, which it keeps while it grows. Both invalidate the
+    // atlas server-side, so the next load draws it.
     renameAtlasRegion: (signature: string, label: string, size?: number) =>
         request<{ label: string; labelSource: 'user' }>(`/atlas/regions/${signature}/name`, {
             method: 'PUT',
@@ -2622,6 +2835,10 @@ export const api = {
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
 
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
+
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
     // the learner said they do not know, and `text` is empty).
@@ -2684,7 +2901,7 @@ export const api = {
             throw new Error(msg);
         }
         const graded = await res.json();
-        noteEvidenceWrite(`/paper/${feedItemId}/grade`, 'POST');
+        noteEvidenceWrite(`/paper/${feedItemId}/grade`, { method: 'POST' });
         return graded;
     },
 

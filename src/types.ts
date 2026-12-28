@@ -9,6 +9,8 @@ export type DeckCardState = 'new' | 'learning' | 'young' | 'mature';
 export interface DeckStage {
     nodeId: number;
     title: string;
+    /** False for a deck with decks under it: no new card goes there. */
+    leaf: boolean;
     description: string;
     parentTitle: string | null;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
@@ -48,8 +50,9 @@ export interface DeckData {
     /** The recall target its cards are scheduled for (`getRetention`), not observed recall. */
     desiredRetention: number;
     /** A deck made from a word list, while words still wait for a meaning
-     *  (`words`, not cards yet) or cards for a sentence (`sentences`). */
-    wordList?: { words: number; sentences: number; running: boolean; held: boolean; modelReady: boolean };
+     *  (`words`, not cards yet) or cards for a sentence (`sentences`), or
+     *  while its words are still to be chosen (`choosing`). */
+    wordList?: { words: number; sentences: number; running: boolean; held: boolean; choosing?: boolean; modelReady: boolean };
 }
 
 /** GET /api/projects/:id/deck/retention-forecast: answers a day each target would ask for. */
@@ -143,6 +146,9 @@ export interface Project {
      *  complete, so the leaf-status counters read 0% forever. */
     card_count?: number;
     seen_card_count?: number;
+    /** 1 while a word list of it waits for words or meanings: with no card yet
+     *  it is a deck all the same (`cardsOrWaiting`). */
+    list_waiting?: number;
     schedule?: ScheduleSummary;
     due_flashcard_count?: number;
     insights?: string | null;
@@ -545,6 +551,8 @@ export interface AssistantCheck {
     reason: string | null;
     /** A link whose page nobody has pressed Save on yet: a preview opens no page. */
     unopened?: boolean;
+    /** Not checked because no model is connected: the app says that in its own language. */
+    noModel?: boolean;
     detail?: { url?: string; title?: string | null; answer?: string; status?: number };
 }
 
@@ -586,7 +594,32 @@ interface OutlineEditRecord extends AssistantEditRecordBase {
     after: { steps?: OutlineStep[] };
 }
 
-export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord;
+/** What became of the deck a word list was made into (server/assistantEdits.js). */
+export interface AssistantWordListState {
+    /** The deck is still there. */
+    live: boolean;
+    cards: number;
+    /** Words with no card yet; while `choosing`, how many were asked for. */
+    words: number;
+    running: boolean;
+    /** It waits for the learner: stopped by them, or asked for too often. */
+    held: boolean;
+    /** Its words are not chosen yet; neither running nor held, choosing them failed. */
+    choosing: boolean;
+    /** Why the app took the empty deck away again: the learner has every word,
+     *  no word could be used, or they stopped it. */
+    ended?: 'owned' | 'none' | 'stopped';
+}
+
+/** A word list made into a deck: `targetId` is the deck. */
+interface WordListEditRecord extends AssistantEditRecordBase {
+    kind: 'word_list';
+    before: Record<string, string | number | null>;
+    after: Record<string, string | number>;
+    list: AssistantWordListState;
+}
+
+export type AssistantEditRecord = FieldEditRecord | OutlineEditRecord | WordListEditRecord;
 
 /** A place in a course's outline as a step names it; `new` = a section the same block makes. */
 export interface OutlinePlace { id: number | null; title: string; new?: boolean }
@@ -719,7 +752,59 @@ export interface ChatMessage {
     asked_with?: ModelIdentity | null;
     /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
     photos?: ChatPhoto[];
+    /** The sentences this answer took from a source (assistant turns only). Null for a
+     *  turn that cited nothing, and for every turn written before the column existed. */
+    citations?: Citation[] | null;
     created_at: string;
+}
+
+/**
+ * A sentence of an answer or a lesson and the words of the source that support
+ * it, kept when it was written (server/passageLinks.js `citationsFor`).
+ */
+export interface Citation {
+    /** The last words before the mark, exactly as stored: where its number goes. */
+    near: string;
+    /** Which copy of those words, from 0, where the text says them more than once; for a mark inside a block (a side-by-side card), which copy inside one, from -1 down. */
+    nth?: number;
+    /** Which entry of the Sources line it is, from 0. The number shown is one more. */
+    entry: number;
+    /** The library document, by uuid, and where the words stood in its text. */
+    doc?: string;
+    from?: number;
+    to?: number;
+    /** Or the web page. */
+    url?: string;
+    /** The words. Absent when they were not found: `from`–`to` is then the sentence closest to them, or the whole part the model was given. */
+    text?: string;
+    /** How that part starts, to tell it from what a changed file has there now. As long as `from`–`to`: all of it. */
+    begins?: string;
+    /** The marked sentence, kept when the words were not found: it is what the reader has to check. */
+    said?: string;
+}
+
+/** A cited document open at its words (server/passageLinks.js `openPassage`). */
+export type OpenedPassage = { status: 'missing' } | OpenedDocument;
+export interface OpenedDocument {
+    /** The words are at `start`–`end`; were never found (`start` is where the part begins); or are not in the text any more. */
+    status: 'found' | 'part' | 'changed';
+    id: number;
+    title: string;
+    page: number | null;
+    original: boolean;
+    /** Where the text was read from on the web; `seconds` into a video. */
+    address: { url: string; seconds: number | null } | null;
+    /** It is an article read from the web, not a file or a video. */
+    webPage: boolean;
+    content: string;
+    cutBefore: boolean;
+    cutAfter: boolean;
+    start: number;
+    end: number;
+    /** Of a part that is one sentence: where it ends now, whatever its line breaks. */
+    beginsTo?: number;
+    /** The page `content` opens inside, for a PDF. */
+    firstPage: number | null;
 }
 
 /**
@@ -1098,6 +1183,9 @@ export interface FeedCardCommon {
     nodeTitle: string;
 }
 
+/** The learner's word on how well a lesson part was explained (`server/lessonRatings.js`). */
+export type LessonRating = 'good' | 'not_good';
+
 export interface FeedLessonCard extends FeedCardCommon {
     kind: 'lesson';
     /** feed_items row id for generated lessons; null for degraded reading cards. */
@@ -1106,6 +1194,12 @@ export interface FeedLessonCard extends FeedCardCommon {
     partCount: number;
     partTitle: string | null;
     markdown: string;
+    /** The record of the text shown, which a rating is given on; absent when
+     *  no model wrote the part for this lesson (a topic's own Overview). */
+    lessonId?: number;
+    rating?: LessonRating | null;
+    /** The sentences it took from the course's sources. Absent when none, and on parts written before they were kept. */
+    citations?: Citation[];
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
@@ -1154,6 +1248,8 @@ export interface FeedRevisitCard extends FeedCardCommon {
     practice: number;
     /** A model is set up, so a lesson can be written. */
     canWrite: boolean;
+    /** From the course kept on this device: only the computer writes one. */
+    needsComputer?: boolean;
     /** A new version (or the first lesson) is being written now. */
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */
@@ -1194,6 +1290,9 @@ export interface TopicPhoto {
      *  does, where a label could give the answer away. */
     marks?: PhotoMark[];
 }
+
+/** What a picture's credit is written from. */
+export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
 export interface TopicPhotos {
@@ -1261,6 +1360,7 @@ export interface FeedReadPart {
     partTitle: string | null;
     readAt: string | null;
     markdown?: string;
+    citations?: Citation[];
 }
 
 export interface FeedQuestionCard extends FeedCardCommon {
@@ -1377,6 +1477,14 @@ export interface FeedPracticeCard extends FeedCardCommon {
     rubric: PaperRubricPoint[];
     /** Its worked solution was never confirmed, so a mark on it is practice only. */
     unchecked?: true;
+    /** What earlier photos of the work could not show; the rest is read and kept. */
+    unread?: PaperUnreadPoint[];
+}
+
+/** A rubric point a photo did not show legibly: `comment` says where on the page. */
+export interface PaperUnreadPoint {
+    id: string;
+    comment: string;
 }
 
 export interface PaperRubricResult extends PaperRubricPoint {
@@ -1396,7 +1504,7 @@ export interface PaperGrade {
 /** Result of POST /api/paper/:id/grade — see gradePaperAttempt in server/paper.js. */
 export type PaperGradeResponse =
     | { status: 'graded'; attemptId: number; imageHash: string; transcription: string; grade: PaperGrade; mastery: unknown; unproven?: true }
-    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string }
+    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string; messageKey?: string; unread?: PaperUnreadPoint[]; again?: boolean }
     | { status: 'no_vision'; reason: string }
     | { status: 'error'; imageHash?: string; transcription?: string; error: string };
 
@@ -1527,11 +1635,16 @@ export interface AnkiSample {
     /** The real pictures and clips, already in the blob store — a sample card
      *  renders exactly what the imported card will. */
     media: { front: CardMediaRef[]; back: CardMediaRef[] };
+    /** The card asks for a covered part of its picture (server/pictureCovers.js). */
+    covers?: import('./utils/covers').CardCovers;
 }
 
 export interface AnkiStats {
     notes: number;
     cards: number;
+    /** Cards that ask for a covered part of a picture: without the pictures they stay out. */
+    coverCards?: number;
+    coverPictures?: number;
     skipped: number;
     withImages: number;
     withSounds: number;
@@ -1559,6 +1672,8 @@ export interface AnkiStats {
      *  server with the same function that will do the cutting — the client must
      *  never carry a second copy of that rule. 0 or 1 = the deck stays whole. */
     decks: { name: string; count: number; stages?: number }[];
+    /** What comes when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
+    withoutPictures?: Pick<AnkiStats, 'cards' | 'decks' | 'links' | 'skipped' | 'skipReasons'>;
     noteTypes: { name: string; count: number }[];
     /** reason -> how many notes were dropped for it. Never hidden. */
     skipReasons: Record<string, number>;
@@ -1609,6 +1724,8 @@ export interface FeedNoticeCard {
     key: string;
     kind: 'notice';
     message: string;
+    /** Said by this device of itself (`src/offline/engine/across.js`): no longer so once the computer is back. */
+    away?: true;
 }
 
 /**
@@ -1743,13 +1860,13 @@ export interface TodayActivity {
     events: TodayActivityEvent[];
     /** Events beyond the payload cap, so the dialog can say "and N more". */
     truncated: number;
-    /** What the study clock counted on this day, and the seven days up to it. */
+    /** What the study clock counted on this day, and the seven days up to it. Null from a downloaded course, which has not all of it. */
     time: {
         totalMs: number;
         byActivity: StudyTimeByActivity;
         topics: StudyTimeTopic[];
         week: { day: string; ms: number }[];
-    };
+    } | null;
 }
 
 /** One topic's share of a day (server/studyTime.js `dayStudyTime`). */
@@ -1799,9 +1916,12 @@ export interface ProjectStudyTime {
 
 export interface FeedHeaderData {
     date: string;
-    stats: FeedStats;
+    /** Null from a device that holds only some of the courses (src/offline/engine/across.js): its numbers would be smaller ones in the same words. */
+    stats: FeedStats | null;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
+    /** Today has a card about a day off or a catch-up, which `/api/breaks` draws. */
+    away?: boolean;
 }
 
 // ---- Atlas (GET /api/atlas — server/atlas.js) --------------------------------
@@ -1894,8 +2014,8 @@ export interface AtlasRegion {
     /** What the medoid rule would have said, so a written name is auditable. */
     medoidLabel: string;
     /**
-     * The region's stable identity: a hash of its member set. A region has no
-     * id of its own (indices renumber on every rebuild), so this is what a
+     * The region's stable identity: a hash of the topics it started with, kept
+     * while it grows. Indices renumber on every rebuild, so this is what a
      * rename addresses.
      */
     signature: string;
@@ -2087,6 +2207,21 @@ export interface FeedResponse {
     lessonWrites?: Record<number, LessonWrite>;
     /** On the home and course streams: what comes next at each course's `reviews` marker, on this page or held. */
     courseNext?: Record<number, CourseNext>;
+    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. At the end of a course's stream: the same for its first topic with cards waiting. */
+    topicCards?: TopicCards | null;
+}
+
+/** The cards of the topic being studied (`topicCardsLeft`, server/feed.js). */
+export interface TopicCards {
+    /** The topics they belong to: one, or a section's. */
+    nodeIds: number[];
+    total: number;
+    /** New or due now, and not on the page. */
+    waiting: number;
+    /** The cards answered Again today. */
+    missed: number[];
+    /** On a course's stream: the topic's name. */
+    title?: string;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -2246,6 +2381,8 @@ export interface Flashcard {
     /** The same card in every copy of the library; `id` is this database's own. */
     uuid?: string;
     node_id: number;
+    /** Its course, on a card from a session over several courses. */
+    project_id?: number;
     front: string;
     back: string;
     difficulty: number;
@@ -2273,6 +2410,12 @@ export interface Flashcard {
     learning_steps?: number | null;
     /** The topic photo a card was made from (server/photoCards.js); reported as that photo. */
     photo_uuid?: string | null;
+    /** Set on a card that asks for one covered part of a picture: the drawing and
+     *  the number it asks, as the JSON string the column holds
+     *  (server/pictureCovers.js `parseCovers`). `cover_set` is what the cards of
+     *  one picture share. */
+    covers?: string | null;
+    cover_set?: string | null;
     /** Supporting lines shown under the ANSWER — a reading, an example sentence,
      *  its translation. Newline-separated; never part of the answer itself. */
     extra?: string | null;
@@ -2527,6 +2670,12 @@ export interface AIStatus {
     chatReady?: boolean;
     /** The same for writing a course (the `courses` job). */
     coursesReady?: boolean;
+    /** False when a course started now would be refused: no model for it, none
+     *  that answers (`available` is the main model's alone), or an extension
+     *  holds every model back for now (a spent allowance). */
+    coursesNow?: boolean;
+    /** The same for a word list the assistant offers (the `questions` job writes it). */
+    wordsNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
@@ -3090,6 +3239,8 @@ export interface ProjectCompletion {
     complete: boolean;
     /** Already seen and dismissed. Stops the screen opening itself twice. */
     celebrated: boolean;
+    /** Opened up again after an earlier ending: this one gets the short film. */
+    again: boolean;
     project: {
         id: number;
         name: string;
@@ -3145,6 +3296,33 @@ export interface ProjectCompletion {
     } | null;
 }
 
+/**
+ * The walk through a finished course (`GET /api/projects/:id/completion/scene`),
+ * for the globe that ends it. Nothing in it is estimated: what nobody dated or
+ * timed is null.
+ */
+export interface CompletionScene {
+    /** In the order they were finished, the undated last. `order` is the place in the outline. */
+    topics: {
+        id: number;
+        title: string;
+        section: string | null;
+        sectionId: number | null;
+        order: number;
+        day: string | null;
+        ms: number | null;
+        skipped: boolean;
+    }[];
+    /** Section headings: they have land on the map but are not topics. */
+    headings: number[];
+    /** A deck's cards by the day they were first met, the undated first. Null for a course of topics. */
+    cards: { day: string | null; n: number }[] | null;
+    /** What a day's value counts: milliseconds studied, or things done. */
+    measure: 'time' | 'count';
+    /** Every calendar day from the first to the last, the days without study with 0 and, among things done, a day only read on with a sliver. */
+    days: { day: string; value: number }[];
+}
+
 /** One row of Recently deleted (GET /api/deleted, server/softDelete.js `listDeleted`). */
 export interface DeletedItem {
     table: 'projects' | 'nodes' | 'resources' | 'flashcards' | 'quizzes';
@@ -3158,6 +3336,8 @@ export interface DeletedItem {
     projectName: string | null;
     /** Rows that went with it and come back with it. */
     took: number;
+    /** The cards of one picture, deleted in one go: how many. */
+    cards?: number;
 }
 
 /** A device connected from Settings by scanning its QR code (server/devices.js). */
@@ -3213,6 +3393,8 @@ export interface SyncState {
     choice?: { question: number; here: SyncLibraryCounts; there: SyncLibraryCounts; replaced: boolean; arriving: boolean } | null;
     /** `replacing`: this computer's own library is still here, and goes once the copy is whole. `files`: the rows are done, stored files follow. */
     firstCopy?: { way: 'up' | 'down'; replacing?: boolean; files?: boolean; up: { left: number; total: number }; down: { done: number; total: number } } | null;
+    /** Connected, no course here, and the account not asked yet what it holds: its courses may still come. */
+    awaiting?: boolean;
     lastRound?: { at: number; sent: number; accepted: number; merged: number; refused: number; held: number; pulled: number; applied: number; waiting: number; filesUp: number; filesDown: number } | null;
     /** Rounds that brought rows from the account since the app started: moves whenever the library changed. */
     changes?: number;
