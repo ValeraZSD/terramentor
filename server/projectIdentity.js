@@ -161,18 +161,18 @@ export function withLearnerWords({ rewrite = '', typed = '', typedName = '', nam
 }
 
 /** @param {string|null|undefined} text */
-const sentences = (text) => String(text || '').split(/\n+|(?<=[.!?。！？])\s*/u).map(t => t.trim()).filter(Boolean);
+const sentences = (text) => String(text || '').split(/\n+|(?<=[.!?؟।۔])\s+|(?<=[。！？])/u).map(t => t.trim()).filter(Boolean);
 
 /**
  * The learner's own words in a course whose goal was edited: what they typed
  * at first (`asked`) and is still there, then what `goal` says that `was`, the
- * goal before the edit, did not. A sentence the app wrote stays the app's.
+ * text before the edit, did not. A sentence the app wrote stays the app's until
+ * its words are changed.
  */
 export function wordsAfterEdit({ goal = '', name = '', was = '', asked = '' }) {
-    const before = new Set(sentences(was));
     return [
         ...sentences(asked).filter(t => holds(`${name}\n${goal}`, t)),
-        ...sentences(goal).filter(t => !before.has(t)),
+        ...sentences(goal).filter(t => !holds(was, t)),
     ].join('\n');
 }
 

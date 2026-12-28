@@ -1296,7 +1296,11 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
         // Without a record of what the learner typed, nothing is left out.
         const asked = !kept ? '' : kept.goal === goal ? kept.asked || ''
-            : wordsAfterEdit({ goal, name: project.name, was: kept.goal, asked: kept.asked || '' });
+            : wordsAfterEdit({
+                goal, name: project.name, asked: kept.asked || '',
+                // With no goal the row's description was the summary's first words.
+                was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
+            });
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
