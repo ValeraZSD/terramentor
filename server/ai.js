@@ -885,6 +885,10 @@ function declinedReplyError(settings, shape, extra = {}) {
     );
 }
 
+/** The model that took a reply over, named by the app's own Anthropic wire
+ *  (anthropicWire.js). The same field from any other endpoint says nothing. */
+const answeredBy = (settings, json) => (wireOf(settings) === 'anthropic' && json?.answered_model) || '';
+
 async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
@@ -915,7 +919,8 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
     if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: base });
     const content = json?.choices?.[0]?.message?.content?.trim() || '';
     if (!content) throw emptyReplyError(settings, shape, { endpoint: base });
-    if (json.answered_model) onModel?.(json.answered_model);
+    const tookOver = answeredBy(settings, json);
+    if (tookOver) onModel?.(tookOver);
     return content;
 }
 
@@ -1055,7 +1060,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // body or USAGE_WAIT.ms, whichever is first (the first usage block ends it
     // there, unless the caller counts); elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
-    // whole), unless the caller aborted: that still throws.
+    // whole), unless the caller aborted: that still throws, but for a reply
+    // already declined, which stays declined.
     // Some wires (Gemini's) repeat the running usage on several chunks, before
     // and after the finish: the blocks are snapshots, so a caller that counts
     // tokens has the stream read to its end, and only the last block is told,
@@ -1083,7 +1089,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const read = reader.read();
         let timer;
         return Promise.race([
-            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            read.catch((e) => { if (signal?.aborted && finishReason !== DECLINED) throw e; return { done: true }; }),
             new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
         ]).finally(() => clearTimeout(timer));
     };
@@ -1125,8 +1131,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                               && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
                 noteUsage(json);
-                // The wire names the model that took the reply over (anthropicWire.js).
-                if (json.answered_model) onModel?.(json.answered_model);
+                const tookOver = answeredBy(settings, json);
+                if (tookOver) onModel?.(tookOver);
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -1152,8 +1158,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             }
         }
         tellUsageOnce();
-        signal?.throwIfAborted();
         if (finishReason === DECLINED) throw declinedReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
+        signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
     } finally {
@@ -1595,7 +1601,8 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
             const json = await res.json();
             const shape = readReplyShape(json);
             if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: baseUrl });
-            if (json?.answered_model) onModel?.(json.answered_model);
+            const tookOver = answeredBy(settings, json);
+            if (tookOver) onModel?.(tookOver);
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.

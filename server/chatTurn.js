@@ -423,9 +423,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // naming it: the model knows what it showed and never sees an id to copy.
     const photosShown = new Map(db.prepare('SELECT uuid, title, marks FROM chat_photos WHERE conversation_id = ?')
         .all(conversationId).map(r => [r.uuid, r]));
+    // A question the model declined is left out, its files with it: sent along,
+    // it gets the turns after it declined too.
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at, untyped, actions FROM chat_messages
-        WHERE conversation_id = ? AND id IS NOT ?
+        WHERE conversation_id = ? AND id IS NOT ? AND declined IS NULL
         ORDER BY created_at DESC, id DESC LIMIT 10
     `).all(conversationId, askedAgain).reverse()
         // A turn that only changed something wrote no words: it says what it did.
@@ -623,13 +625,13 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const changesMade = () => toolCalls.flatMap(c => c.change ?? []);
     let declined = false;
     const saveAssistant = () => {
+        if (declined) db.prepare('UPDATE chat_messages SET declined = 1 WHERE id = ?').run(userMessageId);
         // A turn that changed something happened, words or not.
         if (!fullResponse.trim() && !thinkingText.trim() && !changesMade().length) {
             // A question asked again is left as it was found, its files with
             // it: this retry did not write it, and the next one reuses it. One
-            // the model declined goes, or every later turn sends it again; with
-            // files it stays, since the panel no longer holds them to send again.
-            if (askedAgain && (!declined || keptFiles.length)) return null;
+            // the model declined stays too, marked (`declined`).
+            if (askedAgain || declined) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
@@ -668,6 +670,8 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 before ? JSON.stringify(before) : null,
                 finalCitations ? JSON.stringify(finalCitations) : null);
         const messageId = Number(info.lastInsertRowid);
+        // Declined once, answered now: a question like any other again.
+        if (askedAgain && !declined) db.prepare('UPDATE chat_messages SET declined = NULL WHERE id = ?').run(userMessageId);
         // A photo that cannot be kept is left out, its marker with it; the
         // answer is stored anyway.
         try {
@@ -1039,6 +1043,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             emitTurn({ actions: toolCalls.map(c => ({ ...c })) });
             continue;
         }
+        // A reply the model declined leaves no text: its fragment is no answer,
+        // also when Stop was pressed as it ended.
+        if (error?.finishReason === 'content_filter') {
+            declined = true;
+            fullResponse = '';
+            thinkingText = '';
+            for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
+        }
         if (signal.aborted) {
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
@@ -1047,15 +1059,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), ...terminal() };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
-        // and a turn that arrived at nothing takes its question with it. So does
-        // one the model declined: its fragment is no answer, and a question it
-        // declined, left in the history, gets every later turn declined too.
-        if (error?.finishReason === 'content_filter') {
-            declined = true;
-            fullResponse = '';
-            thinkingText = '';
-            for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
-        }
+        // and a turn that arrived at nothing takes its question with it.
         await holdSettings();
         saveAssistant();
         throw error;

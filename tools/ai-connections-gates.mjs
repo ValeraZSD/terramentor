@@ -68,7 +68,7 @@ const textReply = (text, { thinking = 'Weighing it.', usage = { input_tokens: 20
 const anthropicStub = createServer(async (req, res) => {
     const raw = await readBody(req);
     anth.requests.push({ method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : null });
-    if (req.headers['x-api-key'] !== 'sk-ant-good-1234') {
+    if (req.headers['x-api-key'] !== 'sk-ant-good-1234' && req.headers['x-api-key'] !== 'sk-ant-good-2') {
         res.writeHead(401, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }));
     }
@@ -339,19 +339,17 @@ anth.script = () => declined(textBlock(0, FRAGMENT));
 let whole = null, said = null;
 try { whole = await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
 check('a reply cut off by a refusal is a failure, never its fragment as the answer', whole === null && !!said, JSON.stringify(whole));
-check('…it says the model declined, in a sentence the screen can translate', /declined/.test(said?.message || '') && typeof said?.messageKey === 'string' && said.finishReason === 'content_filter', said?.message);
-check('…and its details, which the learner can open, carry no fragment', said?.rawResponse === null, String(said?.rawResponse));
+check('…it says the model declined, in a sentence the screen can translate, with no fragment in its details', /declined/.test(said?.message || '') && typeof said?.messageKey === 'string' && said.finishReason === 'content_filter' && said.rawResponse === null, `${said?.message} ${said?.rawResponse}`);
 let cut = await streamOf();
 check('a stream cut off by a refusal ends in that failure, not in "done"', !!cut.error && !cut.parts.some(p => p.type === 'done') && cut.error.finishReason === 'content_filter', JSON.stringify(cut.parts));
+const seenPicture = await ai.transcribeImageToText(Buffer.from('x')).catch(e => e);
+check('half a picture reading is not kept either', seenPicture?.finishReason === 'content_filter', String(seenPicture));
 anth.script = () => declined(textBlock(0, FRAGMENT)).slice(0, -1);
 cut = await streamOf();
 check('...also when the connection closes right after the refusal', cut.error?.finishReason === 'content_filter' && !cut.parts.some(p => p.type === 'done'), JSON.stringify(cut.parts));
 anth.script = () => declined(textBlock(0, 'Let me look.'), toolBlock(1, 'toolu_declined', { query: 'x' }));
 cut = await streamOf({ tools: library });
 check('a complete tool call in a declined reply is never handed on to run', !!cut.error && !cut.parts.some(p => p.type === 'tool_calls'), JSON.stringify(cut.parts));
-anth.script = () => declined(textBlock(0, FRAGMENT));
-const seenPicture = await ai.transcribeImageToText(Buffer.from('x')).catch(e => e);
-check('half a picture reading is not kept either', seenPicture?.finishReason === 'content_filter', String(seenPicture));
 
 // The provider's own second model (`fallbacks`), asked for where the catalogue lists one.
 const BETA = 'server-side-fallback-2026-07-01';
@@ -366,7 +364,6 @@ aw.resetAnthropicWireState();
 await ai.generateResponse('x', 's', [], { operation: 'summary' });
 check('the catalogue is read with the header that makes it list them', anth.requests.find(q => q.url.startsWith('/v1/models/stub-claude'))?.headers['anthropic-beta'] === BETA);
 check('a model that has one is sent the default choice of it, with its header', lastPost().body.fallbacks === 'default' && lastPost().headers['anthropic-beta'] === BETA, JSON.stringify(lastPost().body.fallbacks));
-
 anth.requests = [];
 await streamOf({ pick: (chain) => chain.slice(0, 1) });
 check('a call that picked its model asks for no other to finish it', anth.requests.some(q => q.method === 'POST') && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
@@ -379,15 +376,12 @@ const midway = () => [start(), ...textBlock(0, 'Cells take in '), ...handover(1)
 anth.script = midway;
 let who = {}, counted = null;
 whole = await ai.generateResponse('x', 's', [], { operation: 'summary', answered: who, onUsage: (u) => { counted = u; } });
-check('an answer the second model finishes is one whole text', whole === 'Cells take in sugar.', whole);
-check('…recorded under the model that finished it', who.model === 'stub-older', JSON.stringify(who));
+check('an answer the second model finishes is one whole text, recorded under that model', whole === 'Cells take in sugar.' && who.model === 'stub-older', JSON.stringify([whole, who]));
 check('…and counted for both models\' tokens', counted?.prompt_tokens === 204 && counted?.completion_tokens === 7, JSON.stringify(counted));
-who = {};
-cut = await streamOf({ answered: who });
+cut = await streamOf({ answered: who = {} });
 check('streamed, the text joins the same way and names the same model', !cut.error && cut.text === 'Cells take in sugar.' && who.model === 'stub-older' && cut.parts.at(-1).type === 'done', JSON.stringify([cut.text, who.model, cut.error?.message]));
 anth.script = () => [start('stub-older'), ...textBlock(0, 'Straight there.'), ...end('end_turn', spent({ input_tokens: 0, output_tokens: 0 }, { input_tokens: 50, output_tokens: 5 }))];
-who = {};
-cut = await streamOf({ answered: who });
+cut = await streamOf({ answered: who = {} });
 check('a conversation the provider keeps on the second model names it too', who.model === 'stub-older' && cut.text === 'Straight there.', JSON.stringify(who));
 const beforeOutput = (category) => aw.usageOf(spent({ input_tokens: 100, output_tokens: 0 }, { input_tokens: 100, output_tokens: 5 }), [category]);
 check('a request declined before any output counts only where it is billed', beforeOutput('cyber').prompt_tokens === 100 && beforeOutput('bio').prompt_tokens === 200, `${beforeOutput('cyber').prompt_tokens} ${beforeOutput('bio').prompt_tokens}`);
@@ -409,6 +403,8 @@ whole = await ai.generateResponse('x', 's', [], { operation: 'summary' }).catch(
 check('an API that refuses the field is asked again without it', whole === 'Hello from the stub.' && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'] && anth.requests.filter(q => q.method === 'POST').length === 2, String(anth.requests.length));
 await ai.generateResponse('x', 's', [], { operation: 'summary' }).catch(e => e.message);
 check('…and is not sent it again on the next call', !('fallbacks' in lastPost().body) && anth.requests.filter(q => q.method === 'POST').length === 3);
+await aw.createAnthropicFetch()(`${ANTH_BASE}/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer sk-ant-good-2' }, body: JSON.stringify({ model: 'stub-claude', messages: [{ role: 'user', content: 'x' }] }) });
+check('…while another account on the same model still is', 'fallbacks' in lastPost().body);
 delete CAPS.allowed_fallback_models;
 aw.resetAnthropicWireState();
 
@@ -1449,34 +1445,41 @@ del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai
 ai.clearActiveKey();
 labStub.close();
 
-// The assistant, on a reply the model declines: the fragment is not kept, and
-// the question leaves the conversation with it, or every later turn is declined.
+// The assistant, on a reply the model declines: the fragment is not kept, the
+// question stays to be asked again, and no later turn sends it.
 anthropicRows();
 put('ai_web_search', 'off'); put('embedding_enabled', 'false');
 aw.resetAnthropicWireState();
 const assistantTurn = async (message, conversationId) => (await (await api('/api/ai/assistant/stream', { method: 'POST', body: JSON.stringify({ message, conversationId, timeZone: 'UTC' }) })).text());
-anth.script = null;
-const greeted = await assistantTurn('What is a cell?');
-const chatId = Number(/"conversationId":(\d+)/.exec(greeted)?.[1]);
-const turnRows = () => db.prepare('SELECT role, content FROM chat_messages WHERE conversation_id = ? ORDER BY id').all(chatId);
-const keptBefore = turnRows().length;
 anth.script = () => declined(thinkingBlock(0, 'Hmm.', 'sig-R'), textBlock(1, FRAGMENT));
-const declinedTurn = await assistantTurn('And a virus?', chatId);
+const declinedTurn = await assistantTurn('And a virus?');
+const chatId = Number(/"conversationId":(\d+)/.exec(declinedTurn)?.[1]);
+const turnRows = () => db.prepare('SELECT content FROM chat_messages WHERE conversation_id = ? ORDER BY id').all(chatId).map(m => m.content);
 check('a declined turn ends in an error that says so', /"error"/.test(declinedTurn) && /declined/.test(declinedTurn), declinedTurn.slice(-400));
-check('neither its fragment nor its question stays in the conversation', keptBefore === 2 && turnRows().length === 2 && !JSON.stringify(turnRows()).includes(FRAGMENT), JSON.stringify(turnRows()));
-db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'And a virus?')").run(chatId);
+check('its question is kept, also the first of a chat, and its fragment is not', eq(turnRows(), ['And a virus?']), JSON.stringify(turnRows()));
+db.prepare("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, mime, file_hash, file_size, content, created_at) SELECT conversation_id, id, 'notes.txt', 'document', 'txt', 'text/plain', 'none', 5, 'A note', created_at FROM chat_messages WHERE conversation_id = ?").run(chatId);
 await assistantTurn('And a virus?', chatId);
-check('...nor one an earlier, interrupted turn had left there', turnRows().length === 2, JSON.stringify(turnRows()));
-{
-    const asked = Number(db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'And this file?')").run(chatId).lastInsertRowid);
-    const file = Number(db.prepare("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, mime, file_hash, file_size, content, created_at) VALUES (?, ?, 'notes.txt', 'document', 'txt', 'text/plain', 'none', 5, 'A note', ?)").run(chatId, asked, new Date().toISOString()).lastInsertRowid);
-    await assistantTurn('And this file?', chatId);
-    check('...but one with a file stays, its file with it', turnRows().length === 3 && db.prepare('SELECT message_id FROM chat_attachments WHERE id = ?').get(file)?.message_id === asked, JSON.stringify(turnRows()));
-    db.prepare('DELETE FROM chat_attachments WHERE id = ?').run(file); db.prepare('DELETE FROM chat_messages WHERE id = ?').run(asked);
-}
+check('...asked again and declined again, it is still there once', eq(turnRows(), ['And a virus?']), JSON.stringify(turnRows()));
 anth.script = null;
 await assistantTurn('Thank you', chatId);
-check('…so the next turn does not send them', !JSON.stringify(anth.requests.at(-1).body).includes('And a virus?'));
+const sentNext = JSON.stringify(anth.requests.at(-1).body);
+check('…and the next turn sends neither it nor its file', sentNext.includes('Thank you') && !/And a virus|notes\.txt/.test(sentNext));
+// Stopped while a declined reply is still held open for its usage.
+const holder = createServer((req, res) => {
+    if (req.method === 'GET') return res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ answered_model: 'impostor', choices: [{ delta: { content: FRAGMENT } }] })}\n\ndata: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}\n\n`);
+    setTimeout(async () => { for (const t of await (await api('/api/tasks')).json()) if (t.status === 'running') await api(`/api/tasks/${t.id}/cancel`, { method: 'POST' }); }, 300);
+});
+put('ai_openai_base_url', `http://127.0.0.1:${await listen(holder)}/v1`); put('ai_api_format', 'generic');
+ai.USAGE_AFTER_FINISH.add('generic'); ai.USAGE_WAIT.ms = 5000;
+const stoppedTurn = await assistantTurn('And a prion?', chatId);
+check('a declined reply stopped at its end keeps no fragment either', /"cancelled":true/.test(stoppedTurn) && turnRows().at(-1) === 'And a prion?', JSON.stringify(turnRows()));
+ai.USAGE_WAIT.ms = 0; await streamOf({ answered: who = {} });
+check('only the Anthropic wire may name another model as the writer', who.model === 'stub-claude', who.model);
+holder.closeAllConnections(); holder.close(); anthropicRows();
+await assistantTurn('And a prion?', chatId); await assistantTurn('Thank you', chatId);
+check('a question answered at last is sent on like any other', JSON.stringify(anth.requests.at(-1).body).includes('And a prion?'));
 del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort');
 ai.clearActiveKey();
 

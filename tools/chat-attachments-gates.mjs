@@ -471,8 +471,7 @@ ok('mid-answer, a reopened picture past the cap is cut — never one of the turn
     lateImages.length === 2 && lateImages.every((p, i) => p === own[i]) && /Not attached[^\n]*reopened\.png/.test(lateUser),
     `${lateImages.map(p => p.label).join(',')} ${lateUser.slice(-240)}`);
 
-// A continuation that breaks off leaves the reply as it stood; one the model
-// declined ends the turn as declined, so its fragment is never the answer.
+// A continuation that breaks off leaves the reply as it stood; one the model declined ends the turn.
 const continuedWith = (error) => runLateLookups({
     tail: { head: '', calls: [{ tool: 'open_attachment', arg: '2' }] },
     tools: [{ name: 'open_attachment', run: async () => ({ context: 'opened', count: 1, summary: 'opened' }) }],

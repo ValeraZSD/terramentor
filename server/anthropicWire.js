@@ -35,6 +35,7 @@
  *     `answered_model`.
  */
 
+import { createHash } from 'node:crypto';
 import { NOW_BLOCK_HEADING } from './chatContext.js';
 import { jsonResponse } from './httpBody.js';
 
@@ -63,7 +64,7 @@ const statusForApp = (status) => (status === 529 ? 503 : status);
 
 const capsCache = new Map();          // `${origin}|${model}` → { caps, at }
 const roundBlocks = new Map();        // first tool_use id → content blocks, insertion-ordered
-const fallbackRefused = new Map();    // `${origin}|${model}` → when the API turned the field down
+const fallbackRefused = new Map();    // `${origin}|${model}|${hash of the key}` → when the API turned the field down for that account
 
 const handoverAt = (blocks) => blocks.findLastIndex(b => b.type === 'fallback');
 
@@ -504,7 +505,7 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
         let body;
         try { body = JSON.parse(init.body || '{}'); } catch { return jsonResponse(400, { error: { message: 'Request body is not JSON' } }); }
         const caps = await modelCaps(origin, key, String(body.model || ''), fetchImpl, signal);
-        const ck = `${origin}|${body.model}`;
+        const ck = `${origin}|${body.model}|${createHash('sha256').update(String(key || '')).digest('base64')}`;
         const turnedDown = Date.now() - (fallbackRefused.get(ck) ?? -Infinity) < CAPS_TTL_MS;
         const built = toAnthropicRequest(body, { caps, fallbacks: handover && !turnedDown && offersFallbacks(caps, origin) });
         const req = turnedDown ? withoutFallback(built) : built;

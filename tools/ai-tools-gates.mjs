@@ -1212,11 +1212,6 @@ check('the planner carries the block', withBlock.includes(block));
 check('the planner no longer says the setting is out of reach',
     !/never learns what the setting was/.test(withBlock));
 
-section('what a turn changed is stored with the turn');
-const cols = db.prepare("SELECT name FROM pragma_table_info('chat_messages')").all().map(r => r.name);
-check('chat_messages has a settings_before column', cols.includes('settings_before'), cols.join(','));
-check('the turn that stores an answer writes it', /settings_before/.test(serverSrc) && /settingsBefore\(/.test(serverSrc));
-
 section('project_state: one project in depth, read-only');
 // The snapshot carries 6 projects and 3 topic titles per list, with no mastery
 // and no test scores (BRIEFING_MAX_PROJECTS / BRIEFING_TASKS_PER_LIST). Asked

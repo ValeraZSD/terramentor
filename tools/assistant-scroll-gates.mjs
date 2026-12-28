@@ -365,12 +365,16 @@ const run = (form) => async (page) => {
         `question at ${failed.questionAt?.toFixed(1)} px`);
     check('...with its notice in view under it', failed.noticeShown);
 
-    // The first question of a new chat, declined halfway through the answer.
+    // The first question of a new chat, declined halfway through the answer, then again.
     await page.press(`document.querySelector('aside[aria-label="Assistant"] [aria-label="New chat"]')`, 'New chat');
     await ask(page, DECLINED_Q);
-    await page.waitFor(`!!(${NOTICE}) && !document.querySelector('[aria-label="Stop generating"]')`, 'the declined turn\'s notice', 15_000);
-    const left = (await page.evaluate(STATE)).text;
-    check('a question declined mid-answer stays with its reason, without the fragment', left.includes(DECLINED_Q) && left.includes('declined this request') && !left.includes('Standing waves'), left);
+    for (const when of ['stays', 'and asked again stays']) {
+        await page.waitFor(`!!(${NOTICE}) && !document.querySelector('[aria-label="Stop generating"]')`, 'the declined turn\'s notice', 15_000);
+        await sleep(600);
+        const left = (await page.evaluate(STATE)).text;
+        check(`a question declined mid-answer ${when}, once, with its reason and no fragment`, left.split(DECLINED_Q).length === 2 && left.includes('declined this request') && !left.includes('Standing waves'), left);
+        if (when === 'stays') await page.press(NOTICE, 'Try again');
+    }
 };
 
 const only = value('--only');
