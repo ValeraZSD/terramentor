@@ -44,6 +44,11 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const litOf = (...late) => Object.fromEntries(G.lightsOf(one2, new Map(['p0', 'p0s0', 'p0s0t0', 'p0s0t1'].map(id => [id, place(late.includes(id) ? 40 : 1)])), false).map(l => [l.id, Math.round(l.lit * 100) / 100]));
     const timed = litOf(), tardy = litOf('p0s0t1');
     check('a section lights when its last topic has landed and a phase when that has; a place that comes late puts neither out', timed.p0s0t1 === 11 && timed.p0s0 === 11.85 && timed.p0 === 12.7 && tardy.p0s0t1 > 40 && tardy.p0s0 === timed.p0s0 && tardy.p0 === timed.p0, JSON.stringify([timed, tardy]));
+    // Many written in one poll follow each other: no heading before the last of its own, and a place that comes late moves no other light.
+    const many = [0, 1].map(p => ({ id: `p${p}`, i: p, sections: [0, 1, 2].map(s => ({ id: `p${p}s${s}`, i: s, topics: [0, 1, 2, 3].map(t => ({ id: `p${p}s${s}t${t}`, i: t, n: p * 12 + s * 4 + t, doneAt: 10, doneDur: 0.5 })) })) }));
+    const ids = many.flatMap(p => [p.id, ...p.sections.flatMap(s => [s.id, ...s.topics.map(t => t.id)])]), litMany = (without) => new Map(G.lightsOf(many, new Map(ids.filter(id => !without(id)).map(id => [id, place(1)])), false).map(l => [l.id, l.lit]));
+    const crowd = litMany(() => false), gaps = litMany(id => /^p0s[01]t/.test(id)), after = (id, under) => under.every(u => crowd.get(id) >= crowd.get(u) + G.FLIGHT_S - 1e-6);
+    check('of many topics written at once none lands after its section or phase is lit, and none moves when another gets its place', many.every(p => after(p.id, p.sections.map(s => s.id)) && p.sections.every(s => after(s.id, s.topics.map(t => t.id)))) && [...gaps].every(([id, at]) => at === crowd.get(id)), JSON.stringify([[...crowd], [...gaps]]));
     const lum = (c) => c.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
     const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => G.lightTones({ h, s }, false)));
     check('on a light page nothing of a light is near black, and its ring stands off the palest land three to one', tones.every(t => Object.values(t).every(c => lum(c) > 0.13) && (G.GLOBE_PALEST.light + 0.05) / (lum(t.line) + 0.05) >= 3), JSON.stringify(tones[0]));

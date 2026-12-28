@@ -111,19 +111,23 @@ export interface Light {
 export function lightsOf(tree: ScenePhase[], places: Map<string, Place>, still: boolean): Light[] {
     const all: Light[] = [], air = still ? 0 : FLIGHT_S, stagger = still ? 0 : STAGGER_S;
     let crowd = 0, n = 0;
-    const put = (it: Pick<Light, 'id' | 'i' | 'n' | 'phase' | 'heading'>, doneAt: number | null, crowded = false) => {
+    const put = (it: Pick<Light, 'id' | 'i' | 'n' | 'phase' | 'heading'>, doneAt: number | null, wait = 0) => {
         const place = places.get(it.id);
         if (!place) return;
         const from = litFrom({ doneAt }, place);
-        all.push({ ...it, place, from, lit: from + (it.heading ? 0 : crowd++ % CROWD) * (crowded ? stagger : 0) });
+        all.push({ ...it, place, from, lit: from + wait });
     };
     // A heading goes by when what is under it was written, not by its places: one that comes late, on
     // land of another course's, would put out a heading that is lit. With nothing under it, it is not written.
     const last = (done: (number | null)[]) => (done.length ? Math.max(...done.map(t => t ?? Infinity)) + air : null);
     for (const p of tree) {
         const sections = p.sections.map(s => {
-            for (const t of s.topics) put({ id: t.id, i: t.i, n: n = t.n, phase: p.i, heading: false }, t.doneAt, t.doneDur < 1);
-            const done = last(s.topics.map(t => t.doneAt === null ? null : t.doneAt + (t.doneDur < 1 ? Math.min(t.i, CROWD - 1) * stagger : 0)));
+            const done = last(s.topics.map(t => {
+                // Its turn counts every topic, with a place or without: a place that comes late moves no other light.
+                const wait = (crowd++ % CROWD) * (t.doneDur < 1 ? stagger : 0);
+                put({ id: t.id, i: t.i, n: n = t.n, phase: p.i, heading: false }, t.doneAt, wait);
+                return t.doneAt === null ? null : t.doneAt + wait;
+            }));
             if (!p.plain) put({ id: s.id, i: s.i, n, phase: p.i, heading: true }, done);
             return done;
         });
