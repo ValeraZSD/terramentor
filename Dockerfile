@@ -25,6 +25,9 @@ WORKDIR /app
 # packages ship binaries for amd64 and arm64, the two platforms this image is for.
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
+# The label finder's engine ships 130 MB of browser builds beside the 15 MB Node loads.
+COPY tools/lib/packageStrip.mjs ./
+RUN node packageStrip.mjs --engine node_modules
 
 # ---- build: the SPA ----------------------------------------------------------
 # A separate stage because `vite build` needs devDependencies that must not end
