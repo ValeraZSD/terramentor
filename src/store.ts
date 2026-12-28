@@ -3331,14 +3331,17 @@ export const useStore = create<AppState>((set, get) => ({
 
     consumeFeedCard: async (key, payload, shown) => {
         // Optimistic: collapse the card immediately; the server call settles stats.
-        set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
+        // What a question showed goes with it, or a round's score would lag its last answer.
+        set(state => ({
+            feedDone: { ...state.feedDone, [key]: true },
+            ...(payload.kind === 'question' && shown ? { feedAnswers: { ...state.feedAnswers, [key]: shown as GradedAnswer } } : {}),
+        }));
         const attemptId = payload.attemptId ?? newAttemptId();
         try {
             await giveAnswer({
                 kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,
                 body: { key, ...payload, attemptId }, node: topicName(payload.nodeId) ?? undefined, shown,
             });
-            if (payload.kind === 'question' && shown) set(state => ({ feedAnswers: { ...state.feedAnswers, [key]: shown as GradedAnswer } }));
             return true;
         } catch (e: unknown) {
             // The server refused it: the card opens again, so the learner can

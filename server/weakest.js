@@ -27,7 +27,7 @@ import { WORK_LEAF } from './today.js';
 import { parseJsonText } from './jsonRepair.js';
 import { spreadTopics } from './topicOrder.js';
 
-/** Questions in one round, and the most topics it asks them from. */
+/** Questions in one round, and how many topics it asks them from: more only when these have too few. */
 const ROUND = 10;
 const ROUND_TOPICS = 5;
 
@@ -110,18 +110,11 @@ export function weakestGroup(projectId, gate = getGateConfig()) {
     if (weak.length < 2) return null;
     const sections = weak.map(sectionsAbove(projectId));
     const under = (/** @type {number} */ section) => weak.filter((_, i) => sections[i].includes(section));
-    // Each topic goes to the nearest section it shares with another weak one.
-    /** @type {Map<number, WeakTopic[]>} */
-    const groups = new Map();
-    weak.forEach((topic, i) => {
-        const section = sections[i].find(s => under(s).length > 1);
-        if (section !== undefined) groups.set(section, [...(groups.get(section) ?? []), topic]);
-    });
-    const average = (/** @type {WeakTopic[]} */ topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
-    const [found] = [...groups].filter(([, topics]) => topics.length > 1).sort(([, a], [, b]) => average(a) - average(b));
-    if (!found) return { section: null, title: null, topics: named(weak) };
-    // Named as the round asks them: with the weak topics of sections inside this one.
-    return { section: found[0], title: titleOf(found[0]), topics: named(under(found[0])) };
+    const average = (/** @type {number} */ section) => { const topics = under(section); return topics.reduce((sum, t) => sum + t.score, 0) / topics.length; };
+    // For each topic, the nearest section it shares with another weak one.
+    const shared = new Set(sections.flatMap(up => up.find(s => under(s).length > 1) ?? []));
+    const [section = null] = [...shared].sort((a, b) => average(a) - average(b));
+    return { section, title: titleOf(section), topics: named(section == null ? weak : under(section)) };
 }
 
 const titleOf = (/** @type {number | null} */ section) => (section == null ? null : stmt('SELECT title FROM live_nodes WHERE id = ?').get(section)?.title ?? null);
@@ -140,13 +133,16 @@ export function weakestRound(projectId, { section = null, rounds = 1, held = new
     if (section != null && !stmt('SELECT 1 FROM live_nodes WHERE id = ? AND project_id = ?').get(section, projectId)) section = null;
     const above = sectionsAbove(projectId);
     const weak = weakTopics(projectId, gate).filter(t => section == null || above(t).includes(section));
-    const drawn = weak.slice(0, ROUND_TOPICS).map(topic => ({
+    const open = weak.map(topic => ({
         topic,
         questions: drawFromNode(topic.nodeId, Infinity, { exclude: held, only: topic.askable }).questions,
         asked: 0,
-    }));
-    const ready = drawn.reduce((n, d) => n + d.questions.length, 0);
+    })).filter(d => d.questions.length);
+    const ready = open.reduce((n, d) => n + d.questions.length, 0);
     const count = Math.min(ready, Math.max(0, rounds * ROUND - held.size));
+    let topics = 0;
+    for (let have = 0; topics < open.length && (topics < ROUND_TOPICS || have < count); topics++) have += open[topics].questions.length;
+    const drawn = open.slice(0, topics);
     for (let n = 0; n < count;) {
         for (const d of drawn) if (n < count && d.asked < d.questions.length) { d.asked++; n++; }
     }

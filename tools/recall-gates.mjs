@@ -361,6 +361,20 @@ console.log('\n--- practising the weakest topics of a course ---');
     }
     check('two weak topics at different depths are the group of the section they share, not the whole course',
         [weakestGroup(uneven)?.title, weakestGroup(uneven)?.topics.map(t => t.title).sort()], ['Shared', ['High up', 'Lower down']]);
+    const lone = project('Lone');
+    const whole = topic(lone, 'Whole'), part = under(lone, whole, 'Part');
+    for (const [t, parent, right] of [['Worst', whole, 0], ['Fair', part, 3], ['Fair too', part, 3]]) {
+        const id = under(lone, parent, t);
+        bank(id, many(t, 3)); answered(id, right, 5);
+    }
+    check('the weakest topic is not left out when only its neighbours share a smaller section',
+        [weakestGroup(lone)?.title, weakestGroup(lone)?.topics[0].title], ['Whole', 'Worst']);
+    const wide = project('Wide'), all = topic(wide, 'All');
+    for (let n = 1; n <= 7; n++) { const id = under(wide, all, `Topic ${n}`); bank(id, many(`wide ${n}`, 2)); answered(id, 0, 4); }
+    const deal = (rounds, held = []) => feed({ projectId: wide, weakest: { section: all, rounds }, excludeKeys: new Set(held) });
+    const opening = deal(1), rest = deal(2, opening.items.map(i => i.key));
+    check('weak topics after the first five are asked in the next round, not said to be finished',
+        [new Set(opening.items.map(i => i.nodeId)).size, opening.weakest.left, rest.items.length, new Set(rest.items.map(i => i.nodeId)).size, rest.weakest.left], [5, 4, 4, 2, 0]);
     db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(nested);
     check('the assistant reads the group of a finished course, which its page offers', /Weakest topics \(in Outer\)/.test(projectStateText(nested)), true);
 }
