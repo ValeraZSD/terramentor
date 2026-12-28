@@ -12,7 +12,7 @@ import { isRtl } from '../../utils/direction';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
 import { useUsd } from '../live/PastSessions';
 import { clearPrepared, clearTalkNotice, endTalk, lostShown, pauseTalk, preparedCount, showPrepared, switchMic, talkMode, talkMs, talkPageMoved, talkRuns, tellTalkPage, useTalk } from './talk';
-import { placeAt, savedSpot, saveSpot, spotAt, UNDER_LISTS } from './floatPlace';
+import { placeAt, savedSpot, saveSpot, spotAt } from './floatPlace';
 import LostWords, { useLostWords } from './LostWords';
 import PauseButton from './PauseButton';
 import TalkOrb from './TalkOrb';
@@ -219,7 +219,7 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
 
     const how = t("Drag it, or press the arrow keys, to move it.");
     return createPortal(
-        <div ref={box} id={ID} data-over-dialogs="" className={`fixed z-[115] ${UNDER_LISTS} ${dragged ? 'cursor-grabbing' : ''}`}
+        <div ref={box} id={ID} data-over-dialogs="" className={`fixed z-[115] under-lists ${dragged ? 'cursor-grabbing' : ''}`}
             style={{ ...accent, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden' }}>
             <IconButton
                 ref={button}
@@ -242,7 +242,8 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
                 onLostPointerCapture={onPointerEnd}
                 // A mouse press leaves the keyboard where it is: Space goes on turning the cards under it.
                 onMouseDown={e => e.preventDefault()}
-                className={`!touch-none !bg-popover border border-popover shadow-lg transition-shadow ${dragged ? '!cursor-grabbing shadow-2xl' : ''}`}
+                style={{ touchAction: 'none', cursor: dragged ? 'grabbing' : undefined }}
+                className={`!bg-popover border border-popover shadow-lg transition-shadow ${dragged ? 'shadow-2xl' : ''}`}
                 icon={runs ? <TalkOrb size={1.875} place="way" /> : prepared ? <ListChecks className="h-5 w-5 text-accent-fg" /> : <MessageSquare className={`h-5 w-5 ${warns ? 'text-warning' : 'text-accent-fg'}`} />}
             />
             {(prepared || problem || !runs) && <span data-talk-waits="" aria-hidden="true" className="pointer-events-none absolute end-0 top-0 rounded-full bg-popover p-0.5"><span className={`block h-3 w-3 rounded-full ${warns ? 'bg-warning' : 'bg-accent-fg'}`} /></span>}
@@ -295,7 +296,7 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
     const toOpen = way === 'free' && <IconButton size="sm" onClick={toTalk} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
     const ACTION = { className: 'flex-1 min-w-fit' } as const;
     return (
-        <PanelPopover id={PANEL_ID} open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={id} align="end" clear anchorAt={at} layer="z-[116]" width="w-72">
+        <PanelPopover id={PANEL_ID} open={open} onClose={onClose} anchorRef={anchorRef} label={t("Talk with the tutor")} describedBy={id} align="end" clear anchorAt={at} layer="z-[115]" width="w-72">
             <div ref={inside} className="space-y-3">
                 {runs && (
                     <div className="flex items-start gap-2">
@@ -331,8 +332,8 @@ function Panel({ open, onClose, anchorRef, inside, at, way }: { open: boolean; o
                             <p className="min-w-0 flex-1 break-words py-1">{waits}</p>
                             <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
                         </div>
-                        {way === 'free' ? <Button size="sm" variant="neutral" className="mb-1 ms-6" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button>
-                            : way === 'covered' && !assistantOpen && <p className="mb-1 ms-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
+                        {way === 'free' ? <div className="mb-1 ps-6"><Button size="sm" variant="neutral" onClick={() => { showPrepared(); toTalk(); }}>{t("Show")}</Button></div>
+                            : way === 'covered' && !assistantOpen && <p className="mb-1 ps-6 break-words text-secondary">{t("Close this screen first, then open the assistant.")}</p>}
                     </div>
                 )}
                 {!runs && <LostWords className="rounded-lg px-3">{toOpen}</LostWords>}
