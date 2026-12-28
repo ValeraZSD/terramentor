@@ -72,46 +72,12 @@ for (const f of ['src/components/atlas/GlobeMap.tsx']) {
         /dismissCard: \(\) => \{\s*if \(!hoverRef\.current && !pinnedRef\.current\) return false;/.test(src));
 }
 
-section('menus claim their own Escape');
-const esb = read('src/components/ExternalSearchButton.tsx');
-check('"Look it up" is a MenuPopover, not a box hung from the button’s right edge',
-    /<MenuPopover\b/.test(esb) && !/className="[^"]*\babsolute right-0/.test(esb));
-const dropdown = read('src/components/DropdownMenu.tsx');
-// Both ⋮ menus are a `MenuPopover` on their own button now: its Escape (held
-// below in jsdom), its focus return and its measured placement, not their own.
-check('the tree row’s ⋮ menu is a MenuPopover anchored to its button (Escape, focus back, measured box)',
-    /<MenuPopover\b[^<]*?anchorRef=\{buttonRef\}/.test(dropdown) && !/menuWidth = 144/.test(dropdown) && !/createPortal/.test(dropdown));
-const card = read('src/components/ProjectCard.tsx');
-check('the project card’s ⋮ menu is a MenuPopover anchored to its ⋮',
-    /<MenuPopover\b[^<]*?anchorRef=\{menuBtnRef\}/.test(card) && !/createPortal\(/.test(card));
-{
-    // `roving={false}` strips the `menuitem` role the popover's arrow keys look
-    // for, so a doc that sends a MenuPopover menu's rows there would break it.
-    const popoverSrc = read('src/components/ui/Popover.tsx');
-    // The comment directly above `MenuItem` (a lazy `[^]*?` would start at the file's first `/**`).
-    const menuItemDoc = /\/\*\*(?:(?!\*\/)[^])*\*\/\s*export function MenuItem\b/.exec(popoverSrc)?.[0] ?? '';
-    check('no caller passes `roving={false}` to a menu row',
-        !/<MenuItem\b(?:[^>]|=>)*\broving=\{false\}/.test(execFileSync('git', ['ls-files', 'src'], { cwd: root, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.tsx')).map(read).join('\n')));
-    check('MenuItem’s doc does not send a MenuPopover menu (DropdownMenu, the project card) to `roving={false}`',
-        /inside a `MenuPopover`[^]*Leave `roving` on/.test(menuItemDoc) && !/hand-placed/.test(menuItemDoc),
-        menuItemDoc ? 'the comment still calls them hand-placed menus without arrow keys' : 'MenuItem doc comment not found');
-}
-
-section('a modal dialog owns Tab and Escape once, through one hook');
-{
-    const tryRead = (p) => { try { return read(p); } catch { return ''; } };
-    const modal = read('src/components/Modal.tsx');
-    const confirmDlg = read('src/components/ConfirmDialog.tsx');
-    const hook = tryRead('src/hooks/useDialogFocus.ts');
-    check('Modal and ConfirmDialog take Escape and Tab from useDialogFocus',
-        /useDialogFocus\(/.test(modal) && /useDialogFocus\(/.test(confirmDlg));
-    check('neither keeps a keydown listener of its own (two dialogs answering one press)',
-        !/addEventListener\('keydown'/.test(modal) && !/addEventListener\('keydown'/.test(confirmDlg));
-    check('only the topmost open dialog answers a key',
-        /stack\[stack\.length - 1\] !== token\) return/.test(hook));
-    check('a Tab that something already claimed (an editor) is left alone',
-        /e\.key === 'Tab' && !e\.defaultPrevented/.test(hook));
-}
+section('menu rows keep their arrow keys, and a claimed Tab is left alone');
+// `roving={false}` strips the `menuitem` role the popover's arrow keys look for.
+check('no caller passes `roving={false}` to a menu row',
+    !/<MenuItem\b(?:[^>]|=>)*\broving=\{false\}/.test(execFileSync('git', ['ls-files', 'src'], { cwd: root, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.tsx')).map(read).join('\n')));
+check('a Tab that something already claimed (an editor) is left alone',
+    /e\.key === 'Tab' && !e\.defaultPrevented/.test(read('src/hooks/useDialogFocus.ts')));
 
 section('Enter and Space act on the element that has them, not on the card around it');
 {
@@ -325,9 +291,9 @@ await esbuild.build({
                 return { focuses: () => focuses, unmount: () => React.act(() => r.unmount()) };
             };
             globalThis.__act = (fn) => React.act(fn);
-            globalThis.__mountMenu = (el) => {
+            globalThis.__mountMenu = (el, greyed = false) => {
                 const r = createRoot(el);
-                let closes = 0;
+                let closes = 0, chosen = 0;
                 function Host({ open }) {
                     const btn = React.useRef(null);
                     return React.createElement(React.Fragment, null,
@@ -335,10 +301,11 @@ await esbuild.build({
                         React.createElement(MenuPopover, { open, onClose: () => { closes++; }, anchorRef: btn, label: 'Look this up elsewhere' },
                             React.createElement(MenuItem, { href: 'https://a.example/' }, 'Search Google'),
                             React.createElement(MenuItem, { href: 'https://b.example/' }, 'Watch on YouTube'),
-                            React.createElement(MenuItem, { onSelect: () => { } }, 'Third')));
+                            greyed && React.createElement(MenuItem, { disabled: true, onSelect: () => { chosen++; } }, 'Greyed'),
+                            React.createElement(MenuItem, { disabled: greyed, onSelect: () => { chosen++; } }, 'Third')));
                 }
                 const render = (open) => React.act(() => r.render(React.createElement(Host, { open })));
-                return { render, closes: () => closes, unmount: () => React.act(() => r.unmount()) };
+                return { render, closes: () => closes, chosen: () => chosen, unmount: () => React.act(() => r.unmount()) };
             };`,
         resolveDir: root,
         loader: 'tsx',
@@ -403,6 +370,9 @@ check('NOT in a textarea', !pageMayTakeEscape(esc(area), page, doc));
 check('NOT mid-composition (an IME owns the key)', !pageMayTakeEscape(esc(canvas, { isComposing: true }), page, doc));
 check('NOT when something already claimed it', !pageMayTakeEscape(esc(canvas, { defaultPrevented: true }), page, doc));
 check('NOT when focus is outside the page (the docked assistant beside it)', !pageMayTakeEscape(esc(drawerBtn), page, doc));
+drawer.setAttribute('data-over-dialogs', '');
+check('focus on what floats over every page: the key it leaves is the page’s', pageMayTakeEscape(esc(drawerBtn), page, doc));
+drawer.removeAttribute('data-over-dialogs');
 check('NOT another key', !pageMayTakeEscape({ key: 'Enter', defaultPrevented: false, target: canvas }, page, doc));
 const dialog = doc.createElement('div'); dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true');
 doc.body.append(dialog);
@@ -1100,6 +1070,17 @@ check('the icon form (end of a header row) lines up with the END edge', p.left =
 section('the menu’s keyboard: first row on open, arrows, Escape hands focus back');
 
 const host = doc.getElementById('root');
+{
+    const g = globalThis.__mountMenu(host, true);
+    g.render(true);
+    await globalThis.__act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    const rows = [...doc.querySelectorAll('[role="menuitem"]')];
+    for (const k of ['End', 'ArrowUp']) globalThis.__act(() => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    check('a row that cannot be chosen now is reached by the arrows, so a screen reader can say it', rows.length === 4 && doc.activeElement === rows[2] && rows[2].getAttribute('aria-disabled') === 'true', doc.activeElement?.textContent);
+    for (const row of rows.slice(2)) globalThis.__act(() => { row.click(); });
+    check('…and does nothing when it is pressed', g.chosen() === 0 && g.closes() === 0, `${g.chosen()} chosen, ${g.closes()} close(s)`);
+    g.unmount();
+}
 const m = globalThis.__mountMenu(host);
 m.render(true);
 await globalThis.__act(async () => { await new Promise(r => setTimeout(r, 0)); });

@@ -83,7 +83,7 @@ export function typedMessages({ conversationId, message, untyped, userMessageId 
     const own = typedText(message, untyped);
     if (!own) return [];
     const rows = db.prepare(`SELECT id, content, untyped FROM chat_messages
-        WHERE conversation_id = ? AND role = 'user' AND id IS NOT ? ORDER BY created_at DESC, id DESC LIMIT ?`)
+        WHERE conversation_id = ? AND role = 'user' AND id IS NOT ? AND declined IS NULL ORDER BY created_at DESC, id DESC LIMIT ?`)
         .all(conversationId, userMessageId, EARLIER).reverse();
     const earlier = rows.flatMap(r => {
         let text = '';

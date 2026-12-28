@@ -471,6 +471,17 @@ ok('mid-answer, a reopened picture past the cap is cut — never one of the turn
     lateImages.length === 2 && lateImages.every((p, i) => p === own[i]) && /Not attached[^\n]*reopened\.png/.test(lateUser),
     `${lateImages.map(p => p.label).join(',')} ${lateUser.slice(-240)}`);
 
+// A continuation that breaks off leaves the reply as it stood; one the model declined ends the turn.
+const continuedWith = (error) => runLateLookups({
+    tail: { head: '', calls: [{ tool: 'open_attachment', arg: '2' }] },
+    tools: [{ name: 'open_attachment', run: async () => ({ context: 'opened', count: 1, summary: 'opened' }) }],
+    calls: [], items: [], context: [], message: 'q', system: 's', history: [],
+    answer: async () => { throw error; },
+}).then(text => ({ text }), thrown => ({ thrown }));
+const declinedLate = await continuedWith(Object.assign(new Error('declined'), { finishReason: 'content_filter' }));
+ok('a declined continuation is the turn\'s failure, not an empty answer', declinedLate.thrown?.finishReason === 'content_filter', JSON.stringify(declinedLate));
+ok('...while one that only broke off leaves the reply as it stood', (await continuedWith(new Error('socket hang up'))).text === '');
+
 // ---- 6. Save ------------------------------------------------------------------------
 console.log('\n6. Save: into the library, with the model\'s words, on the learner\'s press');
 const save = (id, body) => fetch(`${base}/api/assistant/attachments/${id}/save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -676,7 +687,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     URL.revokeObjectURL = u => { urls.revoked.push(u); };
 
     const stubs = {
-        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) });',
+        'react-i18next': 'export const useTranslation = () => ({ t: (k, o) => (o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => o[n]) : k) }); export const initReactI18next = { type: "3rdParty", init() {} };',
         'api': "export const api = { uploadAttachment: (...a) => globalThis.__chip.upload(...a), discardAttachment: async () => ({ removed: true }), attachmentFileUrl: id => '/files/' + id };",
         'attachImage': 'export const prepareImage = f => globalThis.__chip.prepare(f);',
         'viewer': 'export default function ImageViewer() { return null; } export const attachmentPictures = items => items;',
@@ -896,7 +907,7 @@ console.log('\n10. the viewer: a message\'s pictures as one album, by key, arrow
         'store': 'export const useStore = sel => sel({}); export const themeKeyOf = (t, tint) => `${t}:${tint}`;',
         'api': 'export const api = { attachmentFileUrl: id => `/api/ai/attachments/${id}/file` };',
         'clock': 'export function useStudyClock() {}',
-        'i18n': 'export const currentLocale = () => "en"; export default { language: "en" };',
+        'i18n': 'export const k = (s) => s; export const currentLocale = () => "en"; export default { language: "en" };',
     };
     const cacheRoot = join(repoRoot, 'node_modules', '.cache');
     mkdirSync(cacheRoot, { recursive: true });

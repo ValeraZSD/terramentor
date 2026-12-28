@@ -11,9 +11,11 @@
 //   - an End that does not reach the server is sent again, since the engine is
 //     billed until it does;
 //   - words that could not be saved are shown once, and are matched when they are;
+//   - signing out, here or by the server's word, closes the microphone at once;
 //   - ending the talk of another page names the talk that page was told of;
 //   - the tutor is told the page the learner is on, once per move, and a change it
 //     prepared is announced until it was seen.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { mock } from 'node:test';
 import path from 'node:path';
@@ -55,7 +57,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 let sounds = null;
 globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { this.state = 'closed'; } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
-globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
+globalThis.document = { visibilityState: 'visible', documentElement: {}, addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
 
 const stubs = {
@@ -758,6 +760,61 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     waiting('end')[0]?.res(state({ state: 'ended' })); await settle();
 }
 {
+    // Signed out elsewhere: the server refuses the sound, or the stream.
+    const refused = Object.assign(new Error('signed out'), { status: 401 });
+    await begin();
+    sound = async () => ({ status: 401 });
+    micNode.port.onmessage({ data: { samples: new Float32Array(1600).fill(0.2) } }); await settle();
+    ok('sound refused to a signed-out page closes the microphone at once', now().phase === 'idle' && micsOpen === 0, [now().phase, micsOpen]);
+    sound = async () => ({ status: 204 });
+    await begin(); await finish();
+    calls.length = 0;
+    events = (_id, _signal) => ({ [Symbol.asyncIterator]: () => ({ next: async () => { throw refused; } }) });
+    const started = talk.startTalk({ nodeId: 5 }); await settle();
+    waiting('start')[0].res(state()); await started; await settle();
+    ok('...and so does a refused stream', now().phase === 'idle' && micsOpen === 0, [now().phase, micsOpen]);
+    waiting('end')[0].rej(refused); await settle();
+    mock.timers.tick(120_000); await settle();
+    ok('...and a page that is signed out does not go on asking', waiting('end').length === 1, waiting('end').length);
+
+    await begin();
+    let over = false;
+    const first = talk.endTalk(), second = talk.endTalk().then(() => { over = true; }); await settle();
+    ok('ending twice asks the server once, and both wait for its answer', waiting('end').length === 1 && !over, [waiting('end').length, over]);
+    waiting('end')[0].res(state({ state: 'ended' })); await first; await second; await settle();
+}
+{
+    // The real store: every other file it imports is a stand-in that does nothing, under the names it asks for.
+    const source = readFileSync(path.join(ROOT, 'src/store.ts'), 'utf8');
+    const asked = (file) => [...source.matchAll(/^import (type )?\{([^}]*)\} from '([^']+)'/gm)].filter(([, type, , from]) => !type && from === file)
+        .flatMap(([, , names]) => names.split(',').map(n => n.trim()).filter(n => n && !n.startsWith('type ')).map(n => n.split(' as ')[0]));
+    const did = globalThis.__did = [];
+    const { outputFiles: [store] } = await esbuild.build({
+        entryPoints: [path.join(ROOT, 'src/store.ts')], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent',
+        plugins: [{ name: 'store', setup(b) {
+            b.onResolve({ filter: /^\./ }, a => (a.kind === 'entry-point' || !a.importer.endsWith('store.ts') ? undefined : { path: a.path, namespace: 'nothing' }));
+            b.onLoad({ filter: /.*/, namespace: 'nothing' }, a => ({ contents: a.path.endsWith('/talk/talk') ? "export const endTalk = async () => { __did.push('end talk'); await __ending; };"
+                : a.path === './api' ? "export const api = { logout: async () => { __did.push('sign out'); } }, newAttemptId = () => '';"
+                : `const none = new Proxy(function () {}, { get: (_t, key) => (key === Symbol.toPrimitive ? () => '' : key === 'then' ? undefined : key === Symbol.iterator ? [][Symbol.iterator].bind([]) : none), apply: () => none });\nexport default none;\n${asked(a.path).map(n => `export const ${n} = none;`).join('\n')}` }));
+        } }],
+    });
+    globalThis.localStorage = globalThis.sessionStorage;
+    const { useStore } = await import(`data:text/javascript;base64,${Buffer.from(store.text).toString('base64')}`);
+    globalThis.__ending = undefined;
+    useStore.setState({ authenticated: true });
+    await useStore.getState().logout();
+    ok('signing out ends the talk while the server still knows this device', did.join() === 'end talk,sign out' && !useStore.getState().authenticated, did);
+    did.length = 0;
+    globalThis.__ending = new Promise(() => { });
+    const out = useStore.getState().logout(); await settle();
+    mock.timers.tick(2000); await out;
+    ok('...and waits two seconds for its answer at most', did.join() === 'end talk,sign out', did);
+    did.length = 0;
+    useStore.setState({ authenticated: true });
+    useStore.getState().lockApp(); useStore.getState().lockApp();
+    ok('the lock screen ends the talk, once', did.join() === 'end talk', did);
+}
+{
     calls.length = 0;
     const started = talk.startTalk({ nodeId: 5 }); await settle();
     waiting('start')[0].rej(Object.assign(new Error('busy'), { status: 409, data: { reason: 'busy', talk: 12 } })); await started;
@@ -806,6 +863,27 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     mock.timers.tick(100); const fading = mine.state;
     mock.timers.tick(300); await settle();
     ok('End lets the voice fade before the sound is let go', early === 'running' && fading === 'running' && mine.state === 'closed', [early, fading, mine.state]);
+}
+
+{
+    // End is on its way to the server, and the microphone is asked for again.
+    await begin();
+    const ending = talk.endTalk(); await settle();
+    const off = micsOpen;
+    talk.switchMic(true); await settle();
+    ok('no microphone opens again once End is pressed', off === 0 && micsOpen === 0, [off, micsOpen]);
+    void talk.pauseTalk(); await settle();
+    ok('...nor does Pause take the place of End', waiting('pause').length === 0 && now().phase === 'live', now().phase);
+    waiting('end')[0].res(ended([])); await ending; await settle();
+}
+
+{
+    // Two states of the server in the same millisecond, the second with the link down.
+    const t = await begin();
+    await t.push({ type: 'state', ...state({ liveMs: 1000 }) });
+    await t.push({ type: 'state', ...state({ liveMs: 12_000, link: false }) });
+    ok('the time shown is the last the server gave', talk.useTalk.getState().liveMs === 12_000, talk.useTalk.getState().liveMs);
+    await t.push({ type: 'ended', summary: { why: 'learner', liveMs: 12_000, usd: 0, unsaved: 0 } });
 }
 
 {

@@ -146,6 +146,10 @@ console.log('\n--- the planning panel shows the notes ---');
     let partial;
     try { await readPlanningNotes(dropped(), () => {}); } catch (err) { partial = err.partial; }
     check('a stream that fails part-way keeps the notes read so far', partial === 'Начало плана.', partial);
+    const refused = async function* () { yield { type: 'thinking', content: 'Hmm.' }; yield { type: 'content', content: 'Начало плана.' }; throw Object.assign(new Error('declined'), { finishReason: 'content_filter' }); };
+    let refusal;
+    try { await readPlanningNotes(refused(), () => {}); } catch (err) { refusal = err; }
+    check('...but a declined one leaves nothing for the outline to read', refusal?.finishReason === 'content_filter' && !refusal.partial, String(refusal?.partial));
 }
 
 /* ── 4. validation of what the model proposes ───────────────────────────── */
@@ -183,6 +187,22 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
 {
     const rewrite = 'A beginner course on guitar chords and strumming.';
     const typed = 'i wanna play 3 songs at my brothers wedding';
+    const edited = (goal, was, asked) => P.wordsAfterEdit({ goal, name: 'Garden', was, asked });
+    const AI = 'Learn only the soil. Then harvest.';
+    check('after an edit, what the app wrote is still not the learner\'s words', edited(`${AI} Exam in May.`, AI, '') === 'Exam in May.' && edited(`${AI}\n\nno sowing\nexam in May`, `${AI}\n\nno sowing`, 'no sowing') === 'no sowing\nexam in May');
+    check('...nor with its marks or lines changed', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, '') === 'Exam in May.' && edited('केवल मिट्टी सीखें। मई में परीक्षा।', 'केवल मिट्टी सीखें।', '') === 'मई में परीक्षा।', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, ''));
+    check('...and words of theirs they took out are gone', edited('Only soil and mulch', `${AI}\n\nno sowing`, 'no sowing') === 'Only soil and mulch');
+    check('...nor when it stands inside a longer sentence', edited('Learn only the soil exam in May', 'Learn only the soil', '') === 'exam in May' && edited('Learn only the soil.exam in May', 'Learn only the soil.', '') === 'exam in May'
+        && edited('只学习土壤的知识和五月的考试', '只学习土壤的知识', '') === '和五月的考试', edited('Learn only the soil exam in May', 'Learn only the soil', ''));
+    check('...but a sentence of theirs made longer is theirs whole', edited('Learn only the soil exam in May', 'Learn only the soil', 'Learn only the soil').endsWith('\nLearn only the soil exam in May'));
+    const renamed = (name) => P.wordsAfterEdit({ goal: AI, was: AI, name, wasName: 'Garden' });
+    check('...and one of theirs that only uses its words is theirs whole', ['I will not learn only the soil on sowing.', 'Do not learn only the soil, please.'].every(t => edited(`Learn only the soil. ${t}`, 'Learn only the soil.', '') === t), edited('Learn only the soil. Do not learn only the soil, please.', 'Learn only the soil.', ''));
+    check('...nor when it is written with other forms of its letters', edited('Plan a garden of 20 m² exam in May', 'Plan a garden of 20 m²', '') === 'exam in May'
+        && edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', '') === '五月に試験！', edited('庭を学ぶ基礎！楽しい！五月に試験！', '庭を学ぶ基礎！楽しい！', ''));
+    const wishName = 'I want to learn only the tenses';
+    const retitled = (name) => P.wordsAfterEdit({ goal: 'Exam in May', was: 'Exam in May', name, wasName: wishName, asked: `${wishName}\nExam in May` });
+    check('a wish typed as the first name outlives a new title, not a new wish', retitled('English grammar') === `${wishName}\nExam in May` && retitled('I want to learn all of English') === 'I want to learn all of English\nExam in May', retitled('English grammar'));
+    check('a wish typed as the new name is theirs, a new title is not', renamed('I want to learn only the harvest') === 'I want to learn only the harvest' && renamed('Kitchen garden') === '');
     const both = (o) => P.withLearnerWords({ rewrite, typed, name: 'Guitar', typedName: 'Guitar', ...o });
     check('the rewrite, then the words as typed', both({}) === `${rewrite}\n\n${typed}`, both({}));
     check('words the rewrite holds are not repeated, whatever their case and marks', both({ typed: 'Guitar chords, and STRUMMING!' }) === rewrite, both({ typed: 'Guitar chords, and STRUMMING!' }));

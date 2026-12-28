@@ -33,9 +33,9 @@ import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, keyOf, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
 
@@ -410,6 +410,12 @@ function envKeyOrigin() {
  * generation down with it.
  */
 /**
+ * An address without what may hold a key (user name, password, query): what
+ * failed is shown on screen, and copied into bug reports.
+ */
+const bareAddress = (url) => String(url ?? '').trim().replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
+
+/**
  * Attach the endpoint context to an error on its way out.
  *
  * A failed generation surfaces in the TaskDock as one line of text, and
@@ -423,7 +429,8 @@ export function tagAIError(err, fields = {}) {
     try {
         for (const [k, v] of Object.entries(fields)) {
             if (v === undefined) continue;
-            Object.defineProperty(err, k, { value: v, enumerable: false, configurable: true });
+            const value = k === 'endpoint' && typeof v === 'string' ? bareAddress(v) : v;
+            Object.defineProperty(err, k, { value, enumerable: false, configurable: true });
         }
     } catch { /* a frozen error is still an error */ }
     return err;
@@ -556,7 +563,11 @@ export function aiProvenanceFields(overrides = {}) {
  * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
+    return new Ollama({
+        host: settings.ollamaUrl, ...(signal ? { signal } : {}),
+        // Where nothing answered, for the failure record.
+        unreached: err => tagAIError(err, { endpoint: settings.ollamaUrl }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -721,12 +732,9 @@ function retryAfterMs(res) {
     return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
-/** Some providers say "the balance is gone" with a 429 (OpenAI's
- *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error). That
- *  will not change in seconds, so it is an answer, not a reason to wait. Read
- *  from a clone, so the caller still gets the body. */
-export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-export { SPEND_LIMIT_RE };
+export { NO_BALANCE_RE, SPEND_LIMIT_RE };
+/** An empty account or a spent limit will not change in seconds: an answer, not
+ *  a reason to wait. Read from a clone, so the caller still gets the body. */
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);
@@ -754,6 +762,8 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
         try {
             res = await fetchImpl(url, init);
         } catch (err) {
+            // Where nothing answered, for the failure record; a refused request names its own.
+            if (err?.message === 'fetch failed') tagAIError(err, { endpoint: url.replace(/\/chat\/completions$/, '') });
             // A cancel or a timeout is the answer, not a hiccup; so is an
             // address refused before anything was sent (`noRetry`), and so is an
             // extension's final refusal (server/extension.js).
@@ -782,7 +792,7 @@ async function openAIListModels(settings, { timeoutMs = 5000 } = {}) {
     });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
-        throw tagAIError(new Error(`GET ${base}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+        throw tagAIError(new Error(`GET ${bareAddress(base)}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
             { httpStatus: res.status, responseBody: body, endpoint: base });
     }
     const json = await res.json();
@@ -857,9 +867,6 @@ export function emptyReplyReason({ finishReason = '', reasoningTokens = 0, think
     if (finishReason === 'length') {
         return `It hit its output limit before writing anything. ${fix}`;
     }
-    if (finishReason === 'content_filter') {
-        return 'The endpoint\'s own content filter blocked the reply. Nothing about the request reached a model that would answer it.';
-    }
     return 'The endpoint reported no reason. If it keeps happening, the model or the endpoint is the thing to change.';
 }
 
@@ -872,7 +879,24 @@ function emptyReplyError(settings, shape, extra = {}) {
     );
 }
 
-async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens } = {}) {
+/** The model, or its provider's filter, declined: `finish_reason` is
+ *  `content_filter`, before any text or halfway through. Nothing of such a reply
+ *  is an answer, neither the text before the stop nor a tool call in it. Marked
+ *  `emptyReply` too, so every reader of a reply without an answer takes it;
+ *  `rawResponse: null` keeps the fragment out of the failure's details. */
+const DECLINED = 'content_filter';
+function declinedReplyError(settings, shape, extra = {}) {
+    return tagAIError(
+        Object.assign(learnerError(k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.')), { rawResponse: null }),
+        { ...shape, provider: settings.provider, model: settings.model, emptyReply: true, ...extra },
+    );
+}
+
+/** The model that took a reply over, named by the app's own Anthropic wire
+ *  (anthropicWire.js). The same field from any other endpoint says nothing. */
+const answeredBy = (settings, json) => (wireOf(settings) === 'anthropic' && json?.answered_model) || '';
+
+async function openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens } = {}) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     await routingReady(settings);
@@ -889,17 +913,21 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
+            return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, onModel, maxTokens: affordable });
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts: res.attemptsUsed });
     }
     const json = await res.json();
     onUsage?.(json?.usage);
+    const shape = readReplyShape(json);
+    if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: base });
     const content = json?.choices?.[0]?.message?.content?.trim() || '';
-    if (!content) throw emptyReplyError(settings, readReplyShape(json), { endpoint: base });
+    if (!content) throw emptyReplyError(settings, shape, { endpoint: base });
+    const tookOver = answeredBy(settings, json);
+    if (tookOver) onModel?.(tookOver);
     return content;
 }
 
@@ -940,7 +968,7 @@ export const USAGE_WAIT = { ms: 1000 };
  *  loopback wire; nothing else writes it. */
 export const USAGE_AFTER_FINISH = new Set(['openrouter']);
 
-async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
+async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation = 'chat', tools, onUsage, onModel, countsTokens = false, usageRefused = false, maxTokens } = {}, priorAttempts = 0) {
     requireOpenAIModel(settings);
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     // `fields` are spread LAST by openAIBody, so passing the tool schemas
@@ -971,7 +999,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // encrypted block another host made): the turn goes on without it.
     const withoutIt = (used) => {
         console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
-        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens }, used);
     };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
@@ -979,7 +1007,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // call: asked once more without it, still reading on after the
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused: true, maxTokens }, attempts);
             return;
         }
         if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
@@ -989,11 +1017,11 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
         if (affordable) {
             console.log(`[AI] chat stream ${settings.model} got 402: the account cannot cover the model's whole output limit; asking once more for at most ${affordable} tokens`);
-            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens: affordable }, attempts);
+            yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, onModel, countsTokens, usageRefused, maxTokens: affordable }, attempts);
             return;
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts });
     }
@@ -1039,7 +1067,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // body or USAGE_WAIT.ms, whichever is first (the first usage block ends it
     // there, unless the caller counts); elsewhere it ends at the finish. Nothing after the finish is yielded,
     // and a read that fails in that wait ends it quietly (the answer is
-    // whole), unless the caller aborted: that still throws.
+    // whole), unless the caller aborted: that still throws, but for a reply
+    // already declined, which stays declined.
     // Some wires (Gemini's) repeat the running usage on several chunks, before
     // and after the finish: the blocks are snapshots, so a caller that counts
     // tokens has the stream read to its end, and only the last block is told,
@@ -1067,7 +1096,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         const read = reader.read();
         let timer;
         return Promise.race([
-            read.catch((e) => { if (signal?.aborted) throw e; return { done: true }; }),
+            read.catch((e) => { if (signal?.aborted && finishReason !== DECLINED) throw e; return { done: true }; }),
             new Promise(r => { timer = setTimeout(() => r({ done: true }), Math.max(0, finishedAt + USAGE_WAIT.ms - performance.now())); }),
         ]).finally(() => clearTimeout(timer));
     };
@@ -1109,6 +1138,8 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                               && AI_RETRY_STATUSES.has(httpStatus) && attempts < AI_RETRY_ATTEMPTS });
                 }
                 noteUsage(json);
+                const tookOver = answeredBy(settings, json);
+                if (tookOver) onModel?.(tookOver);
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
@@ -1134,6 +1165,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             }
         }
         tellUsageOnce();
+        if (finishReason === DECLINED) throw declinedReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
         signal?.throwIfAborted();
         yield* flushToolCalls();
         yield endOfStream();
@@ -1350,8 +1382,9 @@ export async function transcribeImageToText(png, options = {}) {
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
     const last = chain[chain.length - 1];
-    return withFallback('vision', chain, signal, answered, async (settings) => {
-        const text = await transcribeOnce(settings, png, options);
+    return withFallback('vision', chain, signal, answered, async (settings, onModel) => {
+        // Chosen for being known to see: no other model may finish it (sentOn).
+        const text = await transcribeOnce(seenOnly ? { ...settings, oneModel: true } : settings, png, { ...options, onModel });
         // An empty reading is a model that could not read the picture, so the
         // next one is asked. The last one's '' is the answer callers expect
         // ("nothing legible"), as it was before the list.
@@ -1405,6 +1438,10 @@ function callChain(chainFor, job, pick, options) {
     }
 }
 
+/** The settings a call is sent with: one that picked its model stays on it, so
+ *  its provider is not asked to let another model finish (aiWire.js). */
+const sentOn = (settings, pick) => (typeof pick === 'function' ? { ...settings, oneModel: true } : settings);
+
 /** Hand an answer's token counts to the caller that asked for them, with the
  *  model that gave them. Never throws: a counter is not worth a failed call.
  *  A block without both counts (`{}`, no reply count, a negative one) is no
@@ -1448,14 +1485,16 @@ async function seeingOnly(chain, accept = ['yes'], signal = null) {
     return seeing;
 }
 
-/** Try `once(settings)` down the chain; the first answer wins. A failure moves
+/** Try `once(settings, onModel)` down the chain; the first answer wins, under the
+ *  model `onModel` names when the provider had another finish it. A failure moves
  *  on only when `fallsOver` allows it, and the last failure is the one thrown. */
 async function withFallback(job, chain, signal, answered, once, refusedWhatItCarried = () => false) {
     const { fallsOver } = await aiJobs();
     for (let i = 0; ; i++) {
+        let by = chain[i].model;
         try {
-            const out = await once(chain[i]);
-            recordAnswer(job, chain[i], answered);
+            const out = await once(chain[i], (model) => { by = model; });
+            recordAnswer(job, { ...chain[i], model: by }, answered);
             return out;
         } catch (err) {
             failedOn(err, chain[i]);
@@ -1524,7 +1563,7 @@ function stillWanted(wanted) {
     }
 }
 
-async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png' } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1564,10 +1603,14 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             });
             if (!res.ok) {
                 const body = withoutKey(await res.text().catch(() => ''), settings);
-                throw tagAIError(new Error(`Vision request to ${baseUrl} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+                throw tagAIError(new Error(`Vision request to ${bareAddress(baseUrl)} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
                     { provider: 'openai', model: visionModel, endpoint: baseUrl, httpStatus: res.status, responseBody: body.slice(0, 300) });
             }
             const json = await res.json();
+            const shape = readReplyShape(json);
+            if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: baseUrl });
+            const tookOver = answeredBy(settings, json);
+            if (tookOver) onModel?.(tookOver);
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
@@ -1618,7 +1661,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
  *  not (aiConnections.js tests a saved one through this). Throws on failure. */
 export async function listModelsFor(settings) {
     if (settings.provider === 'openai') return openAIListModels(settings, { timeoutMs: 10000 });
-    const ollama = new Ollama({ host: settings.ollamaUrl });
+    const ollama = createOllamaClient(settings);
     let timer;
     try {
         const listed = await Promise.race([
@@ -1637,12 +1680,34 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     if (settings.provider === 'openai') {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
-    const res = await new Ollama({ host: settings.ollamaUrl }).chat({
+    const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
         options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
     return res.message?.content?.trim() || '';
 }
+
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    // The app set this one itself: said by its name, and nobody has to check it.
+    if (/^(.+\.)?openrouter\.ai$/i.test(who)) return keyed("Can't reach {{who}}. Check your internet connection, then try again.", { who: 'OpenRouter' });
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
 
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
@@ -1661,17 +1726,21 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else {
+                // The app's own word (a ChatGPT sign-in that ended) is the reason, not an address out of reach.
+                const own = keyOf(error);
+                body = aiSentence(error) ?? (own.messageKey ? keyed(own.messageKey, own.params) : unreachable(settings.baseUrl));
+            }
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null, endpoint: error?.endpoint ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1691,17 +1760,16 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            // Busy, or still loading a model, is its own trouble; any other status is the address.
+            : [408, 429].includes(error.status_code) || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
+            : error.status_code ? keyed(ANSWERED_WRONG)
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: bareAddress(settings.ollamaUrl) });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1796,13 +1864,27 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         // Only a failure the call itself would move on from: a first model that
         // does not answer in time would hold the call until its own timeout.
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
-        let body = endpointBody(null, error);
+        // The Ollama client says it as `status_code`.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // A lab that publishes no model list is there all the same (checkOllamaHealth).
+        if (settings.provider === 'openai' && LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(httpStatus)) return { ok: true };
+        let body = endpointBody(null, httpStatus && error.httpStatus == null ? { httpStatus } : error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
+        } else if (error?.final !== true && httpStatus === 404) {
+            body = keyed(ANSWERED_WRONG);
         }
-        return { ok: false, ...body };
+        // What a failure record names the cause and the button by. A 404 stays out,
+        // as before a course (createProject.js): no model was asked for yet, so
+        // it is the address, which the sentence says and the button follows.
+        return {
+            ok: false, ...body,
+            ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
+            ...(error?.endpoint ? { endpoint: error.endpoint } : {}),
+            ...(error?.final === true ? { final: true, ...(error.noModel === true ? { noModel: true } : {}) } : {}),
+        };
     }
 }
 
@@ -1915,10 +1997,10 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null, operation: options.operation });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
-        (settings) => generateOnce(settings, prompt, system_prompt, context, options),
+        (settings, onModel) => generateOnce(sentOn(settings, options.pick), prompt, system_prompt, context, { ...options, onModel }),
         (err) => refusedWhatItCarried(err, options, context));
 }
 
@@ -1991,15 +2073,13 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
             // fetch takes the combined signal directly — timeout and caller
             // cancellation both abort the HTTP request itself.
             content = await openAIChat(settings, messages, {
-                temperature, top_p, signal: timeoutController.signal, operation,
+                temperature, top_p, signal: timeoutController.signal, operation, onModel: options.onModel,
                 onUsage: (u) => { usage = u; tellUsage(options.onUsage, u, settings); },
             });
         } else {
             // A fresh client per call, so `abort()` — which cancels every
             // in-flight request of the instance — can only ever hit this one.
-            const ollama = new Ollama({
-                host: settings.ollamaUrl,
-            });
+            const ollama = createOllamaClient(settings);
 
             const chatOptions = {
                 model: settings.model,
@@ -2149,24 +2229,28 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
  * a word, a line of thinking, a tool call — it is on the learner's screen, so
  * a failure after that is thrown, never sent to the next model to splice a
  * second answer onto the first. The model is recorded as the answer at that
- * first part, so a reply stopped or cut off midway still names who wrote it.
+ * first part, so a reply stopped or cut off midway still names who wrote it (and
+ * again when the provider hands the reply to another of its models).
  * `job` defaults to the conversation. Each attempt watches the reasoning
  * channel for a loop (`streamOnce`).
  */
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = callChain(chainFor, job, options.pick);
+    const chain = callChain(chainFor, job, options.pick, { operation: options.operation });
     for (let i = 0; ; i++) {
         let yielded = false;
+        let by = chain[i].model;
+        const record = () => recordAnswer(job, { ...chain[i], model: by }, options.answered);
+        const onModel = (model) => { by = model; if (yielded) record(); };
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
         try {
-            for await (const part of streamOnce(chain[i], p, s, context, options)) {
-                if (!yielded) recordAnswer(job, chain[i], options.answered);
+            for await (const part of streamOnce(sentOn(chain[i], options.pick), p, s, context, { ...options, onModel })) {
+                if (!yielded) record();
                 yielded = true;
                 yield part;
             }
-            if (!yielded) recordAnswer(job, chain[i], options.answered);
+            if (!yielded) record();
             return;
         } catch (err) {
             failedOn(err, chain[i]);
@@ -2375,7 +2459,7 @@ async function* streamResponseRaw(
         // The operation sets the thinking budget (`effortFor`); a caller that
         // names none streams as a conversation, as every stream did before.
         yield* openAIChatStream(settings, messages, {
-            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, countsTokens: options.countsTokens === true,
+            temperature, top_p: 0.9, signal, tools: options.tools, onUsage: options.onUsage, onModel: options.onModel, countsTokens: options.countsTokens === true,
             operation: typeof options.operation === 'string' && options.operation ? options.operation : 'chat',
         });
         return;
@@ -2443,7 +2527,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '', time = null } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', operation: 'planning_notes', callId: 'create.thinking' });
 }
 
 /**
@@ -2457,7 +2541,8 @@ export async function* streamProjectThinking(
  * its 2,000 characters.
  *
  * A stream that fails part-way rethrows with what was read so far on
- * `err.partial`, so the outline still gets the notes the learner saw.
+ * `err.partial`, so the outline still gets the notes the learner saw. A reply
+ * the model declined leaves none: the outline is planned without it.
  */
 export async function readPlanningNotes(parts, show) {
     let notes = '', trace = '', shown = 0;
@@ -2471,7 +2556,7 @@ export async function readPlanningNotes(parts, show) {
             }
         }
     } catch (err) {
-        if (err && typeof err === 'object') err.partial = notes.trim() ? notes : trace;
+        if (err && typeof err === 'object' && err.finishReason !== DECLINED) err.partial = notes.trim() ? notes : trace;
         throw err;
     }
     if (notes.trim()) return notes;
@@ -2749,7 +2834,9 @@ function htmlToText(html) {
 /** The page a result actually points at, out of DuckDuckGo's redirect wrapper. */
 function ddgTargetUrl(href) {
     const wrapped = String(href).match(/[?&]uddg=([^&]+)/);
-    let url = wrapped ? decodeURIComponent(wrapped[1]) : String(href);
+    let url = String(href);
+    // One result with a broken address is dropped, not the whole search.
+    try { if (wrapped) url = decodeURIComponent(wrapped[1]); } catch { return ''; }
     if (url.startsWith('//')) url = `https:${url}`;
     return url;
 }

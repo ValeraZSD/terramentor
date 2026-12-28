@@ -1,4 +1,5 @@
 import type { AIJobEntry, AIFallbackNote } from '../../api';
+import { urlIsThisComputer } from '../../utils/thisComputer';
 import { DEFAULT_OLLAMA_URL } from './aiDefaults';
 
 /**
@@ -48,13 +49,7 @@ export interface PlaceLike { kind: string; baseUrl: string }
 /** Text sent here stays on this machine: its address is this machine's, for
  *  Ollama too (one on another computer on the network is not this one). An
  *  Ollama connection saved without an address uses the default one. */
-export function onThisComputer(c: PlaceLike): boolean {
-    const url = c.baseUrl || (c.kind === 'ollama' ? DEFAULT_OLLAMA_URL : '');
-    try {
-        const host = new URL(url).hostname;
-        return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
-    } catch { return false; }
-}
+export const onThisComputer = (c: PlaceLike): boolean => urlIsThisComputer(c.baseUrl || (c.kind === 'ollama' ? DEFAULT_OLLAMA_URL : ''));
 
 /**
  * The first place a failure sends the job's text off this computer: one that
@@ -140,10 +135,11 @@ export function notesAfter<N>(
 }
 
 /** Why a job moved on, in the words the note on its row uses. */
-export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'limit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'other';
+export type FallbackCause = 'busy' | 'down' | 'key' | 'credit' | 'limit' | 'notFound' | 'refused' | 'unreachable' | 'empty' | 'declined' | 'other';
 export function fallbackCause(note: Pick<AIFallbackNote, 'kind' | 'status'>): FallbackCause {
     if (note.kind === 'unreachable') return 'unreachable';
     if (note.kind === 'empty') return 'empty';
+    if (note.kind === 'declined') return 'declined';
     // The server read the body: a spending limit set at the provider is spent.
     if (note.kind === 'limit') return 'limit';
     // The server read the body: a 429 or 402 saying the balance is gone.

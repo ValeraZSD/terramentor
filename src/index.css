@@ -820,7 +820,7 @@ html[data-larger-ui] :is(
   input:not([type="hidden"], [type="checkbox"], [type="radio"]),
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
-):not(.sr-only, [role="switch"], [data-cite-number], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
+):not(.sr-only, [role="switch"], [data-cite-number], .flex-1[data-segment], [data-action-line] > *, :is(p, blockquote, .prose) a:not(.not-prose *),
   .min-w-14, .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
   [class*="min-w-[13rem]"], [class*="min-w-[14rem]"], [class*="min-w-[140px]"]) {
   min-width: var(--target-floor);
@@ -1146,6 +1146,13 @@ html[data-larger-ui] [data-switch-spill] {
 .animate-talk-hint {
   /* Once the orb has flown to the button it speaks of. */
   animation: talk-hint 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.42s both;
+}
+
+/* The talk's control and its hint go under an open menu, list, model picker or
+   panel (z 110) but for the control's own: they would lie on a row, and moving
+   them away would close it. */
+body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popover]:not(#talk-float-panel)) .under-lists {
+  z-index: 109;
 }
 
 @keyframes toast-blip {

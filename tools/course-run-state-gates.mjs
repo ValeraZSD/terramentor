@@ -192,7 +192,7 @@ const api = async (method, path, body) => {
 };
 
 const row = (id) => appDb.prepare('SELECT ai_generating, creation_finished, made_from, start_date, deadline FROM projects WHERE id = ?').get(id);
-const hasNotice = (id) => !!appDb.prepare(`SELECT 1 FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title = 'AI generation failed'`).get(id);
+const hasNotice = (id) => !!appDb.prepare(`SELECT 1 FROM live_nodes nodes WHERE project_id = ? AND is_note = 1 AND title = 'This course isn''t finished yet'`).get(id);
 
 console.log('A. a library the older code left, opened by this code');
 // The learner restores the course they had deleted, after the update.

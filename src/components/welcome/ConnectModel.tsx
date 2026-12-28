@@ -7,6 +7,7 @@ import { connectOpenRouter } from '../../utils/openRouterConnect';
 import { serverText } from '../../utils/serverText';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Radio from '../ui/Radio';
 import SegmentedControl from '../ui/SegmentedControl';
@@ -15,6 +16,7 @@ import ModelPicker from '../ModelPicker';
 import { DEFAULT_OLLAMA_URL } from '../settings/aiDefaults';
 import PrivacyNote from './PrivacyNote';
 import { isOpenRouter, isReady, keySavedFor, wayOf, type Way } from './modelWay';
+import { failureText } from '../../utils/failureText';
 
 /**
  * The welcome screen's model step: which model teaches, and how it is reached.
@@ -120,7 +122,7 @@ export default function ConnectModel({ onStatus }: {
     const run = async (job: () => Promise<void>) => {
         setBusy(true);
         setError(null);
-        try { await job(); } catch (e: any) { setError(e?.message || t("Something went wrong")); } finally { setBusy(false); }
+        try { await job(); } catch (e: any) { setError(failureText(e, t("Something went wrong"))); } finally { setBusy(false); }
     };
 
     const connect = () => run(async () => {
@@ -171,7 +173,7 @@ export default function ConnectModel({ onStatus }: {
         setModel(id);
         setError(null);
         const key = status?.provider === 'ollama' ? 'ai_model' : 'ai_openai_model';
-        api.setSetting(key, id).catch(e => setError(e?.message || t("Could not save the model")));
+        api.setSetting(key, id).catch(e => setError(failureText(e, t("Could not save the model"))));
     };
 
     if (!loaded) {
@@ -223,14 +225,16 @@ export default function ConnectModel({ onStatus }: {
                     <ConnectedLine text={t("Connected to OpenRouter")} />
                 ) : (
                     <div className="space-y-2">
-                        <Button
-                            variant="primary"
-                            onClick={connect}
-                            busy={busy}
-                            icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
-                        >
-                            {t("Connect OpenRouter")}
-                        </Button>
+                        <ActionLine>
+                            <Button
+                                variant="primary"
+                                onClick={connect}
+                                busy={busy}
+                                icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
+                            >
+                                {t("Connect OpenRouter")}
+                            </Button>
+                        </ActionLine>
                         <p className="text-sm text-slate-500 dark:text-slate-400">
                             {t("Opens openrouter.ai, where you sign in or create an account and approve a key for this app. You come straight back here. The key is yours: you can cap or revoke it on their site.")}
                         </p>
@@ -284,9 +288,11 @@ export default function ConnectModel({ onStatus }: {
                                 />
                             )}
                         </Field>
-                        <Button variant="primary" onClick={saveKey} busy={busy} icon={<KeyRound className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Save and connect")}
-                        </Button>
+                        <ActionLine>
+                            <Button variant="primary" onClick={saveKey} busy={busy} icon={<KeyRound className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Save and connect")}
+                            </Button>
+                        </ActionLine>
                     </div>
                 )
             )}

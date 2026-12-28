@@ -28,6 +28,7 @@ import {
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
     buildLiveTreeFromDB, resumeTreeFromDB, stoppedTreeFromDB,
 } from './liveTree';
+import { failureReason } from '../../utils/failureCause';
 import { type LogEntry, eventToLogEntry } from './creationLog';
 
 /** The New course dialog and a run's Outline have one width and a FIXED height,
@@ -95,6 +96,9 @@ export interface CreationRun {
     /** How many topics a short course's write made; `tree` follows the
      *  database after a reload, which the learner may have added to since. */
     topicsWritten: number | null;
+    /** Parts of the files the goal did not ask for; null until the outline came in
+     *  a stream of this session (after a reload the course's row has them). */
+    leftOut: string[] | null;
     log: LogEntry[];
     model: string;
     summary: string;
@@ -130,9 +134,11 @@ interface RunsState {
     rising: boolean;
     /** A form to reopen with what a failed run was started from ("Back"). */
     draft: CreationInput | null;
+    /** The stopped run that still holds the draft too (`leaveToSetUp`). */
+    draftOf: string | null;
 }
 
-export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null }));
+export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null, draftOf: null }));
 
 const LIVE: ReadonlySet<CreationStatus> = new Set(['starting', 'live', 'reattached']);
 export const isRunLive = (run: Pick<CreationRun, 'status'> | undefined | null) => !!run && LIVE.has(run.status);
@@ -206,7 +212,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true, outlineRead: true,
         ...over,
@@ -249,12 +255,14 @@ function applyFrame(key: string, f: AIProjectProgress) {
                 // Drawn as topic rows (depth 1), not as phase headings.
                 if (f.topics?.length) {
                     next.topicsWritten = f.topics.length;
+                    next.leftOut = f.leftOut ?? [];
                     tree = addCategories([], f.topics.map((t, index) => ({ index, title: t.title, description: t.description || '' })))
                         .map(node => ({ ...node, depth: 1 }));
                 }
                 break;
             case 'categories_generated':
                 if (f.categories?.length) tree = addCategories(tree, f.categories);
+                next.leftOut = f.leftOut ?? [];
                 break;
             case 'generating_elements':
                 if (f.categoryIndex !== undefined) tree = markCategoryGenerating(tree, f.categoryIndex);
@@ -340,9 +348,12 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // the same thing in its own headline, and on a phone the toast sat on the
     // dialog's title (and stayed there through a Continue).
     if (!run || useCreationRuns.getState().viewing === key) return;
+    // A failure the task bar holds is said there, with its reason, until it is
+    // dismissed: a toast beside it said the same two lines twice.
+    if (status === 'error' && run.taskId) return;
     if (status === 'complete') addToast('success', i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
-    else if (status === 'cancelled') addToast('info', i18n.t("AI creation cancelled"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
-    else addToast('error', i18n.t("AI creation failed"), storedError(said ?? run));
+    else if (status === 'cancelled') addToast('info', i18n.t("Creation stopped"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
+    else addToast('error', i18n.t("“{{name}}” stopped before it was finished", { name: run.name }), run.failure ? failureReason(run.failure, i18n.t) : storedError(said ?? run));
 }
 
 // ---- starting and stopping -------------------------------------------------
@@ -410,7 +421,7 @@ async function consume(key: string, open: Stream) {
 /** `open`, clearing the dock chip of the attempt it replaces once the server
  *  has answered with a frame of its own: an attempt that never started (the
  *  server refused it, the network was down) leaves the old chip where it was.
- *  Best effort: a chip left behind still expires a few minutes later. */
+ *  Best effort: a chip left behind has its own dismiss. */
 const replacing = (taskId: string | null, open: Stream): Stream => async function* (signal) {
     let dropped = !taskId;
     for await (const frame of open(signal)) {
@@ -529,6 +540,9 @@ export function retryCreationRun(key: string) {
     treeSig.delete(key);
     thinkingVersion.delete(key);
     const { input, taskId } = run;
+    // Sent again: the form does not offer the same course a second time. A
+    // draft from another run stays.
+    useCreationRuns.setState(s => (s.draftOf === key ? { draft: null, draftOf: null } : s));
     patch(key, () => newRun(key, input));
     void consume(key, replacing(taskId, freshStream(input)));
 }
@@ -544,10 +558,13 @@ export async function cancelCreationRun(key: string) {
     settle(key, 'cancelled');
 }
 
-/** Forget a SETTLED run (its screen was closed, or its project opened). */
+/** Forget a SETTLED run (its screen was closed, its project opened, or the New
+ *  course form took its text). A failure was read by then, so its row leaves
+ *  the task bar too: nothing else would take it off. */
 export function dismissCreationRun(key: string) {
     const run = useCreationRuns.getState().runs[key];
     if (!run || isRunLive(run)) return;
+    if (run.status === 'error' && run.taskId) api.dismissTask(run.taskId).catch(() => { /* its own X is still there */ });
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
@@ -609,30 +626,65 @@ export function closeCreationView() {
     if (key) dismissCreationRun(key);
 }
 
+/** Leave a stopped run to put the AI right. With nothing made yet the run is
+ *  the only holder of what was typed and of its files: it stays, for Try again
+ *  in the task bar, and the New course form gets them too: whichever is used
+ *  first has them alone (`takeDraft`, `retryCreationRun`), so one course is
+ *  made and its files are not let go from under it. One with a course stays
+ *  in the task bar as well: that is where it is continued from. */
+export function leaveToSetUp(key: string) {
+    const run = useCreationRuns.getState().runs[key];
+    if (canRetry(run)) useCreationRuns.setState({ draft: { ...run.input }, draftOf: key, viewing: null });
+    else useCreationRuns.setState({ viewing: null });
+}
+
 /** "Back" from a run that never made a project: the form, with what was typed. */
 export function reopenFormFrom(key: string) {
     const run = useCreationRuns.getState().runs[key];
     if (!run) return;
     // The files are still staged: the run never made a project to claim them.
-    useCreationRuns.setState({ draft: { ...run.input }, viewing: null });
+    useCreationRuns.setState({ draft: { ...run.input }, draftOf: null, viewing: null });
     dismissCreationRun(key);
 }
 export const takeDraft = (): CreationInput | null => {
-    const d = useCreationRuns.getState().draft;
-    if (d) useCreationRuns.setState({ draft: null });
+    const { draft: d, draftOf } = useCreationRuns.getState();
+    if (d) useCreationRuns.setState({ draft: null, draftOf: null });
+    if (d && draftOf) dismissCreationRun(draftOf);
     return d;
 };
 
 /** The dock chip of a creation: open ITS run, found by project, else by name. */
 export function openCreationRunForTask(task: AITaskSummary): boolean {
-    const { runs, order } = useCreationRuns.getState();
-    const list = order.map(k => runs[k]).filter(Boolean);
-    const hit = (task.projectId != null && list.find(r => r.projectId === task.projectId))
-        || list.find(r => r.name === task.label && isRunLive(r))
-        || list.find(r => r.name === task.label);
+    const hit = runForTask(task);
     if (!hit) return false;
     openCreationRun(hit.key);
     return true;
+}
+
+function runForTask(task: AITaskSummary): CreationRun | undefined {
+    const { runs, order } = useCreationRuns.getState();
+    const list = order.map(k => runs[k]).filter(Boolean);
+    // The attempt it was, else its course.
+    const own = list.find(r => r.taskId === task.id) || (task.projectId != null && list.find(r => r.projectId === task.projectId));
+    if (own) return own;
+    // By name only while one side has no course yet: two courses can share a name.
+    const named = list.filter(r => r.name === task.label && (task.projectId == null || r.projectId == null));
+    return named.find(isRunLive) || named[0];
+}
+
+/** What sends a failed creation again from its failure dialog, on its own
+ *  screen: from the start, or on from what it wrote. A page that no longer
+ *  holds the run (a reload) can still carry its course on. Undefined for a
+ *  task that is no creation, or one that made no course and whose input is gone. */
+export function retryForTask(task: AITaskSummary): (() => void) | undefined {
+    if (task.kind !== 'create_project') return undefined;
+    const run = runForTask(task);
+    const { projectId } = task;
+    if (!run && projectId != null) return () => continueCreationForProject(projectId, task.label, '');
+    if (!run || run.status !== 'error') return undefined;
+    const { key } = run;
+    if (canContinue(run)) return () => { openCreationRun(key); void continueCreationRun(key); };
+    return canRetry(run) ? () => { openCreationRun(key); retryCreationRun(key); } : undefined;
 }
 
 /** Is a live run writing into this project? (The project row's flag says so too.) */
@@ -701,6 +753,7 @@ function applySnapshot(key: string, g: Snapshot) {
         shapeBy: g.shapeBy ?? run.shapeBy,
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
+        leftOut: g.leftOut ?? run.leftOut,
         log: reconcileShapeLog(run.log, g),
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
@@ -748,7 +801,7 @@ async function pollOnce() {
         const g = generations.find(x => x.runId === run.runId);
         if (!g) {
             // Neither running nor recently settled: the server restarted under it.
-            settle(run.key, 'error', errorOf(i18n.t("The generation stopped when the server restarted.")));
+            settle(run.key, 'error', errorOf(i18n.t('The app was closed or restarted while this was running. Anything it saved before then is kept. To finish, start it again.')));
             continue;
         }
         applySnapshot(run.key, g);

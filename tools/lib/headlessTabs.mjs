@@ -18,15 +18,20 @@ const LIMIT_MS = 120_000;
 /** What Chromium ends with when another one has the profile. */
 const PROFILE_IN_USE = 21;
 
-/** Start `exe` on `profile`, a folder of the caller's. `timeZone`: the zone every tab is in, instead of this computer's. */
-export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = {}) {
+/**
+ * Start `exe` on `profile`, a folder of the caller's.
+ * `more`: flags beside its own. `timeZone`: the zone every tab is in, instead of this computer's.
+ */
+export async function startTabs(exe, profile, { more = [], timeZone = null, tries = 20 } = {}) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
+    // One that was killed opens its pages again by itself, beside those a suite asks for.
+    rmSync(join(profile, 'Default', 'Sessions'), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     // A Linux CI runner refuses Chromium's own process sandbox.
     const flags = process.platform === 'linux' && process.env.CI ? ['--no-sandbox', ...FLAGS] : FLAGS;
     // Edge started with this variable starts itself again without it, and the process here would end at once.
     const { __COMPAT_LAYER: _, ...env } = process.env;
-    const proc = spawn(exe, [...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
+    const proc = spawn(exe, [...flags, ...more, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
     const exited = new Promise((r) => proc.once('exit', r));
     let gone = null, inUse = false;
     proc.once('error', (err) => { gone = err; });
@@ -40,7 +45,7 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
     if (!address) {
         proc.kill();
         // One that was killed a moment ago may not have let go of it.
-        if (inUse && tries > 0) { await sleep(500); return startTabs(exe, profile, { timeZone, tries: tries - 1 }); }
+        if (inUse && tries > 0) { await sleep(500); return startTabs(exe, profile, { more, timeZone, tries: tries - 1 }); }
         throw gone ?? new Error(`${exe} did not open a DevTools port`);
     }
 
@@ -122,5 +127,7 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
         await Promise.race([exited, sleep(5_000)]);
         if (!gone) await kill();
     };
-    return { open, kill, close };
+    /** The address of every page there is, whoever opened it. */
+    const pages = async () => (await send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.url);
+    return { open, kill, close, pages };
 }

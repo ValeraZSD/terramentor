@@ -216,7 +216,7 @@ function statements() {
             )
             SELECT h.id AS messageId, m.conversation_id AS conversationId, m.role AS role, min(h.r) AS r
             FROM h JOIN chat_messages m ON m.id = h.id
-            WHERE m.conversation_id IS NOT NULL
+            WHERE m.conversation_id IS NOT NULL AND (m.declined IS NULL OR ?)
             GROUP BY m.conversation_id
             ORDER BY r, h.id
             LIMIT ?
@@ -291,6 +291,10 @@ const listAll = db.prepare(`${LIST_SQL} ORDER BY c.updated_at DESC, c.id DESC`);
 const listSome = db.prepare(`${LIST_SQL} WHERE c.id IN (SELECT value FROM json_each(?))`);
 /** Every title, newest first: matched in JavaScript, folded as the index folds. */
 const titleList = db.prepare('SELECT id, title FROM chat_conversations ORDER BY updated_at DESC, id DESC');
+/** The same, less the chats named after a first question the model declined. */
+const saidTitleList = db.prepare(`SELECT id, title FROM chat_conversations c
+    WHERE (SELECT declined FROM chat_messages WHERE conversation_id = c.id AND role = 'user' ORDER BY id LIMIT 1) IS NULL
+    ORDER BY updated_at DESC, id DESC`);
 
 /** Why messages could not be searched, each said once in the log. */
 const fallbackSaid = new Set();
@@ -337,7 +341,7 @@ export function snippetOf(content, terms, { words: span = SNIPPET_WORDS, lead = 
  * best, with a snippet and the snippet's matched ranges (unless `snippets` is
  * false), or null when only the title matched.
  */
-export function searchConversations(q, { snippets = true } = {}) {
+export function searchConversations(q, { snippets = true, withDeclined = true } = {}) {
     const terms = queryTerms(q);
     if (!terms.length) return [];
     const parts = terms.map(wordsOf);
@@ -348,7 +352,7 @@ export function searchConversations(q, { snippets = true } = {}) {
     try {
         s = statements();
         refreshIndex();
-        for (const hit of s.hits.all(terms.map(ftsTerm).join(' '), CHAT_SEARCH_LIMIT)) best.set(hit.conversationId, hit);
+        for (const hit of s.hits.all(terms.map(ftsTerm).join(' '), withDeclined ? 1 : 0, CHAT_SEARCH_LIMIT)) best.set(hit.conversationId, hit);
     } catch (e) {
         // Only a missing index falls back to the titles. Anything else (a busy
         // moment, a full disk) fails the request, and the drawer's retry asks again.
@@ -359,7 +363,7 @@ export function searchConversations(q, { snippets = true } = {}) {
         }
         best.clear();
     }
-    const byTitle = titleList.all().filter(c => titleMatches(c.title, parts)).map(c => c.id);
+    const byTitle = (withDeclined ? titleList : saidTitleList).all().filter(c => titleMatches(c.title, parts)).map(c => c.id);
     const order = [...new Set([...byTitle, ...best.keys()])].slice(0, CHAT_SEARCH_LIMIT);
     if (!order.length) return [];
 
@@ -402,7 +406,7 @@ export const OLD_CHATS_BOUNDARY = `Everything between ${OLD_OPEN} and ${OLD_CLOS
 /** Old-chat text with the fence's own markers made harmless. */
 const defangChat = (s) => String(s ?? '').replace(/<<<\s*OLD_CHATS|OLD_CHATS\s*>>>/gi, '[marker removed]');
 
-const MESSAGE_COLS = 'id, role, content, created_at AS createdAt';
+const MESSAGE_COLS = 'id, role, content, declined, created_at AS createdAt';
 const lookupMessage = db.prepare(`SELECT ${MESSAGE_COLS}, conversation_id AS conversationId FROM chat_messages WHERE id = ?`);
 const lookupBefore = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT 1`);
 const lookupAfter = db.prepare(`SELECT ${MESSAGE_COLS} FROM chat_messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 1`);
@@ -422,7 +426,7 @@ function lookupStatements() {
             FROM chat_messages_fts f
             JOIN chat_messages m ON m.id = f.rowid
             JOIN chat_conversations c ON c.id = m.conversation_id
-            WHERE chat_messages_fts MATCH ?
+            WHERE chat_messages_fts MATCH ? AND m.declined IS NULL
             LIMIT ?`),
         // The message of one conversation that answers the most of the given
         // words, by FTS5's bm25 rank. The match runs once, materialised, as in
@@ -434,7 +438,7 @@ function lookupStatements() {
             )
             SELECT h.id AS messageId
             FROM h JOIN chat_messages m ON m.id = h.id
-            WHERE m.conversation_id = ?
+            WHERE m.conversation_id = ? AND m.declined IS NULL
             ORDER BY h.r, h.id
             LIMIT 1`),
         behind: db.prepare('SELECT 1 AS queued FROM chat_search_stale LIMIT 1'),
@@ -480,7 +484,8 @@ const holdsTerm = (words, term, answers) => wordsOf(term).every(part => words.so
  * holds, so "capacitor" outweighs "about".
  */
 function lookupRows(q, exclude, index) {
-    const whole = searchConversations(q, { snippets: false }).filter(r => r.id !== exclude);
+    // Declined questions are left out before the ranking: one would hide the answered chat behind it.
+    const whole = searchConversations(q, { snippets: false, withDeclined: false }).filter(r => r.id !== exclude);
     const seen = new Set();
     const terms = queryTerms(q).filter(t => {
         const key = wordsOf(t).join(' ');
@@ -493,7 +498,8 @@ function lookupRows(q, exclude, index) {
     }
 
     // Titles folded once, not once per word.
-    const chats = titleList.all().filter(c => c.id !== exclude).map(c => ({ id: c.id, words: wordsOf(c.title) }));
+    const said = new Set(saidTitleList.all().map(c => c.id));
+    const chats = titleList.all().filter(c => c.id !== exclude).map(c => ({ id: c.id, words: said.has(c.id) ? wordsOf(c.title) : [] }));
     // Enough rows to tell a common word, plus the excluded chat.
     const enough = (chats.length < LOOKUP_COMMON_FROM ? chats.length : Math.floor(chats.length / 2) + 1) + 1;
     const holding = terms.map((term) => {
@@ -547,6 +553,10 @@ function quotedChat(row, hit, index, zone) {
         const after = ask ? lookupAfter.get(row.id, ask.id) : null;
         if (after?.role === 'assistant') reply = after;
     }
+    // A question the model declined is never sent again; a chat that began with
+    // one is named after it.
+    if (ask?.declined) ask = null;
+    const named = !lookupFirst.get(row.id)?.declined;
     // The matched message is cut around the first of `hit.words` it holds (the
     // rarest, after the word-by-word search), matched as that search matched.
     const answers = hit.partialWords ? lookupAnswers : wordAnswers;
@@ -559,7 +569,7 @@ function quotedChat(row, hit, index, zone) {
     };
     const ms = parseStoredTime((matched ?? ask ?? reply)?.createdAt) ?? parseStoredTime(row.updatedAt);
     const when = ms == null ? '' : formatStamp(ms, zone).slice(0, 10);
-    const title = defangChat(row.title).replace(/\s+/g, ' ').trim() || 'Untitled';
+    const title = (named && defangChat(row.title).replace(/\s+/g, ' ').trim()) || 'Untitled';
     const lines = [`Chat "${title}"${when ? `, ${when}` : ''}:`];
     if (hit.partialWords) lines.push(`(holds: ${defangChat(hit.words.join(', '))})`);
     const asked = cut(ask, LOOKUP_ASK_CHARS, 20);

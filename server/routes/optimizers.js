@@ -54,7 +54,7 @@ app.post('/api/srs/optimize', async (req, res) => {
     const predicted = scoredReviewCount(sequences);
     if (predicted < MIN_FIT_REVIEWS) {
         return res.status(400).json({
-            ...keyed('Needs at least {{count}} day-level reviews to fit on — there are {{predicted}}. Keep reviewing; the log fills as you go.', { count: MIN_FIT_REVIEWS, predicted }),
+            ...keyed('Not enough reviews yet: {{n}} of {{needed}}. Keep studying and try again later.', { n: predicted, needed: MIN_FIT_REVIEWS }),
             predicted, minReviews: MIN_FIT_REVIEWS,
         });
     }

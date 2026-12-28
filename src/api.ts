@@ -23,7 +23,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -129,10 +129,11 @@ function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, backg
 }
 
 /**
- * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself.
+ * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself;
+ * `alive`, called with each piece of a long one, starts the wait for the timeout again.
  * `own`: only the computer's word will do, not that of a course kept on this device.
  */
-type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown>; own?: boolean };
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response, alive: () => void) => Promise<unknown>; own?: boolean };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
@@ -143,12 +144,12 @@ function request<T>(url: string, options?: RequestOptions): Promise<T> {
 async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    let timeoutId = setTimeout(() => controller.abort(), timeout);
+    const alive = () => { clearTimeout(timeoutId); timeoutId = setTimeout(() => controller.abort(), timeout); };
 
     const userSignal = options?.signal;
-    if (userSignal) {
-        userSignal.addEventListener('abort', () => controller.abort(), { once: true });
-    }
+    if (userSignal?.aborted) controller.abort();
+    userSignal?.addEventListener('abort', () => controller.abort(), { once: true });
 
     try {
         let res: Response;
@@ -202,7 +203,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
 
         let body: T;
         try {
-            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
+            body = await (options?.read ? options.read(res, alive) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -595,6 +596,8 @@ export interface AIProjectProgress {
 
     // Delta event fields
     categories?: Array<{ index: number; title: string; description: string }>;
+    /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
+    leftOut?: string[];
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic
@@ -1057,6 +1060,8 @@ export const api = {
             sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
+            /** The parts of the files the goal leaves out, once planned. */
+            leftOut?: string[] | null;
         }>;
     }>('/ai/creation-status'),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
@@ -1809,7 +1814,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { id: json.id, questions: json.questions };
         }
@@ -2361,7 +2366,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { count: json.count, ids: json.ids };
         }
@@ -2617,12 +2622,29 @@ export const api = {
             seen: (res) => said(res.headers.get('X-Answer-Outcome')),
             keepalive,
         }),
-    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
-    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
-        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+    /**
+     * A course to keep on this device (src/offline/courses.ts): its text, its size in bytes and its tag; null when it is
+     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, 0 to 1.
+     */
+    getCourseCopy: (id: number, tag?: string, { signal, onShare }: { signal?: AbortSignal; onShare?: (share: number) => void } = {}): Promise<{ text: string; size: number; tag: string } | null> =>
+        sendRequest<{ text: string; size: number; tag: string }>(`/projects/${id}/offline`, {
             headers: tag ? { 'If-None-Match': tag } : {},
             timeout: 120_000,
-            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+            signal,
+            read: async (res, alive) => {
+                const whole = Number(res.headers.get('X-Body-Length'));
+                const pieces = res.body!.getReader(), decoder = new TextDecoder();
+                let text = '', size = 0;
+                for (;;) {
+                    const { done, value } = await pieces.read();
+                    if (done) break;
+                    alive();
+                    size += value.length;
+                    text += decoder.decode(value, { stream: true });
+                    if (whole > 0) onShare?.(Math.min(size / whole, 1));
+                }
+                return { text: text + decoder.decode(), size, tag: res.headers.get('ETag') ?? '' };
+            },
         }).catch((err) => { if (err?.status === 304) return null; throw err; }),
     /** The build on the server's disk, and which late answers it can date. */
     getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
@@ -2732,14 +2754,19 @@ export const api = {
 
     // ATLAS — the library as one space (server/atlas.js). Never rejects on a
     // missing topic space: `available:false` + `reason` is the answer.
-    getAtlas: (opts: { refresh?: boolean; archived?: boolean } = {}) => {
+    getAtlas: (opts: { refresh?: boolean; archived?: boolean; names?: boolean } = {}) => {
         const params = new URLSearchParams();
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
+        // false: no model is asked to name what has no name yet.
+        if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
         // Many new topics are seated first, which takes longer than an ordinary answer.
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
+    mapArrivals: (projectId: number) =>
+        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
     /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
      *  the press: asked again with the same name, one that took too long is not drawn twice. */
     redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),

@@ -79,7 +79,7 @@ export function placePopover(
     anchor: Box,
     size: { width: number; height: number },
     bounds: Box,
-    { align = 'start', gap = 4, margin = MARGIN, rtl = false, span = false }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean; span?: boolean } = {},
+    { align = 'start', gap = 4, margin = MARGIN, rtl = false, span = false, first = 'below' }: { align?: 'start' | 'end'; gap?: number; margin?: number; rtl?: boolean; span?: boolean; /** The side it takes where both hold it. */ first?: Placement['side'] } = {},
 ): Placement {
     const minX = bounds.left + margin, maxX = bounds.right - margin;
     const minY = bounds.top + margin, maxY = bounds.bottom - margin;
@@ -87,7 +87,8 @@ export function placePopover(
     const roomY = Math.max(0, maxY - minY);
 
     const width = Math.min(size.width, roomX);
-    const fitsX = (l: number) => l >= minX && l + width <= maxX;
+    // A button at the very edge stands a part of a pixel past the margin.
+    const fitsX = (l: number) => l > minX - 1 && l + width < maxX + 1;
     // In right to left the button's start edge is its right one.
     const start = rtl ? anchor.right - width : anchor.left;
     const end = rtl ? anchor.left : anchor.right - width;
@@ -107,7 +108,7 @@ export function placePopover(
     let side: Placement['side'] = 'below';
     let height = Math.min(size.height, roomY);
     let top: number;
-    if (height <= roomBelow) {
+    if (height <= roomBelow && !(first === 'above' && height <= roomAbove)) {
         top = below;
     } else if (height <= roomAbove) {
         side = 'above';
@@ -126,6 +127,17 @@ export function placePopover(
         ...(fill ? { width: roomX } : {}),
         ...(height < size.height ? { maxHeight: height } : {}),
     };
+}
+
+const STEP = 24;
+/** How much of what a learner reads or presses lies under `box`: points of a grid that meet words, a picture or a control. `own` is not counted. */
+function covers(box: Box, own: (Element | null)[]): number {
+    let n = 0;
+    for (let x = box.left + STEP / 2; x < box.right; x += STEP) for (let y = box.top + STEP / 2; y < box.bottom; y += STEP) {
+        const el = document.elementsFromPoint?.(x, y).find(e => !own.some(o => o?.contains(e)));
+        if (el && (el.matches('button, a, input, select, textarea, img, svg, svg *, canvas') || [...el.childNodes].some(c => c.nodeType === 3 && c.textContent?.trim()))) n++;
+    }
+    return n;
 }
 
 /** Room for the phone's own Copy / Select all menu and its gap, by a selection. */
@@ -296,15 +308,20 @@ export function endOutsidePress(e: PointerEvent, back?: HTMLElement | null) {
  * outside both. The height is measured at its full content, not at the
  * `maxHeight` a cramped moment gave it, so it grows back when room returns.
  */
-function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }: {
+function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, clear, anchorAt, onClose }: {
     active: boolean;
     anchorRef: RefObject<HTMLElement | null>;
     surfaceRef: RefObject<HTMLElement | null>;
     align: 'start' | 'end';
     gap?: number;
+    /** Opens above where that covers less than half as much, and stays on its side. */
+    clear?: boolean;
+    /** Where a button that moves by itself stands: placed anew when it changes. */
+    anchorAt?: unknown;
     onClose: () => void;
 }): Placement | null {
     const [place, setPlace] = useState<Placement | null>(null);
+    const first = useRef<Placement['side'] | undefined>(undefined);
     // Read through a ref: a caller's inline `() => setOpen(false)` is a new
     // function every render, and an effect keyed on it re-ran on each one —
     // pulling focus back to the first row under the reader's arrow keys.
@@ -337,15 +354,23 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         el.style.maxWidth = maxWidth;
         el.style.minWidth = minWidth;
         el.style.width = spanned;
-        setPlace(placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(anchorRef.current), span: true }));
-    }, [anchorRef, surfaceRef, align, gap]);
+        const at = (side?: Placement['side']) => placePopover(r, { width, height }, bounds, { align, gap, rtl: isRtl(btn), span: true, first: side });
+        if (clear && !first.current) {
+            const [below, above] = (['below', 'above'] as const).map(side => {
+                const p = at(side), w = p.width ?? Math.min(width, p.maxWidth ?? width);
+                return covers({ left: p.left, top: p.top, right: p.left + w, bottom: p.top + (p.maxHeight ?? height) }, [el, btn]);
+            });
+            first.current = above < below / 2 ? 'above' : 'below';
+        }
+        setPlace(at(first.current));
+    }, [anchorRef, surfaceRef, align, gap, clear]);
 
     // Measured before paint, so the surface never flashes at 0,0; it is
     // rendered hidden until then.
     useLayoutEffect(() => {
-        if (!active) { setPlace(null); return; }
+        if (!active) { first.current = undefined; setPlace(null); return; }
         measure();
-    }, [active, measure]);
+    }, [active, measure, anchorAt]);
 
     useEffect(() => {
         if (!active) return;
@@ -365,7 +390,12 @@ function useFloatingPlace({ active, anchorRef, surfaceRef, align, gap, onClose }
         window.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', measure);
         const unfollow = followVisualViewport(measure);
+        // What it holds, not itself: at its greatest height it grows no more.
+        const held = surfaceRef.current?.firstElementChild;
+        const grows = typeof ResizeObserver === 'undefined' || !held ? null : new ResizeObserver(measure);
+        if (held) grows?.observe(held);
         return () => {
+            grows?.disconnect();
             document.removeEventListener('pointerdown', onDown, true);
             window.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', measure);
@@ -403,7 +433,7 @@ function useFocusBackOnClose(active: boolean, anchorRef: RefObject<HTMLElement |
 /** Focus the n-th item of a menu, wrapping at both ends. */
 function focusItem(menu: HTMLElement | null, which: 'first' | 'last' | 'next' | 'prev') {
     if (!menu) return;
-    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     if (!items.length) return;
     const at = items.indexOf(document.activeElement as HTMLElement);
     const i = which === 'first' ? 0
@@ -523,7 +553,9 @@ export function MenuPopover({ open, onClose, anchorRef, label, align = 'start', 
  * Tab stays inside, Escape closes, focus goes back to the button — floating
  * beside the button, under a finger as with a mouse.
  */
-export function PanelPopover({ open, onClose, anchorRef, label, describedBy, align = 'start', width, className, initialFocus, children }: {
+export function PanelPopover({ id, open, onClose, anchorRef, label, describedBy, align = 'start', clear, anchorAt, layer, width, className, initialFocus, children }: {
+    /** For what names the open panel from outside (`aria-owns`). */
+    id?: string;
     open: boolean;
     onClose: () => void;
     anchorRef: RefObject<HTMLElement | null>;
@@ -533,6 +565,12 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
      *  name as focus enters, so a panel of plain text is heard, not silent. */
     describedBy?: string;
     align?: 'start' | 'end';
+    /** Opens above its button where that covers less than half as much of the page: for a button that floats over it. */
+    clear?: boolean;
+    /** Where a button that moves by itself stands: the panel goes along. */
+    anchorAt?: unknown;
+    /** In place of `FLOAT_LAYER`, for the panel of a button that stands above it. */
+    layer?: string;
     /** The panel's width class (`w-72`); capped to the screen when narrower. */
     width: string;
     /** The content's own layout (`space-y-4`). */
@@ -543,7 +581,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
 }) {
     const panelRef = useRef<HTMLDivElement>(null);
     const startRef = useRef<HTMLElement | null>(null);
-    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, onClose });
+    const place = useFloatingPlace({ active: open, anchorRef, surfaceRef: panelRef, align, gap: 4, clear, anchorAt, onClose });
     const { anchor: accentAnchor, accent } = usePortalAccent(open);
     const closeRef = useRef(onClose);
     closeRef.current = onClose;
@@ -566,6 +604,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
             {open && createPortal(
                 <div
                     ref={panelRef}
+                    id={id}
                     role="dialog"
                     // The keys are the panel's while it is open (`useFlashcardKeys` stands down).
                     data-panel-popover=""
@@ -585,7 +624,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
                         // dialog takes it as it mounts, before it is placed.
                         opacity: place ? 1 : 0,
                     }}
-                    className={cx('fixed overflow-y-auto overscroll-contain p-3 outline-none', FLOAT_LAYER, width, MENU_SURFACE)}
+                    className={cx('fixed overflow-y-auto overscroll-contain p-3 outline-none', layer ?? FLOAT_LAYER, width, MENU_SURFACE)}
                 >
                     <div className={className}>{children}</div>
                 </div>,
@@ -604,7 +643,7 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
  *  `roving={false}` is only for a row outside a `MenuPopover`, where it stays a
  *  plain button with its own Tab stop and no menu role (a `menuitem` promises
  *  the arrow keys that only a `MenuPopover` provides). */
-export function MenuItem({ icon, children, href, onSelect, tone = 'default', roving = true, current = false }: {
+export function MenuItem({ icon, children, href, onSelect, tone = 'default', roving = true, current = false, disabled = false }: {
     icon?: ReactNode;
     children: ReactNode;
     href?: string;
@@ -614,10 +653,12 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     roving?: boolean;
     /** The page you are on, in a menu of places: accent text and a tick at the end. */
     current?: boolean;
+    /** It cannot be done now, and the page says why. The arrow keys still reach it: a screen reader says it, and that it is greyed. */
+    disabled?: boolean;
 }) {
     const cls = cx(
         'flex w-full items-center gap-2.5 min-h-10 touch:min-h-11 px-3 py-2 rounded-lg text-start text-sm',
-        tone === 'danger'
+        disabled ? 'text-faint cursor-default' : tone === 'danger'
             ? 'text-danger can-hover:hover:bg-danger-soft focus-visible:bg-danger-soft'
             : cx(current ? 'text-accent-fg font-medium' : 'text-normal',
                 'can-hover:hover:bg-highlight focus-visible:bg-highlight'),
@@ -628,7 +669,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
         <>
             {/* `text-secondary`, not `text-muted`: a menu is `bg-popover`,
                 a step lighter than a card in dark, where muted is too faint. */}
-            {icon && <span className={cx('shrink-0', tone === 'danger' ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
+            {icon && <span className={cx('shrink-0', disabled ? '[&>svg]:text-inherit' : tone === 'danger' ? '' : 'text-secondary')} aria-hidden="true">{icon}</span>}
             <span className="min-w-0 truncate">{children}</span>
             {current && <Check className="w-4 h-4 shrink-0 ms-auto" aria-hidden="true" />}
         </>
@@ -638,7 +679,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     const ariaCurrent = current ? 'page' as const : undefined;
     return href
         ? <a role={role} tabIndex={tabIndex} aria-current={ariaCurrent} href={href} target="_blank" rel="noopener noreferrer" onClick={onSelect} className={cls}>{body}</a>
-        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} type="button" onClick={onSelect} className={cls}>{body}</button>;
+        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} aria-disabled={disabled || undefined} type="button" onClick={disabled ? undefined : onSelect} className={cls}>{body}</button>;
 }
 
 /** The panel of a menu: `MenuPopover` draws it, and anything hand-placed that
@@ -651,9 +692,10 @@ export const MENU_PANEL = `p-1 ${MENU_SURFACE}`;
 /** The stacking layer of everything that floats from a button: `MenuPopover`,
  *  `PanelPopover`, `Select`'s list, the model picker. Above every dialog and
  *  sheet that can hold one of them (the mastery check `z-[55]`, the `z-[60]`
- *  dialogs, `ConfirmDialog` `z-[100]`): one opened inside them would otherwise
- *  open underneath, out of reach. Only the desktop quit screen sits higher,
- *  as the last thing the page shows. */
+ *  dialogs, `ConfirmDialog` `z-[100]`): one opened inside them would otherwise open
+ *  underneath, out of reach. Higher sit only the search (`z-[112]`), which
+ *  holds none, the running talk's control and its panel (`TalkFloat`), and the
+ *  desktop quit screen, as the last thing the page shows. */
 export const FLOAT_LAYER = 'z-[110]';
 
 /**
