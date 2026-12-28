@@ -14,6 +14,7 @@ app.get('/api/projects/:id/offline', (req, res) => {
         res.setHeader('ETag', made.tag);
         // A device asks after every connection: the course it has is most often this one.
         if (req.get('If-None-Match') === made.tag) return res.status(304).end();
+        res.locals.sayLength = true;
         res.json(made.copy);
     } catch (err) {
         res.status(500).json(errorBody(err));
