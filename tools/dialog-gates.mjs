@@ -785,6 +785,8 @@ section('toasts are announced, and no control sits inside another');
     const undo = [...region('Stopped').querySelectorAll('button')].find(b => b.textContent === 'Undo');
     act(() => undo.focus());
     act(() => region('Stopped').querySelector('[aria-label="Dismiss notification"]').focus());
+    act(() => doc.activeElement.blur()); // As when the details close: the focus comes back from nowhere.
+    act(() => undo.focus());
     act(() => undo.click());
     check('its action done, the focus is back where it was before the toast took it', ran === 1 && doc.activeElement === opener, `${ran} ${doc.activeElement?.outerHTML?.slice(0, 80)}`);
     act(() => globalThis.__setState({ toasts: [] }));
