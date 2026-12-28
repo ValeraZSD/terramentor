@@ -199,21 +199,20 @@ async function inBrowser() {
         check('… at its own height, past what the older frame allowed', await until(`document.querySelector('#host iframe').offsetHeight > 680`));
         const listens = good("addEventListener('themechange',()=>reportAttempt({response:document.documentElement.classList.contains('dark'),measures:{v:+s.value}}));s.value=7;");
         await builds(listens);
-        await render();
-        await sleep(400);
+        await render(); await sleep(400);
         const frameWas = `document.querySelector('#host iframe') === window.__f`;
         await evaluate(`window.__f = document.querySelector('#host iframe'); window.__theme('dark')`);
         const told = await until(`window.__calls.some((c) => c[0] === 'attempt' && c[1].response === true && c[1].measures.v === 7)`);
         check('a build that listens is told of a theme change and keeps its place', told && await evaluate(frameWas), JSON.stringify(await calls()).slice(0, 300));
         await builds(good());
-        await render();
-        await sleep(400);
-        await evaluate(`window.__f = document.querySelector('#host iframe'); window.__theme('light')`);
-        check('one that paints by script and does not listen is opened again in the new theme', await until(`!(${frameWas})`));
+        await render(); await sleep(400);
+        await evaluate(`window.__opened = 0; document.querySelector('#host iframe').onload = () => { window.__opened++; }; window.__theme('light')`);
+        check('one that paints by script and does not listen is opened again in the new theme', await until(`window.__opened > 0`));
 
         await builds(good(), good('', 'h1{color:teal}'));
         await render();
         await press('Improve');
+        await evaluate(`window.__theme('dark')`); // opens the old one again meanwhile; the better one must still find its place
         const improved = await until(`[...document.querySelectorAll('#host button')].some((b) => b.textContent === 'Previous version')`);
         const asked = (await calls()).filter((c) => c[0] === 'compile').pop()[1];
         check('Improve hands the builder its page and a picture of it, and shows the better one', improved && asked.improve === true && /A wave/.test(asked.previousHtml) && /^data:image\/jpeg/.test(asked.picture ?? ''), JSON.stringify(asked).slice(0, 300));
@@ -228,10 +227,11 @@ async function inBrowser() {
         const said = await until(`/stays as it was.*broken/.test(document.getElementById('host').textContent)`);
         const kept = (await calls()).filter((c) => c[0] === 'keep').pop();
         check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]), await evaluate(`document.getElementById('host').textContent`));
+        await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}`);
+        check('a rebuild from a note that never runs gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
 
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
-        await builds(crawl, good('', 'h1{color:teal}'));
-        await render();
+        await builds(crawl, good('', 'h1{color:teal}')); await render();
         const fixes = (await calls()).filter((c) => c[0] === 'compile' && !c[1].cacheOnly);
         check('a slow first build gets one correction, told how slow', fixes.length === 2 && /ms of work/.test(fixes[1][1].error), JSON.stringify(fixes).slice(0, 300));
         await builds(crawl, good('broken();'));

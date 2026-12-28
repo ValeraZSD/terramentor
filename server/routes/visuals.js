@@ -36,6 +36,9 @@ async function runVisualRepair({ kindText, code, error, feedback, brief, feedbac
         const page = revising && kindText === 'widget' ? getCachedBuild(code)?.html : '';
         if (page) {
             const est = page.length;
+            // An Improve still running is the same page without the note: this replaces it.
+            const improving = tasks.findByDedupeKey(`widget:${specHashOf(code)}`);
+            if (improving) tasks.cancelTask(improving.id);
             const result = await compileWidget({
                 spec: code.trim(), previousHtml: page, improve: true, note: feedback, signal,
                 emit: ({ progress = 0, thinking = 0 }) => emit({ phase: 'draw', chars: progress, progress, thinking, est }),
@@ -406,7 +409,7 @@ app.put('/api/ai/widget/build', (req, res) => {
     if (!specText || typeof html !== 'string' || !html) return res.status(400).json(apiError('spec and html are required'));
     try {
         const kept = keepBuild(specText, html);
-        clearBuildFailure(specHashOf(specText));
+        if (kept) clearBuildFailure(specHashOf(specText));
         res.json({ kept });
     } catch (err) {
         res.status(400).json(apiError(err.message));

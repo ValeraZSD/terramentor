@@ -252,7 +252,7 @@ const probeJs = (probe: StageProbe) => `
 /** What a shown build does besides itself: says how tall it is and that it is used, and hears the theme change. */
 const SHOWN_JS = `${FRAME_ACTIVITY_JS}${FRAME_ATTEMPTS_JS}
     window.addEventListener('message',function(e){
-        if(e.source!==parent||!e.data||e.data.__widget!==TOKEN||e.data.type!=='theme'||typeof e.data.css!=='string')return;
+        if(e.source!==host||!e.data||e.data.__widget!==TOKEN||e.data.type!=='theme'||typeof e.data.css!=='string')return;
         var el=document.getElementById('__w-theme');if(el)el.textContent=e.data.css;
         document.documentElement.classList.toggle('dark',!!e.data.dark);
         window.dispatchEvent(new Event('themechange'));
@@ -276,7 +276,9 @@ export function buildStageDoc(
     const script = (code: string) => `<script>${code}</scr` + 'ipt>';
     const harness = `(function(){
     var TOKEN=${JSON.stringify(token)},reported=false${probe ? '' : ",doing=''"};
-    function send(type,extra){try{parent.postMessage(Object.assign({__widget:TOKEN,type:type},extra||{}),'*');}catch(e){}}
+    // Read before the build runs: a script of its own may call something parent.
+    var host=window.parent;
+    function send(type,extra){try{host.postMessage(Object.assign({__widget:TOKEN,type:type},extra||{}),'*');}catch(e){}}
     function fail(msg){if(!reported){reported=true;send('error',{message:doing+String(msg)});}}
     window.onerror=function(msg){
         // The browser's own note that a layout is still settling, not a fault.
