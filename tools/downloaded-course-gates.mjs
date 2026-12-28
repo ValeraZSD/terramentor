@@ -1547,11 +1547,12 @@ async function realPhone(c, name, away) {
     const profile = join(scratch, name);
     let on = await startTabs(exe, profile, { more: flags });
     c.atEnd(async () => { await on.close(); g.close(); });
-    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url) };
+    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url), pages: () => on.pages() };
+    // The browser's own page about a server that was silent for a moment has loaded too, and nothing of the app is in it.
+    await until(async () => await p.tab.run(() => location.protocol) !== 'chrome-error:' || void await p.tab.go(`${g.url}/`));
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
-    p.pages = () => on.pages();
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
     p.coldStart = async (path, words, first) => {
         await on.kill();
@@ -2350,7 +2351,7 @@ async function counted(c, profile) {
     const hub = `/project/${mine.id}/dashboard`;
     /** Each number the screen has said since it was opened, in turn. */
     const said = () => p.tab.run(() => globalThis.said);
-    const says = (words) => until(() => p.tab.run(onScreen.says, words), 15_000);
+    const says = (words) => until(() => p.tab.run(onScreen.says, words)); // An answer that found the computer silent may be in a pause of 20 s.
     const text = () => p.tab.run(() => document.body.innerText.slice(0, 600));
     const open = async (path, words) => {
         await p.tab.go(p.g.url + path);
@@ -2372,7 +2373,7 @@ async function counted(c, profile) {
         await p.g.back();
         await p.tab.run(() => { dispatchEvent(new Event('online')); });
         const asked = () => { const last = p.g.log.findLastIndex((r) => r.id), at = p.g.log.flatMap((r, i) => (r.path.split('?')[0] === route ? [i] : [])); return { before: at.filter((i) => i < last).length, after: at.filter((i) => i > last).length }; };
-        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0, 15_000);
+        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0);
         return asked();
     };
     return { mine, name, p, hub, said, says, text, open, returns };
@@ -3610,9 +3611,8 @@ const elsewhere = ({ title }) => new Promise((ok) => {
         ok(console.log(+good ? said.slice(0, said.lastIndexOf('\nAnswers given')).trimEnd() : `\n--- ${title} ---\n${said}\n  FAIL  it did not end by itself`));
     });
 });
-// At the same time, a few at once: most of each is waiting for a timer. On four
-// processors three are as fast as five, and each of them takes a third less time
-// of what it is given. The longest are among those with a library of their own: they begin.
+// A few at once, for most of each is waiting for a timer. On four processors three are as fast as five,
+// and each takes a third less of its time. The longest have a library of their own: they begin.
 const queue = [...scenarios.filter((s) => s.alone), ...scenarios.filter((s) => !s.alone).reverse()];
 await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) { const one = queue.shift(); await (one.alone && scenarios.length > 1 ? elsewhere : play)(one); } }));
 
