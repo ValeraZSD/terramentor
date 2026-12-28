@@ -24,7 +24,7 @@ const { DIGITS } = await import('../server/sightTest.js');
 
 /** The model of every page the stub was sent, and of every sight test. */
 const sent = { pages: [], tests: [] };
-/** The answers to the next pages: a string, `{ status }`, `{ cut }` or `{ meanwhile }`. */
+/** The answers to the next pages: a string, `{ status }`, `{ cut }`, or `{ meanwhile }` with or without a status. */
 let answers = [];
 const server = createServer(async (req, res) => {
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -42,8 +42,9 @@ const server = createServer(async (req, res) => {
     }
     sent.pages.push(model);
     const a = answers.shift() ?? 'Nothing planned';
+    a.meanwhile?.();
     if (a.status) return json(a.status, { error: { message: 'the model is down' } });
-    if (a.meanwhile) return a.meanwhile();
+    if (a.meanwhile) return;
     return a.cut ? reply(a.cut, 'length') : reply(a);
 });
 /** The number in the sight test, read off its squares. */
@@ -58,7 +59,7 @@ async function readDigits(url) {
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 
 const db = (await import('../server/database.js')).default;
-const { cleanReading, pageReader, readScan, readingSettled, scanSummary, stopReading } = await import('../server/scannedPages.js');
+const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, scanSummary, stopReading } = await import('../server/scannedPages.js');
 const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
 const { drawPage, openPdf } = await import('../server/pdfRecovery.js');
@@ -87,6 +88,7 @@ async function scanOf(text) {
 }
 const english = await scanOf('The heart is a pump that pushes blood\nthrough the body. It has four parts, and\neach of them has walls that are strong.\nBlood comes back to the heart from the\nlungs, where it takes up the oxygen.');
 const dutch = await scanOf('Het hart is een pomp die het bloed door\nhet lichaam duwt. Het heeft vier delen en\nelk van deze delen heeft een sterke wand.\nHet bloed komt terug naar het hart uit de\nlongen, waar het de zuurstof opneemt.');
+const latin = await scanOf('Gallia est omnis divisa in partes tres,\nquarum unam incolunt Belgae, aliam\nAquitani, tertiam qui ipsorum lingua\nCeltae, nostra Galli appellantur.');
 const typed = { text: 'This page has a text layer of its own, with enough\nwords on it to be a page nobody has to read from a picture.' };
 
 const stage = (pages) => staged.stageFile(Buffer.isBuffer(pages) ? pages : pdf(pages), 'scan.pdf');
@@ -124,6 +126,9 @@ try {
     answers = ['Nu wel.', 'Nu wel.', 'Nu wel.'];
     const left = (await read(hard)).unreadable;
     check('they are tried again only when asked, and the course gets the text', left === 3 && (await read(hard, { again: true })).read === 3 && /Nu wel/.test(courseText()), courseText());
+    db.prepare("UPDATE documents SET content = replace(content, 'Nu wel.', '') WHERE project_id = ?").run(projectId);
+    await lookThroughLibrary();
+    check('pages read before a restart cut the run short reach the course at the next start', (courseText().match(/Nu wel/g) ?? []).length === 3, courseText());
 
     console.log('\n--- stopped, failed, continued ---');
     const long = await stage([dutch, dutch, dutch]);
@@ -134,6 +139,14 @@ try {
     answers = [{ status: 500 }, 'Drie.'];
     const rest = await read(long);
     check('going on sends only the rest, and one failed page does not end it', rest.read === 2 && rest.unread === 1 && sent.pages.length === before + 4, rest);
+    const [first, second] = [await stage([dutch]), await stage([dutch])];
+    answers = ['Een.'];
+    await readScan(first.scan.hash);
+    await readScan(second.scan.hash);
+    const queued = scanSummary(second.scan.hash).running?.waiting;
+    stopReading(second.scan.hash);
+    check('a file waiting its turn says so, and stops at once', queued && !scanSummary(second.scan.hash).running && !!scanSummary(first.scan.hash).running, queued);
+    await readingSettled();
     const down = await stage([dutch, dutch, dutch]);
     answers = [{ status: 500 }, { status: 500 }, 'never'];
     const gaveUp = await read(down);
@@ -146,11 +159,17 @@ try {
     check('reading files follows the model for pictures', await reader() === 'sees-photos', await reader());
     jobs.setJobRoute('files', [{ connectionId: conn, model: 'sees-files' }]);
     check('...until it has its own', await reader() === 'sees-files', await reader());
+    jobs.setJobRoute('files', [{ connectionId: conn, model: 'sees-first' }, { connectionId: conn, model: 'sees-second' }]);
+    const gone = await stage([dutch]);
+    answers = [{ meanwhile: () => staged.discardStaged(gone.id), status: 500 }];
+    await read(gone);
+    check('a file removed during the reading goes to no second model', sent.pages.at(-1) === 'sees-first', sent.pages);
     jobs.clearJobRoutes();
     set('ai_openai_model', 'bluffer');
     const count = sent.pages.length;
     const bluffed = await read(down);
     check('a model that does not see the test number is sent no page', sent.pages.length === count && bluffed.unread === 3 && /test picture/.test(bluffed.ending?.error), bluffed);
+    check('...and is not chosen again: the English reader is what is left', (await pageReader()).kind === 'ocr', await pageReader());
     set('ai_openai_model', 'no-money');
     const broke = await read(down);
     check('an account without credit is not called a model without sight', !!broke.ending?.error && !/test picture/.test(broke.ending.error), broke.ending);
@@ -162,9 +181,9 @@ try {
     set('ai_enabled', 'false');
     const plain = await stage([english]);
     check('a clear English page is read inside the app', (await read(plain)).read === 1 && /pump that pushes blood/.test(textOf(plain)), textOf(plain));
-    const foreign = await stage([dutch, dutch, dutch, dutch]);
+    const foreign = await stage([dutch, latin, dutch, dutch]);
     const refused = await read(foreign);
-    check('Dutch is not kept as English garbage, and it stops after three pages', refused.unreadable === 3 && refused.unread === 1
+    check('Dutch and Latin are not kept as English garbage, and it stops after three pages', refused.unreadable === 3 && refused.unread === 1
         && staged.textChars(textOf(foreign)) === 0 && /not in English/.test(refused.ending?.error), refused);
     set('ai_enabled', 'true');
     set('ai_openai_model', 'sees-main');

@@ -13,7 +13,7 @@
 import db from './database.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
-import { aiConcurrency, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
+import { aiConcurrency, provedBlind, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
 import { chainFor } from './aiJobs.js';
 import { endpointBody, errorBody, keyed } from './clientError.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
@@ -33,8 +33,11 @@ const FOREIGN_IN_A_ROW = 3;
  *  models that see scale a larger picture down anyway. */
 const PAGE_SIDE = 2000;
 const PAGE_PARALLEL = 3;
-/** The English reader's own certainty, below which its text is not kept. */
+/** The English reader's own certainty, below which its text is not kept: on
+ *  scanned book pages it was 84 for prose, and 71 and 62 with formulas it got wrong. */
 const OCR_SURE = 75;
+/** From this many words on, a page the English reader is allowed to keep is known to be in English. */
+const ENOUGH_WORDS = 8;
 
 /** Whether a drawn page has anything on it. A scan of an empty sheet is not
  *  pure white, so what counts is ink: spots much darker than the sheet. */
@@ -49,12 +52,20 @@ function hasInk(canvas) {
     return ink / light.length > 0.0002;
 }
 
+/** hash -> the look at it, so two callers share one. */
+const looks = new Map();
+
 /**
  * Note which pages of a stored PDF are pictures without text. Never throws: a
  * file it cannot open is one this feature has nothing to say about.
  */
 export async function lookForScans(buffer, hash, text) {
     if (!hash || lookedAt(hash)) return;
+    if (!looks.has(hash)) looks.set(hash, look(buffer, hash, text).finally(() => looks.delete(hash)));
+    await looks.get(hash);
+}
+
+async function look(buffer, hash, text) {
     const pages = [];
     const sparse = sparsePages(text);
     try {
@@ -91,33 +102,39 @@ export async function lookForScans(buffer, hash, text) {
 }
 
 /**
- * PDFs stored before the app looked for scans, or brought in by a course file:
- * looked at one after another, each opened only if a page has next to no text.
+ * A PDF that is in a course now, however it came: its scanned pages are found,
+ * the file opened only if a page has next to no text, and what was read of them
+ * before (in another course, or in a run a restart cut short) goes in its text.
  */
-export async function lookThroughLibrary() {
-    const rows = db.prepare(`SELECT id, file_hash FROM live_documents documents
-        WHERE file_type = 'pdf' AND file_hash IS NOT NULL AND status = 'ready'`).all();
-    for (const { id, file_hash: hash } of rows) {
-        if (lookedAt(hash)) continue;
+export async function lookAtDocument(id) {
+    const hash = db.prepare("SELECT file_hash FROM live_documents documents WHERE id = ? AND file_type = 'pdf' AND status = 'ready'").pluck().get(id);
+    if (!hash) return;
+    if (!lookedAt(hash)) {
         const text = db.prepare('SELECT content FROM live_documents documents WHERE id = ?').pluck().get(id);
         let buffer = null;
-        try { buffer = sparsePages(text).length ? vaultStorage.readBuffer(hash) : null; } catch { continue; }
+        try { buffer = sparsePages(text).length ? vaultStorage.readBuffer(hash) : null; } catch { return; }
         await lookForScans(buffer, hash, text);
     }
+    if (pageStates(hash)?.read.length) applyReadings(hash);
+}
+
+/** Every PDF of the library, one after another: those stored before the app looked for scans too. */
+export async function lookThroughLibrary() {
+    for (const id of db.prepare("SELECT id FROM live_documents documents WHERE file_type = 'pdf'").pluck().all()) await lookAtDocument(id);
 }
 
 /**
  * What reads a page now: the first model on the list that may see pictures,
- * else the English reader inside the app. `chain` errors (a removed connection)
- * are the learner's to fix and are thrown.
+ * else the English reader inside the app. A list that cannot be had for another
+ * reason than having no model (a removed connection, a spent limit) is thrown.
  */
 export async function pageReader() {
     const mode = readingMode();
     if (mode !== 'never') {
         let chain = [];
-        try { chain = chainFor('files', { model: readingModel(), quiet: true }); } catch (err) { if (err?.jobRouteGone) throw err; }
+        try { chain = chainFor('files', { model: readingModel(), quiet: true }); } catch (err) { if (!err?.noModel) throw err; }
         for (const s of chain) {
-            if (!s.enabled || !s.model) continue;
+            if (!s.enabled || !s.model || (mode !== 'always' && provedBlind(s))) continue;
             if (mode === 'always' || await visionAvailability(s.model, s, { unknown: 'maybe' }) !== 'no') {
                 return { kind: 'model', model: s.model, settings: s, trusted: mode === 'always' };
             }
@@ -140,7 +157,7 @@ export function scanSummary(hash) {
     return {
         hash, pages: s.pages, read: s.read.length, blank: s.blank.length, unread: s.unread.length, unreadable: s.unreadable.length,
         ocrOnly: s.ocrOnly.length,
-        running: run ? { done: run.done, total: run.pages.length, stopping: run.stop.signal.aborted } : null,
+        running: run ? { waiting: !run.started, done: run.done, total: run.pages.length, stopping: run.stop.signal.aborted } : null,
         ending: run ? null : endings.get(hash) ?? null,
     };
 }
@@ -170,7 +187,7 @@ export async function readScan(hash, { again = false, title = '', projectId = nu
     if (!states || runs.has(hash)) return;
     const pages = [...states.unread, ...(again ? states.unreadable : reader.kind === 'model' ? states.ocrOnly : [])].sort((a, b) => a - b);
     if (!pages.length) return;
-    const run = { pages, done: 0, stop: new AbortController() };
+    const run = { pages, done: 0, started: false, stop: new AbortController() };
     runs.set(hash, run);
     endings.delete(hash);
     const owner = projectId ? db.prepare('SELECT name, color FROM live_projects projects WHERE id = ?').get(projectId) : null;
@@ -181,23 +198,37 @@ export async function readScan(hash, { again = false, title = '', projectId = nu
         labelParams: { title },
         origin: { surface: projectId ? 'project' : 'projects', projectId },
         projectId, projectName: owner?.name ?? null, projectColor: owner?.color ?? null,
-        cancel: () => run.stop.abort(),
+        cancel: () => stopReading(hash),
     });
-    queue = queue.then(() => readPages(hash, run, reader, handle)).then((ending) => {
+    // Stopped before its turn: over at once, not when the file before it is.
+    run.leave = () => { runs.delete(hash); handle.cancelled(); };
+    queue = queue.then(() => readInTurn(hash, run, reader, handle));
+}
+
+async function readInTurn(hash, run, reader, handle) {
+    if (run.stop.signal.aborted) return;
+    run.started = true;
+    try {
+        const ending = await readPages(hash, run, reader, handle);
         applyReadings(hash);
         if (run.stop.signal.aborted) handle.cancelled();
         else if (ending) handle.fail(ending.error, ending.cause);
         else handle.finish();
         if (ending) endings.set(hash, { error: ending.error, messageKey: ending.messageKey, params: ending.params });
-    }).catch((err) => {
+    } catch (err) {
         console.error('[scans]', err);
         endings.set(hash, errorBody(err));
         try { handle.fail(err.message, err); } catch { /* settled already */ }
-    }).finally(() => runs.delete(hash));
+    } finally {
+        runs.delete(hash);
+    }
 }
 
 export function stopReading(hash) {
-    runs.get(hash)?.stop.abort();
+    const run = runs.get(hash);
+    if (!run) return;
+    run.stop.abort();
+    if (!run.started) run.leave();
 }
 
 /** Resolves when no run is waiting or reading. */
@@ -216,18 +247,20 @@ async function readPages(hash, run, reader, handle) {
     // One on this computer is dropped: nothing is lost but its time.
     const parallel = reader.kind === 'model' ? Math.min(PAGE_PARALLEL, aiConcurrency(reader.settings)) : 1;
     const cut = parallel > 1 ? undefined : signal;
+    // Nothing more leaves after a stop or once the file is gone, a second model's try included.
+    const wanted = () => !signal.aborted && blobHeld(hash);
     const worker = async () => {
-        while (waiting.length && !ending && !signal.aborted && blobHeld(hash)) {
+        while (waiting.length && !ending && wanted()) {
             const page = waiting.shift();
             try {
-                const reading = await readPage(doc, page, reader, cut);
+                const reading = await readPage(doc, page, reader, cut, wanted);
                 if (!blobHeld(hash)) return;
                 saveReading(hash, page, reading);
                 failed = 0;
                 foreign = reading.state === 'unreadable' && reading.method === 'ocr' ? foreign + 1 : 0;
                 if (foreign >= FOREIGN_IN_A_ROW) ending ??= notEnglish();
             } catch (err) {
-                if (signal.aborted) return;
+                if (!wanted()) return;
                 failed += 1;
                 console.warn(`[scans] page ${page} was not read: ${err.message}`);
                 if (err.noSight) ending ??= noSight(reader.model);
@@ -250,7 +283,11 @@ async function readPages(hash, run, reader, handle) {
 }
 
 /** The model's own refusal in words, or that nothing answered at its address. */
-const whyStopped = (err, model) => (err.httpStatus || err.expose || err.final ? errorBody(err) : endpointBody(model ?? '', err));
+const whyStopped = (err, model) => {
+    // Ollama's client names the status differently.
+    if (!err.httpStatus && err.status_code) err.httpStatus = err.status_code;
+    return err.httpStatus || err.expose || err.final ? errorBody(err) : endpointBody(model ?? '', err);
+};
 const notEnglish = () => keyed('These pages are not in English, or not clear enough. Without a model that reads pictures, only clear English pages can be read.');
 const noSight = (model) => keyed('{{model}} could not read a test picture, so no page was sent to it. Choose a model that reads pictures.', { model });
 
@@ -263,12 +300,13 @@ const PROMPT = 'You transcribe a scanned page. Write out everything on it as cle
     + '- If nothing on the page can be read, answer only [[unreadable]]. If the page is empty, answer only [[blank]].\n'
     + '- Output only the transcription: no preamble, no comment, no code fence around it.';
 
-async function readPage(doc, page, reader, signal) {
+async function readPage(doc, page, reader, signal, wanted) {
     if (reader.kind === 'ocr') {
         if (!hasInk(await drawPage(doc, page, () => 1))) return { state: 'blank' };
         const { text, confidence } = await ocrPage(await renderPageToPng(doc, page));
         const language = detectWrittenLanguage(text);
-        const kept = text && confidence >= OCR_SURE && (!language || language === 'en');
+        const known = language ? language === 'en' : text.split(/\s+/).length < ENOUGH_WORDS;
+        const kept = text && confidence >= OCR_SURE && known;
         return kept ? { state: 'read', text: cleanReading(text), method: 'ocr' } : { state: 'unreadable', method: 'ocr' };
     }
     const canvas = await drawPage(doc, page, ({ width, height }) => PAGE_SIDE / Math.max(width, height));
@@ -276,7 +314,7 @@ async function readPage(doc, page, reader, signal) {
     const answered = {};
     const said = await transcribeImageToText(canvas.toBuffer('image/jpeg', 85), {
         job: 'files', model: readingModel(), callId: 'vision.page', mime: 'image/jpeg', prompt: PROMPT, whole: true,
-        seenOnly: reader.trusted ? false : 'proved', signal, answered,
+        seenOnly: reader.trusted ? false : 'proved', signal, answered, wanted,
     }).catch((err) => {
         // Going round in circles until the length limit: the page beat the model.
         if (err.cutShort) return '';

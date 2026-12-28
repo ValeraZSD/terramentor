@@ -45,10 +45,15 @@ export default function ScanReader({ scan: given, onScan, onDone }: {
     // Once for what would read the pages, then as they are read.
     useEffect(() => {
         let live = true;
-        const look = () => { if (!document.hidden) api.getScan(hash).then(s => { if (live) take.current(s); }, () => { /* asked again */ }); };
-        look();
-        const timer = running ? setInterval(look, 1500) : undefined;
-        return () => { live = false; clearInterval(timer); };
+        let timer: ReturnType<typeof setTimeout>;
+        // Again while a run is on, and after an answer that did not come.
+        const look = (hidden: boolean) => {
+            const later = (ms: number) => { if (live) timer = setTimeout(() => look(document.hidden), ms); };
+            if (hidden) return later(1500);
+            api.getScan(hash).then(s => { if (live) take.current(s); if (s.running) later(1500); }, () => later(5000));
+        };
+        look(false);
+        return () => { live = false; clearTimeout(timer); };
     }, [hash, running, aiConfigRev]);
 
     const send = async (ask: () => Promise<FileScan>) => {
@@ -61,8 +66,8 @@ export default function ScanReader({ scan: given, onScan, onDone }: {
 
     if (!scanOpen(scan)) return null;
     if (scan.running) {
-        const { done, total, stopping } = scan.running;
-        const at = t("Page {{page}} of {{total}}", { page: Math.min(done + 1, total), total });
+        const { waiting, done, total, stopping } = scan.running;
+        const at = waiting ? t("Waiting its turn") : t("Page {{page}} of {{total}}", { page: Math.min(done + 1, total), total });
         return (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
                 <div className={ACTION_LINE_TEXT}>
@@ -91,7 +96,7 @@ export default function ScanReader({ scan: given, onScan, onDone }: {
                 <div role="status">{ending && <p className="text-warning">{serverText(ending)}</p>}</div>
                 {stuck ? <p className="text-warning">{stuck}</p>
                     : reader?.kind === 'model' ? <p className="break-words">{t("{{model}} will do the reading.", { model: reader.model })}</p>
-                        : reader?.kind === 'ocr' && !ending && <p>{t("Without a model that reads pictures, only clear English pages can be read.")}</p>}
+                        : reader?.kind === 'ocr' && (!ending || !!ending.params?.model) && <p>{t("Without a model that reads pictures, only clear English pages can be read.")}</p>}
             </div>
             <ActionLine>
                 <Button size="sm" variant="neutral" busy={sending} disabled={!reader || reader.kind === 'none'}

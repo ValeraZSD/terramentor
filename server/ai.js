@@ -1455,13 +1455,18 @@ async function seeingOnly(chain, accept = ['yes'], signal = null) {
 }
 
 const sightProofs = new Map(); // `base|model` -> Promise<boolean>
+const blind = new Set(); // the same keys, proved to see nothing
+const sightKey = (s) => `${s.provider === 'openai' ? normalizeOpenAIBaseUrl(s.baseUrl) : s.ollamaUrl}|${s.model}`;
+
+/** Whether this model was shown the test picture and could not read it. */
+export const provedBlind = (settings) => blind.has(sightKey(settings));
 
 /** Whether a model nothing is known about reads a number drawn in a picture. A
  *  model that ignores pictures answers too, with invented text, and only this
  *  tells it apart. A yes or a wrong number is kept for the process's life; a
  *  failed request is thrown, and asked again next time. */
 function provesSight(settings, signal) {
-    const key = `${settings.provider === 'openai' ? normalizeOpenAIBaseUrl(settings.baseUrl) : settings.ollamaUrl}|${settings.model}`;
+    const key = sightKey(settings);
     if (!sightProofs.has(key)) {
         const asked = (async () => {
             const { sightTest } = await import('./sightTest.js');
@@ -1474,7 +1479,9 @@ function provesSight(settings, signal) {
                     if ([400, 415, 422].includes(Number(err?.httpStatus ?? err?.status_code)) && failureOf(err).reason === 'other') return '';
                     throw err;
                 });
-            return said.replace(/\D/g, '').includes(number);
+            const sees = said.replace(/\D/g, '').includes(number);
+            if (!sees) blind.add(key);
+            return sees;
         })();
         sightProofs.set(key, asked);
         asked.catch(() => sightProofs.delete(key));

@@ -2475,7 +2475,7 @@ type ServerLine = { error?: string; messageKey?: string; params?: Record<string,
 /** A PDF's pages that are pictures without text (server/scannedPages.js), counted by state. */
 export interface FileScan extends Record<'pages' | 'read' | 'blank' | 'unread' | 'unreadable' | 'ocrOnly', number> {
     hash: string;
-    running: { done: number; total: number; stopping: boolean } | null;
+    running: { waiting: boolean; done: number; total: number; stopping: boolean } | null;
     /** Why the last run ended before its last page. */
     ending: ServerLine | null;
     /** What would read the rest; only on the scan's own route. `none` says why in words. */

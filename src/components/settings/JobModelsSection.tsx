@@ -399,7 +399,7 @@ export default function JobModelsSection({ active, onRetry }: {
                     // Reading files runs on the picture job's list until it has its own.
                     const follows = id === 'files' && !!saved.vision?.length;
                     const shown = was.length || !follows ? was : saved.vision;
-                    const stopped = was.length > 0 && was.every(e => e.connectionId == null);
+                    const stopped = shown.length > 0 && shown.every(e => e.connectionId == null);
                     const unsaved = !sameList(list, was);
                     return (
                         <ExpandableSection

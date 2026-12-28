@@ -14,7 +14,7 @@ import { chunkText } from './ai.js';
 import { indexDocument } from './embeddings.js';
 import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
-import { applyReadings, lookForScans, scanSummary } from './scannedPages.js';
+import { applyReadings, lookAtDocument, lookForScans, scanSummary } from './scannedPages.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
 import { NoRoomError, RoomHookError, keepFile, noRoomBody } from './storageRoom.js';
@@ -55,6 +55,7 @@ function afterPersist(docId, kind) {
         indexDocument(docId); // background semantic indexing (serialized; no-op if embeddings off)
         // PDFs may have dropped their math at the text layer — see pdfRecovery.js.
         if (kind === 'pdf') queueRecovery(docId);
+        if (kind === 'pdf') lookAtDocument(docId).catch(err => console.warn(`[scans] ${err.message}`));
     } catch (err) {
         console.log(`[documents] Could not queue indexing for document ${docId}: ${String(err?.message || err).slice(0, 120)}`);
     }
