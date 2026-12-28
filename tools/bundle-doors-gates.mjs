@@ -442,7 +442,7 @@ console.log('\n--- two Anki files of one course can be told apart ---');
     const out = (await build({
         entryPoints: [fileURLToPath(new URL('src/utils/projectFiles.ts', ROOT))], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
         plugins: [{ name: 'stubs', setup(b) {
-            b.onResolve({ filter: /^i18next$|^\.\.\/api$/ }, a => ({ path: a.path.replace('../', ''), namespace: 'stub' }));
+            b.onResolve({ filter: /^i18next$|^\.\.\/api$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stub[a.path], loader: 'js' }));
         } }],
     })).outputFiles[0].text;
