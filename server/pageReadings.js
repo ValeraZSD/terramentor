@@ -58,7 +58,8 @@ export function saveReading(hash, page, { state, text = null, method = null, mod
 /** Take over pages that were read elsewhere (another computer of the learner's, the
  *  maker of an imported course) from a text that says more than the file's own
  *  does, so nobody pays for them again. `pages`: those next to empty in the file.
- *  @param {string} hash @param {string | null | undefined} text @param {number[]} pages */
+ *  @param {string} hash @param {string | null | undefined} text @param {number[]} pages
+ *  @returns {number} how many pages it took */
 export function adoptReadings(hash, text, pages) {
     const s = String(text || '');
     const empty = new Set(pages);
@@ -72,6 +73,7 @@ export function adoptReadings(hash, text, pages) {
             saveReading(hash, page, { state: 'read', text: words });
         }
     })();
+    return said.length;
 }
 
 /** Counts and page numbers by state; null for a file with no page to read.

@@ -174,6 +174,10 @@ try {
     staged.claimStaged([synced.id], projectId);
     db.prepare("UPDATE page_readings SET state = 'unread', text = NULL WHERE file_hash = ? AND page = 1").run(synced.scan.hash);
     check('a page a synced course has the text of is not read again', (await scanStatus(synced.scan.hash)).read === 2 && scanSummary(synced.scan.hash).unread === 0, scanSummary(synced.scan.hash));
+    db.prepare("UPDATE page_readings SET state = 'unread', text = NULL WHERE file_hash = ? AND page = 1").run(synced.scan.hash);
+    const copy = db.prepare("INSERT INTO documents (project_id, title, content, file_type, file_hash) SELECT project_id, title, '-- 1 of 2 --', 'pdf', file_hash FROM documents WHERE file_hash = ?").run(synced.scan.hash).lastInsertRowid;
+    await scanStatus(synced.scan.hash);
+    check('...and every other copy of the file gets the text', db.prepare('SELECT content FROM documents WHERE id = ?').pluck().get(copy).startsWith(words));
     const { adoptReadings, forgetReadings, withReadings } = await import('../server/pageReadings.js');
     forgetReadings('imported');
     adoptReadings('imported', `${words}\n\n-- 1 of 2 --\n\nNot this page: it has text of its own in the file.\n\n-- 2 of 2 --`, [1]);
