@@ -807,9 +807,10 @@ export const SCENE3D_KIT_JS = String.raw`
     // round its box left a cell drawn at half its size in an empty stage.
     function isBall(g) {
         if (g.type !== 'SphereGeometry') return false;
-        if (!g.boundingSphere) g.computeBoundingSphere();
-        var q = g.parameters || {};
-        return !(q.phiLength < 6.28) && !(q.thetaLength < 3.14) && Math.abs(g.boundingSphere.radius - q.radius) <= q.radius * 0.01;
+        var b = freshBox(g), r = (g.parameters || {}).radius;
+        return !!b && ['x', 'y', 'z'].every(function (k) {
+            return b.max[k] > r * 0.9 && b.max[k] < r * 1.01 && b.min[k] < -r * 0.9 && b.min[k] > -r * 1.01;
+        });
     }
     // Where a solid part is on the stage, in pixels: a sphere as its circle,
     // anything else as the box round its corners. Null when it is not wholly
@@ -995,6 +996,7 @@ export const SCENE3D_KIT_JS = String.raw`
         }
         // The solid part a reader sees at a pixel, if any.
         function partAt(x, y) {
+            if (x < 0 || y < 0 || x > W || y > H) return null;
             raycaster.setFromCamera(new T.Vector2(x / W * 2 - 1, 1 - y / H * 2), camera);
             raycaster.far = Infinity;
             var hit = raycaster.intersectObjects(meshes, false)[0];
