@@ -44,7 +44,7 @@ import { cx } from './vocabulary';
  * takes it back: `text-secondary` (slate-600) on the light page is 7.0:1
  * against `text-muted`'s 4.8:1, and slate-300 on the dark page is 11.6:1.
  */
-export const GROUP_CAPTION = 'mb-stack px-1 text-help font-semibold text-secondary';
+export const GROUP_CAPTION = 'mb-stack text-help font-semibold text-secondary';
 
 /** A paragraph that explains: a setting's help, a group's intro. Read at the
  *  help size (14px), set apart by colour, never shrunk to 12px. */
@@ -126,14 +126,14 @@ export function ListSection({ id, heading, intro, footer, list = false, apart = 
                 what a screen reader navigates by. */}
             {heading && <h2 className={GROUP_CAPTION}>{heading}</h2>}
             {intro && (
-                <div className="mb-stack px-1">
+                <div className="mb-stack">
                     <p className={NOTE_TEXT}>{intro}</p>
                 </div>
             )}
             <InList.Provider value={list}>
                 <Card className={tiles ? 'grid grid-cols-2 gap-3' : apart ? APART_CARDS : LIST_CARD}>{children}</Card>
             </InList.Provider>
-            {footer && <p className={cx('mt-stack px-1', NOTE_TEXT)}>{footer}</p>}
+            {footer && <p className={cx('mt-stack', NOTE_TEXT)}>{footer}</p>}
         </section>
     );
 }

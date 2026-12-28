@@ -809,6 +809,27 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
 }
 
 {
+    // End is on its way to the server, and the microphone is asked for again.
+    await begin();
+    const ending = talk.endTalk(); await settle();
+    const off = micsOpen;
+    talk.switchMic(true); await settle();
+    ok('no microphone opens again once End is pressed', off === 0 && micsOpen === 0, [off, micsOpen]);
+    void talk.pauseTalk(); await settle();
+    ok('...nor does Pause take the place of End', waiting('pause').length === 0 && now().phase === 'live', now().phase);
+    waiting('end')[0].res(ended([])); await ending; await settle();
+}
+
+{
+    // Two states of the server in the same millisecond, the second with the link down.
+    const t = await begin();
+    await t.push({ type: 'state', ...state({ liveMs: 1000 }) });
+    await t.push({ type: 'state', ...state({ liveMs: 12_000, link: false }) });
+    ok('the time shown is the last the server gave', talk.useTalk.getState().liveMs === 12_000, talk.useTalk.getState().liveMs);
+    await t.push({ type: 'ended', summary: { why: 'learner', liveMs: 12_000, usd: 0, unsaved: 0 } });
+}
+
+{
     // The microphone is allowed, and fails after the server has begun.
     let refuse; micDelay = new Promise((_, no) => { refuse = () => no(new Error('in use')); }); micDelay.catch(() => { });
     talks++; calls.length = 0;

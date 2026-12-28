@@ -297,6 +297,7 @@ export default function ModelPicker({
             {open && rect && createPortal(
                 <div
                     ref={popRef}
+                    data-model-list=""
                     // Fixed + portalled: a popup written inside the panel is clipped
                     // by the first `overflow-hidden` ancestor, and any ancestor with
                     // a transform/filter becomes its containing block.

@@ -454,11 +454,11 @@ export default function VaultPanel({
             {!staging && (
                 <div className="mt-3">
                     {loading ? (
-                        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1 py-2">
+                        <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 py-2">
                             <Loader2 className="w-4 h-4 animate-spin" /> {tr("Loading vault…")}
                         </div>
                     ) : docs.length === 0 ? (
-                        <p className="text-sm text-slate-500 dark:text-slate-400 px-1 py-2">{tr("No files yet.")}</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 py-2">{tr("No files yet.")}</p>
                     ) : (
                         <ul ref={listRef} className="space-y-1.5">
                             {docs.map(doc => (
