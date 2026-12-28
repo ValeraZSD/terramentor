@@ -411,6 +411,12 @@ function envKeyOrigin() {
  * generation down with it.
  */
 /**
+ * An address without what may hold a key (user name, password, query): what
+ * failed is shown on screen, and copied into bug reports.
+ */
+const bareAddress = (url) => String(url ?? '').trim().replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
+
+/**
  * Attach the endpoint context to an error on its way out.
  *
  * A failed generation surfaces in the TaskDock as one line of text, and
@@ -424,7 +430,8 @@ export function tagAIError(err, fields = {}) {
     try {
         for (const [k, v] of Object.entries(fields)) {
             if (v === undefined) continue;
-            Object.defineProperty(err, k, { value: v, enumerable: false, configurable: true });
+            const value = k === 'endpoint' && typeof v === 'string' ? bareAddress(v) : v;
+            Object.defineProperty(err, k, { value, enumerable: false, configurable: true });
         }
     } catch { /* a frozen error is still an error */ }
     return err;
@@ -786,7 +793,7 @@ async function openAIListModels(settings, { timeoutMs = 5000 } = {}) {
     });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
-        throw tagAIError(new Error(`GET ${base}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+        throw tagAIError(new Error(`GET ${bareAddress(base)}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
             { httpStatus: res.status, responseBody: body, endpoint: base });
     }
     const json = await res.json();
@@ -896,7 +903,7 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
             return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts: res.attemptsUsed });
     }
@@ -997,7 +1004,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             return;
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts });
     }
@@ -1568,7 +1575,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             });
             if (!res.ok) {
                 const body = withoutKey(await res.text().catch(() => ''), settings);
-                throw tagAIError(new Error(`Vision request to ${baseUrl} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+                throw tagAIError(new Error(`Vision request to ${bareAddress(baseUrl)} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
                     { provider: 'openai', model: visionModel, endpoint: baseUrl, httpStatus: res.status, responseBody: body.slice(0, 300) });
             }
             const json = await res.json();
@@ -1730,7 +1737,7 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             : error.status_code ? keyed(ANSWERED_WRONG)
             : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
                 ? keyed("Ollama isn't running. Open it, then try again.")
-                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: settings.ollamaUrl });
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: bareAddress(settings.ollamaUrl) });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);

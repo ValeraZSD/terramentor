@@ -171,6 +171,8 @@ interface Run {
     lastState: { id: string; seq: number } | null;
     /** Pause or End was pressed and the learner has not gone on: nothing is sent or played, whatever the server says. */
     held: 'no' | 'pause' | 'end';
+    /** The End on its way: asked again, that one is waited for. */
+    ending: Promise<void> | null;
     /** A pause on its way to the server: Resume waits for its answer, or it could get there first. */
     pausing: Promise<void> | null;
     /** Resume was pressed; the talk stays held until the pause has settled. */
@@ -380,6 +382,9 @@ function nextSound(r: Run): { pcm: ArrayBuffer; epoch: number } {
     return { pcm: all.buffer, epoch };
 }
 
+/** The server has no such talk, or this page is signed out: either way the microphone closes now. */
+const isOver = (status?: number): boolean => status === 404 || status === 401;
+
 async function pump(r: Run): Promise<void> {
     if (r.sending || !r.id) return;
     r.sending = true;
@@ -390,7 +395,7 @@ async function pump(r: Run): Promise<void> {
         try {
             const res = await api.talkAudio(r.id, chunk.pcm, chunk.epoch, one.signal, playedMs(r));
             // Answered after the End the learner pressed: nothing went wrong.
-            if (res.status === 404) { if (r.held !== 'end') pageGone(r); break; }
+            if (isOver(res.status)) { if (r.held !== 'end') pageGone(r); break; }
         } catch {
             // A send that stalled: what queued behind it is old by now.
             r.queue.length = 0;
@@ -634,7 +639,7 @@ async function follow(r: Run): Promise<void> {
             }
         } catch (err) {
             if (run !== r) return;
-            if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
+            if (isOver((err as { status?: number } | null)?.status)) return pageGone(r);
         } finally {
             clearTimeout(limit);
             r.events.signal.removeEventListener('abort', stop);
@@ -721,7 +726,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
         id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: null, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
-        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
+        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', ending: null, pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
         page: '', telling: false, moved: null,
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
@@ -867,8 +872,10 @@ export async function resumeTalk(): Promise<void> {
 }
 
 export async function endTalk(): Promise<void> {
-    const r = run;
-    if (!r) return;
+    if (run) await (run.ending ??= tryEnd(run));
+}
+
+async function tryEnd(r: Run): Promise<void> {
     // Nothing more is captured or played from the press on.
     r.held = 'end';
     const heard = playedMs(r);
@@ -904,7 +911,8 @@ async function endOnServer(id: string): Promise<void> {
             return;
         }
         catch (err) {
-            if ((err as { status?: number } | null)?.status === 404) {
+            // Signed out, the server ends the talk by itself once no page follows it.
+            if (isOver((err as { status?: number } | null)?.status)) {
                 set(s => ({ lost: s.lost.map(turn => (turn.talk === id && !turn.sure ? { ...turn, open: true } : turn)) }));
                 return;
             }
