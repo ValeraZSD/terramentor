@@ -1155,6 +1155,18 @@ body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popov
   z-index: 109;
 }
 
+/* In the browser's top layer, over a widget in full screen: without the box a
+   browser draws round a popover. */
+.under-lists[popover] {
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+}
+
 @keyframes toast-blip {
   0% { transform: scale(1); }
   35% { transform: scale(1.045); }

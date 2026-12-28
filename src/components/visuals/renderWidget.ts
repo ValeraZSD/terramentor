@@ -222,8 +222,9 @@ export async function probeWidget(html: string, palette: VisualPalette, probeKin
         // Inside the window, unseen. Off to the side it hardly runs: Chromium
         // gives a sandboxed frame outside the window one timer tick a second
         // (measured in Edge: 4 in three seconds, 247 here), so an animation
-        // loop was passed after a frame or two.
-        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;visibility:hidden;pointer-events:none;z-index:-1;`;
+        // loop was passed after a frame or two. See-through, not `hidden`:
+        // Chrome does not tell a hidden frame that it became narrower.
+        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;opacity:0;pointer-events:none;z-index:-1;`;
         probe.inert = true;
         const finish = (fn: () => void) => {
             window.removeEventListener('message', onMessage);
@@ -616,7 +617,8 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
     if (cached.html) {
         // A rebuild from the learner's note replaced a build that ran. If the
         // new one does not, the one they had comes back.
-        const before = ranHere.get(spec);
+        // Left before the new one was tried, the server still has it.
+        const before = ranHere.get(spec) || cached.before;
         const goBack = async (why: unknown) => {
             if (!before || before === cached.html || isAbort(why)) throw why;
             const { h } = await probeWidget(before, ctx.palette, 'quick', ctx.signal);

@@ -3516,6 +3516,12 @@ export function finalizeWidgetHtml(raw) {
     const endTag = text.toLowerCase().lastIndexOf('</html>');
     if (endTag === -1) throw new Error('the document never closes — it must end with </html>.');
     text = text.slice(0, endTag + '</html>'.length);
+    const sized = (/** @type {string} */ page) => {
+        if (Buffer.byteLength(page, 'utf8') <= WIDGET_HTML_MAX_BYTES) return page;
+        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
+    };
+    // Before it is read: a reply that ran away is not worth the server's time.
+    sized(text);
 
     // What a model writes from habit and the frame has its own of: a CDN
     // import map, and stylesheet or font links (the libraries bring their
@@ -3523,7 +3529,7 @@ export function finalizeWidgetHtml(raw) {
     // Until nothing changes: a cut can join two halves into another such tag.
     for (let before = ''; before !== text;) {
         before = text;
-        text = text.replace(/<script\b[^>]*\btype\s*=\s*["']?importmap\b[\s\S]*?<\/script\b[^>]*>/gi, '').replace(/<link\b[^>]*>/gi, '');
+        text = text.replace(/<script\b[^>]{0,2000}\btype\s*=\s*["']?importmap\b[^<]{0,20000}<\/script\b[^>]{0,200}>/gi, '').replace(/<link\b[^>]{0,2000}>/gi, '');
     }
     const imports = stageImports(text);
     if (imports.unknown.length) {
@@ -3554,11 +3560,7 @@ export function finalizeWidgetHtml(raw) {
         throw new Error('the build has no <script> — an interactive widget needs inline JavaScript wiring its controls.');
     }
     // Counted with its mark, so a stored build passes again when it is put back.
-    const page = markStageBuild(text);
-    if (Buffer.byteLength(page, 'utf8') > WIDGET_HTML_MAX_BYTES) {
-        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
-    }
-    return page;
+    return sized(markStageBuild(text));
 }
 
 // ── The specialist authoring pass (```animation and ```p5) ──────────────────

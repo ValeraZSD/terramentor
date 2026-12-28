@@ -2192,7 +2192,7 @@ export const api = {
         opts: { error?: string; previousHtml?: string; improve?: boolean; picture?: string; force?: boolean; cacheOnly?: boolean; auto?: boolean; origin?: import('./types').AITaskOrigin } = {},
         onEvent?: (evt: { status?: string; queuePosition?: number | null; thinking?: number; progress?: number; buildKey?: string }) => void,
         signal?: AbortSignal,
-    ): Promise<{ html: string; cached: boolean; declined?: string; lastError?: string }> => {
+    ): Promise<{ html: string; cached: boolean; before?: string; declined?: string; lastError?: string }> => {
         const response = await apiFetch(`${SSE_BASE}/ai/widget/compile`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2233,7 +2233,7 @@ export const api = {
             }
             if (json.done) {
                 if (!json.html) throw new Error('the build produced no HTML.');
-                return { html: json.html as string, cached: !!json.cached };
+                return { html: json.html as string, cached: !!json.cached, before: typeof json.before === 'string' ? json.before : '' };
             }
         }
         throw new Error('the widget build stream ended without a result.');

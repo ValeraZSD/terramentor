@@ -70,6 +70,16 @@ function storeBuild(hash, spec, html, model) {
 }
 
 /**
+ * The version a better one was made from, kept under a name of its own. A build
+ * is stored when it is finished and tried out only by a page: one left in
+ * between must find, on its next visit, the widget that ran.
+ */
+export function buildBefore(spec) {
+    return buildAt(beforeHash(spec))?.html || '';
+}
+const beforeHash = (spec) => `${specHashOf(spec)}:before`;
+
+/**
  * Put back the build the page is keeping: a new version that does not run, or
  * that the learner liked less, was stored when it finished. A build made for
  * the older frame returns to its own row by dropping the newer one.
@@ -114,6 +124,8 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
         }
         if (signal?.aborted) return { cancelled: true };
         const html = finalizeWidgetHtml(raw);
+        const was = improve ? getCachedBuild(spec)?.html : '';
+        if (was) storeBuild(beforeHash(spec), spec, was, null);
         storeBuild(hash, spec, html, answered.model || getAISettings().model);
         return { html, specHash: hash };
     } catch (err) {

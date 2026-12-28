@@ -156,6 +156,12 @@ function Control({ accent, way }: { accent?: CSSProperties; way: Way }) {
             if (modal.length > count) setOpen(false);
             count = modal.length;
             if (top === owner) return;
+            // A widget in full screen is in the browser's top layer, over any z-index: this joins it there.
+            const el = box.current;
+            if (el?.showPopover) {
+                el.popover = top?.popover ? 'manual' : null;
+                if (top?.popover) el.showPopover();
+            }
             owner?.removeAttribute('aria-owns');
             top?.setAttribute('aria-owns', `${ID} ${PANEL_ID}`);
             owner = top;

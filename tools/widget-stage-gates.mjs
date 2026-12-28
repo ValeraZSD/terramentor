@@ -59,11 +59,13 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
+        const page = \`
+            import math from "./math.js"\`;
         </script><p>import tea from 'China'</p>`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
     check('an add-on is known by its usual path, old or new', modules.includes('three/addons/controls/OrbitControls.js') && modules.includes('three/addons/utils/BufferGeometryUtils.js'), modules.join(' '));
     check('… and one written without spaces is read', modules.includes('d3'));
-    check('words in a comment or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
+    check('words in a comment, a text or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
     const plain = finalizeWidgetHtml(doc('<script>import * as d3 from "d3"; d3.select("body");</script>'));
@@ -229,6 +231,9 @@ async function inBrowser() {
         check('a new version that does not run leaves the one on screen, says why, and puts it back', said && await evaluate(frameWas) && kept && !/broken/.test(kept[1]), await evaluate(`document.getElementById('host').textContent`));
         await builds(good('broken();'), good('broken();')); await evaluate(`window.__stored[${JSON.stringify(SPEC)}] = ${JSON.stringify(markStageBuild(good('broken2();')))}`);
         check('a rebuild from a note that never runs gives back the one that did', await render() === 'ok' && (await calls()).some((c) => c[0] === 'keep' && !/broken/.test(c[1])));
+        const LEFT = `${SPEC} left`;
+        await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = window.__stored[${JSON.stringify(SPEC)}]; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
+        check('… and so does one that was left before its better version was tried', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok');
 
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
         await builds(crawl, good('', 'h1{color:teal}')); await render();
