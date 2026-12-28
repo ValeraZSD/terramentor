@@ -117,6 +117,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 #emit Lang("tr", "Turkish")
 #emit Lang("uk", "Ukrainian")
 #emit Lang("zh", "ChineseSimplified")
+#emit Lang("zhhant", "ChineseTraditional")
 
 #define Msg(Code, File, Key, Text) Has(File) ? Code + "." + Key + "=" + Text : ""
 [Messages]
@@ -143,6 +144,7 @@ ConfirmUninstall=Remove %1 from this computer? Your courses and progress stay in
 #emit Msg("tr", "Turkish", "ConfirmUninstall", "%1 bu bilgisayardan kaldırılsın mı? Kurslarınız ve ilerlemeniz kitaplık klasörünüzde kalır.")
 #emit Msg("uk", "Ukrainian", "ConfirmUninstall", "Видалити %1 з цього комп'ютера? Ваші курси та прогрес залишаться в теці бібліотеки.")
 #emit Msg("zh", "ChineseSimplified", "ConfirmUninstall", "要从这台电脑上删除 %1 吗？你的课程和学习进度会保留在资料库文件夹中。")
+#emit Msg("zhhant", "ChineseTraditional", "ConfirmUninstall", "要從這台電腦移除 %1 嗎？你的課程和學習進度會保留在課程庫資料夾中。")
 
 [CustomMessages]
 FileTypeName=Terramentor course
@@ -185,6 +187,8 @@ NewerInstalled=Terramentor %1 is already installed, and this setup holds an olde
 #emit Msg("uk", "Ukrainian", "NewerInstalled", "Terramentor %1 уже встановлено, а цей інсталятор містить старішу версію (%2). Старіша версія може не відкрити бібліотеку, яку новіша вже оновила, тому нічого не змінено.")
 #emit Msg("zh", "ChineseSimplified", "FileTypeName", "Terramentor 课程")
 #emit Msg("zh", "ChineseSimplified", "NewerInstalled", "已安装 Terramentor %1，而此安装程序包含较旧的版本 (%2)。较旧的版本可能无法打开新版本已更新的资料库，因此未做任何更改。")
+#emit Msg("zhhant", "ChineseTraditional", "FileTypeName", "Terramentor 課程")
+#emit Msg("zhhant", "ChineseTraditional", "NewerInstalled", "已安裝 Terramentor %1，而此安裝程式包含較舊的版本 (%2)。較舊的版本可能無法開啟新版本已更新的課程庫，因此未做任何變更。")
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
