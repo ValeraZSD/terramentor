@@ -1,6 +1,6 @@
 // /api/embeddings and /api/node-embeddings: vector status, settings and reindexing.
 import {
-    embeddingStats, getEmbeddingConfig, listEmbeddingModels, probeEmbedding, reindexAll, setEmbeddingSettings,
+    embeddingRefused, embeddingStats, getEmbeddingConfig, listEmbeddingModels, probeEmbedding, reindexAll, setEmbeddingSettings,
 } from '../embeddings.js';
 import { nodeEmbeddingStats, reindexAllNodes } from '../nodeEmbeddings.js';
 import { invalidateAtlas } from '../atlas.js';
@@ -16,7 +16,7 @@ app.get('/api/embeddings/status', async (req, res) => {
         const config = getEmbeddingConfig();
         const stats = embeddingStats();
         const probe = req.query.probe === 'false' ? null : await probeEmbedding({ force: req.query.force === 'true' });
-        res.json({ config, stats, probe });
+        res.json({ config, stats, probe, refused: embeddingRefused() });
     } catch (err) {
         console.error('[Embeddings/status] Error:', err.message);
         res.status(500).json(errorBody(err));

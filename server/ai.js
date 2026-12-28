@@ -2490,7 +2490,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '', time = null } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', operation: 'planning_notes', callId: 'create.thinking' });
 }
 
 /**

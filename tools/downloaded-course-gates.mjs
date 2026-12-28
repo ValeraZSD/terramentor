@@ -1612,20 +1612,6 @@ scenario('the browser cleared the texts', async (c) => {
     c.check('…and is no longer said to be here', await until(async () => same(await tab.run(inPage.held), []), 10_000), await tab.run(inPage.held));
 });
 
-scenario('signed out', async (c) => {
-    const g = await c.device();
-    const tab = await c.open(g);
-    const mine = course();
-    await tab.run(inPage.keep, mine.id);
-    await tab.run(() => t.closeCourses(true));
-    await c.off(g, tab);
-    c.check('what is kept stays shut', (await tab.run(inPage.read, 'getNodes', mine.id)).unreached === true);
-    await tab.run(() => t.closeCourses(false));
-    c.check('signed in again: it opens', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1);
-    await tab.run(() => t.forgetCourses());
-    c.check('signed out on purpose: it is gone', same([await tab.run(inPage.held), await tab.run(inPage.caches)], [[], {}]));
-});
-
 scenario('signing in and out, as the app does it', async (c) => {
     const g = await c.device();
     const tab = await c.open(g, 'store');
@@ -3468,6 +3454,7 @@ const fromHome = () => {
     Object.defineProperty(navigator, 'standalone', { value: true });
     if (!is('justOpened')) { const now = performance.now.bind(performance); performance.now = () => now() + 4_000; }
     if (is('saveData')) Object.defineProperty(navigator, 'connection', { value: Object.assign(new EventTarget(), { saveData: true }) });
+    if (is('tight') && globalThis.StorageManager) StorageManager.prototype.estimate = async () => ({ quota: 1e9, usage: 1e9 - 49 * 1024 * 1024 });
     if (is('firefox')) Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Android 16; Mobile; rv:147.0) Gecko/147.0 Firefox/147.0' });
     // A blank page has none.
     if (globalThis.StorageManager) StorageManager.prototype.persist = async () => { globalThis.askedToLast = (globalThis.askedToLast ?? 0) + 1; return true; };
@@ -3806,6 +3793,11 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
 
     p.g.rule = UP;
     p.g.log.length = 0;
+    await p.set('tight');
+    await p.go('/projects', true);
+    c.check('little room, as the browser counts it: none is asked for, and that is said', p.asked() === 0 && await line() === NOT_ALL, [p.asked(), await line()]);
+    await p.set('tight', false);
+    await p.tab.run(() => localStorage.removeItem('terramentor.keepAll'));
     await p.set('full');
     await p.go('/projects');
     const before = await until(() => p.tab.run(() => { globalThis.region = document.querySelector('[data-no-room] [role="status"]'); return globalThis.region && [globalThis.region.innerText, globalThis.region.parentElement.offsetHeight]; }));
@@ -3823,12 +3815,11 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
-    c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
     const page = await until(() => p.page());
     c.check('…and Settings says what to do about it, once', page?.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
-    c.check('…nor on the same day', p.asked() === 1, p.asked());
+    c.check('…nor is it tried again when the app is opened anew, nor on the same day', p.asked() === 1, p.asked());
     await p.later(2 * 60);
     c.check('a day later it is tried once more', await until(() => p.asked() === 2) && await until(async () => (await p.page()).text.includes(FULL)), [p.asked(), await p.page()]);
 
@@ -3920,14 +3911,23 @@ scenario('signed out, the courses do not come by themselves', async (c) => {
     c.check('none is asked for', p.asked() === 0, p.asked());
     inside = true;
     await p.go('/projects');
-    c.check('signed in: they come', await until(() => p.asked(two) === 1), p.asked());
-    // By another window of it, while one is on its way.
-    await p.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    const busy = () => p.tab.run(async () => (await navigator.locks.query()).held.some((l) => l.name === 'terramentor-courses'));
+    c.check('signed in: they come', await until(() => p.asked(two) === 1) && await busy(), p.asked());
+    // The rest of it does not come: nothing but a stop ends the download, and what leaves the device waits for that end.
     inside = false;
-    rest.open();
+    await p.press('Settings');
+    c.check('signed out, as the computer says: the one on its way is stopped', await until(async () => !await busy(), 10_000), await p.tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
+    inside = true;
+    await p.go('/projects');
+    c.check('signed in again: it is asked for again', await until(() => p.asked(two) === 2), p.asked(two));
+    const other = await p.window();
+    await other.go('/settings');
+    await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
+    inside = false;
     const left = async () => [await p.held(), await p.tab.run(inPage.caches), (await p.tab.run(inPage.onDisk, 'copies')).length];
     const none = async () => { const [held, files, copies] = await left(); return !held.length && !files['terramentor-offline'] && copies === 0; };
-    c.check('signed out meanwhile: nothing is left of any', await until(none), await left());
+    c.check('signed out in another window: nothing is left of any', await until(none, 10_000), await left());
+    rest.open();
     const asked = p.asked();
     // It would ask for each of them again now.
     await p.later(11);

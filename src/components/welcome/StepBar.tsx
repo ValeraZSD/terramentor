@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
+import ActionLine from '../ui/ActionLine';
+import { Button, IconButton } from '../ui/Button';
 import { motionReduced } from '../../utils/accessibility';
 
 /**
@@ -7,6 +11,9 @@ import { motionReduced } from '../../utils/accessibility';
  * clear of the arrow's strip, which "Larger text and buttons" makes 2.75rem tall.
  */
 const SAID_GAP = 3.5;
+
+/** Where the header takes a phone's Back. */
+export const BACK_CORNER = 'welcome-back';
 
 const BOX = {
     marginInline: 'calc(-1 * var(--pad))',
@@ -61,11 +68,23 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * foot. `index.css` (.step-bar) holds it and keeps a focused field clear of it, at
  * the same window height.
  *
+ * On a phone Back is an arrow in the header's corner, where phone apps have it,
+ * and the buttons here fill the row (`ActionLine`). Side by side, Back and a
+ * long label did not fit in large text: they took two rows, one at each side,
+ * with a hole beside both.
+ *
  * The box is a style of its own, not classes: first-load CSS has a budget. The
  * negative margins are the card's padding, so the row covers it from edge to
  * edge, and they win over the bottom margin the step's `space-y` sets.
  */
-export default function StepBar({ children }: { children: ReactNode }) {
+export default function StepBar({ onBack, backDisabled = false, children }: {
+    onBack?: () => void;
+    backDisabled?: boolean;
+    children: ReactNode;
+}) {
+    const { t } = useTranslation();
+    const [corner, setCorner] = useState<HTMLElement | null>(null);
+    useLayoutEffect(() => setCorner(document.getElementById(BACK_CORNER)), []);
     const foot = useRef<HTMLDivElement>(null);
     const [lifted, setLifted] = useState(false);
     useEffect(() => {
@@ -94,8 +113,19 @@ export default function StepBar({ children }: { children: ReactNode }) {
                         <ChevronDown className="h-5 w-5" />
                     </button>
                 )}
-                {children}
+                <ActionLine stack end>
+                    {/* Inside the line: it measures its own width, and beside Back it would
+                        take a desktop card for a phone's and stretch the button. */}
+                    {onBack && (
+                        <span className="hidden sm:block me-auto"><Button variant="quiet" edge onClick={onBack} disabled={backDisabled} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>{t("Back")}</Button></span>
+                    )}
+                    {children}
+                </ActionLine>
             </div>
+            {onBack && corner && createPortal(
+                <IconButton label={t("Back")} onClick={onBack} disabled={backDisabled} icon={<ArrowLeft className="h-5 w-5" aria-hidden="true" />} />,
+                corner,
+            )}
             <div ref={foot} aria-hidden="true" className="!mt-0" />
         </>
     );
