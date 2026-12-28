@@ -3,8 +3,8 @@
  *
  * Small local models reliably fail Mermaid's label grammar: they emit
  * unquoted parentheses / Greek / superscripts inside labels (`A((π(2r)²))`),
- * literal `<br/>` (rendered as text under securityLevel:'strict'), and cosmetic
- * `style ... fill:#f9f` lines with invalid props. None of that survives
+ * literal `<br/>` (rendered as text under securityLevel:'strict'), and `style`
+ * lines with invalid props. None of that survives
  * `mermaid.parse`. Rather than rely on the model honouring "don't do X" negative
  * prompt rules, we mechanically fix the common breakers before parsing. This is
  * model-independent and runs on every render (including AI-repaired specs), so
@@ -12,8 +12,8 @@
  *
  * Scope is intentionally conservative: label-quoting is applied only to
  * flowchart/graph diagrams (where the paren problem occurs). Other diagram
- * types (class/sequence/…) legitimately use `(` in their body, so we only strip
- * `<br/>` and cosmetic style lines there.
+ * types (class/sequence/…) legitimately use `(` in their body, so there only
+ * `<br/>`, unreadable style lines and a sequence label's own quotes go.
  */
 
 // A label is "safe" unquoted only if it contains none of these. Parentheses,
@@ -191,6 +191,9 @@ function lessThanAsText(line: string): string {
         `"${label.replace(/<(?=[A-Za-z!/?])/g, (lt, at: number) => (KEPT_TAG.test(label.slice(at)) ? lt : '#lt;'))}"`);
 }
 
+/** The words of a sequence diagram's line when they are one quoted label: a name, a message, a note, a block's title. */
+const SEQUENCE_QUOTED = /^(\s*(?:[^:"]*:|(?:participant|actor)\s+[^:"]+\s+as|loop|alt|else|opt|par|and|critical|option|break)\s*)"([^"]*)"\s*$/;
+
 /**
  * Where the diagram itself starts: past blank lines, a `---` front-matter
  * block, and `%%` comments or `%%{init}%%` directives (which may span lines).
@@ -213,17 +216,43 @@ function diagramStart(lines: string[]): number {
     return lines.length;
 }
 
+/** The names a diagram gives its boxes: its words outside labels, on lines that are not styling. */
+function drawnIds(lines: string[]): Set<string> {
+    const ids = new Set<string>();
+    for (const line of lines) {
+        if (/^\s*(?:style|classDef|linkStyle|class)\s/.test(line)) continue;
+        const bare = line.replace(/"[^"]*"/g, ' ').replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|/g, ' ').trim();
+        // `subgraph Two words` is a title with no name.
+        if (/^subgraph\s+\S+\s+\S/.test(bare)) continue;
+        for (const m of bare.matchAll(/[\p{L}\p{N}_][\p{L}\p{N}_-]*/gu)) ids.add(m[0]);
+    }
+    return ids;
+}
+
 export function sanitizeMermaid(src: string): string {
     const lines = stripMermaidFetches(src).split(/\r?\n/);
     const start = diagramStart(lines);
     const isFlowchart = /^(flowchart|graph)\b/.test((lines[start] || '').trim());
 
+    // Only these kinds read a `style` line; in any other it is a syntax error.
+    const ids = isFlowchart || /^(?:stateDiagram|classDiagram)/.test((lines[start] || '').trim()) ? drawnIds(lines.slice(start)) : new Set<string>();
+    const isSequence = /^sequenceDiagram\b/.test((lines[start] || '').trim());
+
     const out: string[] = [];
     lines.forEach((line, at) => {
-        // Drop cosmetic directives small models mangle (invalid props, bad syntax).
-        if (/^\s*(style|linkStyle)\s+\S/.test(line)) return;
+        // A line's own style small models mangle: an index past the last arrow
+        // fails the whole diagram. A `style` line stays when it can be read and
+        // names a box that is drawn: any other name would add an empty box
+        // (mermaidColours.ts redraws its colours in the theme).
+        if (/^\s*linkStyle\s+\S/.test(line)) return;
+        if (/^\s*style\s+\S/.test(line)) {
+            const names = /^\s*style\s+(\S+)\s+[a-z-]+\s*:\s*[^\s:]/i.exec(line)?.[1].split(',');
+            if (!names?.every(name => ids.has(name))) return;
+        }
         // <br/> renders as literal text under securityLevel:'strict' — flatten it.
         let s = line.replace(/<br\s*\/?>/gi, ' ');
+        // A sequence diagram prints the quotes other kinds need round a label.
+        if (isSequence && at > start) s = s.replace(SEQUENCE_QUOTED, '$1$2');
         // The header above the diagram is configuration, not labels.
         if (isFlowchart && at >= start && !/^\s*(flowchart|graph|subgraph|end|direction)\b/.test(s)) {
             s = lessThanAsText(quoteEdgeLabels(quoteNodeLabels(s)));
