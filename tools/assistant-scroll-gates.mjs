@@ -121,7 +121,6 @@ const stub = http.createServer((req, res) => {
                 res.end(JSON.stringify({ error: { message: 'refused by the stub' } }));
             }, 2000);
         }
-        if (asked.includes(DECLINED_Q)) declinedAsks++;
         const words = (asked.includes(LONG_Q) ? LONG : SHORT).split(/(?<= )/);
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         let i = 0;
@@ -135,6 +134,7 @@ const stub = http.createServer((req, res) => {
             clearInterval(timer);
             res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: asked.includes(DECLINED_Q) ? 'content_filter' : 'stop' }] })}\n\n`);
             res.end('data: [DONE]\n\n');
+            if (asked.includes(DECLINED_Q)) declinedAsks++;
         }, 35);
         res.on('close', () => clearInterval(timer));
     });
@@ -369,9 +369,9 @@ const run = (form) => async (page) => {
     await page.press(`document.querySelector('aside[aria-label="Assistant"] [aria-label="New chat"]')`, 'New chat');
     await ask(page, DECLINED_Q);
     for (const [sent, when] of [[1, 'stays'], [2, 'and asked again stays']]) {
+        for (let t = 0; declinedAsks < sent && t < 300; t++) await sleep(50); // the reply has ended, so the notice is this one's
         await page.waitFor(`!!(${NOTICE}) && !document.querySelector('[aria-label="Stop generating"]')`, 'the declined turn\'s notice', 15_000);
-        await sleep(600);
-        const left = (await page.evaluate(STATE)).text;
+        const left = (await sleep(600), await page.evaluate(STATE)).text;
         check(`a question declined mid-answer ${when}, once, with its reason and no fragment`, left.split(DECLINED_Q).length === 2 && left.includes('declined this request') && !left.includes('Standing waves') && declinedAsks === sent, `${declinedAsks} asked: ${left}`);
         if (sent === 1) await page.press(NOTICE, 'Try again');
     }
