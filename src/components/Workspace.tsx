@@ -107,7 +107,7 @@ export default function Workspace() {
     // then leaves for the list, rather than offering to study what is not there.
     const closeProject = useStore(s => s.closeProject);
     useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards')));
-    useLeaveGoneProject(currentProjectId, !!project, !!project?.list_waiting, closeProject);
+    useLeaveGoneProject(currentProjectId, project, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);
     // What this project HAS decides what it is shown — never where it came from.
