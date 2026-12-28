@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton, IconLink } from './ui/Button';
+import ScanReader, { scanOpen } from './ScanReader';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
@@ -465,14 +466,14 @@ export default function VaultPanel({
                                 <li
                                     key={doc.id}
                                     data-just-added={justAdded.includes(doc.id) || undefined}
-                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${(doc.embedding_status === 'error' && doc.status !== 'failed') || scanOpen(doc.scan) ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
                                 >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    {/* On a phone the buttons of a refused file go under its
-                                        name, so what is wrong with it is read whole. */}
-                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
+                                    {/* On a phone the buttons of a file with something to
+                                        settle go under its name, so both are read whole. */}
+                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' || scanOpen(doc.scan) ? 'basis-40' : ''}`}>
                                         <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
                                         {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
@@ -547,6 +548,11 @@ export default function VaultPanel({
                                         )}
                                         <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
+                                    {doc.scan && scanOpen(doc.scan) && (
+                                        <div className="basis-full -mt-3">
+                                            <ScanReader scan={doc.scan} onDone={() => { void refresh(true); }} />
+                                        </div>
+                                    )}
                                 </li>
                             ))}
                         </ul>

@@ -318,7 +318,7 @@ export function OutlineBriefPanel({
     // the learner straight to the project hides the half that makes it a
     // course, so the second pass is offered here, where the chat that wrote
     // the outline is still open. Leaving is one button and costs nothing:
-    // every phase can be written later from the project's ⋮ menu.
+    // every phase can be written later from the course's Dashboard.
     if (created) {
         return (
             <div className="space-y-5">

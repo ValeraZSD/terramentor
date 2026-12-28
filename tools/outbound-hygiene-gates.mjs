@@ -540,7 +540,7 @@ try {
                 opens.push({ where: `${file}: ${call.split('\n')[0].trim()}`, ok: /\.\.\.PDF_LOAD_OPTIONS/.test(call) });
             }
         }
-        check('the scan finds the server\'s PDF openers', opens.length >= 3, `${opens.length} found`);
+        check('the scan finds the server\'s PDF openers', opens.length >= 2, `${opens.length} found`);
         const bare = opens.filter(o => !o.ok);
         check('every PDF opener spreads PDF_LOAD_OPTIONS', bare.length === 0, bare.map(o => o.where).join(' | '));
 

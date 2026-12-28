@@ -19,9 +19,10 @@ import { Button, IconButton } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { aiFailure } from '../../utils/failureText';
 import { TextArea } from '../ui/Field';
-import { FOCUS_RING } from '../ui/vocabulary';
+import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useWordsFit } from '../../hooks/useWordsFit';
 import { announce } from '../../utils/a11y';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
@@ -225,12 +226,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const { t: tr } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
-    // Save, Code and Copy stand under "…", on a phone and on a wide card alike.
+    // Code and Copy stand under "…", on a phone and on a wide card alike.
     const moreRef = useRef<HTMLButtonElement>(null);
     const [moreOpen, setMoreOpen] = useState(false);
     // A row of the menu is gone the moment it is chosen: focus goes back to
-    // "…" first, so it is not dropped on the page, and the Save dialog takes
-    // "…" as the control to return to when it closes.
+    // "…" first, so it is not dropped on the page.
     const fromMenu = (act: () => void) => () => {
         setMoreOpen(false);
         moreRef.current?.focus();
@@ -373,7 +373,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // Whether the model call running now is a rebuild from their note (true)
     // or a repair of a spec that failed to draw (false): the footer names it.
     const [feedbackSent, setFeedbackSent] = useState(false);
-    // The Fix this button: focus goes back to it when the panel it opened closes.
+    // The Fix button: focus goes back to it when the panel it opened closes.
     const fixButtonRef = useRef<HTMLButtonElement | null>(null);
     // What the block showed before a rebuild started, put back when the
     // rebuild is cancelled or brings nothing new: a drawing that was fine
@@ -1195,33 +1195,61 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // save before that, and nothing to save from an iframe (p5, widget), whose
     // pixels the parent cannot read.
     const canSave = status === 'ok' && !IFRAME_KINDS.has(kind);
+    // In place, but off, while a picture is being drawn: Fix does not move
+    // under the finger when it is ready.
+    const showSave = canSave || (status === 'pending' && !IFRAME_KINDS.has(kind));
+
+    // What a narrow card draws of the row: all of it; else the buttons with
+    // their words, without the drawing's name; else the icons alone.
+    const toolWords = showSave ? [tr("Fix"), tr("Save")] : [tr("Fix")];
+    const rowGhostRef = useRef<HTMLDivElement>(null);
+    const toolsGhostRef = useRef<HTMLDivElement>(null);
+    const rowFits = useWordsFit(rowGhostRef, `${label}|${tr("Copied!")}|${toolWords.join('|')}`);
+    const toolsFit = useWordsFit(toolsGhostRef, toolWords.join('|'));
+    const nameShown = rowFits;
+    const ghost = (ref: RefObject<HTMLDivElement | null>, name: string) => (
+        <div ref={ref} aria-hidden="true" className="absolute inset-x-0 top-0 px-4 text-xs overflow-hidden invisible pointer-events-none">
+            <div data-word="" className="flex whitespace-nowrap">
+                {/* The gap before the buttons stays when the name is not drawn;
+                    a copied code is said in the name's place, so both have room. */}
+                <span className="shrink-0 pe-3">{name && <><span className="block">{name}</span><span className="block ps-5">{tr("Copied!")}</span></>}</span>
+                {/* Room for the spinner or the "Copied!" tick, taken or not: the row keeps its form when either goes. */}
+                <span className={cx('shrink-0', name && 'ms-1.5')} style={{ width: 16 }} />
+                {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
+                {/* "…", less the end margin the row takes back. */}
+                <span className="-ms-2.5 w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
+            </div>
+        </div>
+    );
 
     return (
         // `relative`: the text twin is `sr-only` (absolute) and must be placed
         // against this card, which clips it; otherwise it lands at the foot of
         // whatever scrolls the card and makes the page taller than the window.
         <div ref={wrapperRef} className="visual-block relative my-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+            {ghost(rowGhostRef, label)}
+            {ghost(toolsGhostRef, '')}
             {/* Still wraps, as a last resort: the card clips (`overflow-hidden`,
                 so the stage below can round its corners), and at 160% UI scale
-                on a phone even this row can be wider than the card. */}
+                on a phone even the icons can be wider than the card. */}
             <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs border-b border-slate-200 dark:border-slate-700">
                 <span className="flex items-center gap-1.5 min-w-0">
                     {/* Copied from the menu, which has shut: said here for a
                         moment, in the drawing's name's place, so nothing moves. */}
                     {copied
-                        ? <><Check size={14} className="text-success" aria-hidden="true" />{tr("Copied!")}</>
-                        : label}
-                    {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
+                        ? <><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!nameShown && 'sr-only')}>{tr("Copied!")}</span></>
+                        : <span className={cx(!nameShown && 'sr-only')}>{label}</span>}
+                    {status === 'pending' && !copied && <Loader2 size={12} className="animate-spin" />}
                 </span>
                 <div className="flex items-center shrink-0 -me-2.5">
-                    {/* SAME BUTTON, SAME PLACE, EVERY VISUAL.
+                    {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
 
                         A drawing that renders and is wrong is the one failure
                         nothing in this app can detect — so the report has to be
                         one click from wherever the learner noticed it, and it
-                        has to be in a position they can learn. It alone stays
-                        in the row for that reason: Save, Code and Copy are
-                        about the spec, this is about the picture. */}
+                        has to be in a position they can learn. Save is about
+                        the picture too, so both stay in the row; Code and Copy
+                        are about the spec and stand under "…". */}
                     <Button
                         ref={fixButtonRef}
                         {...TOOL}
@@ -1230,10 +1258,24 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         title={tr("Tell the AI what is wrong with this and rebuild it")}
                         icon={<MessageSquareWarning size={14} aria-hidden="true" />}
                         // The row is one button tall and the card clips: a ring outside it is cut.
-                        className="focus-visible:ring-inset"
+                        className="focus-visible:ring-inset touch:min-w-11"
                     >
-                        {tr("Fix this")}
+                        <span className={cx(!toolsFit && 'sr-only')}>{tr("Fix")}</span>
                     </Button>
+                    {showSave && (
+                        <Button
+                            {...TOOL}
+                            // Safari does not focus a pressed button, and the dialog
+                            // gives focus back to whatever had it.
+                            onClick={e => { e.currentTarget.focus(); setExportOpen(true); }}
+                            disabled={!canSave}
+                            title={kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
+                            icon={<Download size={14} aria-hidden="true" />}
+                            className="focus-visible:ring-inset touch:min-w-11"
+                        >
+                            <span className={cx(!toolsFit && 'sr-only')}>{tr("Save")}</span>
+                        </Button>
+                    )}
                     <IconButton
                         ref={moreRef}
                         {...TOOL}
@@ -1249,11 +1291,6 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             </div>
 
             <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
-                {canSave && (
-                    <MenuItem icon={<Download className="w-4 h-4" />} onSelect={fromMenu(() => setExportOpen(true))}>
-                        {kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
-                    </MenuItem>
-                )}
                 {/* "Code", not "Source": an answer's own Sources line (the
                     documents it read) sits right under this block. An error
                     shows the code itself, and there is no hiding it then. */}
