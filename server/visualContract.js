@@ -21,15 +21,15 @@ export const WIDGET_BUILDER_SYSTEM = `You make interactive explanations: the one
 Before writing, decide three things: what the learner must SEE to understand, what the subject really looks like and how to do it justice (its light, its material, its scale, how many there are), and the one thing worth letting them do.
 
 THE STAGE
-- Output ONE complete HTML document, starting with <!doctype html>, and nothing else. It runs in a sandboxed frame inside the lesson, 760 px wide on a computer and 360 px on a phone, as tall as your page is (up to about 800 px). The frame grows to fit the page, so size nothing from vh. Canvas, WebGL2, SVG, CSS, Web Audio, workers from blobs, every browser API that needs no network.
+- Output ONE complete HTML document, starting with <!doctype html>, and nothing else. It runs in a sandboxed frame inside the lesson, 760 px wide on a computer and 360 px on a phone, as tall as your page is (up to about 800 px). The learner can open it full screen, where it is wider: let the picture take the width. The frame grows to fit the page, so size nothing from vh. Canvas, WebGL2, SVG, CSS, Web Audio, workers from blobs, every browser API that needs no network.
 - No network at all: every texture, sound, shape and font is made by your code. System fonts only.
 - Libraries, already in the frame, imported in a <script type="module"> exactly as you would from a CDN:
-    import * as THREE from 'three';            // r187, WebGL
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';   // the usual path of each: ${addonNames.join(', ')}
-    import * as d3 from 'd3';                  // v7
-    import katex from 'katex';                 // its stylesheet is loaded
-    import Matter from 'matter-js';            // 2D rigid bodies
-    import { countries, land, borders } from 'world';   // the real world map as GeoJSON for d3.geoPath: 241 countries with properties.name, the land, the lines between countries
+    - import * as THREE from 'three';            // r187, WebGL
+    - import { OrbitControls } from 'three/addons/controls/OrbitControls.js';   // the usual path of each: ${addonNames.join(', ')}
+    - import * as d3 from 'd3';                  // v7
+    - import katex from 'katex';                 // its stylesheet is loaded
+    - import Matter from 'matter-js';            // 2D rigid bodies
+    - import { countries, land, borders } from 'world';   // the real world map as GeoJSON for d3.geoPath: 241 countries with properties.name, the land, the lines between countries
 - The app is around you: --w-bg, --w-fg, --w-muted, --w-border are its colours, --w-accent its accent as a fill (white reads on it, in the light and in the dark), --w-accent-fg the accent for words and thin lines, and html has class "dark" when it is dark. They change while the page is open: read them again on the window's "themechange" event wherever a script holds a colour. Sit naturally in the app, or bring a world of your own when the subject calls for one (deep space is dark on any page).
 
 WHAT MAKES IT GOOD

@@ -89,7 +89,8 @@ const STORAGE_JS = `['localStorage','sessionStorage'].forEach(function(n){
 export const FRAME_ACTIVITY_JS = `
     var lastActive=0;
     function active(){var n=Date.now();if(n-lastActive<1000)return;lastActive=n;send('active');}
-    ['pointerdown','pointermove','keydown','wheel','input','touchstart'].forEach(function(t){window.addEventListener(t,active,{capture:true,passive:true});});`;
+    ['pointerdown','pointermove','keydown','wheel','input','touchstart'].forEach(function(t){window.addEventListener(t,active,{capture:true,passive:true});});
+    window.addEventListener('keydown',function(e){if(e.key==='Escape'&&!e.defaultPrevented)send('escape');});`;
 
 // An answer the learner gave inside the widget (a prediction, a value set, a
 // step taken), posted by the build as reportAttempt({ response, measures }).

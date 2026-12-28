@@ -1613,6 +1613,33 @@ pre:has(> .visual-block) {
   font-family: inherit;
 }
 
+/* A widget in full screen (VisualBlock), in the browser's top layer: every line
+   up to the scroll undoes what the browser gives a popover. The frame takes the
+   width at which a page of its proportions fills the height. */
+.visual-block-full {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  color: inherit;
+  background: rgb(var(--c-white));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  --widget-max: max(1000px, 100dvh);
+}
+.dark .visual-block-full {
+  background: rgb(var(--c-slate-900));
+}
+.visual-block-full .visual-block-stage > * {
+  width: min(100%, max(760px, (100dvh - 7.5rem) / var(--widget-ratio, 1))) !important;
+  margin-inline: auto;
+}
+
 /* A stage whose own scroll bar is drawn by the app (visuals/ScrollMeter, on a
    phone or a Mac, where the browser's bar takes no room): the browser's overlay
    bar would flash over it on every swipe. Only the bar goes; it still scrolls. */

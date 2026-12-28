@@ -58,6 +58,9 @@ const MAX_HEIGHT = 640;
 /** A stage build is told about 800 px; the rest is for a page that wraps on a phone. */
 const STAGE_MAX_HEIGHT = 1000;
 const MIN_HEIGHT = 160;
+/** The hidden check's width for a stage build: what the brief calls a computer's. */
+const PROBE_WIDTH = 760;
+const OLD_PROBE_WIDTH = 640;
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_GRACE_MS = 700;
 /** A stage build says every second that it is alive: this long without a word is a hang. */
@@ -218,7 +221,7 @@ export async function probeWidget(html: string, palette: VisualPalette, probeKin
         // gives a sandboxed frame outside the window one timer tick a second
         // (measured in Edge: 4 in three seconds, 247 here), so an animation
         // loop was passed after a frame or two.
-        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? 760 : 640}px;height:640px;visibility:hidden;pointer-events:none;z-index:-1;`;
+        probe.style.cssText = `position:fixed;left:0;top:0;width:${stage ? PROBE_WIDTH : OLD_PROBE_WIDTH}px;height:640px;visibility:hidden;pointer-events:none;z-index:-1;`;
         probe.inert = true;
         const finish = (fn: () => void) => {
             window.removeEventListener('message', onMessage);
@@ -390,8 +393,13 @@ function mountWidget(
     // `container` is off screen by the time anyone presses a button.
     const place = () => frame.parentElement ?? container;
     const stage = isStageBuild(html);
-    const fitted = (h: number) => `${Math.max(MIN_HEIGHT, Math.min(h, stage ? STAGE_MAX_HEIGHT : MAX_HEIGHT))}px`;
+    const fitted = (h: number) => `${Math.max(MIN_HEIGHT, h)}px`;
     frame.style.height = fitted(initialH);
+    // Full screen (VisualBlock) lets it be as tall as the window, and picks the
+    // width at which a page of these proportions fills it.
+    frame.style.maxHeight = `var(--widget-max, ${stage ? STAGE_MAX_HEIGHT : MAX_HEIGHT}px)`;
+    const ratio = String(Math.max(initialH, MIN_HEIGHT) / (stage ? PROBE_WIDTH : OLD_PROBE_WIDTH));
+    frame.style.setProperty('--widget-ratio', ratio);
     // The display doc skips the probe verdict machinery; it just self-reports
     // its content height (initially and on every resize) so the frame fits.
     // The theme the document is built in, read here with its key rather than
@@ -413,6 +421,11 @@ function mountWidget(
         // The learner is using the widget: the study clock hears it from here,
         // after the checks above, and from nowhere else.
         if (e.data.type === 'active') reportFrameActivity();
+        // A key pressed in the frame never reaches the page. Only for the block
+        // in full screen: in the page it would close the panel round it.
+        if (e.data.type === 'escape' && frame.closest('[aria-modal="true"].visual-block')) {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+        }
         // An answer given in the widget: practice, kept in the answer record
         // and never evidence (server/answerLog.js). Only where a topic is read.
         if (e.data.type === 'attempt' && nodeId != null) {
@@ -491,6 +504,7 @@ function mountWidget(
     // picture of it where the model can see, and what the hidden run noticed,
     // and makes a better one. The version before stays one press away.
     const footer = document.createElement('div');
+    footer.style.setProperty('--widget-ratio', ratio);
     footer.className = 'flex flex-wrap items-center justify-end gap-x-4 gap-y-1 pt-1';
     const textButton = (label: string, hint: string, onPress: (b: HTMLButtonElement) => void) => {
         const b = document.createElement('button');
