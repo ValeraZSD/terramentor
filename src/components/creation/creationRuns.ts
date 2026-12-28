@@ -59,8 +59,9 @@ export interface CreationInput {
     size?: SizeChoice;
     /** The form's Deadline row, YYYY-MM-DD; absent or '' = none. */
     deadline?: string;
-    /** The learner chose neither icon nor colour, so the form may still choose them (useCourseLook). */
-    lookOpen?: boolean;
+    /** The title the app picked the icon and colour for, '' when it has not yet;
+     *  absent when they are the learner's own (useCourseLook). */
+    lookFor?: string;
 }
 
 export interface CreationRun {
@@ -372,9 +373,10 @@ export function startCreationRun(input: CreationInput, coming: Promise<CourseLoo
     }));
     void consume(key, freshStream(input));
     void coming?.then(look => {
-        if (!look) return;
-        looks.set(key, { look, made: { icon: input.icon, color: input.color } });
-        patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
+        const made = { icon: input.icon, color: input.color };
+        if (!look || !useCreationRuns.getState().runs[key] || changedByHand(key, made)) return;
+        looks.set(key, { look, made });
+        patch(key, run => ({ color: look.color, input: { ...run.input, ...look, lookFor: input.name } }));
         wearLook(key);
     });
     return key;
@@ -382,15 +384,19 @@ export function startCreationRun(input: CreationInput, coming: Promise<CourseLoo
 
 /** Looks that came after Create, each until its course exists to wear it, beside the look it was made with. */
 const looks = new Map<string, { look: CourseLook; made: CourseLook }>();
+/** The run's course was given another look since it was made: that one stays. */
+function changedByHand(key: string, made: CourseLook) {
+    const id = useCreationRuns.getState().runs[key]?.projectId;
+    const now = id ? useStore.getState().projects.find(p => p.id === id) : undefined;
+    return !!now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase());
+}
 function wearLook(key: string) {
     const late = looks.get(key);
     const id = useCreationRuns.getState().runs[key]?.projectId;
     if (!late || !id) return;
     const { look, made } = late;
     looks.delete(key);
-    // The course was given another look by hand meanwhile: that one stays.
-    const now = useStore.getState().projects.find(p => p.id === id);
-    if (now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase())) return;
+    if (changedByHand(key, made)) return;
     api.updateProject(id, { icon: look.icon, color: look.color })
         .then(() => useStore.getState().loadProjects({ silent: true }), () => { /* it keeps the look it was made with */ });
 }
@@ -566,6 +572,7 @@ export function retryCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     const { input, taskId } = run;
     // Sent again: the form does not offer the same course a second time. A
     // draft from another run stays.
@@ -595,6 +602,7 @@ export function dismissCreationRun(key: string) {
     forgetSavedLog(run.runId);
     treeSig.delete(key);
     thinkingVersion.delete(key);
+    looks.delete(key);
     useCreationRuns.setState(s => {
         const runs = { ...s.runs };
         delete runs[key];

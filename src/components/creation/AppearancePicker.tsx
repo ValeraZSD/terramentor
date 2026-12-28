@@ -12,14 +12,15 @@
 // dialog while it is open, so Escape and Tab are its own and the course dialog
 // under it keeps still; focus goes back to the tile when it closes. It opens
 // at the tile on a phone too.
-import { useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import IconPicker from '../IconPicker';
 import { ProjectIcon, PROJECT_ICONS } from '../ProjectIcon';
 import ColorField, { PROJECT_COLORS } from '../ui/ColorField';
 import { IconButton } from '../ui/Button';
 import { PanelPopover } from '../ui/Popover';
-import { accentSolidTriplet, hexToRgba } from '../../utils/color';
+import { announce } from '../../utils/a11y';
+import { accentSolidTriplet } from '../../utils/color';
 import { projectColourName } from '../../../server/projectFields.js';
 
 export default function AppearancePicker({ icon, color, glow, onIcon, onColor, onOpen }: {
@@ -39,10 +40,17 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
 
     // The tile shows the colour the card and the course's buttons will wear:
     // the chosen one made safe for a white label (accentSolidTriplet).
-    const tile = { backgroundColor: `rgb(${accentSolidTriplet(color)})` };
-    const light = { '--look-ring': hexToRgba(color, 0.45), '--look-glow': hexToRgba(color, 0.55) } as CSSProperties;
+    const solid = accentSolidTriplet(color);
+    const tile = { backgroundColor: `rgb(${solid})` };
+    const light = { '--look-ring': `rgb(${solid} / 0.45)`, '--look-glow': `rgb(${solid} / 0.55)` } as CSSProperties;
     const drawing = PROJECT_ICONS.find(d => d.name === icon);
     const colourName = projectColourName(color);
+    const said = drawing && colourName ? `${t("Icon and colour")}: ${t(drawing.label)}, ${t(colourName)}` : '';
+    useEffect(() => {
+        if (glow > 0 && said) announce(said);
+        // Each glow says its look once; a look the learner picks is not a glow.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [glow]);
 
     return (
         <>
@@ -62,9 +70,6 @@ export default function AppearancePicker({ icon, color, glow, onIcon, onColor, o
                     </span>
                 )}
             />
-            <span role="status" className="sr-only">
-                {glow > 0 && drawing && colourName ? `${t("Icon and colour")}: ${t(drawing.label)}, ${t(colourName)}` : ''}
-            </span>
             <PanelPopover
                 open={open}
                 onClose={() => show(false)}

@@ -954,7 +954,8 @@ try {
     ok('nothing is asked while the title is typed; leaving it asks once, with the title', whileTyped === 0 && looks.length === 1 && looks[0].about === 'Plant ecology', looks.map(l => l.about));
     const before = { drawn: drawn(), glows: glows() };
     await answer(0, LEAF);
-    ok('the tile takes the look with a glow, and says it', before.drawn === 'folder' && !before.glows && drawn() === 'leaf' && glows() && /Leaf, Sage/.test(tile().parentElement.textContent), [before, drawn(), tile()?.parentElement?.textContent]);
+    await act(async () => { await new Promise(done => setTimeout(done, 150)); });
+    ok('the tile takes the look with a glow, and says it', before.drawn === 'folder' && !before.glows && drawn() === 'leaf' && glows() && /Leaf, Sage/.test(all().querySelector('[data-announcer]')?.textContent), [before, drawn(), all().querySelector('[data-announcer]')?.textContent]);
     await type('Quantum physics');
     await leave();
     await answer(1, ATOM);
@@ -963,12 +964,50 @@ try {
     await leave();
     await click(tile());
     await answer(2, LEAF);
-    ok('an answer that comes while the picker is open waits', drawn() === 'atom', drawn());
+    const whileOpen = drawn();
+    await click(tile());
+    await settle();
+    ok('an answer that comes while the picker is open waits for it to close', whileOpen === 'atom' && drawn() === 'leaf', [whileOpen, drawn()]);
+    await type('Greek plays');
+    await click(tile());
+    await settle();
+    ok('leaving the title for the picker asks nothing', looks.length === 3, looks.map(l => l.about));
     await click([...all().querySelectorAll('[role="radio"]')].find(b => b.getAttribute('aria-label') === 'Star'));
     await click(tile());
     await type('Greek history');
     await leave();
     ok('…and an icon the learner picks stays, whatever the title becomes', drawn() === 'star' && looks.length === 3, [drawn(), looks.length]);
+    act(() => r.unmount());
+
+    await openForm();
+    await click(tile());
+    await click([...all().querySelectorAll('[role="radio"]')].find(b => b.getAttribute('aria-label') === 'Mauve'));
+    await click(tile());
+    await type('Greek history');
+    await leave();
+    ok('a colour alone makes the look the learner\'s too', looks.length === 0, looks.map(l => l.about));
+    act(() => r.unmount());
+
+    // The other chatbot's path shows no tile and sends no title of its own.
+    looks.length = 0;
+    await act(async () => { r = mountModal(el, null); });
+    await settle();
+    await click(buttons().find(b => b.textContent.includes('Import a course')));
+    await click(buttons().find(b => b.textContent.includes('Or make a course with an external chatbot')));
+    const subjects = [...all().querySelectorAll('input[type="text"], input:not([type])')];
+    await fill(subjects[0], 'Greek plays');
+    ok('a subject typed for another chatbot asks for no look', subjects[0]?.value === 'Greek plays' && looks.length === 0, [subjects.map(i => i.placeholder), looks.map(l => l.about)]);
+    act(() => r.unmount());
+
+    // Back from a run that made no course: what the app picked is not asked for twice.
+    const back = { name: 'Plant ecology', description: '', ...LEAF, language: '', documents: [], lookFor: 'Plant ecology' };
+    looks.length = 0;
+    await act(async () => { r = mountModal(el, back); });
+    await settle();
+    const same = looks.length;
+    await type('Quantum physics');
+    await leave();
+    ok('a form that comes back keeps the look it was given, and a new title gets a new one', drawn() === 'leaf' && same === 0 && looks.length === 1, [drawn(), same, looks.map(l => l.about)]);
     act(() => r.unmount());
 
     // Create pressed before the answer: the run and its course get it.

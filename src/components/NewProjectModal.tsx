@@ -473,9 +473,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // Asked once the title is left, or at once for a title a file brought.
     const { look, glow, choose, setPicking, handOver } = useCourseLook({
         start: firstLook,
-        chosen: !!(draft?.icon || draft?.color) && !draft?.lookOpen,
+        chosen: !!(draft?.icon || draft?.color) && draft?.lookFor === undefined,
+        pickedFor: draft?.lookFor,
         subject: noModel || paused || nameIsLink ? '' : name || firstTitle,
-        settled: !nameFocused || !nameTyped.current,
+        settled: createMode === 'ai' && (!nameFocused || !nameTyped.current),
     });
 
     // ONE way to create here, with AI. A course is not built by hand, so the
@@ -491,7 +492,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const handleCreateWithAI = (button: Element) => {
         if (blockedAI || badDate || paused || handed.current) return;
         handed.current = true;
-        const { lookOpen, coming } = handOver();
+        const { lookFor, coming } = handOver();
         const key = startCreationRun({
             name,
             description: newDescription,
@@ -501,7 +502,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             documents: claimable,
             size: newSize,
             deadline,
-            lookOpen,
+            lookFor,
         }, coming);
         openCreationRun(key, button, onClose);
     };

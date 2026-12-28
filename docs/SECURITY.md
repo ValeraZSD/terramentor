@@ -1307,9 +1307,10 @@ you set it up and under every message box while it is on.
 In the New course window, a title you have finished typing (you leave the field) goes to the
 model you connected, which answers with one of the app's icons and one of its colours
 (`server/courseLook.js`). This happens before you press Create. It sends the title and the
-names of the icons and colours to pick from, nothing else in the window. Once you have chosen
-an icon or a colour yourself, nothing is sent for it. A title that came from a file or a link
-you added is sent the same way. With no model connected nothing is sent.
+names of the icons and colours to pick from (the colours no other course of yours has),
+nothing else in the window. With no title typed, the title of the first file or link you added
+is sent as soon as it has been read. Once you have chosen an icon or a colour yourself,
+nothing more is sent for it. With no model connected nothing is sent.
 
 ## Photos for topics learned by sight
 

@@ -11,13 +11,15 @@ import { api, type CourseLook } from '../../api';
 
 interface Asked { subject: string; stop: AbortController; answer: Promise<CourseLook | null>; used: boolean }
 
-export function useCourseLook({ start, chosen, subject, settled }: {
+export function useCourseLook({ start, chosen, pickedFor, subject, settled }: {
     start: CourseLook;
     /** The look came with the form and is the learner's own. */
     chosen: boolean;
+    /** The title the app picked `start` for, when it did: not asked about again. */
+    pickedFor?: string;
     /** What the course is about: its title, or its first file's. */
     subject: string;
-    /** The title is not being typed. */
+    /** The title is on screen and is not being typed. */
     settled: boolean;
 }) {
     const [look, setLook] = useState(start);
@@ -25,6 +27,7 @@ export function useCourseLook({ start, chosen, subject, settled }: {
     const [picking, setPicking] = useState(false);
     const [offer, setOffer] = useState<CourseLook | null>(null);
     const own = useRef(chosen);
+    const lookFor = useRef(pickedFor ?? '');
     const asked = useRef<Asked | null>(null);
     // A creation took the answer still on its way: the form closing does not stop it.
     const handed = useRef(false);
@@ -45,13 +48,17 @@ export function useCourseLook({ start, chosen, subject, settled }: {
     useEffect(() => {
         if (own.current) return;
         if (asked.current && asked.current.subject !== subject) forget();
-        if (settled && subject && !asked.current) ask(subject);
-    }, [subject, settled, ask, forget]);
+        // Opening the picker leaves the title too, but to choose by hand.
+        if (settled && !picking && subject && !asked.current && subject !== lookFor.current) ask(subject);
+    }, [subject, settled, picking, ask, forget]);
     useEffect(() => forget, [forget]);
 
     useEffect(() => {
         if (!offer || picking || own.current) return;
-        if (asked.current) asked.current.used = true;
+        if (asked.current) {
+            asked.current.used = true;
+            lookFor.current = asked.current.subject;
+        }
         setOffer(null);
         if (offer.icon === look.icon && offer.color === look.color) return;
         setLook(offer);
@@ -63,13 +70,14 @@ export function useCourseLook({ start, chosen, subject, settled }: {
         forget();
         setLook(now => ({ ...now, ...part }));
     };
-    /** For the run that starts now: whether the look is still the app's to
-     *  choose, and the answer it does not have yet. */
+    /** For the run that starts now: the title the app picked the look for (''
+     *  when it has not yet, undefined once the look is the learner's), and the
+     *  answer still on its way. */
     const handOver = () => {
-        if (own.current) return { lookOpen: false, coming: null };
-        const last = asked.current ?? (subject ? ask(subject) : null);
+        if (own.current) return { lookFor: undefined, coming: null };
+        const last = asked.current ?? (subject && subject !== lookFor.current ? ask(subject) : null);
         handed.current = true;
-        return { lookOpen: true, coming: last && !last.used ? last.answer : null };
+        return { lookFor: lookFor.current, coming: last && !last.used ? last.answer : null };
     };
 
     return { look, glow, choose, setPicking, handOver };

@@ -590,8 +590,12 @@ input[type="password"]::-ms-clear {
   30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
   100% { box-shadow: 0 0 0 6px transparent, 0 0 26px 12px transparent; }
 }
+@keyframes look-glow-still {
+  0%, 100% { box-shadow: 0 0 0 3px transparent, 0 0 16px 7px transparent; }
+  30% { box-shadow: 0 0 0 3px var(--look-ring), 0 0 16px 7px var(--look-glow); }
+}
 @keyframes look-pop {
-  0% { transform: scale(0.55); }
+  0% { transform: scale(0.8); }
   45% { transform: scale(1.18); }
   100% { transform: scale(1); }
 }
@@ -737,7 +741,10 @@ html[data-motion="reduce"] .setting-flash,
 html[data-motion="reduce"] .chapter-section.setting-flash::after {
   animation-duration: 1.2s !important;
 }
+/* The glow on a tile the app changed by itself fades in place instead of
+   swelling: it is the only sign that the tile changed. */
 html[data-motion="reduce"] .look-glow {
+  animation-name: look-glow-still;
   animation-duration: 1.4s !important;
 }
 
