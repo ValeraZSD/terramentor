@@ -1399,6 +1399,22 @@ try {
   console.error('[Migration] lessons table (non-fatal):', e.message);
 }
 
+// A lesson text's rating (server/lessonRatings.js). `rating` NULL: taken back.
+// `lesson_id` is SET NULL, not CASCADE: a part keeps one earlier version, and
+// the rating of a text written over twice stays, with the model that wrote it.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lesson_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id INTEGER UNIQUE REFERENCES lessons(id) ON DELETE SET NULL,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    part_index INTEGER NOT NULL,
+    rating TEXT CHECK (rating IN ('good', 'not_good')),
+    generated_by TEXT,
+    rated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_lesson_ratings_node ON lesson_ratings(node_id);
+`);
+
 // Paper practice (work-it-on-paper exercises graded from a photo): one row per
 // submitted attempt. `image_hash` is in the vault's blob store (vaultStorage.js);
 // the PROCESSED image is kept, never the raw phone photo.
@@ -2493,6 +2509,22 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// What a creation in phases read that its project does not hold, kept while the
+// course is unfinished so a continued run asks with the same context
+// (server/creationContext.js). `files` and `parts` are JSON.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS creation_context (
+    project_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    notes TEXT NOT NULL,
+    size TEXT,
+    phases INTEGER,
+    files TEXT,
+    parts TEXT,
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+  );
+`);
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2559,6 +2591,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
 // sent before the mock is finished) and where it came from in the bank.
 addColumnIfMissing('exam_papers', 'source', "TEXT NOT NULL DEFAULT 'paper'");
 addColumnIfMissing('exam_papers', 'pass_right', 'INTEGER');
+// A Dutch central exam's published N-term (server/mockExams.js gradeRuleFor);
+// NULL on every other paper, whose grade is the straight line on its cover.
+addColumnIfMissing('exam_papers', 'n_term', 'REAL');
 addColumnIfMissing('exam_paper_parts', 'item', 'TEXT');
 addColumnIfMissing('exam_paper_parts', 'quiz_id', 'INTEGER');
 addColumnIfMissing('exam_paper_parts', 'question_index', 'INTEGER');

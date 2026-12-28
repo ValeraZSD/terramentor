@@ -18,10 +18,10 @@ import { noteSource } from './offline/fromDevice';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
-import type { Cover, NewPicture } from './utils/covers';
+import type { Cover, FoundLabel, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -975,6 +975,13 @@ export interface CoverSet extends CoverSetEdit {
 }
 
 /** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
 export interface FoundPicture {
     id: string;
     name: string;
@@ -1883,6 +1890,23 @@ export const api = {
     dismissOnboarding: (dismissed = true) =>
         request<{ success: boolean }>('/onboarding/dismiss', { method: 'POST', body: JSON.stringify({ dismissed }) }),
 
+    /**
+     * A card the learner wrote, with its files, in one request. `existed`: the
+     * topic had this very card already. Rejects with `same`, the card that is
+     * there, when only the answer differs; `again` adds it all the same.
+     */
+    addCard: async (nodeId: number, card: { front: string; back: string; again?: boolean }, files: { side: 'front' | 'back'; kind: 'image' | 'audio'; file: Blob; name: string }[], signal?: AbortSignal): Promise<{ card: Flashcard; existed: boolean }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(card));
+        for (const f of files) form.append(`${f.side}_${f.kind}`, f.file, f.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/flashcards`, { method: 'POST', body: form, signal });
+        if (!answeredByServer(res)) throw unreachedError(`Upload failed: ${res.status}`);
+        if (res.ok) return res.json();
+        const said = await res.json().catch(() => null);
+        if (res.status === 401 && said?.authRequired) authRequired(said);
+        throw Object.assign(new Error(serverText(said) ?? `Upload failed: ${res.status}`), { status: res.status, same: said?.same });
+    },
+
     /** A card the assistant proposed, added on the learner's press. `existed`:
      *  that topic already had a card with this front, and nothing was added. */
     addAssistantCard: (card: { nodeId: number; front: string; back: string; extra?: string | null; byLearner?: boolean }) =>
@@ -2372,13 +2396,25 @@ export const api = {
         return res.json();
     },
     findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
-        request<{ pictures: FoundPicture[] }>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
     foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
     foundPicture: async (id: string): Promise<Blob> => {
         const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
         if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
         return res.blob();
     },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    /** The labels of a picture, found on this machine (server/labelFinder.js). */
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const form = new FormData();
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
+        return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
         request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -2475,6 +2511,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2796,6 +2835,10 @@ export const api = {
     // Try again on a topic whose first lesson could not be written.
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
+
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
 
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:

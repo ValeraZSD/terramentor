@@ -257,7 +257,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     let cardCount = 0;
     let unresolvedMedia = 0;
     let withoutPicture = 0;
-    const resolveMedia = (media) => {
+    const resolveMedia = ({ media, front }) => {
         if (!media) return null;
         const out = {};
         for (const side of ['front', 'back']) {
@@ -265,7 +265,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             for (const m of media[side] || []) {
                 const found = mediaByName?.get(m.name);
                 if (!found) { unresolvedMedia++; continue; }
-                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
             }
             if (kept.length) out[side] = kept;
         }
@@ -295,7 +295,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             insertQuiz.run(newNodeId, node.title, JSON.stringify(node.questions.map(q => importedQuestion(q))));
         }
         for (const card of node.flashcards || []) {
-            let media = resolveMedia(card.media);
+            let media = resolveMedia(card);
             if (card.covers) {
                 // Without its picture the card would ask nothing.
                 const picture = coveredPicture(media, card.covers);

@@ -97,7 +97,8 @@ if (!OLD) {
         fields: Object.fromEntries(Object.entries({ ...e.fields, parent: e.parentUuid ?? null, ...(e.kind === 'node' ? { position: e.position } : {}) })
             .map(([f, v]) => [f, { hash: fieldHash(v), edited: (edited[e.uuid] || []).includes(f) }])),
     }]));
-    const planWhole = (upEntities, locEntities, edited) => planCourseUpdate({
+    const planWhole = (upEntities, locEntities, edited, uncarried) => planCourseUpdate({
+        uncarried,
         upstream: { exportedAt: '2026-02-01T00:00:00.000Z', project: { fields: {} }, entities: upEntities },
         local: { project: { fields: {} }, entities: locEntities },
         base: { exportedAt: '2026-01-01T00:00:00.000Z', project: { fields: {} }, entities: baseOf(locEntities, edited) },
@@ -117,6 +118,9 @@ if (!OLD) {
     local = [locNode('n1', 1, null, 0, topicFields('N')), card];
     p = planWhole([{ ...upNode('n1', null, 0, topicFields('N')), uuid: 'n1' }], local, { k1: ['back'] });
     check('a dropped card the learner edited is kept, never deleted', opsOf(p, 'insert', 'delete', 'keepRemoved'), ['keepRemoved:k1']);
+    // Named by the file, whose picture side it could not bring.
+    p = planWhole([{ ...upNode('n1', null, 0, topicFields('N')), uuid: 'n1' }], local, {}, new Set(['k1']));
+    check('a card the file names but cannot bring is left alone, and stays known', [opsOf(p, 'delete', 'keepRemoved'), p.newBase.some(b => b.uuid === 'k1')], [[], true]);
 
     // Only the order of two topics changed.
     local = [locNode('x', 1, null, 0, topicFields('X')), locNode('y', 2, null, 1, topicFields('Y'))];

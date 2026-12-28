@@ -82,7 +82,8 @@ function policy(scriptHash, styleHash) {
 }
 
 const hash = (s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`;
-const source = (file) => readFileSync(new URL(file, DIR), 'utf8');
+/** With LF line ends, as the browser reads a page before it checks a hash: a Windows checkout has CRLF. */
+const source = (file) => readFileSync(new URL(file, DIR), 'utf8').replaceAll('\r\n', '\n');
 
 /** Every shipped language's words for these keys: `{ ru: { key: text } }`; English keys with no entry fall back to themselves. */
 function strings(keys) {
