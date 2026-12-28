@@ -1090,10 +1090,10 @@ if (bundle) {
             d.close();
         }
         // A removed card of a picture and a sound has no text to show, and Dismiss loses the card all the same.
-        {
-            const d = await show('sync', { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept: [{ ...item(1, null, 'ready'), table: 'flashcards', fields: [] }] } });
+        for (const state of ['ready', 'topic_first', 'clock', 'deleted']) {
+            const d = await show('sync', { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept: [{ ...item(1, null, state), table: 'flashcards', fields: [] }] } });
             await d.press(labels(d, 'Dismiss')[0]);
-            check('Dismiss asks before a card without words goes, which Restore could bring back', d.w.__gate.useStore.getState().confirmDialog?.title === 'Delete this card?' && d.sent('DELETE', '/api/sync-client/kept/1').length === 0);
+            check(`Dismiss asks before a card without words goes, which Restore could bring back now or later (${state})`, d.w.__gate.useStore.getState().confirmDialog?.title === 'Delete this card?' && d.sent('DELETE', '/api/sync-client/kept/1').length === 0);
             d.close();
         }
         // The last item goes, and the list with it: the keyboard's place must not go to the top of the page.
