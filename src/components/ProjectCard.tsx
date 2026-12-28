@@ -434,7 +434,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                         namePlaceholder={project.name}
                         descriptionPlaceholder={project.description || t("No description")}
                         nameAutoFocus={true}
-                        underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} />}
+                        underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} projectId={project.id} />}
                     />
                 </div>
             </Modal>

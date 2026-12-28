@@ -100,7 +100,8 @@ function readCourse(projectId) {
         if (!order.has(key)) order.set(key, []);
         order.get(key).push(n.id);
     }
-    const withState = topicsWithState(projectId);
+    // Where a topic came from in the files is the app's record, not the learner's work.
+    const withState = topicsWithState(projectId, ['node_sources']);
     // A card the learner has met is theirs too.
     for (const r of prep(`SELECT DISTINCT f.node_id AS id FROM live_flashcards f
         WHERE f.node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)

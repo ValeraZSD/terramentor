@@ -121,6 +121,8 @@ export interface CreationRun {
     /** Is `input` what the run was started from? A run picked up after a reload
      *  knows only its name, so "Try again" would start a different course. */
     inputKnown: boolean;
+    /** Writes parts put into a finished course (CourseParts.tsx), so its end is a change, not a new course. */
+    changes?: boolean;
     /** False from a reload until the outline this run already had is read. */
     outlineRead: boolean;
 }
@@ -351,7 +353,7 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // A failure the task bar holds is said there, with its reason, until it is
     // dismissed: a toast beside it said the same two lines twice.
     if (status === 'error' && run.taskId) return;
-    if (status === 'complete') addToast('success', i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
+    if (status === 'complete') addToast('success', run.changes ? i18n.t("Course changed") : i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
     else if (status === 'cancelled') addToast('info', i18n.t("Creation stopped"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
     else addToast('error', i18n.t("“{{name}}” stopped before it was finished", { name: run.name }), run.failure ? failureReason(run.failure, i18n.t) : storedError(said ?? run));
 }
@@ -480,7 +482,7 @@ export async function continueCreationRun(key: string) {
  * record is made the way a stopped run's looks, and carried on: one stream
  * consumer and one screen, never a second.
  */
-export function continueCreationForProject(projectId: number, name: string, color: string) {
+export function continueCreationForProject(projectId: number, name: string, color: string, changes = false) {
     const { runs, order } = useCreationRuns.getState();
     const known = order.map(k => runs[k]).filter(r => r?.projectId === projectId);
     const live = known.find(r => isRunLive(r));
@@ -494,8 +496,21 @@ export function continueCreationForProject(projectId: number, name: string, colo
             order: [...s.order, key],
         }));
     }
-    openCreationRun(key);
+    patch(key, () => ({ changes }));
+    // A change is pressed for in a form that may hold unsaved words: its screen comes only over another run's.
+    if (!changes || useCreationRuns.getState().viewing) openCreationRun(key);
     void continueCreationRun(key);
+}
+
+/** A finished run draws its course as it is now, once the course's parts were changed or changed back. */
+export async function redrawFinishedRuns(projectId: number) {
+    const { runs } = useCreationRuns.getState();
+    const keys = Object.keys(runs).filter(k => runs[k].projectId === projectId && runs[k].status === 'complete');
+    if (!keys.length) return;
+    try {
+        const tree = resumeTreeFromDB(await api.getNodeTitles(projectId));
+        for (const key of keys) patch(key, () => ({ tree }));
+    } catch { /* the outline it was made with stays */ }
 }
 
 export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
