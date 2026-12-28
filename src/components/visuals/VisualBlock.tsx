@@ -1204,7 +1204,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const reportedNote = report && <ReportedNote report={report} takeFocus={reportedHere} onUndone={() => setReportedHere(false)} />;
     const reportedCard = report && !keptForQuestion && (
         <div className="visual-block relative my-4 flex flex-wrap items-center justify-between gap-x-3 rounded-lg border border-line bg-fill px-4 py-1 text-xs">
-            <span className="font-mono text-secondary">{label}</span>
+            <span className="text-secondary">{label}</span>
             {reportedNote}
         </div>
     );

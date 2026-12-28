@@ -230,7 +230,7 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
     };
     return (
         <span className={cx('inline-flex flex-wrap items-center justify-end gap-1 text-caption text-secondary', className)} role="status">
-            <Flag className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+            <Flag className="h-3.5 w-3.5 shrink-0 text-accent-fg" aria-hidden="true" />
             <span className="whitespace-nowrap">{t('Reported')}</span>
             {/* Worded, not bare icons: a pencil and a curved arrow beside
                 "Reported" were read as decoration by people who had just
