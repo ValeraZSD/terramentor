@@ -31,8 +31,8 @@ const SYNONYMS = {
     nb: [['norsk', 'nb'], ['норвежский', 'ru'], ['норвезька', 'uk']],
     sr: [['srpski', 'sr']],
     ja: [['nihongo', 'en']],
-    ko: [['韓國語', 'zh-Hant']],
-    th: [['泰國語', 'zh-Hant']],
+    ko: [['韓國語', 'zh-Hant'], ['韩国语', 'zh']],
+    th: [['泰國語', 'zh-Hant'], ['泰国语', 'zh']],
 };
 
 // How a name bends in a sentence, by the language it is written in. Slavic,
@@ -333,7 +333,7 @@ function readField(text) {
     // language) is the language a subject is studied IN, not the subject.
     const flat = String(text || '').toLowerCase().normalize('NFC');
     // 國語 and 華語 name Chinese, but not inside 外國語 (a foreign language), 各國語言 or 清華語言學.
-    let left = flat.replace(/[外本各多兩俄法德英美]國語|[國華]語(?=言)/g, m => ' '.repeat(m.length));
+    let left = flat.replace(/[外本各多兩俄法德英美]國語|(?<![中韓泰])[國華]語(?=言)/g, m => ' '.repeat(m.length));
     // A longer name found takes its characters: 繁體中文 is not also 中文.
     for (const [name, code] of CJK_NAMES) {
         const found = [...left.matchAll(new RegExp(name, 'g'))];
