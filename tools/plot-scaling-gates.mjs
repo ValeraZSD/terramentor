@@ -374,6 +374,10 @@ section('plot — the points a graph is read for are computed, not read off the 
     check('…and renderPlot attaches no key points, key or readouts there',
         guard > 0 && plotSrc.indexOf('attachKeyPoints(') > guard && plotSrc.indexOf('attachReadouts(') > guard);
     const layerSrc = read('../src/components/visuals/plotKeyPointLayer.ts');
+    // A re-render into the same stage must not stack a second live region or label.
+    const cleanup = layerSrc.slice(layerSrc.lastIndexOf('const detach = () => {'));
+    check('disposing the layer removes its label, live region and snapped class from the stage',
+        /label\.remove\(\)/.test(cleanup) && /live\.remove\(\)/.test(cleanup) && /classList\.remove\('vb-kp-snapped'\)/.test(cleanup));
     // Crowded dots are thinned for the eye; the keys still reach every one.
     check('the arrow keys step through every point in the window, not only the drawn ones',
         /active = reachable\[next\]\.p/.test(layerSrc) && /reachable = inWindow;/.test(layerSrc));
