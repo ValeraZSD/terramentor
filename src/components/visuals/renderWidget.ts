@@ -301,11 +301,14 @@ const PHONE_WIDTH = 480;
  * verification-by-execution in the hidden probe; the retry feeds the failure —
  * and, when the probe caught it at runtime, the broken build itself — back to
  * the builder. `seed` starts from a known failure (a broken cached build).
+ * `made.html` is the last build stored on the way: all a caller may put an
+ * older one back over.
  */
 async function compileVerified(
     spec: string,
     ctx: VisualContext,
     seed?: BuildAsk,
+    made: { html?: string } = {},
 ): Promise<{ html: string; h: number }> {
     // The first request carries `auto` unless the learner pressed Build: the
     // server may then decline (kind switched off, model gate, a failure this
@@ -328,6 +331,7 @@ async function compileVerified(
                 throw new VisualUndrawnError('widget', declinedReason(built.declined), built.lastError || '');
             }
             ({ html, cached: stored } = built);
+            made.html = html;
         } catch (e) {
             if (isUndrawnError(e)) throw e;
             if (working && !isAbort(e)) return working;
@@ -359,7 +363,7 @@ async function compileVerified(
         } catch (e) {
             if (isAbort(e)) throw e;
             if (working) {
-                if (!notTheBuilds(e)) api.keepWidgetBuild(spec, working.html).catch(() => { });
+                if (!notTheBuilds(e)) api.keepWidgetBuild(spec, working.html, made.html).catch(() => { });
                 return working;
             }
             if (notTheBuilds(e)) throw e;
@@ -566,6 +570,7 @@ function mountWidget(
         // Going back now would be undone when the better one lands.
         if (otherButton) otherButton.disabled = true;
         const say = (m: string) => { status.textContent = m; };
+        const made: { html?: string } = {};
         try {
             say(i18n.t("Improving the widget…"));
             const seen = isStageBuild(html)
@@ -574,7 +579,7 @@ function mountWidget(
             const better = await compileVerified(spec, { ...ctx, requested: true, palette: currentPalette(), onProgress: say }, {
                 force: true,
                 ...(seen ? { improve: true, previousHtml: html, ...(seen.picture ? { picture: seen.picture } : {}) } : {}),
-            });
+            }, made);
             // Building takes minutes; the block may have been left meanwhile,
             // and mounting into it would leave a listener and a store
             // subscription nobody removes.
@@ -584,7 +589,7 @@ function mountWidget(
             if (isAbort(e)) return;
             // The server stored the new build when it finished, over the one on
             // screen. What the learner still sees is what must come back.
-            if (!notTheBuilds(e)) api.keepWidgetBuild(spec, html).catch(() => { });
+            if (made.html && !notTheBuilds(e)) api.keepWidgetBuild(spec, html, made.html).catch(() => { });
             say(staysAsItWas(e));
             button.disabled = false;
             if (otherButton) otherButton.disabled = false;
@@ -641,10 +646,10 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
         const before = ranHere.get(spec) || cached.before;
         // Stored again only once a repair was tried and failed: a page that just
         // could not show the new one leaves it for the device that can.
-        const goBack = async (why: unknown, keep: boolean) => {
+        const goBack = async (why: unknown, over?: string) => {
             if (!before || before === cached.html || isAbort(why)) throw why;
             const { h } = await probeWidget(before, ctx.palette, 'quick', ctx.signal);
-            if (keep) api.keepWidgetBuild(spec, before).catch(() => { });
+            if (over) api.keepWidgetBuild(spec, before, over).catch(() => { });
             mountWidget(el, before, ctx, live, title, h, spec, undefined, staysAsItWas(why));
             return cleanup;
         };
@@ -663,13 +668,14 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
             const here = notTheBuilds(e);
             if (here || !mayBuild) {
                 const offer = here ? e : new VisualUndrawnError('widget', 'broken', message);
-                return goBack(e, false).catch((err) => { throw isAbort(err) ? err : offer; });
+                return goBack(e).catch((err) => { throw isAbort(err) ? err : offer; });
             }
             let healed;
+            const made: { html?: string } = {};
             try {
-                healed = await compileVerified(spec, ctx, { error: message, previousHtml: cached.html });
+                healed = await compileVerified(spec, ctx, { error: message, previousHtml: cached.html }, made);
             } catch (err) {
-                return goBack(err, !notTheBuilds(err));
+                return goBack(err, notTheBuilds(err) ? undefined : made.html);
             }
             mountWidget(el, healed.html, ctx, live, title, healed.h, spec);
             return cleanup;

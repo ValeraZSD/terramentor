@@ -84,8 +84,11 @@ const beforeHash = (spec) => `${specHashOf(spec)}:before`;
  * Put back the build the page is keeping: a new version that does not run, or
  * that the learner liked less, was stored when it finished. A build made for
  * the older frame returns to its own row by dropping the newer one.
+ * `over` is the build the page means to replace: when another device has stored
+ * a different one since, that one stays.
  */
-export function keepBuild(spec, html) {
+export function keepBuild(spec, html, over = '') {
+    if (over && getCachedBuild(spec)?.html !== over) return false;
     if (!isStageBuild(html)) {
         db.prepare('DELETE FROM widget_builds WHERE spec_hash = ?').run(specHashOf(spec));
         return !!getCachedBuild(spec);

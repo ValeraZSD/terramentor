@@ -167,7 +167,7 @@ export function stageModuleName(specifier) {
  * Where a script opens. A comment or a text field is matched whole and has no
  * `script` group: an example of a script in one is never run.
  */
-export const scriptOpenings = () => /<!--[\s\S]*?(?:-->|$)|<(textarea|title|style)\b[^<>]{0,2000}>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)/gi;
+export const scriptOpenings = () => /<!--(?:-?>|[\s\S]*?(?:-->|$))|<(textarea|title|style)\b[^<>]{0,2000}(?<!\/)>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)/gi;
 
 /**
  * The document with every import written by the name the frame knows, and what

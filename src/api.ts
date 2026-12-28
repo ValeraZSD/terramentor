@@ -2245,9 +2245,9 @@ export const api = {
     },
 
     // Keep this build as the spec's, over a newer one that did not run or that
-    // the learner went back from.
-    keepWidgetBuild: (spec: string, html: string) =>
-        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html }) }),
+    // the learner went back from. `over`: only if that one is still the stored one.
+    keepWidgetBuild: (spec: string, html: string, over?: string) =>
+        request<{ kept: boolean }>('/ai/widget/build', { method: 'PUT', body: JSON.stringify({ spec, html, over }) }),
 
     // The specialist authoring pass for ```animation and ```p5 (server/
     // visualAuthor.js). Same protocol as compileWidget above, deliberately —
