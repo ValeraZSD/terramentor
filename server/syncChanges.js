@@ -144,12 +144,17 @@ function uuidTableTriggers(t, columns) {
     ];
     for (const [g, cols] of groups) {
         const G = plain(g);
+        // A line not sent yet keeps the time its row was made. Two copies make
+        // the SAME row when each rates one lesson text, and the later tap wins,
+        // so a tap changed before it is sent goes with the time of the change.
+        const retimed = t === 'lesson_ratings' && g === 'row';
         out.push([`sync_${T}_${G}`, `CREATE TRIGGER sync_${T}_${G} AFTER UPDATE OF ${cols.join(', ')} ON ${T}
     WHEN NEW.uuid IS NOT NULL AND OLD.uuid IS NEW.uuid
       AND (${cols.map(c => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')})
-      AND ${QUIET} AND ${noNewLine(T, 'NEW.uuid')}
+      AND ${QUIET}${retimed ? '' : ` AND ${noNewLine(T, 'NEW.uuid')}`}
     BEGIN
-      ${put(T, 'NEW.uuid', G)}
+      ${retimed ? `UPDATE sync_changes SET changed_at = ${NOW} WHERE tbl = '${T}' AND row_key = NEW.uuid AND grp = '${NEW_LINE}';
+      ${put(T, 'NEW.uuid', G, noNewLine(T, 'NEW.uuid'))}` : put(T, 'NEW.uuid', G)}
     END`]);
     }
     return out;

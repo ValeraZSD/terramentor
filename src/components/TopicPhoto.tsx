@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { safeHref } from '../utils/url';
 import { listFormat } from '../utils/locale';
-import type { TopicPhoto } from '../types';
+import type { PhotoCreditFields, TopicPhoto } from '../types';
 import ImageViewer, { type ViewerPicture } from './attachments/ImageViewer';
 import PhotoMarks, { markLabels } from './PhotoMarks';
 import { cx } from './ui/vocabulary';
@@ -24,16 +24,20 @@ import { cx } from './ui/vocabulary';
 
 const HASH = /^[a-f0-9]{64}$/;
 
-/** What a credit is written from. */
-export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
+/** The archive a picture came from, by its page: its name, or its address. */
+function archiveName(source: string | undefined) {
+    const host = source ? new URL(source, 'https://commons.wikimedia.org').hostname.replace(/^www\./, '') : '';
+    return !host || host === 'commons.wikimedia.org' ? 'Wikimedia Commons' : host;
+}
 
 /**
  * The credit in the viewer: "Photo: Ann Lee" ("Drawing:" for a drawing), and
  * under it "CC BY-SA 4.0 · Wikimedia Commons", each a link where it has one.
  * The dot stays with the licence, so a line too narrow for both (large text, a
- * long licence) breaks behind it, never before it.
+ * long licence) breaks behind it, never before it. `onPage`: under the picture
+ * on a page of the app, not over it in the dark viewer.
  */
-export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
+export function PhotoCredit({ photo, onPage = false }: { photo: PhotoCreditFields; onPage?: boolean }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
@@ -42,7 +46,7 @@ export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const drawing = /\.svg$/i.test(photo.sourceUrl || '');
     // No key is stopped here: Escape and Tab on a link belong to the viewer.
     const link = (href: string | undefined, label: string) => href
-        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className="inline-block rounded-sm text-white underline decoration-white/50 underline-offset-2 outline-none can-hover:hover:decoration-white focus-visible:ring-2 focus-visible:ring-accent">{label}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', onPage ? 'text-accent-fg' : 'text-white decoration-white/50 can-hover:hover:decoration-white')}>{label}</a>
         : <span>{label}</span>;
     return (
         <>
@@ -50,7 +54,7 @@ export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
             <p>
                 {!photo.author && <>{drawing ? t("Drawing:") : t("Photo:")} </>}
                 {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
-                {link(source, 'Wikimedia Commons')}
+                {link(source, archiveName(source))}
             </p>
         </>
     );

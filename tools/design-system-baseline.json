@@ -126,12 +126,12 @@
   "dark": 7
  },
  "src/components/FlashcardView.tsx": {
-  "raw": 14,
-  "dark": 8
+  "raw": 12,
+  "dark": 7
  },
  "src/components/GlobalFlashcardReview.tsx": {
   "raw": 55,
-  "dark": 36,
+  "dark": 34,
   "hex": 1,
   "tiny": 4
  },
@@ -627,8 +627,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 41,
-  "dark": 23,
+  "raw": 39,
+  "dark": 22,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
