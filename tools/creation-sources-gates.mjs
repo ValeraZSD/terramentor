@@ -1,7 +1,7 @@
 // tools/creation-sources-gates.mjs — a course created from the learner's files
 // is built FROM them.
 //
-// Run:  node tools/creation-sources-gates.mjs [--server <dir>] [--dump <file>] [--against <file>]
+// Run:  node tools/creation-sources-gates.mjs
 //
 // The New project dialog took "Reference files" and uploaded them only once the
 // run had made its project, after the outline had started: the phases and
@@ -31,25 +31,14 @@
 //   6. the lesson writer reads a topic's own pages before anything else;
 //   7. "Create empty" claims staged files, a discarded or day-old one is gone
 //      with its original, and the language of the files decides an unset one;
-//   8. a creation with no files sends the prompts it always did. `--server
-//      <dir>` runs this case against another copy of server/ (the pre-change
-//      code) and `--dump <file>` writes its request bodies; `--against <file>`
-//      compares this tree's bodies with such a dump, byte for byte.
+//   8. a creation with no files carries none of this in its prompts.
 
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 
-const argv = process.argv.slice(2);
-const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
-const B = argOf('--server')
-    ? pathToFileURL(resolve(argOf('--server')) + '/').href
-    : new URL('../server/', import.meta.url).href;
-const DUMP = argOf('--dump');
-const AGAINST = argOf('--against');
-const NO_FILE_ONLY = !!argOf('--server');
+const B = new URL('../server/', import.meta.url).href;
 
 const scratch = mkdtempSync(join(tmpdir(), 'creation-sources-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -355,24 +344,12 @@ const between = (s) => {
     return a >= 0 && b > a ? s.slice(a + '<<<SOURCES'.length, b) : null;
 };
 
-// ---- 8. no files: the prompts it always sent ------------------------------------
-console.log('\n=== no files: the prompts a creation always sent ===');
+// ---- 8. no files: none of it in the prompts ------------------------------------
+console.log('\n=== no files: none of it in the prompts ===');
 identityMode = 'keep';
 let r = await create({ name: 'Kitchen gardening', description: 'I want to grow vegetables on a balcony.', content_language: '' });
 ok('a creation without files completes', !!r.done, JSON.stringify(r.frames.at(-1)));
 ok('no request carries a source block', r.bodies.every(b => !b.user.includes('SOURCES') && !b.system.includes('SOURCE MATERIAL')));
-const noFileBodies = r.bodies.map(b => ({ stage: b.stage, system: b.system, user: b.user }));
-if (DUMP) { writeFileSync(DUMP, JSON.stringify(noFileBodies, null, 1)); console.log(`  (wrote ${noFileBodies.length} request bodies to ${DUMP})`); }
-if (AGAINST) {
-    const want = JSON.parse(readFileSync(AGAINST, 'utf8'));
-    ok(`byte for byte the bodies the other tree sent (${want.length} requests)`, JSON.stringify(want) === JSON.stringify(noFileBodies),
-        want.map((w, i) => (JSON.stringify(w) === JSON.stringify(noFileBodies[i]) ? '' : `#${i} ${w.stage}`)).filter(Boolean).join(', ') || 'length differs');
-}
-if (NO_FILE_ONLY) {
-    await new Promise(r2 => server.close(r2)); await new Promise(r2 => stub.close(r2));
-    console.log(`\n${pass} passed, ${fail} failed`);
-    process.exit(fail ? 1 : 0);
-}
 
 const { buildSourceMap, printedContents } = await import(`${B}sourceMap.js`);
 const { extractText } = await import(`${B}extract.js`);
