@@ -156,6 +156,8 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * it centred on that line. `FLAG_FLOAT` sits beside a 24px
  * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside
  * it must be plain blocks: a flex or overflow box is narrowed for its whole height.
+ * In a chapter its box ends where the text and the buttons do, so the flags, the
+ * header's icons and a lesson's thumbs stand in one column: no negative end margin.
  * Once reported it holds Undo, a button with an edge: it keeps its full height
  * there, or its edge crosses the words of the second line.
  */
@@ -165,7 +167,7 @@ export const FLAG_FLOAT_SM = 'float-end ms-2 -my-1.5 touch:-my-3 larger-ui:-my-3
 export const FLAG_FLOAT_XS = 'float-end ms-2 -my-2 touch:-my-3.5 larger-ui:-my-3';
 /** At the end of a flex label row (an eyebrow, a counter): the row keeps its
  *  text's height (about 20px) whatever the button's size, as `FLAG_FLOAT_SM`. */
-export const FLAG_IN_ROW = 'flex shrink-0 -my-1.5 touch:-my-3 larger-ui:-my-3 -me-1';
+export const FLAG_IN_ROW = 'flex shrink-0 -my-1.5 touch:-my-3 larger-ui:-my-3';
 
 /**
  * A model wrote this: said once where a whole course or set is shown (the
@@ -231,7 +233,11 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
  * the item stands reported it is the reported line, in the same type. The
  * surface decides WHEN: an answer the learner gave, marked wrong.
  */
-export function ReportLink({ className }: { className?: string }) {
+export function ReportLink({ ask, className }: {
+    /** The question before "Report it", where no answer was marked wrong. The caller has the live region. */
+    ask?: string;
+    className?: string;
+}) {
     const { t } = useTranslation();
     const flag = useContext(ScopeFlag);
     const report = useReportOn(flag?.ref ?? null);
@@ -241,8 +247,8 @@ export function ReportLink({ className }: { className?: string }) {
     // change to what the report did once it is filed.
     if (report) return <p aria-live="polite" className={line}>{reportedLine(t, report)}</p>;
     return (
-        <p aria-live="polite" className={line}>
-            {t("Think the app got this one wrong?")}{' '}
+        <p aria-live={ask ? undefined : 'polite'} className={line}>
+            {ask ?? t("Think the app got this one wrong?")}{' '}
             <TextLink name="report" onClick={flag.open}>{t("Report it")}</TextLink>
         </p>
     );

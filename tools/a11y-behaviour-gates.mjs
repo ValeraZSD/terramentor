@@ -242,7 +242,7 @@ try {
         ok('what is said is the readable answer (no app markers)', /speakable\(readableAnswer\(content\)\)/.test(src));
         // An unsent turn with no answer from the computer is a calm status (the
         // connection line is the alert); every other failed turn is an alert.
-        ok('a failed turn is a role="alert" card (said on arrival), an unreached one a status', /role=\{unreached \? 'status' : 'alert'\}/.test(read('src/components/ChatTurnError.tsx')));
+        ok('a failed turn is a role="alert" card (said on arrival), an unreached or a paused one a status', /const calm = unreached \|\| paused;/.test(read('src/components/ChatTurnError.tsx')) && /role=\{calm \? 'status' : 'alert'\}/.test(read('src/components/ChatTurnError.tsx')));
     }
 
     // -----------------------------------------------------------------------
@@ -506,7 +506,8 @@ try {
         ok('every scanned screen names what it draws once loaded', !none.length, none.join(', '));
         ok('a settings screen added later is covered too', !!L.readyFor('settings-something-new'));
         ok('the scan waits on it before axe runs', /page\.waitFor\(readyFor\(screen\)/.test(axe));
-        ok('an error page is caught, not scanned as clean', /BROKEN/.test(axe) && /Something went wrong/.test(L.BROKEN));
+        ok('an error page is caught, not scanned as clean', /BROKEN/.test(axe) && /This screen stopped working/.test(L.BROKEN)
+            && read('src/components/ErrorBoundary.tsx').split('t("This screen stopped working")').length === 3);
         const r1 = L.acceptAllowlist({}, { 'home light-desktop': { 'color-contrast': 3 } });
         ok('--accept refuses to raise an EMPTY allowlist', !!r1.refused && /home light-desktop color-contrast: 0 -> 3/.test(r1.refused[0] ?? ''), JSON.stringify(r1));
         const r2 = L.acceptAllowlist({ 'home light-desktop': { 'color-contrast': 3, 'region': 1 } }, { 'home light-desktop': { 'color-contrast': 2 } });

@@ -9,6 +9,7 @@ import { CheckpointCard, FlashcardFeedCard, LessonCard, MockSittingScreen, Pract
 import BuildingFeed from './BuildingFeed';
 import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
+import { useTopicCardsRun, type TopicCardsRun } from './topicCardsRun';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
 import LessonsEnd from './LessonsEnd';
@@ -18,15 +19,18 @@ import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
 import AboutYouCard from './AboutYouCard';
+import AccountCard from './AccountCard';
+import ArrivingCourses from './ArrivingCourses';
 import BreakCard from '../breaks/BreakCards';
 import type { useBreaks } from '../breaks/useBreaks';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
-import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
+import { ArrowLeft, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n/key';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
@@ -79,11 +83,22 @@ const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
  * header naming what is being studied and the way back, drops the first-run
  * cards, and ends by saying what was finished instead of "come back later".
  */
-export default function FeedView({ studyNodeId = null, studyProjectId = null, breaks }: {
+export default function FeedView(props: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
     /** The learner's days off and the plan for coming back, for Today. */
     breaks: ReturnType<typeof useBreaks>;
+}) {
+    const topicCards = useStore(s => s.feedTopicCards);
+    const { offer, run } = useTopicCardsRun(props.studyNodeId != null || props.studyProjectId != null ? topicCards : null);
+    return <><FeedPage {...props} cardsRun={offer} />{run}</>;
+}
+
+function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun }: {
+    studyNodeId?: number | null;
+    studyProjectId?: number | null;
+    breaks: ReturnType<typeof useBreaks>;
+    cardsRun: TopicCardsRun | null;
 }) {
     const { t: tr } = useTranslation();
     const studying = studyNodeId != null;
@@ -392,6 +407,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
     // and back, say).
     const aiConfigRev = useStore(s => s.aiConfigRev);
     const courseNext = useStore(s => s.feedCourseNext);
+    const topicCards = useStore(s => s.feedTopicCards);
+    const waiting = topicCards?.waiting ?? 0;
     const waitingOnWrite = useRef(false);
     waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0
         || Object.values(courseNext).some(n => n.state === 'writing' || n.state === 'failed');
@@ -462,7 +479,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
     const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
-        <div className="max-w-2xl mx-auto px-3 sm:px-4">
+        <div className="max-w-2xl mx-auto px-4">
             <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
@@ -556,6 +573,36 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
         );
     }
 
+    const missedButton = cardsRun?.missed && (
+        <Button busy={cardsRun.busy} onClick={() => void cardsRun.missed?.()}>{tr("Practise the {{count}} you missed", { count: topicCards?.missed.length })}</Button>
+    );
+    // A topic with cards and nothing due is not an empty topic, and a course
+    // whose only news is a notice still has the cards the day's limits hold.
+    if (cardsRun && (studying ? feedCards.length === 0 : feedExhausted && !generating && feedCards.every(c => c.kind === 'notice'))) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                <div className="flex-1 flex items-center justify-center">
+                    <div className="text-center max-w-sm px-6">
+                        <Layers className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
+                        <p className="text-balance text-lg font-medium text-strong">
+                            {!waiting ? tr("No card of this topic is due today")
+                                : studying ? tr("{{count}} cards of this topic wait for another day", { count: waiting })
+                                    : tr("{{count}} cards of “{{topic}}” wait for another day", { count: waiting, topic: topicCards?.title })}
+                        </p>
+                        <p className="text-body text-secondary mt-1 mb-4">
+                            {waiting ? tr("A few cards come each day, so they do not all fall due together. You can also study these now.") : tr("Each card comes back on its own day.")}
+                        </p>
+                        <div className="flex flex-wrap justify-center gap-2">
+                            <Button variant="primary" busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>
+                            {missedButton}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
     if (scoped && feedCards.length === 0) {
         return (
             <div className="h-full flex flex-col page-canvas">
@@ -592,6 +639,25 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
     // A day off is the page below, with cards or without: its card is how the
     // learner ends it.
     if (feedCards.length === 0 && feedHeader && !resting) {
+        const startHereStep = (
+            <>
+                <div className="flex-[2]" aria-hidden="true" />
+                <StartHereCard writing={writingCourse} />
+                <div className="flex-[3]" aria-hidden="true" />
+            </>
+        );
+        const noCourses = (
+            <div className="text-center max-w-sm mx-auto px-6 py-8">
+                <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active courses yet")}</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
+                    {tr("Create a course and your feed will fill itself.")}
+                </p>
+                <Button variant="primary" onClick={() => setView('projects')}>
+                    {tr("Go to Courses")}
+                </Button>
+            </div>
+        );
         return (
             // The first run is THIS screen. A new library is empty (no seeded
             // tutorial project, which could only ever be English whatever
@@ -606,7 +672,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                     the notices above it stay at the top; the bottom padding
                     keeps it clear of the task dock. */}
                 <div
-                    className="max-w-2xl mx-auto px-3 sm:px-4 pt-4 min-h-full flex flex-col gap-5"
+                    className="max-w-2xl mx-auto px-4 pt-4 min-h-full flex flex-col gap-5"
                     style={{ paddingBottom: 'calc(1rem + var(--task-dock-h, 0px))' }}
                 >
                     {/* The library warning first: on this one screen it outranks
@@ -618,23 +684,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                     {/* One next step, not a checklist of five: make a course, or
                         wait for the one being written (composeFeed sends no
                         "nothing to study" notice while it is). */}
-                    {!scoped && startHere && (
-                        <>
-                            <div className="flex-[2]" aria-hidden="true" />
-                            <StartHereCard writing={writingCourse} />
-                            <div className="flex-[3]" aria-hidden="true" />
-                        </>
-                    )}
-                    {(scoped || noActiveCourse) && <div className="text-center max-w-sm mx-auto px-6 py-8">
-                        <FolderOpen className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
-                        <p className="text-lg font-medium text-slate-700 dark:text-slate-200">{tr("No active courses yet")}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 mb-4">
-                            {tr("Create a course and your feed will fill itself.")}
-                        </p>
-                        <Button variant="primary" onClick={() => setView('projects')}>
-                            {tr("Go to Courses")}
-                        </Button>
-                    </div>}
+                    {!scoped && writingCourse != null && startHereStep}
+                    {!scoped && writingCourse == null && <ArrivingCourses>{startHere ? startHereStep : noActiveCourse && noCourses}</ArrivingCourses>}
+                    {scoped && noCourses}
                 </div>
             </div>
         );
@@ -753,7 +805,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                 running), so reserve that. */}
             <div
                 // On a day off its card is the only thing here, in the middle of the page.
-                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5'}
+                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-4 py-4 space-y-5'}
                 style={{ paddingBottom: resting ? 'calc(1rem + var(--task-dock-h, 0px))' : 'calc(3rem + var(--task-dock-h, 0px))' }}
             >
                 {/* First-run guidance. Renders nothing once the loop has been run
@@ -769,6 +821,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                     the checklist. The lesson's own card replaces it. */}
                 {resting ? null : !scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} atTop={() => !scrollerRef.current?.scrollTop} />}
                 {!scoped && !resting && <AboutYouCard />}
+                {!scoped && !resting && <AccountCard />}
                 {resting ? null : scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {
@@ -827,27 +880,28 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
                                     {/* How it is finished is the end card's to say. */}
                                     {studying
-                                        ? tr("That's all of this topic.")
-                                        : tr("That's everything this course has ready right now.")}
+                                        ? waiting ? tr("{{count}} more cards of this topic wait for another day.", { count: waiting }) : tr("That's all of this topic.")
+                                        : waiting ? tr("{{count}} more cards of “{{topic}}” wait for another day.", { count: waiting, topic: topicCards?.title })
+                                            : tr("That's everything this course has ready right now.")}
                                 </p>
                             )}
-                            <div className="flex flex-wrap justify-center gap-2">
-                                {studying && currentProjectId != null && (
-                                    <Button variant={endCardOpen ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
+                            {/* Two at most: the cards of this page come before the ways out of it. */}
+                            <ActionLine className="justify-center">
+                                {cardsRun && <Button variant={waiting && !endCardOpen ? 'primary' : 'neutral'} busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>}
+                                {missedButton}
+                                {studying && !missedButton && currentProjectId != null && (
+                                    <Button variant={endCardOpen || waiting ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
                                         {tr("Keep studying this course")}
                                     </Button>
                                 )}
-                                <Button
-                                    onClick={() => studying
-                                        ? openProjectNode(currentProjectId ?? 0, studyNodeId)
-                                        : setWorkspaceView('tree')}
-                                >
-                                    {studying ? tr("Open topic details") : tr("See every topic in this course")}
-                                </Button>
-                                <Button onClick={() => setView('today')}>
-                                    {tr("Back to the feed")}
-                                </Button>
-                            </div>
+                                {/* A topic's details are one press away in its header. */}
+                                {!studying && !missedButton && <Button onClick={() => setWorkspaceView('tree')}>{tr("See every topic in this course")}</Button>}
+                                {!cardsRun && (
+                                    <Button onClick={() => setView('today')}>
+                                        {tr("Back to the feed")}
+                                    </Button>
+                                )}
+                            </ActionLine>
                         </div>
                     ) : !feedCards.some(c => c.kind === 'notice' && ENDED.includes(c.message)) && (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">

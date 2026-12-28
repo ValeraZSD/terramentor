@@ -123,7 +123,7 @@ function page(answer = (url) => { const b = reply(url); return b === null ? null
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
-    w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    w.IntersectionObserver = w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.scrollTo = () => { };
     w.fetch = (url, init) => {
         const a = answer(String(url), init);
@@ -343,7 +343,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('words typed turn Skip into Continue', !!p.button('Continue') && !p.button('Skip for now'));
     p.failWrites(true);
     await p.press('Continue');
-    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? '') && p.field().readOnly === false);
+    check('a save that failed stays on the step, keeps the words and says so', p.at().path === '/' && p.field()?.value === '  A nurse.  ' && /That wasn't saved/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? '') && p.field().readOnly === false);
     p.failWrites(false);
     await p.press('Continue');
     check('saved, it goes on to Courses, and Today has nothing left to ask', same(p.at(), COURSES) && p.store.user_profile === 'A nurse.' && p.store.about_you_ask === 'false', JSON.stringify([p.at(), p.store]));
@@ -419,6 +419,26 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     p.close();
 }
 {
+    // A phone's Back is the header's arrow. In the row it pushed a long label to
+    // a second line, and each stood beside a hole.
+    const p = await welcomeAt(0, NONE);
+    const arrows = () => [...p.w.document.querySelectorAll('header button[aria-label="Back"]')];
+    const line = () => [...p.w.document.querySelectorAll('.step-bar [data-action-line] button')].filter(b => !b.closest('.hidden')).map(b => b.textContent.trim());
+    check('the first step has no arrow to a step before it', arrows().length === 0);
+    for (const [step, label] of [['About you', 'Skip for now'], ['the model step', 'Skip for now']]) {
+        await p.press(step === 'About you' ? 'Continue' : 'Skip for now');
+        check(`...${step} has one Back in the header, for a phone only`, arrows().length === 1 && !!arrows()[0].closest('.sm\\:hidden'));
+        check('...and its row fills with the way on alone', same(line(), [label]), JSON.stringify(line()));
+    }
+    const inRow = p.button('Back');
+    // In the line, not beside it: the line measures itself, and a Back beside it
+    // left a desktop card's under 30rem, where its buttons stretch.
+    check('...the worded Back stands in that same line, from a tablet up', !!inRow?.closest('[data-action-line]') && !!inRow.closest('.hidden.sm\\:block'));
+    await p.act(async () => { arrows()[0].click(); await settle(); });
+    check('...and the arrow goes one step back', p.text().includes('2 / 3') && !!p.field());
+    p.close();
+}
+{
     const p = await welcomeAt(0, FIXED);
     await p.press('Set up later');
     check('Set up later lands on Today, which asks for About you later', same(p.at(), { path: '/', state: null }) && p.store.welcome_done === 'true' && p.store.about_you_ask === 'true', JSON.stringify([p.at(), p.store]));
@@ -431,7 +451,7 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     p.failWrites(true);
     await p.press('Set up later');
     check('Set up later with words that could not be saved goes back to them and says so', p.at().path === '/' && p.store.welcome_done !== 'true' && p.field()?.value === 'A nurse.'
-        && /Failed to save/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''), p.text().slice(0, 200));
+        && /That wasn't saved/.test(p.w.document.querySelector('[role="alert"]')?.textContent ?? ''), p.text().slice(0, 200));
     p.failWrites(false);
     await p.press('Back');
     await p.press('Set up later');
@@ -457,7 +477,8 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('before the status answers, no step count is drawn', !/\d \/ \d/.test(p.text()));
     await p.press('Continue');
     await p.press('Skip for now');
-    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly && p.button('Back')?.disabled === true);
+    check('About you left before the status answers waits there', p.at().path === '/' && !!p.field() && p.field().readOnly && p.button('Back')?.disabled === true
+        && p.w.document.querySelector('header button[aria-label="Back"]')?.disabled === true);
     await p.act(async () => { answer(); await settle(); });
     check('...then opens Courses once the server is known to set the model', same(p.at(), COURSES), JSON.stringify(p.at()));
     p.close();

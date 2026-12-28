@@ -46,6 +46,8 @@ import {
 } from '../../server/projectFields.js';
 import { SHORT_TOPICS } from '../../server/courseSize.js';
 import { LONGEST_CATCH_UP } from '../../server/daysOffModel.js';
+import { readLanguage } from '../../server/languageCatalog.js';
+import { WORD_ABOUT_MAX, wordAskCount } from './wordList';
 
 export interface CheckTarget {
     projectId: number;
@@ -96,9 +98,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -586,6 +588,40 @@ function parseShort(text: string): ShortCourseProposal | null {
     return { name, from, icon: projectIconName(f.icon ?? ''), topics };
 }
 
+/**
+ * A list of words to learn, for the app to make into a deck. The answer names
+ * what the list is for; the words themselves are chosen, and each one checked,
+ * by the task the press starts (server/wordListDeck.js).
+ */
+export interface WordListProposal {
+    name: string;
+    /** What the list is for and its level; '' when the name says it all. */
+    about: string;
+    /** Catalog codes. `translateTo` null = not said: the page's own language. */
+    wordLanguage: string;
+    translateTo: string | null;
+    count: number;
+}
+
+const MAX_WORD_LISTS = 1;
+
+function parseWords(text: string): WordListProposal | null {
+    const f = fieldsOf(text, {
+        name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'words-in': 'words', language: 'words', words: 'words',
+        'meaning-in': 'meaning', 'meanings-in': 'meaning', count: 'count', 'how-many': 'count',
+    });
+    const name = projectName(f.name ?? '');
+    const wordLanguage = readLanguage(f.words)?.code;
+    if (!name || !wordLanguage) return null;
+    return {
+        name,
+        about: (f.about ?? '').replace(/\s+/g, ' ').trim().slice(0, WORD_ABOUT_MAX),
+        wordLanguage,
+        translateTo: readLanguage(f.meaning)?.code ?? null,
+        count: wordAskCount(f.count),
+    };
+}
+
 function parseSave(text: string): SaveProposal | null {
     const f = fieldsOf(text, {
         file: 'file', attachment: 'file', 'attachment-id': 'file', id: 'file',
@@ -697,6 +733,8 @@ export interface WriteBlocks {
     links: LinkProposal[];
     courses: CourseDraftProposal[];
     shorts: ShortCourseProposal[];
+    /** A list of words to make into a deck, at most one. */
+    wordLists: WordListProposal[];
     saves: SaveProposal[];
     wrongs: WrongProposal[];
     outlines: OutlineProposal[];
@@ -709,7 +747,7 @@ export interface WriteBlocks {
 }
 
 export function splitWriteBlocks(content: string, streaming = false): WriteBlocks {
-    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [], breaks: [], catchUps: [] };
+    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], wordLists: [], saves: [], wrongs: [], outlines: [], remembers: [], breaks: [], catchUps: [] };
     if (!content.includes('`')) return { body: content, ...none };
     const cards: CardProposal[] = [];
     const reports: ReportProposal[] = [];
@@ -718,6 +756,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const links: LinkProposal[] = [];
     const courses: CourseDraftProposal[] = [];
     const shorts: ShortCourseProposal[] = [];
+    const wordLists: WordListProposal[] = [];
     const saves: SaveProposal[] = [];
     const wrongs: WrongProposal[] = [];
     const outlines: OutlineProposal[] = [];
@@ -773,6 +812,9 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
         } else if (k === 'short') {
             const s = parseShort(inner);
             if (s && shorts.length < MAX_COURSES) shorts.push(s);
+        } else if (k === 'words') {
+            const w = parseWords(inner);
+            if (w && wordLists.length < MAX_WORD_LISTS) wordLists.push(w);
         }
         return '';
     };
@@ -781,7 +823,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     if (streaming) body = body.replace(PARTIAL_OPENER_RE, '$1');
     // Tidied only where something came out: a blank line inside someone's
     // code block is theirs.
-    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers, breaks, catchUps };
+    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, wordLists, saves, wrongs, outlines, remembers, breaks, catchUps };
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));
@@ -860,6 +902,10 @@ export function writeBlocksAsText(content: string): string {
         if (kind.toLowerCase() === 'course') {
             const c = parseCourse(inner);
             return c ? [c.name, c.goal].filter(Boolean).join('\n') : '';
+        }
+        if (kind.toLowerCase() === 'words') {
+            const w = parseWords(inner);
+            return w ? [w.name, w.about].filter(Boolean).join('\n') : '';
         }
         if (kind.toLowerCase() === 'save') {
             const s = parseSave(inner);

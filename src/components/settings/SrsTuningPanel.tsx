@@ -117,7 +117,7 @@ export default function SrsTuningPanel({ active }: { active: boolean }) {
                 <p data-testid="srs-last-result">
                     {last.accepted
                         ? tr("Accepted: held-out log-loss {{fmt}} → {{fmt2}} over {{valReviews}} reviews ({{steps}} steps, {{value}} s).", { count: last.stats.valReviews, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted), valReviews: last.stats.valReviews, steps: last.stats.steps, value: (last.stats.ms / 1000).toFixed(1) })
-                        : tr("Not applied: {{reason}} (held-out log-loss {{fmt}} vs {{fmt2}}).", { reason: last.reason, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted) })}
+                        : tr("Your current settings already fit best, so nothing changed.")}
                 </p>
             )}
         >

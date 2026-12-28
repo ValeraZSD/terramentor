@@ -25,15 +25,17 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
+import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, keyOf, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
 
@@ -408,6 +410,12 @@ function envKeyOrigin() {
  * generation down with it.
  */
 /**
+ * An address without what may hold a key (user name, password, query): what
+ * failed is shown on screen, and copied into bug reports.
+ */
+const bareAddress = (url) => String(url ?? '').trim().replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
+
+/**
  * Attach the endpoint context to an error on its way out.
  *
  * A failed generation surfaces in the TaskDock as one line of text, and
@@ -421,7 +429,8 @@ export function tagAIError(err, fields = {}) {
     try {
         for (const [k, v] of Object.entries(fields)) {
             if (v === undefined) continue;
-            Object.defineProperty(err, k, { value: v, enumerable: false, configurable: true });
+            const value = k === 'endpoint' && typeof v === 'string' ? bareAddress(v) : v;
+            Object.defineProperty(err, k, { value, enumerable: false, configurable: true });
         }
     } catch { /* a frozen error is still an error */ }
     return err;
@@ -554,7 +563,11 @@ export function aiProvenanceFields(overrides = {}) {
  * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
+    return new Ollama({
+        host: settings.ollamaUrl, ...(signal ? { signal } : {}),
+        // Where nothing answered, for the failure record.
+        unreached: err => tagAIError(err, { endpoint: settings.ollamaUrl }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -719,12 +732,9 @@ function retryAfterMs(res) {
     return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
-/** Some providers say "the balance is gone" with a 429 (OpenAI's
- *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error). That
- *  will not change in seconds, so it is an answer, not a reason to wait. Read
- *  from a clone, so the caller still gets the body. */
-export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-export { SPEND_LIMIT_RE };
+export { NO_BALANCE_RE, SPEND_LIMIT_RE };
+/** An empty account or a spent limit will not change in seconds: an answer, not
+ *  a reason to wait. Read from a clone, so the caller still gets the body. */
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);
@@ -752,6 +762,8 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
         try {
             res = await fetchImpl(url, init);
         } catch (err) {
+            // Where nothing answered, for the failure record; a refused request names its own.
+            if (err?.message === 'fetch failed') tagAIError(err, { endpoint: url.replace(/\/chat\/completions$/, '') });
             // A cancel or a timeout is the answer, not a hiccup; so is an
             // address refused before anything was sent (`noRetry`), and so is an
             // extension's final refusal (server/extension.js).
@@ -780,7 +792,7 @@ async function openAIListModels(settings, { timeoutMs = 5000 } = {}) {
     });
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
-        throw tagAIError(new Error(`GET ${base}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+        throw tagAIError(new Error(`GET ${bareAddress(base)}/models failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
             { httpStatus: res.status, responseBody: body, endpoint: base });
     }
     const json = await res.json();
@@ -890,7 +902,7 @@ async function openAIChat(settings, messages, { temperature, top_p, signal, oper
             return openAIChat(settings, messages, { temperature, top_p, signal, operation, onUsage, maxTokens: affordable });
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts: res.attemptsUsed });
     }
@@ -991,7 +1003,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
             return;
         }
         throw tagAIError(
-            new Error(`Chat request to ${base} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
+            new Error(`Chat request to ${bareAddress(base)} failed (${res.status})${body ? `: ${body.slice(0, 300)}` : ''}`),
             { provider: 'openai', model: settings.model, endpoint: base, httpStatus: res.status, responseBody: body,
               attempts });
     }
@@ -1562,7 +1574,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
             });
             if (!res.ok) {
                 const body = withoutKey(await res.text().catch(() => ''), settings);
-                throw tagAIError(new Error(`Vision request to ${baseUrl} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
+                throw tagAIError(new Error(`Vision request to ${bareAddress(baseUrl)} failed (${res.status})${body ? `: ${body.slice(0, 200)}` : ''}`),
                     { provider: 'openai', model: visionModel, endpoint: baseUrl, httpStatus: res.status, responseBody: body.slice(0, 300) });
             }
             const json = await res.json();
@@ -1616,7 +1628,7 @@ async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000,
  *  not (aiConnections.js tests a saved one through this). Throws on failure. */
 export async function listModelsFor(settings) {
     if (settings.provider === 'openai') return openAIListModels(settings, { timeoutMs: 10000 });
-    const ollama = new Ollama({ host: settings.ollamaUrl });
+    const ollama = createOllamaClient(settings);
     let timer;
     try {
         const listed = await Promise.race([
@@ -1635,12 +1647,34 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     if (settings.provider === 'openai') {
         return openAIChat({ ...settings, reasoningEffort: 'low' }, ask, { signal: signal ?? AbortSignal.timeout(60000), operation: 'default' });
     }
-    const res = await new Ollama({ host: settings.ollamaUrl }).chat({
+    const res = await createOllamaClient(settings).chat({
         model: settings.model, messages: ask, stream: false,
         options: { num_predict: 16, num_ctx: ollamaContextFor(settings.ollamaUrl, settings.model, ask) },
     });
     return res.message?.content?.trim() || '';
 }
+
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    // The app set this one itself: said by its name, and nobody has to check it.
+    if (/^(.+\.)?openrouter\.ai$/i.test(who)) return keyed("Can't reach {{who}}. Check your internet connection, then try again.", { who: 'OpenRouter' });
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
 
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
@@ -1659,17 +1693,21 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else {
+                // The app's own word (a ChatGPT sign-in that ended) is the reason, not an address out of reach.
+                const own = keyOf(error);
+                body = aiSentence(error) ?? (own.messageKey ? keyed(own.messageKey, own.params) : unreachable(settings.baseUrl));
+            }
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null, endpoint: error?.endpoint ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1689,17 +1727,16 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            // Busy, or still loading a model, is its own trouble; any other status is the address.
+            : [408, 429].includes(error.status_code) || error.status_code >= 500 ? aiSentence({ httpStatus: error.status_code })
+            : error.status_code ? keyed(ANSWERED_WRONG)
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: bareAddress(settings.ollamaUrl) });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1794,13 +1831,27 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         // Only a failure the call itself would move on from: a first model that
         // does not answer in time would hold the call until its own timeout.
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
-        let body = endpointBody(null, error);
+        // The Ollama client says it as `status_code`.
+        const httpStatus = error?.httpStatus ?? error?.status_code ?? null;
+        // A lab that publishes no model list is there all the same (checkOllamaHealth).
+        if (settings.provider === 'openai' && LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(httpStatus)) return { ok: true };
+        let body = endpointBody(null, httpStatus && error.httpStatus == null ? { httpStatus } : error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
+        } else if (error?.final !== true && httpStatus === 404) {
+            body = keyed(ANSWERED_WRONG);
         }
-        return { ok: false, ...body };
+        // What a failure record names the cause and the button by. A 404 stays out,
+        // as before a course (createProject.js): no model was asked for yet, so
+        // it is the address, which the sentence says and the button follows.
+        return {
+            ok: false, ...body,
+            ...(httpStatus && httpStatus !== 404 ? { httpStatus, responseBody: error?.responseBody } : {}),
+            ...(error?.endpoint ? { endpoint: error.endpoint } : {}),
+            ...(error?.final === true ? { final: true, ...(error.noModel === true ? { noModel: true } : {}) } : {}),
+        };
     }
 }
 
@@ -1913,7 +1964,7 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null, operation: options.operation });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
         (settings) => generateOnce(settings, prompt, system_prompt, context, options),
@@ -1995,9 +2046,7 @@ async function generateOnce(settings, prompt, system_prompt, context, options) {
         } else {
             // A fresh client per call, so `abort()` — which cancels every
             // in-flight request of the instance — can only ever hit this one.
-            const ollama = new Ollama({
-                host: settings.ollamaUrl,
-            });
+            const ollama = createOllamaClient(settings);
 
             const chatOptions = {
                 model: settings.model,
@@ -2154,7 +2203,7 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = callChain(chainFor, job, options.pick);
+    const chain = callChain(chainFor, job, options.pick, { operation: options.operation });
     for (let i = 0; ; i++) {
         let yielded = false;
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
@@ -2441,7 +2490,7 @@ export async function* streamProjectThinking(
     { lang = null, sources = '', time = null } = {}
 ) {
     const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
-    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
+    yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', operation: 'planning_notes', callId: 'create.thinking' });
 }
 
 /**
@@ -2747,7 +2796,9 @@ function htmlToText(html) {
 /** The page a result actually points at, out of DuckDuckGo's redirect wrapper. */
 function ddgTargetUrl(href) {
     const wrapped = String(href).match(/[?&]uddg=([^&]+)/);
-    let url = wrapped ? decodeURIComponent(wrapped[1]) : String(href);
+    let url = String(href);
+    // One result with a broken address is dropped, not the whole search.
+    try { if (wrapped) url = decodeURIComponent(wrapped[1]); } catch { return ''; }
     if (url.startsWith('//')) url = `https:${url}`;
     return url;
 }
@@ -4443,6 +4494,9 @@ the sentence, on one line
 // module, so a name the prompt offers is always one the door accepts.
 // tools/assistant-edits-gates.mjs reads the prompt for every name.
 // ---------------------------------------------------------------------------
+/** The languages a word list can be in, as its block names them. */
+const LIST_LANGUAGES = LANGUAGES.map(l => `${l.code} (${l.name})`).join(', ');
+
 const ASSISTANT_EDITS_GUIDE = `- A CHANGE TO ONE OF THEIR COURSES, when they ask for one: a new name, an icon, a colour, a better description, archiving it, restoring it, marking it finished, or — for a course with cards — how many new cards it brings in a day. One block per course, at most 2 per message, and only the fields that change. The app shows the course as it is now beside your change, with Apply, and an Undo after:
 \`\`\`project
 project: PROJECT_ID
@@ -4496,6 +4550,15 @@ topics:
 - the next one, one per line, ${rangeText(SHORT_TOPICS)} in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
+- A LIST OF WORDS TO LEARN, whenever they ask, in whatever language they write, for a list of words or vocabulary in a language ("make me 40 Dutch words for a job interview", "I want to learn the most common Spanish verbs", "сделай список из 20 немецких слов для врача"). The answer to that is ALWAYS this block and never a list of words you write out, not even a short one. Pressing makes a new deck of flashcards: the app chooses the words, leaves out the ones they already have, and checks each meaning and example sentence. At most 1 per message:
+\`\`\`words
+name: a short name for the list
+about: what the words are for and the level, as they said it; one line
+words in: the code of the language they learn, one of ${LIST_LANGUAGES}
+meaning in: the code of the language they want the meanings in, from the same codes
+count: how many words, at most ${WORD_ASK_MAX}
+\`\`\`
+Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Say in one or two sentences what the list is for, and that the button under your answer makes it; give the button no name of your own and promise no words by name, as the app chooses them. If you cannot tell which language they learn, ask that first; for a language not among the codes, say the app cannot make a list in it and prepare nothing. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**
@@ -4555,6 +4618,25 @@ const EXPLAIN_WHERE_UNANSWERED = {
     card: { doing: 'is recalling a flashcard', around: 'the front of the card', means: 'the card', label: 'FLASHCARD' },
 };
 const EXPLAIN_UNANSWERED_RULE = '9. They have not answered yet. Say only what the selected words mean; never say, hint at or rule out what the answer is, never solve any part of the question, and never work an example that would answer it.';
+
+// Paper marking: three answers per rubric point. "Could not read it" must never
+// cost a mark (a bad photo is not a wrong answer) nor stand in for work that is
+// read and wrong. Neither pays: nothing is marked until every point is read
+// (paperReading.js).
+const paperUnreadableRule = (earlier) => 'met=false when you can read the page there and the point is missing, wrong, incomplete or only crossed out: "probably meant it" is false. A point you find nowhere is false only when every place it could be in is legible. met="unreadable" ONLY when something IS written or drawn where this point would be and the photograph does not let you make it out: blurred, too dark, washed out, covered, or running out of the frame' + (earlier ? '; or when that place is outside this photo altogether' : '') + '. A line that runs off the side is unreadable in its cut-off end only; writing that runs off the bottom or the top is unreadable in everything beyond that edge. Never use it for work that is missing, wrong or untidy but legible, and never when readable working already settles the point either way. Its comment says only WHERE on the page that is ("the last two lines of part b"), never what you guess it says or whether it looks right.';
+
+/** What an earlier photo of the same page settled, for the marker of a clearer one (who sees the photo, or reads its transcription: `inWords`); '' for a first photo. */
+function paperEarlierPhoto(earlier, inWords = false) {
+    if (!earlier) return '';
+    const settled = Object.values(earlier.settled).map(r => `- ${r.point || 'a point'} (${r.met ? 'met' : 'not met'}). ${r.comment || ''}`.trim());
+    return `
+
+${inWords ? 'THE TRANSCRIPTION ABOVE IS OF A CLEARER PHOTO OF A PAGE ALREADY MARKED IN PART' : 'THIS IS A CLEARER PHOTO OF A PAGE YOU HAVE SEEN'}. The first photo did not show the points in the RUBRIC above legibly, so the learner took this one; it may show only that part of the page. Rule on those points alone, from THIS photo${inWords ? ' (the transcription above, never the first photo\'s below)' : ''}. A part this photo leaves out is not missing from the page: its point stays "unreadable". It is false when the photo legibly shows the place that work would be in and it is not there: a sharp photo of that place left empty is readable, not a blank page, as long as something in it (the work beside it, a part label) tells you which place it is. ${inWords ? '' : 'Say in the transcription what is there and what is left empty. '}A photo with nothing written in it at all is not readable.
+WHAT THE FIRST PHOTO SHOWED (to find your place on the page, never as evidence for the points above):
+${earlier.transcription || '(nothing)'}
+ALREADY MARKED (final; leave them out of rubric_results, but the feedback and next_action are about the whole work, these included):
+${settled.join('\n') || '(none)'}`;
+}
 
 export const AI_PROMPTS = {
     // The lookup pass that runs BEFORE a chat turn answers (server/aiTools.js).
@@ -4947,6 +5029,25 @@ Topic titles, in course order:
 ${titles.map(t => `- ${t}`).join('\n')}
 
 Write the search words.`
+    }),
+    // The searches that find labelled pictures of a topic in an English-language
+    // archive (server/pictureSearches.js). The learner's words may be in any
+    // language; the course and topic only settle what they mean.
+    picture_searches: ({ words, topic = '', section = '', course = '' }) => ({
+        system: `You write searches for Wikimedia Commons, an archive whose files have English names and descriptions. A learner wants diagrams, maps or drawings WITH LABELS on them, to cover each label and recall it. They typed a few words in any language; the course, section and topic only tell you what the words mean.
+
+CRITICAL: Output ONLY a JSON object: {"searches": ["...", "..."]}
+
+Rules:
+1. 1 to 3 searches, the most useful first, each 2 to 5 plain English words, the way a file there is named: "human heart diagram", "plant cell structure", "map of the provinces of the Netherlands", "four-stroke engine diagram".
+2. The first search is the thing the learner named, translated to English, as exactly as they named it. When they typed a name, a species, a place, a kind of picture or a style, keep it.
+3. A second and a third only when another picture shows other labelled parts of the same thing ("heart valves diagram", "electrical conduction system of the heart"). Never the same search in other words, never a neighbouring subject.
+4. When the words can mean more than one thing, choose what fits the course.
+5. No quotes, no operators, no words like "labeled", "free", "high resolution" or "Wikimedia".`,
+        user: `The learner typed: "${words}"
+${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic && `Topic: "${topic}"`].filter(Boolean).join('\n')}
+
+Write the searches.`
     }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now
@@ -5702,21 +5803,26 @@ Rules:
     // `transcription` is still produced, and FIRST, for three reasons: it is the
     // stored record of the attempt, it makes the model read the page before
     // judging it rather than after, and it is what `isUnreadable` tests.
-    paper_grade_visual: (exercise, isDrawing, { lang = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
+    //
+    // `earlier` is what a first photo of the same page settled (paperReading.js):
+    // `exercise.rubric` is then only the points it could not show.
+    paper_grade_visual: (exercise, isDrawing, { lang = null, earlier = null } = {}) => `You are marking a learner's handwritten work. Their page is the attached photograph — you are looking at it yourself, and no one else has seen it.
 CRITICAL: Output ONLY a JSON object, with the fields in this order:
-{"transcription": "...", "readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
+{"transcription": "...", "unclear": "...", "hidden": ["..."], "readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
-1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out is [illegible]; crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
+1. transcription — read the page out before you judge any of it. Markdown, in reading order, keeping every question or part label (1, 2, a, b, i, ii, ①) where it sits on the page. Mathematics in LaTeX (inline $...$, displayed $$...$$), copied EXACTLY as written including mistakes: a wrong sign, a dropped term or a slip in arithmetic must survive here untouched, because it is the thing you are about to mark. Anything you genuinely cannot make out, or that runs out of the frame, is [illegible], one for each place it happens, never a guess and never skipped (a grey smear or a washed-out patch where lines of writing should be IS writing); crossed-out working is ~~struck through~~ if still readable, otherwise skipped.
 2. ${isDrawing ? 'The page is hand-made work — a drawing, construction or diagram.' : 'A page of working usually also carries a sketch.'} Never reduce a drawing to "[diagram]" or a one-line summary. Describe it in the transcription completely enough that someone who cannot see it could redraw it: what is drawn, how many of each feature, where each sits relative to the others, which lines are straight, parallel or closed, what is shaded, and EVERY letter, number and mark on or beside it with the thing each one labels. This is the stored record of what they handed in.
+   unclear — then look over the whole photograph once more, edges included, and name every place it does not show legibly: blurred or out of focus (smears, or an area where even the ruled lines and the paper's edge dissolve), dark, washed out, covered, cut off by an edge. An empty string when there is none; work the learner crossed out is not one. Say only where each place is, never what you guess it says. What belongs in one of these places is "unreadable" below, never missing: blotches with no letter you can make out are still writing you could not read.
+   hidden — the ids of the rubric points whose work could be in one of those places. Go through the rubric: a point whose work you can see, right or wrong, is not one; a point you find nowhere is one if an unclear place is where it would stand (a drawing asked for first stands at the top; the next step stands after the last line you can read). [] when unclear is empty.
 3. readable — false if the photograph shows a blank or near-blank page, or no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met. Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
+4. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the page positively shows that point. ${paperUnreadableRule(earlier)} Match a rubric point on SUBSTANCE, not on wording: four dots along the string with N written under each, one at either end, satisfies a point asking for "nodes explicitly marked at both ends", and demanding the rubric's own phrasing back would fail a learner over vocabulary.
 5. Mark what is ON THE PAGE, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 6. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 7. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
 8. feedback — markdown, 2-5 sentences. Lead with what they got RIGHT, then the single most useful correction and WHY it is wrong, not just that it is. If they made one mistake and then carried it correctly through the rest, say that explicitly — carrying an error correctly is a real skill and marking it as four failures is a lie about what happened. It must agree with your own rubric_results: never praise something you marked not met.
 9. next_action — one short sentence: the specific thing to do next. "Redo part b, watching the sign when you move the term across" beats "practise more".
 10. Never invent working the page does not contain, never award a point to be kind, and never apologise for the grade. You are not scoring or totalling anything — rule on each point and nothing else.
-11. ${lang ? `${languageDirectiveForResponse(lang)} Every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the writing on their page is not. The transcription stays in whatever language the page is written in.` : 'Write in the same language the exercise brief is written in; the transcription stays in whatever language the page is written in.'}
+11. ${lang ? `${languageDirectiveForResponse(lang)} unclear, every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the writing on their page is not. The transcription stays in whatever language the page is written in.` : 'Write in the same language the exercise brief is written in; the transcription stays in whatever language the page is written in.'}
 
 EXERCISE:
 ${exercise.brief}
@@ -5725,15 +5831,15 @@ RUBRIC:
 ${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}
 
 REFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):
-${exercise.reference_solution || '(none provided)'}`,
+${exercise.reference_solution || '(none provided)'}${paperEarlierPhoto(earlier)}`,
 
-    paper_grade: (exercise, transcription, isDrawing, { lang = null } = {}) => ({
+    paper_grade: (exercise, transcription, isDrawing, { lang = null, earlier = null } = {}) => ({
         system: `You mark a learner's handwritten work against a rubric. You are reading a TRANSCRIPTION of a photo of their paper${isDrawing ? ' — for this task, a description of what the drawing shows' : ''}, produced by another model. You never saw the paper yourself.
 CRITICAL: Output ONLY a JSON object:
 {"readable": true, "rubric_results": [{"id": "r1", "met": true, "comment": "..."}], "feedback": "...", "next_action": "..."}
 Rules:
 1. readable — false if the transcription is empty, is only a description of a blank or near-blank page, or shows no attempt at THIS task. When false, still output the other fields but leave rubric_results empty; do not guess a grade from nothing. This is the single most important rule: marking work you cannot see is worse than admitting you cannot see it.
-2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. Absent is not met. Illegible is not met. "Probably meant it" is not met.
+2. rubric_results — exactly one entry per rubric point, same ids, in the same order. met=true ONLY if the transcription positively shows that point. ${paperUnreadableRule(earlier)} In the transcription such a place is written [illegible].
 3. Mark what is ON THE PAPER, not what the reference solution says. A correct method the reference did not use is still correct — say so and mark it met. An answer that matches but shows none of the demanded working does NOT meet a working point.
 4. Multi-part work is marked part by part. A rubric point about one part is met only by working the learner presented as their answer to THAT part — a correct expression written under a different question number does not earn this point, because putting the right formula in the wrong place is precisely the mistake being measured. Note where it actually landed in the comment instead. And one piece of working plays one role only: never cite the same line as the evidence that one point IS met and as the error that another point is NOT.
 5. comment — one short sentence, addressed to the learner, quoting what they actually wrote where it helps ("you wrote 3x=12 but divided by 4"). On a met point, one clause is enough.
@@ -5743,7 +5849,7 @@ Rules:
 9. next_action — one short sentence: the specific thing to do next. "Redo part b, watching the sign when you move the term across" beats "practise more".
 10. Never invent working the transcription does not contain, never award a point to be kind, and never apologise for the grade.
 11. ${lang ? `${languageDirectiveForResponse(lang)} Every comment, the feedback and next_action are read by the learner, so all of them are in ${lang.name} — even when the transcription of their paper is not.` : 'Write in the same language the exercise brief is written in.'}`,
-        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}`
+        user: `EXERCISE:\n${exercise.brief}\n\nRUBRIC:\n${(exercise.rubric || []).map(r => `${r.id}: ${r.point}`).join('\n')}\n\nREFERENCE SOLUTION (for your judgement only — the learner may reach the same place another way):\n${exercise.reference_solution || '(none provided)'}\n\n--- WHAT THE LEARNER'S PAPER ${isDrawing ? 'SHOWS' : 'READS'} ---\n${transcription || '(nothing could be read from the image)'}${paperEarlierPhoto(earlier, true)}`
     }),
 
     // `sources` (server/sourceMaterial.js) is the learner's files, when the

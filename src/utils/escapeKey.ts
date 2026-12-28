@@ -52,6 +52,8 @@ export function pageMayTakeEscape(e: EscapeLike, root: Element | null, doc: Docu
     if (doc.querySelector('[role="dialog"][aria-modal="true"]')) return false;
     const t = e.target as Node | null;
     if (!t || t === doc.body || t === doc.documentElement || t === doc) return true;
+    // What floats over every page answers its own Escape first; one it leaves is the page's.
+    if ((t as Element).closest?.('[data-over-dialogs]')) return true;
     return !!root && root.contains(t);
 }
 

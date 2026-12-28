@@ -41,15 +41,20 @@ import { Button, IconButton } from './ui/Button';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { cx } from './ui/vocabulary';
 import { RecordCard } from './projects/RecordCard';
+import { AwayCard } from './projects/AwayCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
+import { NoRoomLine } from './projects/NoRoomLine';
 import LivingWater from './welcome/LivingWater';
+import ArrivingCourses from './feed/ArrivingCourses';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
 import { api } from '../api';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
+import { libraryNames, type KnownCourse } from '../offline/courses';
+import { useCoursesOpen, useHeld } from '../offline/downloads';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useWordsFit } from '../hooks/useWordsFit';
 import { LoadFailedPage } from './LoadFailed';
@@ -59,6 +64,7 @@ import { forgetOpenedCourseLink, onOpenedCourseLink, openedCourseLink, openedFil
 
 import { projectOrderAfterDrop, type ProjectStatusValue } from '../utils/dragOrder';
 import { taskStateKey } from '../utils/taskList';
+import { useReloadWithTasks } from '../hooks/useReloadWithTasks';
 import { endDropFlash, endDropFlashIf, flashAfterDrop } from '../utils/dropFlash';
 
 /**
@@ -101,6 +107,8 @@ let lastSchedule: ReadonlyMap<number, ScheduleOverviewRow> = new Map();
 export default function ProjectsGrid() {
     const { t } = useTranslation();
     const serverDown = useServerDown();
+    const held = useHeld();
+    const offline = useCoursesOpen() && serverDown;
     const phoneNav = usePhoneNav();
     const projects = useStore(s => s.projects);
     const projectsLoaded = useStore(s => s.projectsLoaded);
@@ -158,11 +166,10 @@ export default function ProjectsGrid() {
     // A course made from a link or a file is written by a `short_course` task:
     // when that task moves (queued, running, done, failed), its card's state
     // and topics change, so the list is read again.
-    const shortTaskKey = useStore(s => taskStateKey(s.aiTasks, 'short_course'));
-    useEffect(() => {
-        if (!shortTaskKey) return;
-        void loadProjects({ silent: true });
-    }, [shortTaskKey, loadProjects]);
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'short_course')));
+    // A deck the assistant's word list makes goes away again when no word
+    // reaches it (server/wordListDeck.js), and has its cards when the task ends.
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks, 'flashcards')));
     const recordChanged = useCallback(() => { void loadProjects({ silent: true }); }, [loadProjects]);
 
     const sensors = useSensors(
@@ -182,17 +189,21 @@ export default function ProjectsGrid() {
     // and a reload show the list.
     const location = useLocation();
     const navigate = useAppNavigate();
+    // The form with what a creation that made no project still holds, if one does.
+    const openCreate = useCallback(() => {
+        const taken = takeDraft();
+        if (taken) setDraft(taken);
+        setShowCreate(true);
+    }, []);
     // The same request carries a run's "Back": a creation that failed before it
     // made a project hands the form back with what was typed in it.
     useEffect(() => {
         const request = location.state as { create?: boolean; form?: boolean } | null;
         if (request?.create !== true) return;
         setToForm(request.form === true);
-        const taken = takeDraft();
-        if (taken) setDraft(taken);
-        setShowCreate(true);
+        openCreate();
         navigate(location.pathname, { replace: true, state: null });
-    }, [location.state, location.pathname, navigate]);
+    }, [location.state, location.pathname, navigate, openCreate]);
 
     // A file opened while the list shows is offered with this render's words and
     // import, not those of the render that subscribed.
@@ -322,7 +333,7 @@ export default function ProjectsGrid() {
             // This drop's flash only: the card may have been dropped again since.
             endDropFlashIf(`project:${draggedId}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 
@@ -344,7 +355,7 @@ export default function ProjectsGrid() {
         } catch (e: any) {
             endDropFlashIf(`project:${id}`, flash);
             await loadProjects();
-            addToast('error', t("Failed to move course"), e.message);
+            addToast('error', t("The course wasn't moved"), e.message);
         }
     };
 
@@ -359,7 +370,14 @@ export default function ProjectsGrid() {
     // A first library has nothing finished or put away: no switch to explain.
     // Without the switch the page is Active whatever the address says, so the
     // last record leaving Finished never strands the learner on an empty view.
-    const hasRecords = projects.some(p => p.status === 'completed' || p.status === 'archived');
+    // Without the computer only the courses kept on this device open. They come
+    // first, and the others are named after them: a page opened without it knows
+    // those by name alone.
+    const named: readonly KnownCourse[] = offline ? libraryNames().filter(n => !projects.some(p => p.id === n.id)) : [];
+    const isAway = (p: Project) => offline && !held.some(c => c.id === p.id);
+    const hereFirst = (list: Project[]) => (offline ? [...list.filter(p => !isAway(p)), ...list.filter(isAway)] : list);
+    const namedAs = (status: ProjectStatusValue) => named.filter(n => (n.status ?? 'active') === status);
+    const hasRecords = [...projects, ...named].some(p => p.status === 'completed' || p.status === 'archived');
     const show: Show = hasRecords ? showFrom(location.search) : 'active';
     const setShow = (next: Show) => navigate(next === 'active' ? '/projects' : `/projects?show=${next}`, { replace: true });
     // ...and the address follows, so a record made later (another course
@@ -376,16 +394,20 @@ export default function ProjectsGrid() {
     const finishedProjects = projects.filter(p => p.status === 'completed').sort(recent);
     const archivedProjects = projects.filter(p => p.status === 'archived')
         .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '') || b.id - a.id);
+    const byName: Record<Show, readonly KnownCourse[]> = { active: namedAs('active'), finished: namedAs('completed'), archived: namedAs('archived') };
     const counts: Record<Show, number> = {
-        active: activeProjects.length,
-        finished: finishedProjects.length,
-        archived: archivedProjects.length,
+        active: activeProjects.length + byName.active.length,
+        finished: finishedProjects.length + byName.finished.length,
+        archived: archivedProjects.length + byName.archived.length,
     };
+    const awayCards = byName[show].map(n => <AwayCard key={n.id} course={n} />);
     const behind = behindCourses(activeProjects, schedule);
     // Reorder only where there is an order to change; a mode left on while
     // the list shrank to one (another device archived the rest) ends itself.
-    const canReorder = show === 'active' && activeProjects.length >= 2;
-    const inReorder = reordering && canReorder;
+    // So does one without the computer, which holds the order: there the button
+    // stays where it was, greyed like New course beside it.
+    const canReorder = show === 'active' && counts.active >= 2;
+    const inReorder = reordering && canReorder && !offline;
 
     // ------
     // RENDER
@@ -407,8 +429,12 @@ export default function ProjectsGrid() {
     const plusGhost = useRef<HTMLDivElement | null>(null);
     const newGhost = useRef<HTMLDivElement | null>(null);
     const viewWords = VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|');
-    const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
-    const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
+    // No list has come yet and the last load failed (or the computer is gone).
+    // Its counts can be known all the same, by the courses' names, so the row
+    // is measured again when the page is drawn in place of that message.
+    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
+    const plusFits = useWordsFit(plusGhost, `${inRowMay && !unloaded}|${viewWords}`);
+    const newFits = useWordsFit(newGhost, `${inRowMay && !unloaded}|${newWord}|${viewWords}`);
     const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
     const shared = phoneNav && 'grow basis-16 min-w-fit';
     // Nothing here yet: New course stands under the line that says so, and the
@@ -426,6 +452,7 @@ export default function ProjectsGrid() {
                     // a pressed state on a name that changes reads
                     // "Done, pressed" to a screen reader.
                     data-reorder-toggle={inReorder ? 'on' : 'off'}
+                    disabled={serverDown && !inReorder}
                     icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => setReordering(!inReorder)}
                 >
@@ -439,7 +466,7 @@ export default function ProjectsGrid() {
                 phone, at which size: it never moves or shrinks before the
                 learner's eyes. */}
             {!inReorder && (
-                <Button variant="primary" block={phoneNav} className={cx('whitespace-nowrap', shared, !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                <Button variant="primary" disabled={serverDown} block={phoneNav} className={cx('whitespace-nowrap', shared, !projectsLoaded && !projects.length && 'invisible')} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                     {t("New course")}
                 </Button>
             )}
@@ -460,12 +487,10 @@ export default function ProjectsGrid() {
         </div>
     );
 
-    // No list has come yet and the last load failed (or the computer is gone).
     // The list is unknown, not empty, so the page says what became of it (and
     // loads it by itself once the computer answers, in the store) rather than
     // looking like an empty library; at the spot every page puts it, with no
     // heading, subtitle or New course over cards that are not there.
-    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
     if (unloaded) {
         return <LoadFailedPage title={t("Couldn't load your courses")} waiting={t("Waiting for your courses")} error={projectsLoadError} onRetry={() => loadProjects()} />;
     }
@@ -473,8 +498,8 @@ export default function ProjectsGrid() {
         <>
             {/* The classes are the widest column and its veil; a smaller library
                 narrows both together (columnWidth). */}
-            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(activeProjects.length)} data-page-canvas="">
-                <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(activeProjects.length) }} data-page-column="">
+            <div className="h-full overflow-auto px-4 py-6 sm:p-8 page-canvas [--lane:36rem]" style={laneStyle(counts.active)} data-page-canvas="">
+                <div className="mx-auto max-w-6xl" style={{ maxWidth: columnWidth(counts.active) }} data-page-column="">
                     {/* The heading is the page's name, the one the top bar
                         shows: a line under it that explained the cards ("Study
                         starts a course • Tap a card to manage it") told what
@@ -514,11 +539,11 @@ export default function ProjectsGrid() {
                                 />
                             </div>
                             {newCourse === 'new' ? (
-                                <Button variant="primary" className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                <Button variant="primary" disabled={serverDown} className="shrink-0 whitespace-nowrap" aria-label={t("New course")} icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                                     {newWord}
                                 </Button>
                             ) : newCourse === 'plus' && (
-                                <IconButton variant="primary" label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={() => setShowCreate(true)} />
+                                <IconButton variant="primary" disabled={serverDown} label={t("New course")} icon={<Plus className="w-5 h-5" aria-hidden="true" />} onClick={openCreate} />
                             )}
                         </div>
                     )}
@@ -527,10 +552,11 @@ export default function ProjectsGrid() {
 
                     {show === 'active' && (
                         <>
+                            {!inReorder && !offline && <NoRoomLine courses={activeProjects} className="mb-4 max-w-2xl" />}
                             {/* Over the cards: the courses behind schedule, said
                                 once, at a reading width so each pace sits near
                                 its name. */}
-                            {!inReorder && behind.length > 0 && (
+                            {!inReorder && !offline && behind.length > 0 && (
                                 <BehindLine items={behind} onRescheduled={() => { void loadSchedule(); }} className="mb-4 max-w-2xl" />
                             )}
                             {inReorder ? (
@@ -543,12 +569,13 @@ export default function ProjectsGrid() {
                                     onSwap={(id, otherId) => { void swapProjects(id, otherId); }}
                                 />
                             ) : (
-                                <div className={COMPACT_GRID} data-card-grid="" data-few={activeProjects.length <= FEW_CARDS ? '' : undefined}>
-                                    {activeProjects.map(project => <ProjectCard key={project.id} project={project} />)}
+                                <div className={COMPACT_GRID} data-card-grid="" data-few={counts.active <= FEW_CARDS ? '' : undefined}>
+                                    {hereFirst(activeProjects).map(project => <ProjectCard key={project.id} project={project} away={isAway(project)} />)}
+                                    {awayCards}
                                 </div>
                             )}
 
-                            {projects.length > 0 && counts.active === 0 && (
+                            {projects.length + named.length > 0 && counts.active === 0 && (
                                 <p className="py-12 text-center text-slate-500 dark:text-slate-400">
                                     {t("Nothing in progress. Start one with New course.")}
                                 </p>
@@ -558,7 +585,7 @@ export default function ProjectsGrid() {
 
                     {show !== 'active' && (() => {
                         const items = show === 'finished' ? finishedProjects : archivedProjects;
-                        if (!items.length) {
+                        if (!counts[show]) {
                             return (
                                 <p className="py-12 text-center text-slate-500 dark:text-slate-400">
                                     {show === 'finished' ? t("Nothing finished yet. A course you finish moves here.")
@@ -568,7 +595,8 @@ export default function ProjectsGrid() {
                         }
                         return (
                             <div className={COMPACT_GRID}>
-                                {items.map(p => <RecordCard key={p.id} project={p} onChanged={recordChanged} />)}
+                                {hereFirst(items).map(p => <RecordCard key={p.id} project={p} away={isAway(p)} onChanged={recordChanged} />)}
+                                {awayCards}
                             </div>
                         );
                     })()}
@@ -576,18 +604,18 @@ export default function ProjectsGrid() {
                     {/* With the computer unreachable the list is unknown, not empty: the
                         line under the header says so, and "No courses yet" would be false.
                         So it is before any load has brought the list back. */}
-                    {empty && (
+                    {empty && <div className="max-w-2xl mx-auto"><ArrivingCourses>
                         <div className="text-center py-16">
                             <p className="text-slate-500 dark:text-slate-400 text-lg">{t("No courses yet")}</p>
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
-                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={openCreate}>
                                 <LivingWater paused={showCreate || linkPage !== null || confirming} />
                                 {t("New course")}
                             </Button>
                         </div>
-                    )}
+                    </ArrivingCourses></div>}
                 </div>
 
                 {/* Keyed on the link: one opened while the dialog shows starts it afresh on that link. */}

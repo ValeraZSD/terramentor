@@ -16,14 +16,19 @@ export class Ollama extends OllamaSdk {
      * own `abort()` reaches a streamed request only once its response arrived.
      * It is added outside `localEndpointFetch`, which resolves a typed name for
      * its metadata check only while the fetch it wraps is the real one.
+     * `unreached` is outside it for the same reason: it is handed the error of
+     * a request that got no answer, to say on it where that was.
      */
-    constructor({ signal, ...config } = {}) {
+    constructor({ signal, unreached, ...config } = {}) {
         const checked = localEndpointFetch(config.fetch ?? fetch);
+        const asked = signal
+            ? (input, init = {}) => checked(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal })
+            : checked;
         super({
             ...config,
-            fetch: signal
-                ? (input, init = {}) => checked(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal })
-                : checked,
+            fetch: unreached
+                ? (input, init) => asked(input, init).catch(err => { if (err?.message === 'fetch failed') unreached(err); throw err; })
+                : asked,
         });
     }
 }

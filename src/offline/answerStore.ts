@@ -19,7 +19,7 @@ import { useSyncExternalStore } from 'react';
 import { holdReload } from '../utils/freshness';
 import { browserDisk, REST_MS } from './answerDisk';
 
-export type AnswerKind = 'feed' | 'drill' | 'pre-questions' | 'rating' | 'undo' | 'study-time';
+export type AnswerKind = 'feed' | 'drill' | 'check' | 'pre-questions' | 'rating' | 'undo' | 'study-time';
 /** A row's number and its identity: an older copy of the library put back hands numbers out again. */
 export type Named = [number, string];
 
@@ -87,13 +87,15 @@ export function noteGiven({ kind, subject }: WaitingAnswer): void {
     if (kind === 'rating' || kind === 'undo') for (const [of, a] of savedLate) savedLate.set(of, { ...a, latest: false });
     late = [...savedLate.values()];
 }
+/** Kinds whose screen says that they were saved. */
+const SAID = new Set<AnswerKind>(['feed', 'check', 'rating']);
 /**
  * The server has it, and a screen may have said that it waits. To be said
  * before it is forgotten: that is when the screens look. Not of one taken back
  * while it was on its way: that was never saved, as far as the learner knows.
  */
 export function noteSaved(answer: WaitingAnswer): void {
-    if (answer.kind !== 'feed' && answer.kind !== 'rating') return;
+    if (!SAID.has(answer.kind)) return;
     savedLate.set(answer.subject, { ...answer, latest: true });
     late = [...savedLate.values()];
 }
@@ -115,7 +117,7 @@ function publish(): void {
     for (const l of listeners) l();
 }
 
-const KINDS = new Set<unknown>(['feed', 'drill', 'pre-questions', 'rating', 'undo', 'study-time'] satisfies AnswerKind[]);
+const KINDS = new Set<unknown>(['feed', 'drill', 'check', 'pre-questions', 'rating', 'undo', 'study-time'] satisfies AnswerKind[]);
 
 /** One this page can send. Any other, such as one a tab of a newer version wrote, stays where it is, untouched. */
 function isAnswer(v: unknown): v is WaitingAnswer {
@@ -518,6 +520,21 @@ export function useWaiting<T>(read: (answers: readonly WaitingAnswer[], saved: r
 
 /** Kinds the learner is told nothing of, stored or refused: a round of guesses, or minutes, that count nowhere. */
 export const QUIET: ReadonlySet<WaitingAnswer['kind']> = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
+
+/**
+ * How many answers a learner would count in it. None in a lesson read to its
+ * end or a rating taken back; in a mastery check or a drill, which wait as one,
+ * each of its questions: "1 answer" after a check of eight read as seven lost.
+ */
+export function answersIn({ kind, body }: WaitingAnswer): number {
+    if (QUIET.has(kind) || kind === 'undo' || (kind === 'feed' && body.kind === 'lesson')) return 0;
+    const { review, unscored, total } = body as { review?: unknown[]; unscored?: unknown[]; total?: number };
+    const questions = kind === 'check' ? (review?.length ?? 0) + (unscored?.length ?? 0) : kind === 'drill' ? total : 1;
+    return questions || 1;
+}
+/** How many answers wait, live. */
+export const useAnswersWaiting = (): number => useWaiting(countAnswers);
+export const countAnswers = (waiting: readonly WaitingAnswer[]): number => waiting.reduce((all, a) => all + answersIn(a), 0);
 
 /** Is there an answer that closing this page would lose, one on its first send included? */
 export function useMustStay(): boolean {

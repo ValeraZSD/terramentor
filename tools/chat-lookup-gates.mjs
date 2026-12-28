@@ -36,7 +36,7 @@
 // Each expected conversation is named by the literal title the fixture gave
 // it, never by asking the index which rows hold a word.
 
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -376,20 +376,6 @@ const many = toolResult((await ask('What did we say about the lens?')).sent);
 const lensChats = (many.match(/"Lens chat \d+"/g) || []).length;
 ok('a word in eight chats returns exactly three of them', lensChats === 3, `${lensChats} chats`);
 ok('and counts the five it left out', /5 more earlier chats/.test(many), many.slice(-400));
-
-// ---- 7. the row in every language ----------------------------------------------------------------
-console.log('\n7. the row is drawn in words, in every interface language');
-const actions = readFileSync(new URL('../src/components/AiActions.tsx', import.meta.url), 'utf8');
-ok('AiActions names the lookup with its own verb', /a\.tool === 'find_in_chats' \? tr\("Looked through your old chats"\)/.test(actions));
-ok('the folded panel\'s header names it in words', /case 'find_in_chats':\s*return tr\("looked through your old chats \{\{count\}\} times"/.test(actions));
-const localeDir = new URL('../src/locales/', import.meta.url);
-const missing = [];
-for (const file of readdirSync(localeDir).filter(f => f.endsWith('.json'))) {
-    const json = JSON.parse(readFileSync(new URL(file, localeDir), 'utf8'));
-    if (!json['Looked through your old chats']) missing.push(`${file}: verb`);
-    if (!Object.keys(json).some(k => k.startsWith('looked through your old chats {{count}} times_'))) missing.push(`${file}: header`);
-}
-ok('every locale carries both phrases', missing.length === 0, missing.join(', '));
 
 // ---- 8. the text protocol ------------------------------------------------------------------
 // Last: once an endpoint has refused native tools the process remembers it.

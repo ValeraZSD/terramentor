@@ -163,7 +163,8 @@ const SAME_BY_DESIGN = {
     // that are formatted before they get here, so no noun follows the count.
     // "Could not be read" and "not taken" carry no noun and no verb that
     // agrees with the count.
-    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
+    // Nor does "coming back".
+    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server', '{{count}} coming back'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same
@@ -211,7 +212,7 @@ const SAME_SINCE_PLURAL_SWEEP = {
         '{{count}} items$', 'feed questions'],
     // Czech: no noun agrees with the count: an impersonal verb, a verb that is
     // one form for one and many ("vrátí"), or a count after a colon.
-    cs: ['{{count}} could not be read', '{{count}} kept, because you studied or edited them',
+    cs: ['{{count}} coming back', '{{count}} could not be read', '{{count}} kept, because you studied or edited them',
         '{{count}} not taken by the server', '{{fmt}} more come back after that.'],
     // Hebrew "פי 3": a multiplier, not a counted noun; the button names no noun.
     he: ['{{times}} times the standard speed', 'Show them now anyway'],
@@ -220,7 +221,7 @@ const SAME_SINCE_PLURAL_SWEEP = {
     ro: ['{{count}} needs your choice', '{{count}} wait for room in your account', '{{count}} wait for room on the server'],
     // Swedish: a verb is one form for one and for many (är, kunde, kräver,
     // väntar, kommer, har), and no noun follows the count.
-    sv: ['{{count}} are a kind of file that does not sync', '{{count}} could not be read', '{{count}} needs your choice',
+    sv: ['{{count}} coming back', '{{count}} are a kind of file that does not sync', '{{count}} could not be read', '{{count}} needs your choice',
         '{{count}} not taken by the server', '{{count}} wait for room in your account', '{{count}} wait for room on the server',
         '{{fmt}} more come back after that.', 'have never been forgotten.'],
 };

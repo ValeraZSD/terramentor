@@ -56,7 +56,7 @@ const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
-for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
+for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'CustomEvent', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
     if (window[k]) globalThis[k] = window[k];
 }
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -87,8 +87,13 @@ globalThis.fetch = window.fetch = async (input, init = {}) => {
     net.log.push(path);
     if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const route = net.routes[path];
-    if (route) return route(init);
-    return silence(net.mode) ?? json({});
+    if (route) {
+        const res = await route(init);
+        // The server's word on an answer (server/answerTime.js).
+        if (new Headers(init.headers ?? {}).has('X-Answer')) res.headers.set('X-Answer-Outcome', res.ok ? 'recorded' : [400, 404, 409, 413, 422].includes(res.status) ? 'refused' : 'open');
+        return res;
+    }
+    return silence(net.mode) ?? json(path === '/api/build' ? { buildId: 'gate', answerTimes: 2 } : {});
 };
 const reset = (mode = 'up', routes = {}) => { net.mode = mode; net.routes = routes; net.log = []; };
 /** A request nobody answers: it ends only when its own signal aborts it. */
@@ -102,16 +107,25 @@ const dropped = () => new Response(new ReadableStream({ start(c) { c.enqueue(new
     { status: 200, headers: { 'Content-Type': 'application/json' } });
 // The API's own request timeout is 30 s; the gate runs it in 40 ms. While
 // `held.on`, the line's retry waits are not run but kept, with their delay,
-// for a case to read and fire by hand.
-const realSetTimeout = globalThis.setTimeout;
+// for a case to read and fire by hand. What the app puts off for ten seconds
+// (it sends then what another tab was given) can be asked for at once
+// (`finishLater`): on a slow machine it came in the middle of a later case.
+const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
+const LATER_MS = 10_000;
+const later = new Map();
 const RETRY_WAITS = new Set([2000, 4000, 8000, 15000]);
 const held = { on: false, timers: [] };
 const quick = (fn, ms, ...rest) => {
     if (held.on && RETRY_WAITS.has(ms)) { held.timers.push({ fn, ms }); return realSetTimeout(() => { }, 0); }
-    return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    if (ms !== LATER_MS) return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    const run = () => { later.delete(timer); fn(...rest); };
+    const timer = realSetTimeout(run, ms);
+    later.set(timer, run);
+    return timer;
 };
 globalThis.setTimeout = quick;
 window.setTimeout = quick;
+globalThis.clearTimeout = window.clearTimeout = (timer) => { later.delete(timer); realClearTimeout(timer); };
 
 // ---------------------------------------------------------------------------
 // The bundle: the real modules, from ROOT. Only the translator, the store,
@@ -153,6 +167,10 @@ const exportsOf = [
     `export { default as DrillPlayer } from ${spec('components/drills/DrillPlayer.tsx')};`,
     has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from ${spec('components/ConnectionLine.tsx')};` : '',
     has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
+    has('offline/answersSent.ts') ? `export { onAnswersSent } from ${spec('offline/answersSent.ts')};` : '',
+    has('offline/checks.ts') ? `export { useCheckSaid } from ${spec('offline/checks.ts')};` : '',
+    has('offline/answerStore.ts') ? `export { forgetAnswer, onFirstSend, writeAnswer } from ${spec('offline/answerStore.ts')};` : '',
+    has('offline/answerSender.ts') ? `export { sendNow, sendWaiting } from ${spec('offline/answerSender.ts')};` : '',
 ].join('\n');
 await esbuild.build({
     stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
@@ -182,6 +200,7 @@ const h = React.createElement;
 const act = (fn) => React.act(fn);
 const wait = (ms) => act(() => new Promise((r) => setTimeout(r, ms)));
 const settle = () => wait(60);
+const finishLater = async () => { act(() => { for (const [timer, run] of [...later]) { realClearTimeout(timer); run(); } }); await settle(); };
 /** Back to "the server is there" between cases: the line from one case must not carry into the next. */
 const fresh = () => act(() => { M.reach?.resetServerReach?.(); reset('up'); });
 
@@ -434,6 +453,237 @@ if (!M.ConnectionLine || !M.reach) {
     }
     page.done();
 
+    // With a course on this device the same silence is a way to study, and no
+    // trouble. Both are in localStorage as the app writes them, and a page that
+    // is opened with them there is a copy of the bundle of its own.
+    if (!M.writeAnswer) check('the answers that wait can be asked for (src/offline/answerStore.ts)', false, `not in ${ROOT}`);
+    else {
+        const COURSE = { uuid: 'u-1', id: 1, name: 'Kept', tag: 't', size: 1000 };
+        let seq = 0;
+        const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: `/x/${id}`, body: {}, subject: id, ...more });
+        /** A mastery check of so many marked questions, and so many that were left out of its score. */
+        const checkOf = (id, marked, out = 0) => answer(id, 'check', { body: { review: Array(marked).fill({}), ...(out ? { unscored: Array(out).fill({}) } : {}) } });
+        const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
+        // They share one window and one storage: a page that is left open would go
+        // on sending what a later one keeps, each once more. So it is closed, its
+        // listeners and its timers with it, before the next is opened, and the
+        // last one when this is over.
+        const heard = [];
+        const code = readFileSync(out, 'utf8');
+        let page = null;
+        const own = [window, document].map(t => [t, t.addEventListener]);
+        for (const [t, add] of own) t.addEventListener = (...a) => { heard.push([t, a]); return add.apply(t, a); };
+        const closePage = () => {
+            for (const [t, a] of heard.splice(0)) t.removeEventListener(...a);
+            window.localStorage.clear();
+            page?.exports.reach.resetServerReach();
+            if (page) page.open = false;
+            page = null;
+        };
+        const opened = ({ courses = [COURSE], closed = '', answers = [] }) => {
+            closePage();
+            if (courses.length) window.localStorage.setItem('terramentor.courses', JSON.stringify(courses));
+            if (closed) window.localStorage.setItem('terramentor.coursesClosed', closed);
+            for (const a of answers) window.localStorage.setItem(`terramentor.answer.${a.id}`, JSON.stringify(a));
+            const mine = page = { open: true, exports: {} };
+            const later = (fn, ms, ...rest) => setTimeout(() => { if (mine.open) fn(...rest); }, ms);
+            new Function('module', 'exports', 'require', 'setTimeout', code)(mine, mine.exports, require, later);
+            return mine.exports;
+        };
+        const lineOf = async (P, mode = 'chrome') => {
+            reset(mode);
+            const p = mount(h(P.ConnectionLine));
+            await act(async () => { await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const read = () => ({ says: p.host.textContent.trim(), aloud: p.host.querySelector('[role="status"]')?.getAttribute('aria-live'), warns: /amber|warning/.test(p.host.querySelector('svg')?.getAttribute('class') ?? '') });
+            return { ...p, read };
+        };
+        const told = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+        /** What the page's one announcer (utils/a11y.ts) has been given to read out since the last look. */
+        const readOut = async () => { await wait(150); const all = [...document.querySelectorAll('[data-announcer]')].map(e => e.textContent).filter(Boolean); document.querySelectorAll('[data-announcer]').forEach(e => { e.textContent = ''; }); return all; };
+
+        fresh();
+        {
+            const P = opened({ answers: NOT_COUNTED });
+            await readOut();
+            const p = await lineOf(P);
+            check('a course is here: it can be studied, in no warning colour',
+                told(p.read(), { says: 'Offline. Downloaded courses still work.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            const first = await readOut();
+            check('…read out once', told(first, ['Offline. Downloaded courses still work.']), JSON.stringify(first));
+            await act(async () => { await P.writeAnswer(answer('one', 'feed')); await P.writeAnswer(answer('two', 'rating')); });
+            check('…how many answers wait, for the eye alone: what a learner would not call an answer is not counted',
+                told(p.read(), { says: 'Offline. 2 answers will be sent when your computer can be reached.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            await act(async () => { await P.forgetAnswer('two'); });
+            check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
+            const says = async (...given) => { await act(async () => { for (const a of given) await P.writeAnswer(a); }); return p.read().says; };
+            const eight = await says(checkOf('eight', 6, 2));
+            check('…a mastery check is as many as the questions answered in it, those left out of its score too', /^Offline\. 9 answers /.test(eight), eight);
+            const drill = await says(answer('round', 'drill', { body: { score: 3, total: 5 } }));
+            check('…and a drill as many as its round had', /^Offline\. 14 answers /.test(drill), drill);
+            const old = await says(answer('bare', 'check'), answer('bare-2', 'drill'), answer('none', 'drill', { body: { total: 0 } }));
+            check('…one kept without a list or a number of them is an answer still', /^Offline\. 17 answers /.test(old), old);
+            const since = await readOut();
+            check('…and nothing more is read out', told(since, []), JSON.stringify(since));
+            // A drill, the card review and the assistant lie over the page with a line of their own.
+            for (let i = 0; i < 2; i++) { const over = mount(h(P.ConnectionLine)); await settle(); over.done(); }
+            const over = mount(h(P.ConnectionLine));
+            await settle();
+            const again = await readOut();
+            check('…nor when a screen with a line of its own opens over the page', over.host.textContent.startsWith('Offline.') && told(again, []), JSON.stringify([over.host.textContent, again]));
+            await act(async () => { reset('up'); await P.api.getProjects(); });
+            await readOut();
+            await act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const next = await readOut();
+            check('…the computer back, and gone again: read out once more, whatever lies over the page', next.length === 1 && next[0].startsWith('Offline.'), JSON.stringify(next));
+            over.done();
+            p.done();
+        }
+        {
+            const P = opened({ answers: [answer('one', 'feed'), answer('two', 'rating')] });
+            await readOut();
+            const p = await lineOf(P);
+            const first = await readOut();
+            check('answers wait already as the computer goes: that it is gone is read out all the same', told(first, ['Offline. 2 answers will be sent when your computer can be reached.']), JSON.stringify([first, p.read()]));
+            p.done();
+        }
+        for (const [label, how] of [['no course is here', { courses: [] }], ['signed out here, so the courses are shut', { closed: '3 shut' }]]) {
+            const p = await lineOf(opened({ ...how, answers: [answer('one', 'feed')] }));
+            check(`${label}: the line says what to do, as before`, LINE.test(p.read().says) && !/Offline|answer/.test(p.read().says) && p.read().warns && p.read().aloud === 'polite', JSON.stringify(p.read()));
+            p.done();
+        }
+
+        // One word when they are with the computer.
+        if (!M.onAnswersSent) check('what waited is said to be sent (src/offline/answersSent.ts)', false, `not in ${ROOT}`);
+        else {
+            const sent = async (P) => { const counts = []; P.onAnswersSent(n => counts.push(n)); await settle(); return counts; };
+            const away = (P) => act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            const back = (P) => act(async () => { reset('up'); await P.api.getProjects(); await new Promise(r => setTimeout(r, 10)); });
+            // The computer takes these, and no others until it is asked to.
+            const gone = (P, ...ids) => act(async () => {
+                for (const id of ids) net.routes[`/api/x/${id}`] = () => json({});
+                P.sendNow();
+                await P.sendWaiting();
+                await new Promise(r => setTimeout(r, 10));
+            });
+            const undone = (P, ...ids) => act(async () => { for (const id of ids) await P.forgetAnswer(id); });
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const [id, kind] of [['a', 'feed'], ['b', 'rating'], ['t', 'study-time']]) await P.writeAnswer(answer(id, kind)); await P.writeAnswer(checkOf('c', 7, 1)); });
+                await back(P);
+                await gone(P, 'a', 'b');
+                check('two of three are sent: nothing is said yet', P.reach.serverDown() === false && told(counts, []), JSON.stringify(counts));
+                await gone(P, 'c');
+                check('…the last of them, a check of eight: said once, with all ten', told(counts, [10]), JSON.stringify(counts));
+                await gone(P, 't');
+                await act(async () => { await P.writeAnswer(answer('d', 'feed')); });
+                await gone(P, 'd');
+                check('…and not again for one given and sent with the computer there', told(counts, [10]), JSON.stringify(counts));
+            }
+            {
+                // The dialog of a check says of itself that it is saved, and a message lay over its title and its way out.
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('w', 'rating')); await P.writeAnswer(checkOf('x', 8)); });
+                const Dialog = () => { P.useCheckSaid('x'); return null; };
+                const dialog = mount(h(Dialog));
+                await back(P);
+                await gone(P, 'w', 'x');
+                check('while the result of a check is on the screen, nothing is said over it', told(counts, []), JSON.stringify(counts));
+                dialog.done();
+                await away(P);
+                await back(P);
+                check('…nor later, when it is closed', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('y', 'rating')); });
+                await back(P);
+                await gone(P, 'y');
+                check('…and those that wait after that are said on their own', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('h', 'check')); });
+                await back(P);
+                await gone(P, 'h');
+                check('a mastery check alone: what it came to is said, and this is not', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('i', 'feed')); });
+                await back(P);
+                await gone(P, 'i');
+                check('…nor is it counted in later', told(counts, [1]), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('j', 'check')); });
+                await back(P);
+                await gone(P, 'j');
+                check('…nor is one said that follows other answers', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                const e = answer('e', 'feed'), f = answer('f', 'rating');
+                await act(async () => { await P.writeAnswer(e); await P.writeAnswer(f); });
+                await back(P);
+                await gone(P, 'e');
+                await away(P);
+                await back(P);
+                await act(async () => { await P.writeAnswer({ ...f, refused: 'Not that card.' }); });
+                check('one of two sent, the other refused, the connection lost between: the one that is there is said', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('k', 'rating')); });
+                await back(P);
+                await away(P);
+                await undone(P, 'k');
+                check('taken back with the connection lost again: it was not sent, and nothing says so', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['m', 'n', 'o']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await undone(P, 'm');
+                check('one of three taken back, with the computer there and unable to save yet: nothing is said', told(counts, []), JSON.stringify(counts));
+                await gone(P, 'n');
+                await undone(P, 'o');
+                check('…nor counted with the one that was sent', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['u', 'v']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await gone(P, 'u');
+                await away(P);
+                await undone(P, 'v');
+                check('one sent, the other taken back with the connection lost again: nothing is said without the computer', told(counts, []), JSON.stringify(counts));
+                await back(P);
+                check('…and the one that was sent is said once it is back', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [] }), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('g', 'feed')); });
+                await back(P);
+                await gone(P, 'g');
+                check('no course here: its own card says it, nothing more', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [], answers: [answer('h', 'feed'), answer('i', 'rating')] }), counts = await sent(P);
+                await gone(P, 'h', 'i');
+                check('from before this page was opened: said, since no card of it does', told(counts, [2]), JSON.stringify(counts));
+            }
+        }
+        closePage();
+        for (const [t, add] of own) t.addEventListener = add;
+        // The first page read what those kept, and meant to send it.
+        await finishLater();
+    }
+
     // The exam in focus mode hides the header, which is what keeps the page
     // clear of a phone's notch and clock: the line, then the top of the
     // screen, keeps clear of them itself.
@@ -649,11 +899,11 @@ console.log('--- the mastery check ---');
     net.routes = {
         ...routes,
         '/api/ai/check-answer': () => json({ correct: true, gradedBy: 'ai' }),
-        '/api/projects/1/mastery/mastery-check': () => json({ error: 'database is locked' }, 500),
+        '/api/projects/1/mastery/mastery-check': () => json({ error: 'Not found' }, 404),
     };
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    check('...a later save the server refuses says so, not "not checked"', /were not saved/.test(m.host.textContent) && !UNCHECKED.test(m.host.textContent),
+    check('...a later save the server refuses says so, not "not checked", and not in the database\'s words', /weren't saved/.test(m.host.textContent) && !/database/.test(m.host.textContent) && !UNCHECKED.test(m.host.textContent),
         m.host.textContent.slice(0, 300));
     m.done();
 }
@@ -678,32 +928,32 @@ if (M.reach) {
     const submit = buttons(m.host, 'Submit mastery check')[0];
     check('computer known gone: Submit is greyed out, the reason beside it', !!submit?.disabled && UNCHECKED.test(m.host.textContent),
         `disabled=${submit?.disabled}; ${m.host.textContent.slice(0, 300)}`);
+    // The answers live in this dialog alone: closing it loses them.
+    check('...with what keeps the answers', /Keep this check open, or your answers are lost\./.test(m.host.textContent) && !/answers are still here/.test(m.host.textContent), m.host.textContent.slice(-300));
+    check('...and room for a second line of its label', /(^|\s)min-h-10(\s|$)/.test(submit?.className ?? '') && !/(^|\s)h-10(\s|$)/.test(submit?.className ?? ''), submit?.className);
     await act(async () => { submit?.click(); });
     // The outage drops the route that counts saves, so read every request
     // sent since it began (reset('chrome') started a fresh log).
     check('...and nothing is sent', submitted.length === 0 && !net.log.includes('/api/projects/1/mastery/mastery-check'), net.log.join(' '));
     m.done();
 }
-{
-    // Every answer checked, then the SAVE gets no answer: the note must not say
-    // the answers were not checked, and Submit again sends the same sitting
-    // (same attempt id, same score) without asking the checker again.
+// A finished check, every answer marked, and the save of it: `route(init, n)`
+// is what the server does with the n-th one it gets. The open answer is marked
+// right the first time and wrong ever after, so a second marking would show.
+const KEPT = /saved on this device/i;
+const NOT_SAVED = /were not saved|weren'?t saved/;
+async function sitting(id, route) {
     fresh();
-    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `e000000${i}-0000-4000-8000-000000000000` }))
-        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'e0000003-0000-4000-8000-000000000000' }]);
-    const sent = [];
-    let checks = 0;
-    let saveLost = true;
+    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `${id}00000${i}-0000-4000-8000-000000000000` }))
+        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: `${id}000003-0000-4000-8000-000000000000` }]);
+    const s = { sent: [], times: [], checks: 0, left: 0 };
     reset('up', {
         '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
-        '/api/projects/1/mastery/mastery-check': (init) => {
-            sent.push(JSON.parse(init.body));
-            if (saveLost) throw new TypeError('Failed to fetch');
-            return json({ passed: true, pass_threshold: 0.8, completed: true });
-        },
+        '/api/ai/check-answer': () => { s.checks++; return json({ correct: s.checks === 1, explanation: 'Fine.' }); },
+        '/api/projects/1/mastery/mastery-check': (init) => { s.sent.push(JSON.parse(init.body)); s.times.push(performance.now()); return route(init, s.sent.length); },
     });
-    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    const routes = net.routes;
+    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { s.left++; }, onPassed() { }, advisory: true, onMarkAnyway() { }, onSkip() { } }));
     await settle();
     for (let i = 0; i < 3; i++) {
         act(() => { buttons(m.host, '4')[0]?.click(); });
@@ -711,154 +961,132 @@ if (M.reach) {
     }
     const box = m.host.querySelector('textarea');
     if (box) act(() => typeInto(box, RIGHT));
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    const text = m.host.textContent;
-    check('fixture: the save was sent once and lost', !!box && sent.length === 1, `box=${!!box} sent=${sent.length}`);
-    // It may have been stored before the answer was lost: the note claims neither way.
-    check('a lost SAVE of checked answers says the save could not be confirmed, not that they were not saved or not checked',
-        /Couldn'?t confirm that your answers were saved/.test(text) && !/weren'?t saved|were not saved/.test(text) && !UNCHECKED.test(text), text.slice(0, 300));
-    // The computer then goes and comes back: that says nothing about the save,
-    // so the note stays, and Submit is pressable again.
-    const routes = { ...net.routes };
-    reset('chrome');
-    await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
-    await settle();
-    reset('up', routes);
-    await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
-    await settle();
-    const backText = m.host.textContent;
-    const again = buttons(m.host, 'Submit mastery check')[0];
-    check('...the computer goes and comes back: the note still says the save could not be confirmed, Submit pressable',
-        /Couldn'?t confirm that your answers were saved/.test(backText) && !!again && !again.disabled, `disabled=${again?.disabled}; ${backText.slice(0, 300)}`);
-    saveLost = false;
-    reset('up', { ...net.routes });
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    check('...Submit again resends the same sitting: same attempt id, same score',
-        sent.length === 2 && !!sent[0].attemptId && sent[0].attemptId === sent[1].attemptId && sent[0].score === sent[1].score,
-        sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', '));
-    check('...without asking the checker again', checks === 1, `checker asked ${checks} times`);
-    m.done();
+    const submit = async () => { await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); }); await settle(); };
+    await submit();
+    return {
+        s, m, submit,
+        text: () => m.host.textContent,
+        field: () => m.host.querySelector('textarea'),
+        // One draw, one marking, one sitting: every send has the same id, score and answers.
+        same: () => s.checks === 1 && new Set(s.sent.map(b => `${b.attemptId} ${b.score}/${b.total} ${JSON.stringify(b.review)}`)).size === 1 && !!s.sent[0].attemptId && s.sent[0].score === 4,
+        /** Until it was sent so often: less long than the first pause between two tries. */
+        sent: async (n) => { for (let i = 0; i < 90 && s.sent.length < n; i++) await wait(50); return s.sent.length; },
+        said: () => `checks=${s.checks} ${s.sent.map(b => `${b.attemptId} ${b.score}/${b.total}`).join(', ')}`,
+        goAway: async () => { reset('chrome'); await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); }); await settle(); },
+        comeBack: async () => { reset('up', routes); await act(async () => { window.dispatchEvent(new window.Event('online')); }); await wait(300); },
+    };
 }
-// The server took the save but its answer never finished (our own timeout
-// ran out mid-body), or came back cut short (a 200 whose JSON ends early),
-// while the computer is there: it may be stored, so the note says so and
-// Submit again resends the same sitting.
+const passed = () => json({ passed: true, pass_threshold: 0.8, completed: true });
+{
+    // The save gets no answer, with the computer there for everything else.
+    // The check is kept: said so, locked as it was given, tried again at once
+    // (by the sender, and for its result by the dialog), then after a pause.
+    // It says neither that it was not saved nor that it was not checked.
+    let there = false;
+    const c = await sitting('e00', () => { if (!there) throw new TypeError('Failed to fetch'); return passed(); });
+    check('a finished check whose save got no answer is kept, and the dialog says so', KEPT.test(c.text()) && !NOT_SAVED.test(c.text()) && !UNCHECKED.test(c.text()), c.text().slice(0, 400));
+    // By the time between two tries, not by how many there are by now: a slow machine takes longer than the pause to get here.
+    await c.sent(3);
+    await wait(1000);
+    const after = c.s.times.slice(1).map((at, i) => Math.round(at - c.s.times[i]));
+    check('...tried again at once, then not before a pause', after.length >= 2 && after.slice(0, 2).every(ms => ms < 4_900) && after.slice(2).every(ms => ms > 4_900), `tried again after ${after.join(', ')} ms`);
+    check('...locked as it was given, with no second Submit and a way to close', c.field()?.disabled === true && c.field().value === RIGHT && !buttons(c.m.host, 'Submit mastery check').length && buttons(c.m.host, 'Close').some(b => b.textContent.trim() === 'Close' && !b.disabled),
+        [...c.m.host.querySelectorAll('button')].map(b => `${b.textContent.trim() || b.getAttribute('aria-label')}${b.disabled ? '(off)' : ''}`).join(' | '));
+    check('...and no way past the topic beside it', !buttons(c.m.host, 'Skip topic').length && !buttons(c.m.host, 'Mark done without the check').length);
+    await c.goAway();
+    check('...the computer goes: it says when it is sent', /sent when the app is open and your computer is on/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    there = true;
+    await c.comeBack();
+    check('...it comes back: the check is sent and its result shown, nothing pressed', /Mastery check passed/.test(c.text()) && !KEPT.test(c.text()), c.text().slice(0, 300));
+    check('...every send the same sitting, marked once', c.s.sent.length > 2 && c.same(), c.said());
+    c.m.done();
+}
+{
+    // Closed while it waits: it is sent all the same.
+    let there = false;
+    const c = await sitting('e10', () => { if (!there) throw new TypeError('Failed to fetch'); return passed(); });
+    act(() => { buttons(c.m.host, 'Close').find(b => b.textContent.trim() === 'Close')?.click(); });
+    check('a check that waits can be closed', c.s.left === 1);
+    c.m.done();
+    // The tries it makes at once are over.
+    const before = await c.sent(3);
+    there = true;
+    await c.comeBack();
+    await c.sent(before + 1);
+    await wait(300);
+    check('...and is sent with its dialog gone, once more and no oftener', c.s.sent.length === before + 1 && c.same(), c.said());
+}
+// The server took the save, and its answer never finished (our own timeout ran
+// out) or came back cut short: its head has said that it was recorded, so the
+// check is asked what it came to under its own name.
 for (const [how, broken] of [
     ['stalled mid-body', stall],
     ['came back cut short', () => new Response('{"passed": tr', { status: 200, headers: { 'Content-Type': 'application/json' } })],
 ]) {
-    fresh();
-    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a300000${i}-0000-4000-8000-000000000000` }))
-        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a3000003-0000-4000-8000-000000000000' }]);
-    const sent = [];
-    let checks = 0;
-    let stalls = true;
-    reset('up', {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
-        '/api/projects/1/mastery/mastery-check': (init) => {
-            sent.push(JSON.parse(init.body));
-            return stalls ? broken(init) : json({ passed: true, pass_threshold: 0.8, completed: true });
-        },
-    });
-    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
-    await settle();
-    for (let i = 0; i < 3; i++) {
-        act(() => { buttons(m.host, '4')[0]?.click(); });
-        act(() => { buttons(m.host, 'Next')[0]?.click(); });
-    }
-    const box = m.host.querySelector('textarea');
-    if (box) act(() => typeInto(box, RIGHT));
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    const text = m.host.textContent;
-    check(`a save whose answer ${how}: the note says it could not be confirmed, not that it was not saved`,
-        !!box && sent.length === 1 && /Couldn'?t confirm that your answers were saved/.test(text) && !/were not saved|weren'?t saved/.test(text),
-        `sent=${sent.length}; ${text.slice(0, 300)}`);
-    stalls = false;
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    check(`...(${how}) Submit again resends the same sitting without asking the checker again`,
-        sent.length === 2 && sent[0].attemptId === sent[1].attemptId && sent[0].score === sent[1].score && checks === 1,
-        `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);
-    m.done();
+    const c = await sitting(how === 'stalled mid-body' ? 'a30' : 'a31', (init, n) => (n === 1 ? broken(init) : passed()));
+    await wait(200);
+    check(`a save whose answer ${how}: asked again at once, the result is shown`, c.s.sent.length === 2 && /Mastery check passed/.test(c.text()) && !NOT_SAVED.test(c.text()), `sent=${c.s.sent.length}; ${c.text().slice(0, 300)}`);
+    check(`...(${how}) the same sitting, marked once`, c.same(), c.said());
+    c.m.done();
 }
 {
-    // The server REFUSED the save: the message says so, and Submit again
-    // resends the same sitting under its id, never a regrade (#476's rule:
-    // a fresh grading could score differently from what was sent).
-    fresh();
-    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a100000${i}-0000-4000-8000-000000000000` }))
-        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a1000003-0000-4000-8000-000000000000' }]);
-    let checks = 0;
-    let refuse = true;
-    reset('up', {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/ai/check-answer': () => { checks++; return json({ correct: true, explanation: 'Fine.' }); },
-        '/api/projects/1/mastery/mastery-check': () => (refuse ? json({ error: 'database is locked' }, 500) : json({ passed: true, pass_threshold: 0.8, completed: true })),
-    });
-    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    // The answers keep coming back cut short: the computer has the check, so
+    // it is not said to wait here, and the question is not put without a pause.
+    let cut = true, answer = null;
+    const c = await sitting('a32', () => (cut ? new Response('{"passed": tr', { status: 200, headers: { 'Content-Type': 'application/json' } }) : new Promise(ok => { answer = () => ok(passed()); })));
+    await wait(1200);
+    check('replies that keep coming apart: asked twice, then a pause', c.s.sent.length === 2, `${c.s.sent.length} sends`);
+    check('...the dialog says that it is saved, not that it waits', /saved on your computer/i.test(c.text()) && !KEPT.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    cut = false;
+    await wait(4400);
+    const x = [...c.m.host.querySelectorAll('button[aria-label="Close"]')][0];
+    check('...then asked again by itself; while that takes its time the X still closes', c.s.sent.length === 3 && !!answer && x?.disabled === false, `${c.s.sent.length} sends; ${x?.outerHTML.slice(0, 200)}`);
+    await act(async () => { answer?.(); });
     await settle();
-    for (let i = 0; i < 3; i++) {
-        act(() => { buttons(m.host, '4')[0]?.click(); });
-        act(() => { buttons(m.host, 'Next')[0]?.click(); });
-    }
-    const box = m.host.querySelector('textarea');
-    if (box) act(() => typeInto(box, RIGHT));
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    check('fixture: the refused save says so', /were not saved/.test(m.host.textContent) && checks === 1, `checks=${checks}; ${m.host.textContent.slice(0, 200)}`);
-    refuse = false;
-    await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-    await settle();
-    check('a save the server refused: Submit again resends the same sitting without asking the checker again', checks === 1 && /Mastery|passed|score/i.test(m.host.textContent) && !/were not saved/.test(m.host.textContent),
-        `checker asked ${checks} times; ${m.host.textContent.slice(0, 200)}`);
-    m.done();
+    check('...and the result is shown', c.s.sent.length === 3 && /Mastery check passed/.test(c.text()) && c.same(), `${c.said()} :: ${c.text().slice(0, 200)}`);
+    c.m.done();
 }
 {
-    // A save that got no answer may be stored under its attempt id; a refusal
-    // after it must not let a fresh grading go out under that same id.
-    fresh();
-    const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `a200000${i}-0000-4000-8000-000000000000` }))
-        .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: 'a2000003-0000-4000-8000-000000000000' }]);
-    let checks = 0;
-    const saves = ['lost', 'refused', 'ok'];
-    const sent = [];
-    reset('up', {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/ai/check-answer': () => { checks++; return json({ correct: checks === 1, explanation: 'Fine.' }); },
-        '/api/projects/1/mastery/mastery-check': (init) => {
-            sent.push(JSON.parse(init.body));
-            const how = saves.shift();
-            if (how === 'lost') throw new TypeError('Failed to fetch');
-            if (how === 'refused') return json({ error: 'database is locked' }, 500);
-            return json({ passed: true, pass_threshold: 0.8, completed: true });
-        },
+    // The computer is there and cannot write. That is no word on the check: it
+    // is kept, and said to wait for a computer that can save it, not to be
+    // switched on.
+    let locked = true;
+    const c = await sitting('a00', () => (locked ? json({ error: 'database is locked' }, 500) : passed()));
+    check('a save that failed on the computer is kept too', KEPT.test(c.text()) && /when the app is open and your computer can save it/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    locked = false;
+    await c.comeBack();
+    check('...and sent when it can, the same sitting', /Mastery check passed/.test(c.text()) && c.same(), `${c.said()} :: ${c.text().slice(0, 200)}`);
+    c.m.done();
+}
+{
+    // The server REFUSED it: the message says so, nothing is kept, and Submit
+    // again resends the same sitting under its id, never a regrade (#476's
+    // rule: a fresh grading could score differently from what was sent).
+    const c = await sitting('a10', (_, n) => (n === 1 ? json({ error: 'Not found' }, 404) : passed()));
+    check('a save the server refused says so, and nothing is said to be kept', /weren't saved/.test(c.text()) && !KEPT.test(c.text()) && c.s.sent.length === 1, `sent=${c.s.sent.length}; ${c.text().slice(0, 300)}`);
+    check('...the answers are there to change, with Submit', c.field()?.disabled === false && !buttons(c.m.host, 'Submit mastery check')[0]?.disabled);
+    await c.submit();
+    check('...Submit again resends the same sitting without asking the checker again', c.s.sent.length === 2 && c.same() && /Mastery check passed/.test(c.text()), `${c.said()} :: ${c.text().slice(0, 200)}`);
+    c.m.done();
+}
+{
+    // Kept, then refused when it was sent later: it is never said to be not
+    // saved while nobody knows, and is once the server has said it. What the
+    // first sends came to is in that word: one it had would be in its reply.
+    let how = 'lost';
+    const c = await sitting('a20', () => {
+        if (how === 'lost') throw new TypeError('Failed to fetch');
+        return how === 'refused' ? json({ error: 'Not found' }, 404) : passed();
     });
-    const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
+    check('fixture: the check waits, and is not said to be not saved', KEPT.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    how = 'refused';
+    await c.comeBack();
     await settle();
-    for (let i = 0; i < 3; i++) {
-        act(() => { buttons(m.host, '4')[0]?.click(); });
-        act(() => { buttons(m.host, 'Next')[0]?.click(); });
-    }
-    const box = m.host.querySelector('textarea');
-    if (box) act(() => typeInto(box, RIGHT));
-    let afterRefused = null;
-    for (let n = 0; n < 3; n++) {
-        await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
-        await settle();
-        if (n === 1) afterRefused = { note: m.host.querySelector('[data-unchecked-note]')?.textContent || '', text: m.host.textContent };
-    }
-    // The first send may be stored, so the refused retry cannot say "not saved".
-    check('a refused retry after an unconfirmed save still says the save could not be confirmed, never "not saved"',
-        /Couldn't confirm that your answers were saved/.test(afterRefused?.note || '') && !/were not saved/.test(afterRefused?.text || ''),
-        `note: ${JSON.stringify(afterRefused?.note)}`);
-    check('lost save, then a refused one, then sent: one grading, one id, one score throughout',
-        sent.length === 3 && checks === 1 && new Set(sent.map(s => `${s.attemptId} ${s.score}`)).size === 1,
-        `checks=${checks}; ${sent.map(s => `${s.attemptId} ${s.score}/${s.total}`).join(', ')}`);
-    m.done();
+    check('...refused when it is sent: said, the answers open again', /weren't saved/.test(c.text()) && !KEPT.test(c.text()) && c.field()?.disabled === false, c.text().slice(-400));
+    how = 'ok';
+    await c.submit();
+    check('lost, then refused, then sent: one marking, one id, one score throughout', /Mastery check passed/.test(c.text()) && c.same(), `${c.said()} :: ${c.text().slice(0, 200)}`);
+    c.m.done();
 }
 {
     // The open answer's check timed out with the computer there.
@@ -884,7 +1112,7 @@ for (const [how, broken] of [
     const text = m.host.textContent;
     check('a mastery check whose open answer timed out on a computer that is there: nothing submitted, it says it took too long',
         sent.length === 0 && /took too long/.test(m.host.querySelector('[data-unchecked-note]')?.textContent ?? '')
-            && !/were not saved/.test(text) && !/Mastery check passed|Not yet mastered/.test(text),
+            && !/weren't saved|were not saved/.test(text) && !/Mastery check passed|Not yet mastered/.test(text),
         `sent=${sent.length}; ${text.slice(0, 300)}`);
     m.done();
 }
@@ -1056,7 +1284,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         return { ...g, w, el: w.document.getElementById('root'), flush, toasts: () => g.useStore.getState().toasts.map(t => t.message), close: () => w.close() };
     };
     const gone = () => { throw new TypeError('Failed to fetch'); };
-    const broken = (path) => path === '/api/build' ? json({ build: 'x' }) : json({ error: 'database is locked' }, 500);
+    const broken = (path) => path === '/api/build' ? json({ build: 'x' }) : json({ error: 'The library is being restored' }, 500);
 
     {
         const p = storePage(gone);
@@ -1079,7 +1307,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         const p = storePage(broken);
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
-        check('a course-list load the server refused still says so', p.toasts().includes('Failed to load courses'), p.toasts().join(' | ') || 'no toast');
+        check('a course-list load the server refused still says so', p.toasts().includes("Couldn't load your courses"), p.toasts().join(' | ') || 'no toast');
         p.close();
     }
     {
@@ -1111,7 +1339,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.flush();
         const failed = p.el.querySelector('[data-load-failed]');
         check('a course list the server refused, Projects page open: said once on the page with its reason, no toast',
-            !!failed && /database is locked/.test(failed.textContent) && !/loads by itself/.test(failed.textContent) && p.toasts().length === 0,
+            !!failed && /The library is being restored/.test(failed.textContent) && !/loads by itself/.test(failed.textContent) && p.toasts().length === 0,
             `${failed ? failed.textContent : 'no state'}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
@@ -1177,7 +1405,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
     {
         // A refusal from the server is never held.
         const p = storePage(broken);
-        p.useStore.getState().addToast('error', 'Could not clear the log', 'database is locked');
+        p.useStore.getState().addToast('error', 'Could not clear the log', 'The library is being restored');
         check('control: a server refusal toasts at once', p.toasts().includes('Could not clear the log'), p.toasts().join(' | ') || 'none');
         p.close();
     }
@@ -1191,9 +1419,9 @@ console.log('--- loads and the Projects page with the computer gone ---');
             p.show(el, p.createElement(p.LoadFailed, { title: "Couldn't load the atlas", waiting: 'Waiting for the atlas', error, onRetry: () => { }, ...extra }));
             return el;
         };
-        const refused = at(Object.assign(new Error('database is locked'), { status: 500 }));
+        const refused = at(Object.assign(new Error('The library is being restored'), { status: 500 }));
         check('LoadFailed, server refused: the heading and the server\'s reason, one Try again',
-            /Couldn't load the atlas/.test(refused.textContent) && /database is locked/.test(refused.textContent)
+            /Couldn't load the atlas/.test(refused.textContent) && /The library is being restored/.test(refused.textContent)
             && [...refused.querySelectorAll('button')].filter(b => /Try again/.test(b.textContent)).length === 1, refused.textContent);
         const raw = at(new TypeError('Failed to fetch'));
         check('LoadFailed never shows the browser\'s own words', !/Failed to fetch/.test(raw.textContent), raw.textContent);
@@ -1297,7 +1525,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let presses = 0;
         p.show(p.el, p.createElement(p.StrictMode, null, p.createElement(p.LoadFailed, {
             title: "Couldn't load the atlas", waiting: 'Waiting for the atlas',
-            error: Object.assign(new Error('database is locked'), { status: 500 }), onRetry: async () => { presses++; },
+            error: Object.assign(new Error('The library is being restored'), { status: 500 }), onRetry: async () => { presses++; },
         })));
         const button = () => [...p.el.querySelectorAll('button')].find(b => /Try again/.test(b.textContent));
         await p.act(async () => { button()?.click(); });
@@ -1382,7 +1610,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let back = false;
         const p = storePage((path) => {
             if (!back) gone();
-            if (path === '/api/projects') return how === 'is refused' ? json({ error: 'database is locked' }, 500) : new Promise(() => { });
+            if (path === '/api/projects') return how === 'is refused' ? json({ error: 'The library is being restored' }, 500) : new Promise(() => { });
             return json({});
         });
         p.useStore.setState({ projects: [], _navigate: () => { } });
@@ -1405,7 +1633,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let lists = 0;
         const p = storePage((path) => {
             if (!back) gone();
-            if (path === '/api/projects') return ++lists === 1 ? json([COURSE]) : json({ error: 'database is locked' }, 500);
+            if (path === '/api/projects') return ++lists === 1 ? json([COURSE]) : json({ error: 'The library is being restored' }, 500);
             return json({});
         });
         p.useStore.setState({ projects: [], _navigate: () => { } });

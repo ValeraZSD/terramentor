@@ -3,7 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import ActionLine from '../ui/ActionLine';
+import { useServerDown } from '../../hooks/useServerDown';
 import type { FeedRevisitCard } from '../../types';
+import { failureReason, lessonFailureFacts } from '../../utils/failureCause';
+import { LessonFailureActions } from './LessonPending';
 
 /**
  * Under a finished or skipped topic's kept lesson: practise from the topic's
@@ -22,6 +25,8 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
     // The topic's questions already drawn onto the page by Practice.
     const drawn = useStore(s => s.feedCards.filter(c => c.kind === 'question' && c.nodeId === card.nodeId && c.practice).length);
     const morePractice = card.practice > drawn;
+    const down = useServerDown();
+    const away = down || !!card.needsComputer;
     const writeLabel = card.saved > 0 ? t("Write a new version") : t("Write the lesson");
 
     return (
@@ -47,7 +52,7 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                 <Button
                     icon={<PenLine className="w-4 h-4" aria-hidden="true" />}
                     busy={card.writing}
-                    disabled={!card.canWrite}
+                    disabled={!card.canWrite || away}
                     onClick={() => void writeTopicLesson(card.nodeId)}
                 >
                     {writeLabel}
@@ -60,8 +65,16 @@ export default function RevisitCard({ card }: { card: FeedRevisitCard }) {
                         : t("Writing the lesson")}
                 </p>
             ) : card.failed ? (
-                <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
-                    {t("Could not write it")}
+                <>
+                    <p role="status" className="text-sm text-slate-600 dark:text-slate-300">
+                        {t("This topic's lesson couldn't be written.")}{card.write?.reason ? ` ${failureReason(lessonFailureFacts(card.write), t)}` : ''}
+                    </p>
+                    {/* The press to try again is the one above. */}
+                    {card.write && <div className="flex flex-wrap gap-2 empty:hidden"><LessonFailureActions write={card.write} filled={false} /></div>}
+                </>
+            ) : away ? (
+                <p className="text-sm text-secondary">
+                    {t("A lesson can be written once your computer can be reached.")}
                 </p>
             ) : !card.canWrite && (
                 <p className="text-sm text-slate-600 dark:text-slate-300">

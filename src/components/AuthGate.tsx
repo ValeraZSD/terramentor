@@ -223,7 +223,7 @@ function RemoteSetup() {
                         connect again from the icon: put it there first. */}
                     {homeScreenFirst && (
                         <Way icon={<Share className="w-5 h-5" aria-hidden="true" />} title={t("First, add it to the Home Screen")}>
-                            {t("Tap Share (the square with an arrow), then Add to Home Screen. Open the new Terramentor icon and connect it from there with the step below.")}
+                            {t("Tap Share (the square with an arrow). If you don't see it, first open the menu next to the address. Then tap Add to Home Screen, open the new Terramentor icon and connect it from there with the step below.")}
                         </Way>
                     )}
                     <Way icon={<QrCode className="w-5 h-5" aria-hidden="true" />} title={t("At the computer")}>
@@ -322,7 +322,7 @@ function SetupCodeForm({ recheckRef }: { recheckRef: RecheckRef }) {
         try {
             await setupFromRemote(password, code);
         } catch (err: any) {
-            setError(failureText(err, t("Failed to set password.")));
+            setError(failureText(err, t("Your password wasn't saved. Try again.")));
             // A password may have been set from elsewhere meanwhile.
             void recheckRef.current();
         } finally {

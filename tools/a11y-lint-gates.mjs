@@ -73,6 +73,9 @@ const SUPPRESSED = {
     'src/components/settings/BackgroundEditor.tsx': {
         'jsx-a11y/no-noninteractive-element-interactions': 'the editor\'s keyboard shortcuts belong to the whole dialog, not to one control in it',
     },
+    'src/components/covers/CoverEditor.tsx': {
+        'jsx-a11y/no-noninteractive-element-interactions': 'Undo\'s shortcut takes back the last change to the picture from anywhere in the editor, not from one control in it',
+    },
     'src/components/feed/FlashcardFeedCard.tsx': {
         'jsx-a11y/click-events-have-key-events': 'the plate turns on a click for the pointer; Reveal answer is the control',
         'jsx-a11y/no-static-element-interactions': 'the plate is content, not a control; Reveal answer is the control',

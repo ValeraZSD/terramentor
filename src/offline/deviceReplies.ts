@@ -10,19 +10,22 @@
 import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
 import { coursesOpen, fromCopy, listKnown } from './courses';
-import { isRead } from './engine/reads.js';
-import { asResponse, askDevice, type DeviceReply, type DeviceRequest } from './engineClient';
+import { isRead, NUMBERED_FROM, paramsOf } from './engine/reads.js';
+import { asResponse, askDevice, type DeviceRequest } from './engineClient';
+import { ONLY_HERE } from './fromDevice';
 
 const SILENCE_MS = 2_500;
 /** What was asked before may still be answered this long after the computer is back. */
 const LATE_MS = 1_000;
+/** A phone that has just woken may be this long about its disk. */
+const LIST_LATE_MS = 30_000;
 const after = <T>(ms: number, value: T): Promise<T> => new Promise(ok => setTimeout(() => ok(value), ms));
 
-/** What this device says, or null as soon as the computer is back. */
-const unlessBack = (request: DeviceRequest) => new Promise<DeviceReply | null>((ok) => {
-    const done = (reply: DeviceReply | null) => { stop(); ok(reply); };
+/** What this device comes to, or null as soon as the computer is back. */
+const unlessBack = <T>(work: Promise<T>) => new Promise<T | null>((ok) => {
+    const done = (it: T | null) => { stop(); ok(it); };
     const stop = onServerReachChange(() => { if (!serverDown()) done(null); });
-    void askDevice(request).then(done);
+    void work.then(done);
 });
 
 /** What ends a request: its caller, or this page. */
@@ -33,9 +36,22 @@ function endedWith(caller: AbortSignal | null | undefined): AbortController {
     return ends;
 }
 
+function readOf(url: string, headers: Headers): DeviceRequest {
+    const zone = headers.get('X-Time-Zone');
+    return { method: 'GET', url, headers: zone ? { 'X-Time-Zone': zone } : {} };
+}
+
+/**
+ * A check handed in here, opened from the day's list by the number it has here.
+ * The computer has it under another, so it is never asked: the list is read
+ * again when the learner goes back to it.
+ */
+const isMadeHere = (path: string) => Number(paramsOf('/api/today/sittings/:evidenceId', path)?.evidenceId) > NUMBERED_FROM;
+const madeHere = async (url: string, headers: Headers) =>
+    asResponse(await askDevice(readOf(url, headers)) ?? { status: 404, headers: { 'Content-Type': 'application/json' }, text: '{"error":"Not found"}' }, ONLY_HERE);
+
 async function reply(url: string, init: RequestInit & { headers: Headers }, network: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
-    const zone = init.headers.get('X-Time-Zone');
-    const request: DeviceRequest = { method: 'GET', url, headers: zone ? { 'X-Time-Zone': zone } : {} };
+    const request = readOf(url, init.headers);
     const caller = init.signal;
     const asked = endedWith(caller);
 
@@ -51,7 +67,7 @@ async function reply(url: string, init: RequestInit & { headers: Headers }, netw
         if (!gone || caller?.aborted) return sent;
         noteSilence();
     }
-    const here = await unlessBack(request);
+    const here = await unlessBack(askDevice(request));
     if (here) {
         // A request nobody waits for would hold one of the few connections a browser opens.
         asked.abort();
@@ -68,16 +84,23 @@ async function reply(url: string, init: RequestInit & { headers: Headers }, netw
     return network(endedWith(caller).signal);
 }
 
-// A kept page asks at once, and what it can open is known for sure a moment later.
-let known: Promise<void> | null = fromCopy ? listKnown().then(() => {
+// A kept page asks at once, and what it can open is known for sure a moment
+// later. On a slow phone it is more than a moment: its screens load until then,
+// for nothing would ask again on a page that had said it has no course.
+let known: Promise<void> | null = fromCopy ? (async () => {
+    const sure = await listKnown();
+    if (coursesOpen() || !sure) {
+        noteSilence();
+        void confirmUnreachable();
+    }
+    if (!coursesOpen() && !sure) await unlessBack(listKnown(LIST_LATE_MS));
     known = null;
-    if (!coursesOpen()) return;
-    noteSilence();
-    void confirmUnreachable();
-}) : null;
+})() : null;
 
 setDeviceReplies((url, init, network) => {
-    if (!/^GET$/i.test(init.method ?? 'GET') || !isRead(new URL(url, window.location.origin).pathname)) return null;
+    const path = new URL(url, window.location.origin).pathname;
+    if (!/^GET$/i.test(init.method ?? 'GET') || !isRead(path)) return null;
+    if (isMadeHere(path)) return madeHere(url, init.headers);
     if (known) return known.then(() => (coursesOpen() ? reply(url, init, network) : network()));
     return coursesOpen() ? reply(url, init, network) : null;
 });

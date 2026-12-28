@@ -18,9 +18,10 @@ import { noteSource } from './offline/fromDevice';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import type { Cover, FoundLabel, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -128,10 +129,11 @@ function apiFetch(url: string, init: RequestInit & { own?: boolean } = {}, backg
 }
 
 /**
- * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself.
+ * `seen`: called with the head of the server's reply, whatever its status and before its body. `read`: what is made of the body, JSON by itself;
+ * `alive`, called with each piece of a long one, starts the wait for the timeout again.
  * `own`: only the computer's word will do, not that of a course kept on this device.
  */
-type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response) => Promise<unknown>; own?: boolean };
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void; read?: (res: Response, alive: () => void) => Promise<unknown>; own?: boolean };
 
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
@@ -142,12 +144,12 @@ function request<T>(url: string, options?: RequestOptions): Promise<T> {
 async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    let timeoutId = setTimeout(() => controller.abort(), timeout);
+    const alive = () => { clearTimeout(timeoutId); timeoutId = setTimeout(() => controller.abort(), timeout); };
 
     const userSignal = options?.signal;
-    if (userSignal) {
-        userSignal.addEventListener('abort', () => controller.abort(), { once: true });
-    }
+    if (userSignal?.aborted) controller.abort();
+    userSignal?.addEventListener('abort', () => controller.abort(), { once: true });
 
     try {
         let res: Response;
@@ -201,7 +203,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
 
         let body: T;
         try {
-            body = await (options?.read ? options.read(res) as Promise<T> : res.json());
+            body = await (options?.read ? options.read(res, alive) as Promise<T> : res.json());
         } catch (err) {
             // The headers came, the body did not: our own timeout ran out
             // while it streamed (the probe decides, as above), or the
@@ -214,7 +216,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             }
             throw err;
         }
-        noteEvidenceWrite(url, options?.method);
+        noteEvidenceWrite(url, options);
         // Back while this device's reply was being read: no screen would ask the computer any more.
         if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
@@ -229,13 +231,15 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
  * answer given beside it shows without reopening the topic. A placement
  * probe's finish applies its seeds and a DELETE of the placement withdraws them.
  */
-const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
+const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|covered-pictures\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
+/** The event's detail, where this page wrote it: what was sent, and where. */
+export interface EvidenceWrite { path: string; body?: unknown }
 
 /** After a successful write: tell the evidence readers if it was evidence. */
-function noteEvidenceWrite(url: string, method?: string) {
-    const m = method?.toUpperCase();
-    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+function noteEvidenceWrite(url: string, options?: RequestInit) {
+    const m = options?.method?.toUpperCase();
+    if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new CustomEvent<EvidenceWrite>(EVIDENCE_CHANGED, { detail: { path: url, body: options?.body } }));
 }
 
 /** How far a quiz being written and checked is, in questions. */
@@ -259,6 +263,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;
@@ -590,6 +596,8 @@ export interface AIProjectProgress {
 
     // Delta event fields
     categories?: Array<{ index: number; title: string; description: string }>;
+    /** Comes with `categories` or `topics`: parts of the files the goal did not ask for. */
+    leftOut?: string[];
     elementIndex?: number;
     // Coordinates of the leaf a `resources_saved` event refers to. The live
     // tree is keyed by these, not by title — two phases may name a topic
@@ -956,6 +964,42 @@ function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
 
+/** What the cover editor saves: the drawing, and what every card of the picture shares. */
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string; /** The one the edit was made on: a save on an older one is refused. */ revision?: string }
+/** A picture with covered parts and the card each part has. */
+export interface CoverSet extends CoverSetEdit {
+    set: string;
+    cardId: number;
+    nodeId: number;
+    projectId: number;
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
+    cards: { id: number; n: number; name: string; reviews: number }[];
+    /** The highest number the picture ever gave a part, removed ones included. */
+    highest: number;
+}
+
+/** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
+export interface FoundPicture {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    /** The archive's name. */
+    source: string;
+    credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
+    /** The topic has cards from it already. */
+    used: boolean;
+}
+
 export const api = {
     /** Selectable study languages. Served from server/language.js so the catalog
      *  is defined once — the gates key off the same list. */
@@ -1016,6 +1060,8 @@ export const api = {
             sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
+            /** The parts of the files the goal leaves out, once planned. */
+            leftOut?: string[] | null;
         }>;
     }>('/ai/creation-status'),
     getProject: (id: number) => request<Project>(`/projects/${id}`),
@@ -1343,8 +1389,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }
@@ -1768,7 +1814,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { id: json.id, questions: json.questions };
         }
@@ -1789,7 +1835,13 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{
+            size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[];
+            /** The smallest check the server judges; an older one does not say. */
+            minQuestions?: number;
+            /** Drawn on this device: so many of the bank only the computer can mark, and they are left out. */
+            needsComputer?: number;
+        }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 
@@ -1977,6 +2029,14 @@ export const api = {
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
+
+    /** Make the deck of a word list the assistant proposed; its task chooses the words. */
+    makeAssistantWordList: (body: {
+        name: string; about: string; count: number; wordLanguage: string; translateTo: string; color: string; source: string;
+    }) => request<{ projectId: number; taskId: string | null; existed: boolean }>('/assistant/word-lists', {
+        method: 'POST',
+        body: JSON.stringify(body),
+    }),
 
     /** Save a file from the chat into the library, with the description the assistant wrote. */
     saveAssistantAttachment: (attachmentId: number, body: {
@@ -2304,7 +2364,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { count: json.count, ids: json.ids };
         }
@@ -2334,6 +2394,45 @@ export const api = {
     resetMasteryParams: () => request<{ ok: boolean }>('/mastery/params', { method: 'DELETE' }),
 
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
+
+    // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
+    /** `attempt` names the picture on the page, so a save sent again makes no second set. */
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number; removedIds?: number[] }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { status: res.status });
+        }
+        return res.json();
+    },
+    findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+    foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
+    foundPicture: async (id: string): Promise<Blob> => {
+        const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
+        if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
+        return res.blob();
+    },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    /** The labels of a picture, found on this machine (server/labelFinder.js). */
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const form = new FormData();
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
+        if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
+        return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already, named by one of them. */
+    savedLabels: (cardId: number, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/${cardId}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
+    getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
+    updateCoverSet: (cardId: number, data: CoverSetEdit) =>
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents
     uploadDocument: (data: { nodeId?: number; projectId?: number; title: string; content: string; fileType?: string }) =>
@@ -2426,6 +2525,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2518,12 +2620,29 @@ export const api = {
             seen: (res) => said(res.headers.get('X-Answer-Outcome')),
             keepalive,
         }),
-    /** A course to keep on this device (src/offline/courses.ts): its text and tag; null when it is still as `tag` says. No screen waits for it. */
-    getCourseCopy: (id: number, tag?: string): Promise<{ text: string; tag: string } | null> =>
-        sendRequest<{ text: string; tag: string }>(`/projects/${id}/offline`, {
+    /**
+     * A course to keep on this device (src/offline/courses.ts): its text, its size in bytes and its tag; null when it is
+     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, 0 to 1.
+     */
+    getCourseCopy: (id: number, tag?: string, { signal, onShare }: { signal?: AbortSignal; onShare?: (share: number) => void } = {}): Promise<{ text: string; size: number; tag: string } | null> =>
+        sendRequest<{ text: string; size: number; tag: string }>(`/projects/${id}/offline`, {
             headers: tag ? { 'If-None-Match': tag } : {},
             timeout: 120_000,
-            read: async (res) => ({ text: await res.text(), tag: res.headers.get('ETag') ?? '' }),
+            signal,
+            read: async (res, alive) => {
+                const whole = Number(res.headers.get('X-Body-Length'));
+                const pieces = res.body!.getReader(), decoder = new TextDecoder();
+                let text = '', size = 0;
+                for (;;) {
+                    const { done, value } = await pieces.read();
+                    if (done) break;
+                    alive();
+                    size += value.length;
+                    text += decoder.decode(value, { stream: true });
+                    if (whole > 0) onShare?.(Math.min(size / whole, 1));
+                }
+                return { text: text + decoder.decode(), size, tag: res.headers.get('ETag') ?? '' };
+            },
         }).catch((err) => { if (err?.status === 304) return null; throw err; }),
     /** The build on the server's disk, and which late answers it can date. */
     getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
@@ -2731,6 +2850,10 @@ export const api = {
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
 
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
+
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
     // the learner said they do not know, and `text` is empty).
@@ -2793,7 +2916,7 @@ export const api = {
             throw new Error(msg);
         }
         const graded = await res.json();
-        noteEvidenceWrite(`/paper/${feedItemId}/grade`, 'POST');
+        noteEvidenceWrite(`/paper/${feedItemId}/grade`, { method: 'POST' });
         return graded;
     },
 

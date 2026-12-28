@@ -1,8 +1,6 @@
 // tools/assistant-drawer-gates.mjs — the assistant drawer at the edges of a turn.
 //
-// Run:  node tools/assistant-drawer-gates.mjs                (the working tree)
-//       node tools/assistant-drawer-gates.mjs --base <rev>   (AssistantDrawer.tsx as it is at
-//                                                            <rev>, to watch the cases fail)
+// Run:  node tools/assistant-drawer-gates.mjs
 //
 // The REAL drawer and store are bundled into jsdom; `fetch` answers only when the gate says
 // so, and a stream is a ReadableStream the gate writes frames into. Cases:
@@ -23,13 +21,11 @@
 //   9. one the learner asked in search is sent once, by itself, and never late, twice, or
 //      together with something they were still writing.
 //  10. what a talk could not save is said once it is over, in the panel or, with the panel
-//      closed, under the page's header, with a press that copies those words.
-//  11. a change the tutor prepared in a talk is said under the header while nobody has seen it,
+//      closed, at the talk's floating control, with a press that copies those words.
+//  11. a change the tutor prepared in a talk is said at that control while nobody has seen it,
 //      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { questionHash } from '../src/utils/questionHash.ts';
 
@@ -39,7 +35,6 @@ const { JSDOM } = require('jsdom');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const BASE = process.argv.includes('--base') ? process.argv[process.argv.indexOf('--base') + 1] : null;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -48,25 +43,15 @@ const check = (label, cond, extra = '') => {
 };
 const section = (s) => console.log(`\n${s}`);
 
-const baseFiles = {
-    name: 'base-files',
-    setup(build) {
-        if (!BASE) return;
-        build.onLoad({ filter: /[\\/]src[\\/]components[\\/]AssistantDrawer\.tsx$/ }, () => ({
-            contents: execFileSync('git', ['show', `${BASE}:src/components/AssistantDrawer.tsx`], { cwd: root, encoding: 'utf8' }),
-            loader: 'tsx',
-        }));
-    },
-};
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
-            import * as talk from './src/components/talk/talk'; import TalkLine, { TalkLineOverPage } from './src/components/talk/TalkLine'; import { useInertPage } from './src/hooks/useInertPage'; import TalkGuide from './src/components/talk/TalkGuide';
+            import * as talk from './src/components/talk/talk'; import TalkFloat from './src/components/talk/TalkFloat'; import { placeAt, spotAt } from './src/components/talk/floatPlace'; import { useInertPage } from './src/hooks/useInertPage'; import { useDialogFocus } from './src/hooks/useDialogFocus'; import TalkGuide from './src/components/talk/TalkGuide';
             import { MemoryRouter } from 'react-router-dom';
-            import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
+            import { createElement, act, useRef } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
                 const root = createRoot(el);
                 act(() => root.render(drawer(props)));
@@ -79,21 +64,29 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            const mountTalk = (el, Part = TalkLine) => {
+            const mountTalk = (el, Part = TalkFloat) => {
                 const root = createRoot(el);
                 act(() => root.render(createElement(MemoryRouter, null, createElement(Part))));
                 return root;
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, Review: () => { useInertPage(true); return createElement(TalkLineOverPage, { canOpen: false }); } };`,
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, placeAt, spotAt,
+                /** A card review, which has no Escape, and a dialog: each over the page and the assistant, with one button. */
+                Review: () => { const ref = useRef(null); useInertPage(true); useDialogFocus(true, ref); return createElement('div', { ref, tabIndex: -1, 'data-owns-keyboard': '' }, createElement('button', null, 'Flip')); },
+                Dialog: () => { const ref = useRef(null); useDialogFocus(true, ref, { onEscape: () => { window.__escaped = true; } }); return createElement('div', { ref, tabIndex: -1, role: 'dialog', 'aria-modal': 'true' }, createElement('button', null, 'First'), createElement('button', null, 'Last')); } };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' },
     loader: { '.css': 'empty', '.svg': 'dataurl' },
-    plugins: [baseFiles],
 })).outputFiles[0].text;
 
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+/** The talk's control, and the box `sel` in its panel, which a press opens. */
+const control = (p) => p.w.document.querySelector('[data-talk-way]');
+const inPanel = (p, sel) => {
+    if (control(p)?.getAttribute('aria-expanded') === 'false') p.w.__gate.act(() => control(p).click());
+    return [...p.w.document.querySelectorAll(sel)].find(el => !el.closest('#root')) ?? null;
+};
 const encoder = new TextEncoder();
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const conv = (id, title) => ({ id, title, created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z', message_count: 2 });
@@ -1628,7 +1621,7 @@ function heldFonts(p) {
     Object.defineProperty(p.w.document, 'fonts', { value: { load: () => held }, configurable: true });
     return async () => { await p.act(async () => { release([]); await settle(); }); };
 }
-if (!BASE) {
+{
     section('the assistant over a page, opened before its code is here');
     const p = page();
     const arrive = heldFonts(p);
@@ -1656,7 +1649,7 @@ if (!BASE) {
     check('closed, focus is back on the button that opened it', p.w.document.activeElement === opener, p.w.document.activeElement?.outerHTML.slice(0, 80));
     o.close(); p.close();
 }
-if (!BASE) {
+{
     section('a question asked before the assistant is here is neither lost nor sent late');
     const Q = 'why does ice float?';
     const store = (p, f) => p.act(async () => { f(p.useStore.getState()); await settle(); });
@@ -1681,7 +1674,7 @@ if (!BASE) {
         o.close(); p.close();
     }
 }
-if (!BASE) {
+{
     section('a dialog pressed before its code is here says so and can be taken back');
     const p = page();
     const arrive = heldFonts(p);
@@ -1703,7 +1696,7 @@ if (!BASE) {
     await arrive();
     p.close();
 }
-if (!BASE) {
+{
     section('a selection made before Explain is here is not lost');
     const p = page();
     const arrive = heldFonts(p);
@@ -1724,7 +1717,7 @@ if (!BASE) {
 
 section('the words a talk could not save');
 {
-    // The real panel, and the line under the page's header beside it.
+    // The real panel, and the talk's control over the page beside it.
     const p = page();
     const { useTalk, mountTalk } = p.w.__gate;
     const copied = [];
@@ -1733,7 +1726,7 @@ section('the words a talk could not save');
     const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
     const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text, talk: 't1', sure: true });
     const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
-    const line = () => header.querySelector('[data-talk-line="lost"]');
+    const line = () => inPanel(p, '[data-lost-words]');
     const panel = () => p.w.document.querySelector('#root [data-lost-words]');
     const notice = () => p.w.document.querySelector('#root [data-talk-notice]');
     const tick = () => notice()?.querySelector('.lucide-circle-check, .lucide-circle-check-big');
@@ -1758,14 +1751,15 @@ section('the words a talk could not save');
     await p.fire(notice().querySelector('[aria-label="Dismiss"]'), 'click');
     check('putting the cost away leaves the warning', !notice() && !!panel());
     await open(false);
-    check('with the panel closed, the line under the header says it', !!line());
+    check('with it closed a screen reader hears of them, before anything is pressed', /last words could not be saved/.test(p.w.document.querySelector('[data-talk-said]').textContent) && /last words could not be saved/.test(control(p).getAttribute('aria-label')), control(p)?.outerHTML.slice(0, 300));
+    check('with the assistant closed, its control says it', !!line());
     const copy = () => [...line().querySelectorAll('button')].find(b => /^Cop(y|ied)$/.test(b.textContent));
     check('...and which words', line().textContent.includes('Why green?'), line().textContent);
     await p.fire(copy(), 'click');
     check('its press says that it copied', copy()?.textContent === 'Copied', copy()?.textContent);
     check('...and all the words that were lost', copied[0] === 'You said: Why green?\n\nAssistant said: Chlorophyll.', JSON.stringify(copied));
     await set({ phase: 'live' });
-    check('a talk that runs takes no line of the page: the assistant\'s button shows it', !line() && !header.querySelector('[data-talk-line]'));
+    check('a talk that runs shows its control and says nothing of the words yet', !!control(p) && !line());
     const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
     const goes = said();
     await set({ speaking: true });
@@ -1827,8 +1821,8 @@ section('a change the tutor prepared, with the assistant closed');
     const frame = () => p.act(async () => { await new Promise(r => setTimeout(r, 40)); await settle(); });
     const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); await frame(); };
     const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
-    const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
-    const press = (name, at) => [...line(at).querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
+    const line = () => inPanel(p, '[data-talk-line="prepared"]');
+    const press = (name) => [...line().querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
     const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
     const card = 'It is on your screen.\n\n```card\ntopic: 1:12\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
     const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); await frame(); };
@@ -1860,16 +1854,16 @@ section('a change the tutor prepared, with the assistant closed');
     check('more than one is counted', /: 2\. Nothing changes until you confirm them/.test(line()?.textContent ?? ''), line()?.textContent);
     await set({ prepared: B7 });
     await set({ phase: 'paused', why: 'quiet' });
-    check('a talk that paused by itself is said in the same line', /nobody spoke/.test(line()?.textContent ?? ''), line()?.textContent);
-    check('...who also hears that the talk paused meanwhile', /Nothing changes until/.test(said()) && /nobody spoke/.test(said()), said());
+    check('a talk that paused by itself is said beside it', /nobody spoke/.test(line()?.parentElement.textContent ?? ''), line()?.parentElement.textContent);
+    check('a screen reader also hears that the talk paused meanwhile', /Nothing changes until/.test(said()) && /nobody spoke/.test(said()), said());
     await set({ phase: 'live', why: '' });
     // A card review lies over the assistant too: opening it would show nothing.
     const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
     let review = null;
     await p.act(async () => { review = mountTalk(cover, p.w.__gate.Review); await settle(); });
-    check('over a card review it is said without a press that would show nothing', !!line(cover) && !press('Show', cover) && !!press('Dismiss', cover), line(cover)?.textContent);
+    check('over a card review it is said without a press that would show nothing', !!line() && !press('Show') && !!press('Dismiss'), line()?.textContent);
     await open(true); await read();
-    check('...and an assistant open under the review has not shown it', !!line(cover) && useTalk.getState().prepared.length === 1);
+    check('...and an assistant open under the review has not shown it', !!line() && useTalk.getState().prepared.length === 1);
     await p.act(async () => { review.unmount(); await settle(); });
     await frame();
     check('seen in the open assistant, it is not said any more', !line() && useTalk.getState().prepared.length === 0 && p.text().includes('It is on your screen.'), p.text().slice(-300));
@@ -2037,6 +2031,11 @@ section('a change the tutor prepared, with the assistant closed');
     await grow(2050);
     check('...it is said to a screen reader, whose log is silent', /Nothing changes until you confirm it/.test(said()), said());
     check('a change that comes while the reader is further up moves nobody, nor does the end of the talk', during.join() === '300,64' && log.scrollTop === 300 && left() === '64', [during, log.scrollTop, left()]);
+    // A photo opened from the log, and closed.
+    let photo = null;
+    await p.act(async () => { photo = mountTalk(p.w.document.body.appendChild(p.w.document.createElement('div')), p.w.__gate.Dialog); await settle(); });
+    await p.act(async () => { photo.unmount(); await settle(); }); await frame();
+    check('...nor does a dialog opened over the log and closed again', log.scrollTop === 300 && left() === '64', [log.scrollTop, left()]);
     await scrollTo(1500);
     check('...and is seen once they scroll to it', left() === '', left());
 
@@ -2062,7 +2061,7 @@ section('a change the tutor prepared, with the assistant closed');
     check('a change that is no longer in its conversation is let go', left() === '', left());
 
     // Two came while something lay over the open conversation, its reader at the end of the talk: the first is
-    // brought up, also when the second stood in view at the log's end before that.
+    // brought up, also when the second stood in view at the log's end before that and a frame is drawn before the log moves.
     const TWO = [{ id: 61, in: 9, n: 1 }, { id: 64, in: 9, n: 1 }];
     const under9 = async (then) => {
         let lid = null;
@@ -2076,14 +2075,14 @@ section('a change the tutor prepared, with the assistant closed');
     await set({ phase: 'idle', over: null });
     await nine({ 61: 400, 64: 1500 });
     await grow(2000);
-    await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; });
+    const drawn = p.w.requestAnimationFrame; await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; p.w.requestAnimationFrame = (f) => setImmediate(f, 0); });
     await grow(2050);
     check('of two that waited under a card review the first is brought up, and the second still waits', log.scrollTop === 400 && left() === '64', [log.scrollTop, left()]);
 
     // A page that is not looked at draws no frames: what comes then has not been seen.
     await set({ prepared: [] });
     await scrollTo(1500);
-    const draws = p.w.requestAnimationFrame;
+    const draws = p.w.requestAnimationFrame = drawn;
     const waiting = [];
     p.w.requestAnimationFrame = (f) => waiting.push(f);
     await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
@@ -2122,7 +2121,7 @@ section('a change the tutor prepared, with the assistant closed');
     await open(false);
     await set({ prepared: B7, showPrepared: false });
     await p.act(async () => { useTalk.setState({ showPrepared: true }); p.useStore.setState({ assistantOpen: true }); await settle(); });
-    check('until the assistant can show it, its line stays, without a second Show', !!line() && !press('Show'), line()?.textContent);
+    check('until the assistant can show it, it still waits, and says so', useTalk.getState().prepared.length === 1 && !!line() && !press('Show'), line()?.textContent);
     await p.show(true); await read();
     check('...and goes once it is there', !line() && p.text().includes('It is on your screen.'), [useTalk.getState().prepared, p.text().slice(-200)]);
 
@@ -2146,7 +2145,7 @@ section('a change the tutor prepared, with the assistant closed');
     await p.fire(press('Dismiss'), 'click');
     await p.act(async () => { await new Promise(r => setTimeout(r, 60)); });
     check('the keyboard goes on at the assistant\'s own button', p.w.document.activeElement === assistant, p.w.document.activeElement?.outerHTML.slice(0, 200));
-    check('Dismiss puts the line away', !line() && useTalk.getState().prepared.length === 0);
+    check('Dismiss puts it away, and the control with it', !line() && useTalk.getState().prepared.length === 0);
 
     // An answer that is only the change: no empty words around it, in the talk's log or above the next question.
     await open(true);
@@ -2165,6 +2164,124 @@ section('an answer that is only a setting to change');
     p.close();
 }
 
+section('the talk has one control, over every screen');
+{
+    const p = page();
+    const { useTalk, mountTalk, placeAt, spotAt, Dialog, act } = p.w.__gate;
+    const doc = p.w.document;
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const app = (s) => p.act(async () => { p.useStore.setState(s); await settle(); });
+    const slot = () => doc.body.appendChild(doc.createElement('div'));
+    const bounds = { left: 0, top: 40, right: 400, bottom: 740 };
+    const spot = { x: 1, y: 0.5 };
+    const at = (s, rtl) => { const r = placeAt(s, 44, bounds, rtl); return [r.left, r.top].map(Math.round).join(); };
+    check('it stands at the end edge, in either direction of reading', at(spot, false) === '348,368' && at(spot, true) === '8,368', [at(spot, false), at(spot, true)]);
+    const thrown = spotAt(9000, -9000, 44, bounds, false, spot);
+    check('dragged past the edge it stays whole on the screen, and where it was put is kept', at(thrown, false) === '348,48' && at(spotAt(100, 200, 44, bounds, true, spot), true) === '100,200', at(thrown, false));
+
+    await p.act(async () => { mountTalk(slot()); await settle(); });
+    check('no talk, no control', !control(p));
+    await set({ phase: 'live' });
+    const pointer = (type, x, y, pointerType = 'mouse') => act(() => { const e = new p.w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail: type === 'click' ? 1 : 0 }); Object.assign(e, { pointerId: 1, isPrimary: true, pointerType }); control(p).dispatchEvent(e); });
+    const left = () => Math.round(parseFloat(doc.getElementById('talk-float').style.left));
+    const start = left();
+    pointer('pointerdown', 500, 300); pointer('pointermove', 400, 320); pointer('pointerup', 400, 320);
+    pointer('click', 400, 320);
+    check('a drag moves it, is remembered and opens nothing', left() === start - 100 && control(p).getAttribute('aria-expanded') === 'false' && JSON.parse(p.w.localStorage.getItem('terramentor-talk-place')).x < 1, [start, left()]);
+    await new Promise(r => setTimeout(r, 5));
+    // Lifted before the screen drew the last move.
+    await act(() => { for (const [type, x] of [['pointerdown', 400], ['pointermove', 390], ['pointermove', 380], ['pointerup', 380]]) { const e = new p.w.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 320 }); Object.assign(e, { pointerId: 1, isPrimary: true, pointerType: 'mouse' }); control(p).dispatchEvent(e); } });
+    const kept = JSON.parse(p.w.localStorage.getItem('terramentor-talk-place'));
+    check('...where it was let go, not one move before', Math.round(placeAt(kept, 0, { left: 0, top: 0, right: p.w.innerWidth, bottom: p.w.innerHeight }, false).left) === left(), [kept, left()]);
+    pointer('pointerdown', 380, 320); pointer('pointermove', 400, 320); pointer('pointerup', 400, 320);
+    await new Promise(r => setTimeout(r, 5));
+    pointer('pointerdown', 400, 320); pointer('pointermove', 402, 321); pointer('pointerup', 402, 321); pointer('click', 402, 321);
+    check('a press that slips a little is still a press', control(p).getAttribute('aria-expanded') === 'true' && left() === start - 100);
+    // A finger that slid a little further: its click still comes, in a later task than its lift.
+    pointer('click', 402, 321);
+    pointer('pointerdown', 400, 320, 'touch'); pointer('pointermove', 412, 320, 'touch'); pointer('pointerup', 412, 320, 'touch');
+    await new Promise(r => setTimeout(r, 5));
+    pointer('click', 412, 320, 'touch');
+    check('a finger that moved it a little has not pressed it', control(p).getAttribute('aria-expanded') === 'false' && left() === start - 88, left());
+    pointer('pointerdown', 412, 320); pointer('pointermove', 400, 320); pointer('pointerup', 400, 320);
+    const key = (key, target = control(p), more = {}) => act(() => { target.dispatchEvent(new p.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })); });
+    key('ArrowLeft');
+    check('the arrow keys move it', left() === start - 116, [start, left()]);
+
+    // Resume that the server refused, with the assistant closed.
+    await set({ phase: 'paused', problem: { kind: 'server', text: 'The server is busy.' } });
+    const why = inPanel(p, '[data-talk-problem]');
+    check('why a talk could not go on is in its panel, on the button and said aloud', /server is busy/.test(why?.textContent) && /server is busy/.test(control(p).getAttribute('aria-label')) && /server is busy/.test(doc.querySelector('[data-talk-said]').textContent), why?.outerHTML);
+    await set({ phase: 'live', mic: false, problem: { kind: 'mic-missing' } });
+    check('...and a microphone that was not found can be tried again there', /^Try again$/.test([...inPanel(p, '[data-talk-problem]').querySelectorAll('button')].pop()?.textContent));
+    await set({ mic: true, problem: null });
+    inPanel(p, 'button');
+
+    // A dialog over everything, with two buttons.
+    let dialog = null;
+    const opened = control(p).getAttribute('aria-expanded');
+    await p.act(async () => { dialog = mountTalk(slot(), Dialog); await settle(); });
+    check('a dialog that opens over its panel closes it', opened === 'true' && control(p).getAttribute('aria-expanded') === 'false');
+    const modal = doc.querySelector('[role="dialog"][aria-modal="true"]');
+    const [first, last] = modal.querySelectorAll('button');
+    const owned = () => modal.getAttribute('aria-owns').split(' ').filter(id => doc.getElementById(id)).join();
+    check('a dialog over the page has it for a screen reader too', owned() === 'talk-float', owned());
+    last.focus(); key('Tab', last); const on = doc.activeElement === control(p);
+    key('Tab'); const round = doc.activeElement === first;
+    key('Tab', first, { shiftKey: true });
+    check('Tab goes from the dialog to it and round, both ways', on && round && doc.activeElement === control(p), [on, round, doc.activeElement?.outerHTML.slice(0, 80)]);
+    await app({ assistantOpen: true });
+    check('over a dialog it shows although the assistant is open, and offers no way to what lies under it', !!inPanel(p, '[aria-label="Talk with the tutor"][role="dialog"]') && !p.button(/^Open the talk$/));
+    check('...and has the open panel for a screen reader', owned() === 'talk-float,talk-float-panel', owned());
+    key('Escape', doc.activeElement);
+    check('Escape closes its panel first, then the dialog', control(p).getAttribute('aria-expanded') === 'false' && !p.w.__escaped);
+    await settle(); key('Escape'); check('...which the next one reaches', p.w.__escaped === true);
+    await p.act(async () => { dialog.unmount(); await settle(); });
+    check('it steps aside where the talk is in sight, in the open assistant', !control(p));
+    await app({ assistantOpen: false });
+    const shown = !!control(p);
+    await app({ examFocus: true });
+    check('an exam has no tutor in it', shown && !control(p));
+    await app({ examFocus: false });
+    inPanel(p, 'button');
+    p.button(/^End the talk$/, doc)?.focus();
+    const over = () => ({ phase: 'idle', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 } });
+    await set(over());
+    check('a talk that ended by itself is said at the control, until it is put away', !!inPanel(p, '[aria-label="Dismiss"]') && /another window/.test(control(p).getAttribute('aria-label')));
+    check('...and the keyboard stays in the panel, whose buttons went', doc.activeElement?.id === 'talk-float-panel', doc.activeElement?.outerHTML.slice(0, 120));
+    await p.fire(inPanel(p, '[aria-label="Dismiss"]'), 'click');
+    const away = !control(p);
+    await set(over()); const again = !!control(p);
+    await app({ assistantOpen: true }); await app({ assistantOpen: false });
+    check('...or read in the assistant', away && again && !control(p), [away, again]);
+
+    // The microphone refused while the talk was starting, with the assistant closed.
+    const refused = () => ({ phase: 'idle', over: null, problem: { kind: 'mic-blocked' } });
+    await set({ phase: 'starting', over: null }); await set(refused());
+    check('a talk that could not begin says why at the control and aloud', /microphone is blocked/.test(inPanel(p, '[aria-label="Talk with the tutor"][role="dialog"]')?.textContent) && /microphone is blocked/.test(control(p).getAttribute('aria-label')) && /microphone is blocked/.test(doc.querySelector('[data-talk-said]').textContent), control(p)?.outerHTML);
+    await p.fire(inPanel(p, '[aria-label="Dismiss"]'), 'click');
+    const quiet = !control(p);
+    await set(refused()); const back = !!control(p);
+    await app({ assistantOpen: true }); await app({ assistantOpen: false });
+    check('...until it is put away or read in the assistant', quiet && back && !control(p), [quiet, back]);
+    // The quota ran out in the talk: the server names it, then ends the talk.
+    await set({ over: { why: 'engine-error', liveMs: 90_000, usd: 0.1 }, problem: { kind: 'server', text: '', reason: 'quota' } });
+    check('a talk that ended on a spent quota says that, as the assistant does', /run out of quota/.test(control(p)?.getAttribute('aria-label')), control(p)?.getAttribute('aria-label'));
+    // What opens reads where the keyboard is, to give it back there.
+    const assistant = doc.body.appendChild(doc.createElement('button'));
+    assistant.setAttribute('data-assistant', '');
+    await set({ phase: 'live', over: null, problem: null, prepared: [] });
+    inPanel(p, 'button');
+    p.button(/^Open the talk$/).focus();
+    let from = null;
+    const was = p.useStore.getState().openAssistant;
+    await app({ openAssistant: () => { from = doc.activeElement; } });
+    await p.fire(p.button(/^Open the talk$/), 'click');
+    await app({ openAssistant: was });
+    check('the assistant opened from the panel can give the keyboard back to its own button', from === assistant, from?.outerHTML);
+    p.close();
+}
+
 section('a line about the talk points at its button');
 {
     const p = page();
@@ -2176,7 +2293,7 @@ section('a line about the talk points at its button');
     button.addEventListener('click', () => { presses++; });
     p.w.Element.prototype.getBoundingClientRect = () => ({ left: 980, right: 1020, top: 700, bottom: 740, width: 40, height: 40, x: 980, y: 700 });
     doc.elementFromPoint = () => (covered ? doc.body : button);
-    const is = (name, value) => { for (const a of ['data-talk-way', 'data-assistant']) button.removeAttribute(a); button.setAttribute(name, value); };
+    const is = (name) => { for (const a of ['data-talk-way', 'data-assistant']) button.removeAttribute(a); button.setAttribute(name, ''); };
     const hint = () => doc.querySelector('[data-talk-hint]');
     const shown = () => (hint() && hint().style.visibility !== 'hidden' ? hint().textContent : null);
     const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
@@ -2185,7 +2302,7 @@ section('a line about the talk points at its button');
     let root = null;
     await p.act(async () => { root = mountTalk(doc.body.appendChild(doc.createElement('div')), TalkGuide); await settle(); });
     await open(true);
-    is('data-talk-way', ''); covered = true;
+    is('data-talk-way'); covered = true;
     await set({ phase: 'live' });
     await open(false); await later(1200);
     check('a line with nothing to point at goes by itself, unseen', !hint());
@@ -2198,20 +2315,20 @@ section('a line about the talk points at its button');
     await later(800);
     await open(true); await open(false);
     check('...and never again', !hint(), shown());
-    is('data-talk-way', 'here');
     await set({ phase: 'paused', why: 'quiet' });
     check('a talk that paused by itself is said over a card review too', /nobody spoke/.test(shown()), shown());
     await p.fire(hint().querySelector('button'), 'click');
     check('...and its press is the press of the button it points at', presses === 1 && !hint(), presses);
-    is('data-assistant', '');
+    is('data-assistant');
     await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 }, prepared: [{ id: 41, in: 7, n: 1 }] });
-    check('it does not lie over the line that says a change waits', !hint(), shown());
+    check('a talk that ended with a change waiting says both in one line', /another window/.test(shown()) && /The tutor prepared a change/.test(shown()), shown());
     await set({ prepared: [] });
-    check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
+    check('a talk that ended by itself is said there too', /another window/.test(shown()), shown());
     await open(true); await open(false);
     check('...and not again once the assistant was open', !hint(), shown());
-    // A phone's topic page covers the bar, so the button in its own header is the one in sight.
-    check('the topic page marks its own assistant button for it', /<IconButton[^<]*data-assistant=""[^<]*openAssistant\(\)/.test(readFileSync(new URL('../src/components/DetailPanel.tsx', import.meta.url), 'utf8')));
+    await set({ over: null, problem: { kind: 'mic-missing' } });
+    check('...and why a talk could not begin', /No working microphone/.test(shown()), shown());
+    check('Tab passes the line by: its button is the control beside it', hint().querySelector('button').tabIndex === -1);
     await p.act(async () => { root.unmount(); }); p.close();
 }
 

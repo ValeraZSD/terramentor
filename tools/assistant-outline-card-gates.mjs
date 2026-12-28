@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * tools/assistant-outline-card-gates.mjs — the card that shows an outline
- * change the assistant prepared (OutlineProposals, AssistantProposals.tsx).
+ * change the assistant prepared (OutlineProposals, AssistantProposals.tsx),
+ * and the one that offers a word list (WordListProposals).
  *
  *   node tools/assistant-outline-card-gates.mjs
  *
@@ -17,7 +18,12 @@
  *      kept), and reads a fresh plan so Apply can be pressed again; when that
  *      plan cannot be read, the card stays with what Undo kept, and no Apply;
  *   5. after a reload the card shows the change on record, not a new plan;
- *   6. a course that is gone draws nothing.
+ *   6. a course that is gone draws nothing;
+ *   7. a word list says what will be made, makes nothing on "Not now", sends
+ *      one request on "Make the deck", and shows its deck as the server says
+ *      it stands: being made, made, failed (with Try again), or gone;
+ *   8. that deck's page says what it waits for and counts its cards as they come;
+ *   9. the page of a project that is gone closes, one not listed yet does not.
  */
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -65,6 +71,7 @@ const stubs = {
     'api': `const none = { getAssistantEdit: async () => ({ edit: null }) };
         export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? none[name] ?? (() => new Promise(() => { })))(...args) });
         export const newAttemptId = () => 'a1'; export const EVIDENCE_CHANGED = 'evidence'; export const SSE_STALE_MS = 50000; export const siteApi = {};`,
+    'review': `export default function Review() { return null; }`,
     'markdown': `import { createElement } from 'react'; export default function Markdown({ content, className }) { return createElement('div', { className }, content); }`,
 };
 const stubPlugin = {
@@ -75,6 +82,8 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/Markdown$/ }, () => ({ path: 'markdown', namespace: 'stub' }));
+        // The review session and the card form the deck's page opens are not part of this.
+        b.onResolve({ filter: /\/(GlobalFlashcardReview|NewCard)$/ }, () => ({ path: 'review', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: repo }));
     },
 };
@@ -82,7 +91,10 @@ const cacheDir = join(repo, 'node_modules', '.cache');
 mkdirSync(cacheDir, { recursive: true });
 const out = join(mkdtempSync(join(cacheDir, 'outline-card-gates-')), 'bundle.cjs');
 await esbuild.build({
-    stdin: { contents: `export * from './src/components/AssistantProposals.tsx';`, resolveDir: repo, loader: 'tsx' },
+    stdin: { contents: `export * from './src/components/AssistantProposals.tsx';
+        export { useCreationRuns, takeDraft } from './src/components/creation/creationRuns.ts';
+        export { default as CardsPanel } from './src/components/deck/CardsPanel.tsx';
+        export { useLeaveGoneProject } from './src/hooks/useLeaveGoneProject.ts'; export { useReloadWithTasks } from './src/hooks/useReloadWithTasks.ts';`, resolveDir: repo, loader: 'tsx' },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
     jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
     packages: 'external',
@@ -91,7 +103,7 @@ await esbuild.build({
 });
 const React = require('react');
 const { createRoot } = require('react-dom/client');
-const { OutlineProposals } = require(out);
+const { OutlineProposals, CourseDraftProposals, useCreationRuns, takeDraft } = require(out);
 check('the drawer has an outline card to draw', typeof OutlineProposals === 'function');
 if (typeof OutlineProposals !== 'function') finish();
 
@@ -135,6 +147,20 @@ async function mount(turnKey = `t${++turn}`) {
 const button = (host, label) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === label);
 const press = async (host, label) => { act(() => button(host, label).dispatchEvent(new window.MouseEvent('click', { bubbles: true }))); await wait(40); };
 const stepsShown = (host) => [...host.querySelectorAll('[data-outline-step]')].map(li => `${li.dataset.outlineStep}:${li.dataset.ok}`).join(' ');
+
+console.log('--- 0. a course the assistant drafted ---');
+{
+    // A failed run's text waits for the New course form when the draft is opened.
+    const input = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
+    useCreationRuns.setState({ runs: { old: { key: 'old', status: 'error', taskId: null, input } }, order: ['old'], draft: input, draftOf: 'old' });
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(h(CourseDraftProposals, { courses: [{ name: 'Tides', goal: 'The sea', language: null }], onOpen() { } })));
+    act(() => host.querySelector('button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    check('the form gets the drafted course', takeDraft()?.name === 'Tides');
+    check('...and the failed one keeps what was typed for it', useCreationRuns.getState().runs.old?.input === input);
+    act(() => root.unmount()); host.remove();
+}
 
 console.log('--- 1. the preview ---');
 {
@@ -359,6 +385,157 @@ console.log('--- 6. a course that is gone ---');
     const m = await mount();
     check('draws nothing', m.host.textContent === '' && !m.host.querySelector('[data-outline-preview]'), m.host.innerHTML.slice(0, 200));
     m.done();
+}
+
+console.log('--- 7. a word list ---');
+{
+    const { WordListProposals } = require(out);
+    const LIST = { name: 'In the kitchen', about: 'cooking at home, A2', wordLanguage: 'nl', translateTo: null, count: 40 };
+    const opened = [], toasts = [];
+    const show = async (turnKey, over = {}) => {
+        const host = document.createElement('div'); document.body.append(host);
+        const root = createRoot(host);
+        act(() => root.render(h(WordListProposals, { lists: [LIST], turnKey, ready: true, onOpen: id => opened.push(id), ...over })));
+        await wait(40);
+        return { host, done: () => { act(() => root.unmount()); host.remove(); } };
+    };
+    globalThis.__setState({ aiTasks: [], projects: [], loadProjects: async () => { }, addToast: (...a) => toasts.push(a) });
+    // The server, as far as the card sees it.
+    let deck = null, posts = [];
+    const live = (over) => ({ live: true, cards: 0, words: 0, running: false, held: false, choosing: false, ...over });
+    globalThis.__api = {
+        getAssistantEdit: async () => ({ edit: deck && { id: 1, kind: 'word_list', targetId: 77, before: {}, after: {}, undone: false, list: deck } }),
+        makeAssistantWordList: async (b) => { posts.push(b); deck = live({ words: 40, running: true, choosing: true }); return { projectId: 77, taskId: 'a', existed: false }; },
+    };
+    const m = await show('701');
+    const text = m.host.textContent;
+    check('it says what will be made: the name, how many, both languages, what for, and a new deck',
+        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'cooking at home, A2', 'A new deck'].every(w => text.includes(w)) && !text.includes('at most 100'), text);
+    const full = await show('702', { lists: [{ ...LIST, count: 100 }] });
+    check('...and the most a list holds only where the list is that long', /at most 100 words/.test(full.host.textContent), full.host.textContent);
+    full.done();
+    await press(m.host, 'Not now');
+    check('"Not now" makes nothing and says so', posts.length === 0 && /Nothing was made\./.test(m.host.textContent) && !button(m.host, 'Not now'));
+    check('...the focus goes to the button that is left, so it can still be made', document.activeElement === button(m.host, 'Make the deck'));
+    await press(m.host, 'Make the deck');
+    check('one press sends one request, with the message it came from and the page\'s language for the meanings',
+        posts.length === 1 && posts[0].source === '701:words:0' && posts[0].translateTo === 'en' && posts[0].count === 40 && posts[0].wordLanguage === 'nl', JSON.stringify(posts));
+    check('...and the card says the deck is being made, with Open', /Making the deck/.test(m.host.textContent) && !!button(m.host, 'Open') && !button(m.host, 'Make the deck'));
+    await press(m.host, 'Open');
+    check('Open opens that deck', opened.join() === '77');
+    deck = live({ cards: 38 });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'done' }] }); });
+    await wait(40);
+    check('when its task ends the card counts what was made', /Deck made with 38 cards/.test(m.host.textContent), m.host.textContent);
+    m.done();
+
+    const again = await show('701');
+    check('a conversation read again shows the deck, not the offer', /Deck made with 38 cards/.test(again.host.textContent) && !button(again.host, 'Make the deck'));
+    deck = live({ words: 40, choosing: true });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'error' }] }); });
+    await wait(40);
+    check('a run that failed before its words were chosen says so, with Open and Try again', /could not be chosen/.test(again.host.textContent) && !!button(again.host, 'Open') && !!button(again.host, 'Try again'), again.host.textContent);
+    const continued = [];
+    globalThis.__api.continueWordList = async (id) => { continued.push(id); deck = live({ words: 40, running: true, choosing: true }); return { taskId: 'b' }; };
+    await press(again.host, 'Try again');
+    check('...which goes on with that deck and makes no second one', continued.join() === '77' && posts.length === 1 && /Making the deck/.test(again.host.textContent), again.host.textContent);
+    deck = live({ words: 40, choosing: true, held: true });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'b', kind: 'flashcards', status: 'cancelled' }] }); });
+    await wait(40);
+    check('one the learner stopped is not called a failure', /not chosen yet/.test(again.host.textContent) && !button(again.host, 'Try again'), again.host.textContent);
+    deck = { ...live(), live: false };
+    await act(async () => { globalThis.__setState({ projects: [{ id: 3, name: 'x', color: '#123456' }] }); });
+    await wait(40);
+    check('a deck deleted since is offered again', !!button(again.host, 'Make the deck') && !button(again.host, 'Open'), again.host.textContent);
+    deck = live({ cards: 10, words: 30 });
+    await act(async () => { globalThis.__setState({ aiTasks: [{ id: 'a', kind: 'flashcards', status: 'cancelled' }] }); });
+    await wait(40);
+    check('a deck written in part says what is there and what waits', /Deck made with 10 cards/.test(again.host.textContent) && /30 words do not have a card yet/.test(again.host.textContent), again.host.textContent);
+    check('...with no tick, which would say it is finished', !again.host.querySelector('[data-action-foot] .lucide-check'), again.host.querySelector('[data-action-foot]')?.innerHTML);
+    for (const [ended, says] of [['owned', /already have every word.*Ask for harder words or another topic/], ['none', /No words came back/], ['stopped', /Nothing was made/]]) {
+        deck = { ...live(), live: false, ended };
+        await act(async () => { globalThis.__setState({ aiTasks: [{ id: ended, kind: 'flashcards', status: 'error' }] }); });
+        await wait(40);
+        check(`a deck the app took away again (${ended}) says why, and can be made again`, says.test(again.host.textContent) && !!button(again.host, ended === 'stopped' ? 'Make the deck' : 'Try again') && !button(again.host, 'Open'), again.host.textContent);
+    }
+    again.done();
+
+    // No stored id for the answer: its deck can still be asked about.
+    deck = null; posts = [];
+    const fresh = await show('-5'); const edits = globalThis.__api.getAssistantEdit; globalThis.__api.getAssistantEdit = async () => { throw new Error('offline'); };
+    await press(fresh.host, 'Make the deck');
+    globalThis.__api.getAssistantEdit = edits;
+    check('an answer with no stored id still sends a place its deck is found by, and the deck shows though no look at it got through', posts.length === 1 && /^press:.+/.test(posts[0].source) && /Making the deck/.test(fresh.host.textContent) && !!button(fresh.host, 'Open'), JSON.stringify(posts)); fresh.done();
+
+    deck = null; posts = [];
+    globalThis.__api.makeAssistantWordList = async () => { throw new Error('Failed to fetch'); };
+    const offline = await show('703');
+    await press(offline.host, 'Make the deck');
+    check('a request that fails is said, and the button can be pressed again', toasts.length === 1 && toasts[0][0] === 'error' && button(offline.host, 'Make the deck')?.disabled === false, JSON.stringify(toasts));
+    offline.done();
+    const noModel = await show('704', { ready: false });
+    check('with no model the button is off, the card says why and there is nothing to decline', !button(noModel.host, 'Not now') && button(noModel.host, 'Make the deck')?.disabled === true && /needs an AI connection/.test(noModel.host.textContent));
+    noModel.done();
+}
+
+console.log('--- 8. the page of that deck ---');
+{
+    const { CardsPanel } = require(out);
+    const toasts = [];
+    globalThis.__setState({ aiTasks: [], addToast: (...a) => toasts.push(a) });
+    const data = (cards, wordList, over = {}) => ({
+        project: { id: 77, name: 'In the kitchen', color: '#123456' }, totals: { cards, new: cards, learning: 0, young: 0, mature: 0, suspended: 0 },
+        dueReviews: 0, newAvailable: cards, newPerDay: 20, introducedToday: 0, reviewed: 0, lapsed: 0, seen: 0, matureDays: 21, desiredRetention: 0.9,
+        forecast: { days: [], total: 0, overdue: 0, later: 0 }, stages: [], currentStageId: null, ...(wordList ? { wordList: { words: 0, sentences: 0, running: false, held: false, choosing: false, modelReady: true, ...wordList } } : {}), ...over,
+    });
+    let now = data(0, { words: 30, choosing: true });
+    globalThis.__api = { getDeck: async () => now, continueWordList: async () => ({ taskId: 'x' }) };
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const headers = [];
+    const draw = (projectId) => act(async () => { root.render(h(CardsPanel, { key: projectId, projectId, onDeck: d => headers.push(d.project.name) })); });
+    let step = 0;
+    const move = async (deck, status = 'running') => { now = deck; await act(async () => { globalThis.__setState({ aiTasks: [{ id: 't', kind: 'flashcards', projectId: 77, status, progress: { percent: ++step } }] }); }); await wait(40); };
+    await draw(77); await wait(40);
+    check('with no card and no words the page says choosing them failed, and offers it again', /No cards yet/.test(host.textContent) && /could not be chosen/.test(host.textContent) && !!button(host, 'Try again') && !/Done for today/.test(host.textContent), host.textContent);
+    host.querySelector('p[role="status"]').focus();
+    await move(data(20, { words: 10, running: true }));
+    const before = (a, b) => host.textContent.includes(a) && host.textContent.indexOf(a) < host.textContent.indexOf(b);
+    check('while cards are written it counts them, above the cards that are there, and keeps the focus', document.activeElement === host.querySelector('p[role="status"]') && before('Writing the cards: 20 of 30', 'Cards today'), host.textContent.slice(0, 200));
+    await move(data(20, { words: 10, held: true }), 'cancelled');
+    check('a deck made in part says so above its cards, with Continue', before('10 words do not have a card yet.', 'Cards today') && !!button(host, 'Continue'), host.textContent.slice(0, 200));
+    const limit = [...host.querySelectorAll('button')].find(b => /new cards? a day/.test(b.textContent));
+    await act(async () => { limit.click(); });
+    const field = host.querySelector('input');
+    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, '7'); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+    await move(data(25, { words: 5, running: true }));
+    check('a daily number being typed is left alone by the next batch', host.querySelector('input')?.value === '7' && /25 of 30/.test(host.textContent), `${host.querySelector('input')?.value} ${host.textContent.slice(0, 80)}`);
+    globalThis.__api.getDeck = async () => { const e = new Error('gone'); e.status = 404; throw e; };
+    await move(now, 'error');
+    check('a deck gone while its page is open raises no error over it', toasts.length === 0, JSON.stringify(toasts));
+
+    let late;
+    globalThis.__api.getDeck = (id) => id === 77 ? new Promise(r => { late = () => r(data(1)); }) : Promise.resolve(data(3, null, { project: { id, name: 'Another deck', color: '#123456' } }));
+    await draw(5); await draw(77); await draw(78); await wait(40);
+    headers.length = 0;
+    await act(async () => { late(); }); await wait(40);
+    check('an answer for a deck that was left does not reach the next one\'s header', headers.length === 0, headers.join());
+    act(() => root.unmount()); host.remove();
+}
+
+console.log('--- 9. a project that is gone ---');
+{
+    const { useLeaveGoneProject, useReloadWithTasks } = require(out);
+    let closed = 0, reads = 0, task = '';
+    const close = () => { closed++; }; globalThis.__setState({ loadProjects: () => { reads++; } });
+    const Page = ({ id, row }) => { useLeaveGoneProject(id, row, close); useReloadWithTasks(task); return null; };
+    const root = createRoot(document.createElement('div'));
+    const at = (id, listed, row = { list_waiting: 1, card_count: 0 }) => act(() => root.render(h(Page, { id, row: listed ? row : undefined })));
+    at(1, false); at(1, true); at(2, false); at(2, true); at(1, true); at(1, true, {}); at(1, false); at(1, true, { list_waiting: 1, card_count: 3 }); at(1, false); at(1, true);
+    check('a project not in the list yet stays open, and so do the one switched to, and a course or a deck with cards deleted elsewhere', closed === 0 && reads === 0);
+    task = 't:running'; at(1, false); task = ''; at(1, false);
+    check('a waiting deck that leaves the list closes its page, once; a task that is gone from the list has it read again', closed === 1 && reads === 2, `${closed} ${reads}`);
+    act(() => root.unmount());
 }
 
 finish();

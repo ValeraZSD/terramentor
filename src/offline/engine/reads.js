@@ -22,6 +22,9 @@ export const READS = [
     '/api/today/activity', '/api/today/sittings/:evidenceId', '/api/schedule/overview', '/api/settings',
 ];
 
+/** Rows made here are numbered from this on, so that no number of theirs is one of the computer's. */
+export const NUMBERED_FROM = 1_000_000_000;
+
 const patterns = new Map();
 /** The `:id` parts of `route`, a registered path, as `path` has them; null when it is another path. */
 export function paramsOf(route, path) {

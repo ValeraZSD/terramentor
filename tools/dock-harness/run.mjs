@@ -152,6 +152,7 @@ await require('esbuild').build({
             build.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const goToSiteSignIn = () => {};
+                export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
                 export const setSignedOutHandler = () => {};
                 export const newAttemptId = () => Math.random().toString(36).slice(2, 14);
                 export const api = new Proxy({}, {
@@ -251,13 +252,13 @@ const stopButton = () => $$('button').find(b => (b.getAttribute('aria-label') ||
 const confirmBox = () => $$('[role=dialog]').find(d => (d.textContent || '').includes('Stop this task?'));
 const answer = (label) => click($$('[role=dialog] button').find(b => b.textContent === label));
 for (const status of ['running', 'queued']) {
-    globalThis.__pushTasks([task({ id: 't9', label: 'Preparing feed lessons', status, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } })]);
+    globalThis.__pushTasks([task({ id: 't9', label: 'Your next lessons', status, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } })]);
     const stop = stopButton();
     check(`a ${status} chip carries a Stop button`, !!stop, true);
     await click(stop);
     await settle();
     check(`pressing it on a ${status} task asks first`, !!confirmBox(), true);
-    check('...naming the task', (confirmBox()?.textContent || '').includes('Preparing feed lessons'), true);
+    check('...naming the task', (confirmBox()?.textContent || '').includes('Your next lessons'), true);
     check('...with the focus on the answer that keeps it', window.document.activeElement?.textContent, 'Keep going');
     check('...and nothing has been stopped yet', calls, []);
     await answer('Keep going');
@@ -281,17 +282,17 @@ for (const status of ['running', 'queued']) {
 }
 // The job can finish while the question is open: there is nothing left to
 // stop, so the question goes, and the finished task is not marked cancelled.
-globalThis.__pushTasks([task({ id: 't11', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't11', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
-globalThis.__pushTasks([task({ id: 't11', label: 'Preparing feed lessons', status: 'done' })]);
+globalThis.__pushTasks([task({ id: 't11', label: 'Your next lessons', status: 'done' })]);
 await settle();
 check('the question closes when the task ends under it', !!confirmBox(), false);
 check('...asks the server nothing', calls, []);
 check('...and the finished task is not marked cancelled', store.getState().aiTasks.find(t => t.id === 't11')?.status, 'done');
 globalThis.__pushTasks([]);
 // The task can leave the list altogether: the chip goes, and so does its question.
-globalThis.__pushTasks([task({ id: 't12', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't12', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
 globalThis.__pushTasks([]);
@@ -299,7 +300,7 @@ await settle();
 check('the question closes when its task leaves the list', !!confirmBox(), false);
 check('...and nothing was stopped', calls, []);
 // Another question asked over this one answers this one "no".
-globalThis.__pushTasks([task({ id: 't13', label: 'Preparing feed lessons', status: 'running' })]);
+globalThis.__pushTasks([task({ id: 't13', label: 'Your next lessons', status: 'running' })]);
 await click(stopButton());
 await settle();
 let other;
@@ -374,9 +375,9 @@ const leftBehind = task({ id: 'i1', label: 'Left behind', status: 'error', error
 globalThis.__pushTasks([...queue, leftBehind]);
 check('one left over from the last run does not take that place', summary()?.textContent.includes('Running now'), true);
 globalThis.__pushTasks([leftBehind]);
-check('alone, it says why it stopped, once, and never "Failed"',
-    [chips()[0].split('The app stopped before this finished.').length - 1, chips()[0].includes('Failed')], [1, false]);
-check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app stopped before this finished.')])(
+check('alone, it says why it stopped, once, and no second state beside it',
+    [chips()[0].split('The app was closed or restarted').length - 1, chips()[0].includes('Not finished')], [1, false]);
+check('...and its button does not call it a failure either', (n => [n.includes('failed'), n.includes('The app was closed or restarted')])(
     $$('[data-task-open]')[0].getAttribute('aria-label')), [false, true]);
 // A failure is not hidden by a result that lands after it, nor what is still
 // running by either: the row says how far that has got.
@@ -385,7 +386,7 @@ check('...and its button does not call it a failure either', (n => [n.includes('
     const failed = task({ id: 'f9', label: 'Broken one', status: 'error', error: 'x', finishedAt: ago(5000) });
     globalThis.__pushTasks([]);
     globalThis.__pushTasks([...queue, failed, done('d9', 'Fresh result', 500)]);
-    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Failed · Broken one'), true);
+    check('a failure is what the closed row says, whatever landed after it', summary()?.textContent.includes('Not finished · Broken one'), true);
     check('...with how far the running one has got beside it', [also(), $$('[data-task-progress]').length], ['Running40%', 1]);
     globalThis.__pushTasks(queue);
     check('...and not twice when the running one is what the row says', also(), null);
@@ -612,7 +613,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
         await show([anatomy, map]);
         check('...with the lesson writer on another course', !!card(), false);
         await show([anatomy, failed]);
-        check('...a job that fails is shown there', [!!card(), said().includes('Failed')], [true, true]);
+        check('...a job that fails is shown there', [!!card(), said().includes('Not finished')], [true, true]);
         await show([anatomy, lessons]);
         await later(0);
         check('...and when the failure is gone, so is the bar', !!card(), false);
@@ -731,7 +732,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
 
     // A failure is never talked over.
     await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }, words]);
-    check('one job failed: the bar says that', [said().includes('Failed'), said().includes('study now')], [true, false]);
+    check('one job failed: the bar says that', [said().includes('Not finished'), said().includes('study now')], [true, false]);
     await show([lessons, words]);
     check('...and is calm again when the failed row is gone', said().includes('You can study now'), true);
     const cut = task({ id: 'old', kind: 'quiz', label: 'An old quiz', status: 'error', error: 'x', finishedAt: ago(86400000), failure: { interrupted: true }, origin: { surface: 'topic', nodeId: 3, projectId: 5 } });
@@ -812,7 +813,7 @@ check('a running task: its title, how far, and whose it is',
     rowText({ label: 'Cards for Mars', status: 'running', finishedAt: null, ...ASTRO, progress: { percent: 40, content: 0, thinking: 0, phase: '', message: '' } }), 'Cards for Mars40% · Astronomy for Beginners');
 check('a finished one: finished, in one word', rowText({ finishedAt: ago(0) }), 'Naming 60 regionsFinished · Atlas');
 check('a queued one says it waits', rowText({ status: 'queued', queuePosition: 1, finishedAt: null }), 'Naming 60 regionsWaiting its turn · Atlas');
-check('a failed one says why', rowText({ status: 'error', error: 'The model did not answer.', finishedAt: ago(0) }), 'Naming 60 regionsFailed · The model did not answer.');
+check('a failed one says why', rowText({ status: 'error', error: 'The model did not answer.', finishedAt: ago(0) }), 'Naming 60 regionsNot finished · The model did not answer.');
 check('a course already in the title is not said again',
     rowText({ kind: 'bulk', label: 'Study material · Astronomy for Beginners', finishedAt: ago(0), ...ASTRO }), 'Study material · Astronomy for BeginnersFinished');
 const line = () => $$('[data-task-progress]').length;
@@ -1021,7 +1022,7 @@ globalThis.__pushTasks([task({ id: 'a1', label: 'Outline for Optics', status: 'd
 check('...once, not on the next snapshot', await said(), '');
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'queued', finishedAt: null })]);
 globalThis.__pushTasks([task({ id: 'a2', label: 'Lessons for Waves', status: 'error', finishedAt: ago(0) })]);
-check('a task that fails is announced', await said(), 'Lessons for Waves: Failed');
+check('a task that fails is announced', await said(), 'Lessons for Waves: Not finished');
 hush();
 globalThis.__pushTasks([task({ id: 'a3', label: 'Already landed', status: 'done', finishedAt: ago(0) })]);
 check('a task first seen already finished is not announced', await said(), '');
@@ -1148,11 +1149,65 @@ check('the dialog opens', !!dialog, true);
 check('it is NOT inside the transformed dock', dock.contains(dialog), false);
 check('its backdrop is a direct child of body',
     dialog.parentElement.parentElement === window.document.body, true);
-check('the message is rendered', !!$$('p').find(e => e.textContent.includes('The model did not answer.')), true);
+const reasonOf = (d) => d?.querySelector('[data-failure-reason]')?.textContent ?? '';
+const shutDetails = (d) => { const s = [...(d?.querySelectorAll('button, summary') ?? [])].find(e => e.textContent.includes('Technical details')); return s ? (s.closest('details') ? !s.closest('details').open : s.getAttribute('aria-expanded') === 'false') : null; };
+check('the dialog says in one plain sentence why it failed', reasonOf(dialog), 'The AI model had a problem on its side. Try again in a moment.');
+check('what the endpoint wrote waits under closed details', shutDetails(dialog), true);
 // A real key press starts at the focused element and bubbles through the
 // document, where the shared dialog stack listens; one sent to `window` skips it.
 act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
 check('Escape closes it', $$('[role=dialog]').length, 0);
+
+console.log('\n--- a failure says one plain thing and gives the one button that helps ---');
+{
+    const PAUSED = 'AI is paused for now. What you have keeps working.';
+    const RAW = 'Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}';
+    const failedCourse = (over, projectId) => task({ id: 'p1', kind: 'create_project', label: 'Bridges', status: 'error', error: over.message, projectId, finishedAt: ago(1000),
+        failure: { kind: 'create_project', label: 'Bridges', at: new Date().toISOString(), phase: null, lastMessage: null, produced: null, causes: [], stack: null, ...over } });
+    const CASES = [
+        ['no credit left', { message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1', responseBody: '{"error":{"message":"Insufficient credits"}}' }, /Your OpenRouter account is out of credit/, ['Try again', 'Add credits']],
+        ['a refused key', { message: 'Chat request to https://openrouter.ai/api/v1 failed (401): {}', httpStatus: 401 }, /didn't accept your key/, ['Try again', 'Open AI settings']],
+        ['a refused OpenRouter key', { message: 'x', httpStatus: 401, endpoint: 'https://openrouter.ai/api/v1' }, /OpenRouter didn't accept the key/, ['Try again', 'Open AI settings']],
+        ['no model chosen', { message: 'No model selected — choose or install one in Settings → AI & Models' }, /No AI model is chosen yet/, ['Try again', 'Set up AI']],
+        ['OpenRouter out of reach', { message: 'fetch failed', endpoint: 'https://openrouter.ai/api/v1' }, /Can't reach OpenRouter\. Check your internet connection/, ['Close', 'Try again']],
+        ['a cause the app has no words for', { message: 'Chat request to https://x.example/v1 failed (400): {"detail":"tool_choice"}', httpStatus: 400 }, /Something unexpected stopped it/, ['Close', 'Try again']],
+        ['AI paused on purpose', { message: PAUSED, messageKey: PAUSED, final: true }, /AI is paused/, ['Close']],
+    ];
+    const PROGRAM = /https?:|\d{3}|[{}]/;
+    for (const [what, over, words, buttons] of CASES) {
+        globalThis.__pushTasks([]);
+        // The course has its row, and this page never held its run: what a reload leaves.
+        globalThis.__pushTasks([failedCourse(over, 7)]);
+        const row = chips()[0] ?? '';
+        const calm = !!over.final;
+        check(`${what}: the row says it in words, with no address, number or JSON`, [words.test(row), PROGRAM.test(row)], [true, false]);
+        check(`...with ${calm ? 'a pause mark, not a warning' : 'an amber warning, not a red one'}`,
+            ['.lucide-circle-pause', 'svg.text-warning', 'svg.text-danger'].map(s => !!$$(`[data-task-open] ${s}`).length), [calm, !calm, false]);
+        await click($$('button').find(b => (b.getAttribute('aria-label') || '').startsWith('Why')));
+        const d = $$('[role=dialog]')[0];
+        check('...the dialog says the same, in one sentence of its own', [words.test(reasonOf(d)), PROGRAM.test(reasonOf(d)), shutDetails(d)], [true, false, true]);
+        const foot = [...(d?.querySelectorAll('button, a[href]') ?? [])].filter(b => !b.closest('details') && b.textContent.trim()).map(b => b.textContent.trim());
+        check('...and its foot holds a way out or another try, and at most the one button that helps', foot, buttons);
+        act(() => (window.document.activeElement ?? window.document.body).dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    }
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([task({ id: 'fc', kind: 'flashcards', label: 'Why we forget', status: 'error', error: 'x', finishedAt: ago(1000), failure: { kind: 'flashcards', label: 'Why we forget', causes: [], message: RAW, httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } })]);
+    check('work on a topic says what of it was not made', chips()[0], "Why we forgetYour flashcards weren't made · Your OpenRouter account is out of credit. Add credit there, then try again.");
+    // AI is paused, and the app was working for itself or the chat already says it.
+    const feedTask = (surface, failure) => task({ id: `p-${surface}`, kind: 'feed', label: 'Lessons', status: 'error', error: failure.message, finishedAt: ago(1000), origin: { surface }, failure: { kind: 'feed', causes: [], ...failure } });
+    for (const [surface, what] of [['app', 'job the app started for itself'], ['assistant', 'chat turn']]) {
+        globalThis.__pushTasks([]);
+        globalThis.__pushTasks([feedTask(surface, { message: PAUSED, messageKey: PAUSED, final: true })]);
+        check(`a paused ${what} puts no row in the bar`, chips().length, 0);
+    }
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([feedTask('app', { message: 'x', httpStatus: 500 })]);
+    check('nor do lessons written ahead that broke: their place on the page says it', chips().length, 0);
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([{ ...feedTask('app', { message: 'x', httpStatus: 500 }), kind: 'embed' }]);
+    check('...while other work of the app that broke does', chips().length, 1);
+    globalThis.__pushTasks([]);
+}
 
 console.log('\n--- every kind the server can start has a name ----------------------');
 // The kinds, read out of the calls that create them rather than from a list
@@ -1196,7 +1251,7 @@ console.log('\n--- a chip is coloured by its OWN project -----------------------
 // so it must not track the reader. The dock is `position: fixed` at the
 // bottom of the screen, so it inherits `--accent-rgb` from wherever it lands in
 // the tree — which is inside the open project's subtree on a dashboard and
-// outside it on the library feed. The same "Preparing feed lessons" chip would
+// outside it on the library feed. The same "Your next lessons" chip would
 // otherwise be blue on one screen and orange on the next.
 //
 // Two halves, and a fix to either alone leaves the bug: the chip has to scope
@@ -1449,7 +1504,7 @@ console.log('\n--- every task records where it came from -----------------------
     const listed = tasksMod.listTasks().find(t => t.id === task.id);
     check('the dock\'s snapshot carries it', listed?.origin, { surface: 'assistant', messageId: 9 });
     tasksMod.cancelTask(task.id);
-    const ext = tasksMod.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+    const ext = tasksMod.registerExternal({ kind: 'feed', label: 'Your next lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
     ext.setOrigin({ surface: 'app', job: 'feed', nodeId: 42, projectId: 7 });
     check('a job that walks many topics says which one it is on now',
         tasksMod.listTasks().find(t => t.id === ext.id)?.origin, { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 });
@@ -1487,7 +1542,7 @@ const settleLabels = async () => {
 
     // The feed generator, on a named topic.
     globalThis.__pushTasks([]);
-    globalThis.__pushTasks([runningTask({ id: 'o2', kind: 'feed', label: 'Preparing feed lessons', projectId: 7, nodeId: null, origin: { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 } })]);
+    globalThis.__pushTasks([runningTask({ id: 'o2', kind: 'feed', label: 'Your next lessons', projectId: 7, nodeId: null, origin: { surface: 'app', job: 'feed', projectId: 7, nodeId: 42 } })]);
     routes.length = 0;
     await click(openButton());
     await settleLabels();
@@ -1628,6 +1683,14 @@ const settleLabels = async () => {
     await click(back);
     check('…and its button goes back there', store.getState().assistantOpen, true);
     if ($$('[role=dialog]').length) escape();
+
+    // A question that failed stands under itself in the open chat; the bar says it once that is closed.
+    const asked = { message: 'x', kind: 'today_chat', label: 'What is a schema?', at: Date.now() - 5000 };
+    globalThis.__pushTasks([task({ id: 'o5', kind: 'today_chat', label: asked.label, status: 'error', error: 'x', projectId: null, nodeId: null, failure: asked })]);
+    const inBar = () => $$('[data-dock]').some(b => b.textContent.includes(asked.label));
+    const whileOpen = inBar();
+    act(() => { store.setState({ assistantOpen: false }); });
+    check('a failed question is in the bar only while the assistant is closed', [whileOpen, inBar()], [false, true]);
     globalThis.__pushTasks([]);
 }
 

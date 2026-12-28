@@ -914,6 +914,13 @@ if (C) {
     window.removeEventListener('keydown', toDialog);
     dlg.remove();
     ok('with a dialog over it, Escape goes to the dialog and the answer stays', dialogHeard === 1 && !!bar(), `heard ${dialogHeard}, bar ${!!bar()}`);
+    // The running talk's control, with its own panel open: Escape is that panel's, not the answer's.
+    const talk = doc.body.appendChild(doc.createElement('div'));
+    talk.innerHTML = '<div data-over-dialogs=""><button>Talk</button></div><div id="talk-float-panel"></div>';
+    talk.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('on the control of a talk whose panel is open, Escape leaves the answer', !!bar());
+    talk.lastChild.remove();
     // A field elsewhere on the page keeps its own Escape and Tab.
     const field = doc.createElement('input');
     doc.body.appendChild(field);
@@ -927,7 +934,10 @@ if (C) {
     ok('Escape and Tab in a field outside the lesson stay the field\'s, and the answer stays',
         fieldHeard === 2 && !!bar() && doc.activeElement === field, `heard ${fieldHeard}, bar ${!!bar()}, focus ${doc.activeElement?.tagName}`);
     field.remove();
-    await act(async () => { button('Close')?.click(); });
+    talk.querySelector('button').focus();
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    ok('...and closes it once that panel is shut', !bar());
+    talk.remove();
     await m.unmount();
 
     // A passage: Explain yes, a card no.
@@ -1332,7 +1342,7 @@ ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the fo
 // unanswered while it is still a test. Out: the mock exam (an exam: the host is
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
-    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !locked, item: currentQ \}\)/],
     ['placement, until its verdict (not uncounted while an answer is being checked)', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict && !busy \}\)/],
     ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],

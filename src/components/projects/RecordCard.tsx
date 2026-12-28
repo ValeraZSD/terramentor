@@ -7,17 +7,21 @@ import {
     Archive, BookOpen, CheckCircle2, ExternalLink, MoreVertical,
     Layers, RotateCcw, Trash2, Trophy,
 } from 'lucide-react';
-import { countsInCards } from '../../utils/projectShape';
+import { cardsOrWaiting, countsInCards } from '../../utils/projectShape';
 import { useStore } from '../../store';
 import type { Project } from '../../types';
 import { IconButton } from '../ui/Button';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { dayLabel } from '../../utils/locale';
+import { useServerDown } from '../../hooks/useServerDown';
+import { AwayCard } from './AwayCard';
 import { CompactCard } from './CompactCard';
+import { useCourseDownload } from './download';
 import { SOURCE_ICON, madeFrom, sourceOf } from './madeFrom';
 
-export function RecordCard({ project, onChanged }: { project: Project; onChanged?: () => void }) {
+/** `away`: it is not on this device, and the computer cannot be reached. */
+export function RecordCard({ project, away = false, onChanged }: { project: Project; away?: boolean; onChanged?: () => void }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const openProject = useStore(s => s.openProject);
@@ -25,8 +29,11 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const deleteProject = useStore(s => s.deleteProject);
     const openCompletion = useStore(s => s.openCompletion);
     const showConfirm = useStore(s => s.showConfirm);
+    const down = useServerDown();
     const [menuOpen, setMenuOpen] = useState(false);
+    if (away && menuOpen) setMenuOpen(false);
     const menuRef = useRef<HTMLButtonElement>(null);
+    const download = useCourseDownload(project, { menuRef, close: () => setMenuOpen(false) });
 
     const from = madeFrom(project);
     const source = sourceOf(project);
@@ -36,7 +43,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     // A deck is measured in cards, as on its Active card (`countsInCards`): a
     // collection with no topics would otherwise read "0 / 0 topics".
     const cards = project.card_count ?? 0;
-    const isDeck = countsInCards({ teaches: project.teaches, topics: total, cards });
+    const isDeck = countsInCards({ teaches: project.teaches, topics: total, cards: cardsOrWaiting(project) });
     const allDone = !isDeck && total > 0 && done >= total;
 
     const setStatus = async (status: 'active' | 'completed' | 'archived') => {
@@ -67,7 +74,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const day = project.last_done_at ? dayLabel(project.last_done_at) : '';
     const when = !archived && allDone && day
         ? t("Finished {{date}}", { date: day })
-        : isDeck
+        : isDeck && cards === 0 ? t("No cards yet") : isDeck
             ? t("{{value}} / {{value2}} cards met", { count: cards, value: num(project.seen_card_count ?? 0), value2: num(cards) })
             : t("{{done}} / {{total}} topics", { count: total, done: num(done), total: num(total) });
     const meta = (
@@ -76,11 +83,11 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
                 <KindIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span dir="auto" className="truncate" title={what}>{what}</span>
             </span>
-            <span className="truncate">{when}</span>
+            {download.row ?? <span className="truncate">{when}</span>}
         </span>
     );
 
-    const restore = <MenuItem icon={<RotateCcw className="w-4 h-4" />} onSelect={() => void setStatus('active')}>{t("Move to active")}</MenuItem>;
+    const restore = <MenuItem disabled={down} icon={<RotateCcw className="w-4 h-4" />} onSelect={() => void setStatus('active')}>{t("Move to active")}</MenuItem>;
     const menu = (
         <>
             <IconButton
@@ -97,22 +104,24 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
                 {/* Archived: the way back comes first, it is why the view is opened. */}
                 {archived && restore}
                 {(allDone || project.status === 'completed') && (
-                    <MenuItem icon={<Trophy className="w-4 h-4 text-amber-500" />} onSelect={() => { setMenuOpen(false); openCompletion(project.id); }}>{t("Summary")}</MenuItem>
+                    <MenuItem disabled={down} icon={<Trophy className="w-4 h-4 text-amber-500" />} onSelect={() => { setMenuOpen(false); openCompletion(project.id); }}>{t("Summary")}</MenuItem>
                 )}
                 {source?.url && (
                     <MenuItem icon={<ExternalLink className="w-4 h-4" />} href={source.url} onSelect={() => setMenuOpen(false)}>{t("Open the source")}</MenuItem>
                 )}
+                {download.item}
                 <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
                 {!archived && restore}
                 {archived
-                    ? <MenuItem icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />} onSelect={() => void setStatus('completed')}>{t("Mark completed")}</MenuItem>
-                    : <MenuItem icon={<Archive className="w-4 h-4" />} onSelect={() => void setStatus('archived')}>{t("Archive")}</MenuItem>}
+                    ? <MenuItem disabled={down} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />} onSelect={() => void setStatus('completed')}>{t("Mark completed")}</MenuItem>
+                    : <MenuItem disabled={down} icon={<Archive className="w-4 h-4" />} onSelect={() => void setStatus('archived')}>{t("Archive")}</MenuItem>}
                 <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
-                <MenuItem tone="danger" icon={<Trash2 className="w-4 h-4" />} onSelect={() => void remove()}>{t("Delete")}</MenuItem>
+                <MenuItem disabled={down} tone="danger" icon={<Trash2 className="w-4 h-4" />} onSelect={() => void remove()}>{t("Delete")}</MenuItem>
             </MenuPopover>
         </>
     );
 
+    if (away) return <AwayCard course={project} row={download.row} />;
     return (
         <CompactCard
             data={archived ? 'archived' : 'finished'}
