@@ -14,7 +14,7 @@ import { holdBackEntry } from './dialogHistory';
  */
 
 // Open dialogs, oldest first. Only the last one answers Tab and Escape.
-interface OpenDialog { container: HTMLElement | null; opener: HTMLElement | null }
+interface OpenDialog { container: HTMLElement | null; opener: HTMLElement | null; covered: () => void }
 const stack: OpenDialog[] = [];
 
 // The page-scroll lock is counted: closing a ConfirmDialog over a Modal must not
@@ -109,6 +109,9 @@ interface Options {
      *  (`dialogHistory.ts`). Absent: Back does what Escape does. A dialog with
      *  neither has no entry of its own, and Back leaves the page as before. */
     onBack?: () => void;
+    /** Another dialog opened above this one. For a dialog in the browser's top
+     *  layer, which would hide it (`VisualBlock` in full screen). */
+    onCovered?: () => void;
     /** Where focus starts. Absent: the first text field, else the dialog itself. */
     initialFocus?: RefObject<HTMLElement | null>;
 }
@@ -135,7 +138,8 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
         // over its placeholder), the opener read while rendering went with that
         // one, which has given focus back by now: its opener is ours too.
         const seen = openerRef.current;
-        const token: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null };
+        const token: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null, covered: () => optsRef.current.onCovered?.() };
+        stack[stack.length - 1]?.covered();
         stack.push(token);
         lockScroll();
 

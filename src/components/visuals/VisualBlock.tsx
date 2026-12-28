@@ -239,7 +239,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
         el.showPopover();
         return () => { el.popover = null; };
     }, [full]);
-    useDialogFocus(full, wrapperRef, { onEscape: (e) => { e.preventDefault(); setFullFrom(null); } });
+    useDialogFocus(full, wrapperRef, { onEscape: (e) => { e.preventDefault(); setFullFrom(null); }, onCovered: () => setFullFrom(null) });
     // Renderers bake the palette into the SVG/canvas they produce, so the theme
     // has to be a real dependency of the render — reading the `dark` class once
     // at render time meant a visual drawn before the theme resolved (every page

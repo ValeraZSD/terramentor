@@ -1630,6 +1630,7 @@ pre:has(> .visual-block) {
   background: rgb(var(--c-white));
   overflow-y: auto;
   overscroll-behavior: contain;
+  z-index: 100; /* for a browser without the top layer */
   --widget-max: max(1000px, 100dvh);
 }
 .dark .visual-block-full {
