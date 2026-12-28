@@ -42,7 +42,7 @@ import { activeGenerations } from '../creationRuns.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
-    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
+    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, taughtRefs, thinkBlock, withoutTitled,
 } from '../sourceMaterial.js';
 import { newCoursePace, newCourseTime } from '../pace.js';
 import { readStudyDays, scheduleWindowError } from '../scheduling.js';
@@ -1326,11 +1326,17 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             gaps: [],
             work: { done: 0, total: 1 },
         };
-        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: sectionsOf(r.id) });
+        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: taughtRefs(src, sectionsOf(r.id), ctx.taught) });
         const asTopic = (r) => ({ id: r.id, title: r.title, description: r.description || '', links: r.links });
         let phases = outline.phases.map(asItem);
         // A course that leaves parts out goes on doing so.
-        if (project.left_out) ctx.taught = phases.flatMap(p => p.sections);
+        if (project.left_out && hasSources(src)) {
+            const claims = phases.map(p => p.sections);
+            const held = asBefore ? claims : withoutTitled(src, claims, JSON.parse(project.left_out));
+            ctx.taught = held.flat();
+            // A phase with no part is written from the whole files.
+            phases.forEach((p, i) => { p.sections = held[i].length ? held[i] : ctx.taught; });
+        }
 
         resuming();
         setGeneratingFlag(projectId, true);

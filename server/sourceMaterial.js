@@ -491,6 +491,21 @@ export function leaveOut(src, claims, leftOut, skip = []) {
 }
 
 /**
+ * Claims read back from stored page ranges, without the parts `titles` names
+ * (`projects.left_out`): two parts that share a page come back together. Of
+ * parts with one title, more than are named, those a claim holds stay.
+ */
+export function withoutTitled(src, claims, titles) {
+    const claimed = new Set(claims.flat());
+    const out = [...new Set(titles)].flatMap(title => {
+        const same = src.sections.filter(s => s.title.slice(0, 200) === title).map(s => s.id);
+        return same.length <= titles.filter(t => t === title).length ? same : same.filter(id => !claimed.has(id));
+    });
+    const gone = new Set(out.flatMap(id => subtree(src, id)));
+    return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
+}
+
+/**
  * The parts a section or a topic cites, without those the goal leaves out:
  * `taught` is what the phases hold between them. A cited part around some of
  * those stands for them. With no `taught` nothing is left out.

@@ -592,6 +592,8 @@ ok('a claimed part with every chapter left out is taught whole', inTwo([[1], [4]
 const inShort = (...sections) => { const t = topicsFrom({ topics: sections.map((s, i) => ({ title: `T${i}`, sections: s })), left_out: [3, 4] }, { src: two, proposed: [], narrowed: true }); return JSON.stringify([t.map(x => x.sections), t.leftOut]); };
 ok('a short course teaches no chapter it names as left out, wherever the topic that cites nothing stands', inShort([1], []) === '[[[2],[2]],[3,4]]' && inShort([], [1]) === inShort([1], []), inShort([], [1]));
 ok('a later answer that cites a part left out loses it, and one around it keeps what is taught', JSON.stringify([[3], [1], [2, 4], [5]].map(c => material.taughtRefs(two, c, [2, 4]))) === '[[],[2],[2,4],[5]]' && JSON.stringify(material.taughtRefs(two, [3], undefined)) === '[3]');
+ok('parts read back from shared pages lose what the course names as left out', JSON.stringify([
+    material.withoutTitled(two, [[1], [4]], ['S3']), material.withoutTitled(two, [[2, 3], [5]], ['S3', 'S6']), material.withoutTitled(two, [[1], [4]], ['Gone'])]) === '[[[2],[4]],[[2],[5]],[[1],[4]]]');
 ok('a part and a chapter in it, both left out, are named once', inTwo([[4]], [1, 2]) === '[[[4]],[1]]', inTwo([[4]], [1, 2]));
 ok('a part with every chapter left out is named by its own title', inTwo([[4]], [2, 3]) === '[[[4]],[1]]', inTwo([[4]], [2, 3]));
 ok('the plan is told how a goal narrows the files only when there is a goal',

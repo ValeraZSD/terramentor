@@ -167,23 +167,31 @@ const sentences = (text) => String(text || '').split(/\n+|(?<=[.!?؟।۔])\s+|(
  * The learner's own words in a course whose goal was edited: what they typed
  * at first (`asked`) and is still there, then what `goal` says that `was`, the
  * text before the edit, did not. A sentence the app wrote stays the app's until
- * its words are changed, also inside a longer one. A new name counts when it is a wish.
+ * its words are changed, also with more written after it. A new name counts when
+ * it is a wish, in place of a wish the old one held; a title takes nothing back.
  */
 export function wordsAfterEdit({ goal = '', name = '', was = '', asked = '', wasName = name }) {
     let added = goal;
-    for (const t of sentences(was)) if (isWish(t, 3) && !holds(asked, t)) added = added.replace(wordsOf(t), '\n');
+    for (const t of sentences(was)) {
+        if (!isWish(t, 3) || holds(asked, t)) continue;
+        const even = added.normalize('NFKC');
+        const rest = even.replace(opening(t), '\n');
+        if (rest !== even) added = rest;
+    }
+    const wish = name !== wasName && isWish(name);
+    const before = wish ? `${wasName}\n${was}` : was;
     const own = [
-        ...sentences(asked).filter(t => holds(`${name}\n${goal}`, t)),
+        ...sentences(asked).filter(t => holds(`${name}\n${goal}`, t) || !holds(before, t)),
         ...sentences(added).map(t => t.replace(/^[\s,.;:!?…،؛؟।，。、；：！？]+/u, '')).filter(t => t && !holds(was, t)),
     ];
-    if (name !== wasName && isWish(name) && !holds(own.join('\n'), name)) own.unshift(name.trim());
+    if (wish && !holds(own.join('\n'), name)) own.unshift(name.trim());
     return own.join('\n');
 }
 
-/** The words of `text` wherever they stand together, whatever their case, spacing and marks. @param {string} text */
-function wordsOf(text) {
+/** The words of `text` where they open a sentence or a line, whatever their case, spacing and marks. @param {string} text */
+function opening(text) {
     const words = plain(text).trim().split(' ').map(w => w.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('(?:(?!#)[\\s\\p{P}])+');
-    return new RegExp(text.search(UNSPACED) >= 0 ? words : `(?<![\\p{L}\\p{M}\\p{N}])${words}(?![\\p{L}\\p{M}\\p{N}#])`, 'giu');
+    return new RegExp(`(?<=(?:^|[.!?؟।۔。！？\\n])[\\s\\p{P}]*)${words}${text.search(UNSPACED) >= 0 ? '' : '(?![\\p{L}\\p{M}\\p{N}#])'}`, 'giu');
 }
 
 const asBool = (v) => (v === true || v === 'true') ? true : (v === false || v === 'false') ? false : null;
