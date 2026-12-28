@@ -455,7 +455,7 @@ export const SCENE3D_KIT_JS = String.raw`
             ? !!target.userData.boxed
             : !!target.isMesh && !target.userData.anchor && !!body && body.material.opacity >= 1);
         dot.style.background = tint;
-        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent, hue: hue };
+        var l = { el: el, span: span, dot: dot, lead: lead, tint: tint, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent, hue: hue };
         setWords(l);
         labels.push(l);
         var handle = {
@@ -803,6 +803,14 @@ export const SCENE3D_KIT_JS = String.raw`
         });
         return out;
     }
+    // A whole ball, not a cut or reshaped one: half a sphere framed as a ball
+    // round its box left a cell drawn at half its size in an empty stage.
+    function isBall(g) {
+        if (g.type !== 'SphereGeometry') return false;
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        var q = g.parameters || {};
+        return !(q.phiLength < 6.28) && !(q.thetaLength < 3.14) && Math.abs(g.boundingSphere.radius - q.radius) <= q.radius * 0.01;
+    }
     // Where a solid part is on the stage, in pixels: a sphere as its circle,
     // anything else as the box round its corners. Null when it is not wholly
     // in front of the camera.
@@ -816,7 +824,7 @@ export const SCENE3D_KIT_JS = String.raw`
             r.l = Math.min(r.l, x); r.r = Math.max(r.r, x); r.t = Math.min(r.t, y); r.b = Math.max(r.b, y);
         }
         target.updateWorldMatrix(true, true);
-        if (target.isMesh && target.geometry && target.geometry.type === 'SphereGeometry') {
+        if (target.isMesh && target.geometry && isBall(target.geometry)) {
             var g = target.geometry;
             if (!g.boundingSphere) g.computeBoundingSphere();
             var c = g.boundingSphere.center.clone().applyMatrix4(target.matrixWorld);
@@ -985,10 +993,44 @@ export const SCENE3D_KIT_JS = String.raw`
             if (boxes.some(function (o) { return misread(o.x, o.y, o.l.w, o.l.h, o.seg, c.ax, c.ay, it.rect ? near : 20); })) s += 1500;
             return s;
         }
+        // The solid part a reader sees at a pixel, if any.
+        function partAt(x, y) {
+            raycaster.setFromCamera(new T.Vector2(x / W * 2 - 1, 1 - y / H * 2), camera);
+            raycaster.far = Infinity;
+            var hit = raycaster.intersectObjects(meshes, false)[0];
+            return hit ? hit.object : null;
+        }
+        // A dot beside its part that lands on ANOTHER part names that one:
+        // "Golgi apparatus" stood on a mitochondrion behind the stack. There
+        // it moves onto its own part, where the part is seen, with a line to
+        // the words. Not in a scene that moves, where it would hop as parts pass.
+        function ownDot(it, c) {
+            var own = it.l.target;
+            function mine(o) { return o === own || isInside(o, own); }
+            var there = partAt(c.ax, c.ay);
+            if (!there || mine(there)) return null;
+            for (var k = 1; k <= 16; k++) {
+                var x = c.ax + (it.x - c.ax) * k / 16, y = c.ay + (it.y - c.ay) * k / 16, o = partAt(x, y);
+                if (o && mine(o)) {
+                    // A little further in, so the whole dot is on it.
+                    var d = Math.hypot(it.x - x, it.y - y), s = d > 0 ? Math.min(1, 5 / d) : 0;
+                    var x2 = x + (it.x - x) * s, y2 = y + (it.y - y) * s, deep = partAt(x2, y2);
+                    return deep && mine(deep) ? [x2, y2] : [x, y];
+                }
+            }
+            return null;
+        }
         var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
         items.forEach(function (it, n) {
             var l = it.l, w = l.w, h = l.h, rect = it.rect, best = null, tries;
-            if (rect) {
+            var pins = !!rect && !!meshes && !frames.length, pin = null;
+            if (pins) {
+                // Where even its first place would put the dot on another
+                // part, the dot goes on its own and the words start there.
+                pin = ownDot(it, { ax: it.x >= midX ? rect.r + gap : rect.l - gap, ay: it.y });
+                if (pin) { it.x = pin[0]; it.y = pin[1]; }
+            }
+            if (rect && !pin) {
                 var yIn = Math.max(rect.t + Math.min(6, (rect.b - rect.t) / 2), Math.min(rect.b - Math.min(6, (rect.b - rect.t) / 2), it.y));
                 var xIn = Math.max(rect.l, Math.min(rect.r, it.x));
                 // The dot stands just clear of the edge: on it, its ring would
@@ -1011,7 +1053,9 @@ export const SCENE3D_KIT_JS = String.raw`
                 tries.push({ key: 'uL', ax: xIn, ay: rect.t - 4 - h / 2, left: true, bx: xIn - w + 5, by: rect.t - 4 - h },
                     { key: 'dL', ax: xIn, ay: rect.b + 4 + h / 2, left: true, bx: xIn - w + 5, by: rect.b + 4 });
             } else {
-                var lf = it.x > W * 0.62;
+                // Away from the scene's middle first: words running back over it
+                // lay across a helix with the stage empty beside them.
+                var lf = it.x < midX;
                 var start = { key: 's', left: false, bx: it.x - 5 }, end = { key: 'e', left: true, bx: it.x - w + 5 };
                 tries = (lf ? [end, start] : [start, end]).concat([
                     { key: 'u', left: false, bx: it.x - 12, by: it.y - 8 - h },
@@ -1044,6 +1088,10 @@ export const SCENE3D_KIT_JS = String.raw`
                 best = { ax: it.x, ay: it.y, left: lf2, bx: lf2 ? it.x - w + 5 : it.x - 5, by: it.y - h / 2 };
             }
             var bx = Math.max(2, Math.min(W - w - 2, best.bx));
+            var onPart = pin || (pins ? ownDot(it, best) : null);
+            if (onPart) { best.ax = onPart[0]; best.ay = onPart[1]; }
+            // On its part a dot in the part's own colour would vanish.
+            l.dot.style.background = onPart ? P.fg : l.tint;
             boxes.push({ l: l, x: bx, y: best.by, ax: best.ax, ay: best.ay, left: best.left, n: n, seg: leadOf(bx, best.by, w, h, best.ax, best.ay) });
         });
         // What placement could not keep apart is settled here. From the top
@@ -1312,7 +1360,7 @@ export const SCENE3D_KIT_JS = String.raw`
             var pos0 = g.attributes && g.attributes.position, last = seen.get(x);
             if (last && last.m.equals(x.matrixWorld) && last.a === pos0 && last.v === (pos0 && pos0.version)) return;
             seen.set(x, { m: x.matrixWorld.clone(), a: pos0, v: pos0 && pos0.version });
-            if (g.type === 'SphereGeometry') {
+            if (isBall(g)) {
                 if (!g.boundingSphere) g.computeBoundingSphere();
                 p.copy(g.boundingSphere.center).applyMatrix4(x.matrixWorld);
                 push(into, p.x, p.y, p.z, g.boundingSphere.radius * x.matrixWorld.getMaxScaleOnAxis());

@@ -264,6 +264,13 @@ views({'Side': [0, 0, 1]});`;
 const NUMBERED = `title('Many parts');
 ['nucleus', 'nucleolus', 'Golgi apparatus', 'smooth endoplasmic reticulum', 'lysosome', 'centriole', 'lysosome'].forEach((n, i) => label(sphere({r: 0.4, at: [i - 3, i % 2, 0], color: i % 2 ? 'green' : 'red'}), n));
 views({'Side': [0, 0, 1]});`;
+// A named part in front of an unnamed wall, and a point beside a post: the
+// dot stands on its own part, the words run away from the middle.
+const BEFOREWALL = (color) => `title('In front');
+box({size: [3.2, 1.6, 0.1], at: [0, -1, -1], color: 'red'}); cylinder({r: 0.4, h: 2, at: [0, 1, 0], color: 'orange'});
+label(box({size: [0.8, 0.5, 0.3], at: [0, -1, 0], color: '${color}'}), 'Stack');
+label([0.8, 1.2, 0], 'groove');
+views({'Side': [0, 0, 1]});`;
 // Atoms named by their symbols, each in its own colour: short names stay on
 // their parts on a phone, as a molecule is drawn.
 const ATOMS = `title('Three atoms');
@@ -1162,6 +1169,21 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
         const nums = r === 'ok' ? await (await frame())("[...document.querySelectorAll('.s3-label span')].map((s) => s.textContent).join(',') + ' / ' + [...document.querySelectorAll('#s3-key span')].map((s) => s.textContent).join(',')") : r;
         check(`many names on parts that share colours are numbers on the model and a list under it (${nums})`,
             nums === '1,2,3,4,5,6,5 / 1nucleus,2nucleolus,3Golgi apparatus,4smooth endoplasmic reticulum,5lysosome,6centriole');
+        const front = [];
+        for (const color of ['blue', 'green']) {
+            await open();
+            r = await draw(BEFOREWALL(color), { width: 300, dark: true, still: true });
+            if (r !== 'ok') break;
+            const run = await frame();
+            const at = await run(`(() => { const st = document.getElementById('s3-stage').getBoundingClientRect();
+                return [...document.querySelectorAll('.s3-label')].map((l) => { const d = l.querySelector('i').getBoundingClientRect(), w = l.querySelector('span').getBoundingClientRect();
+                    return { l: d.left - st.left, r: d.right - st.left, t: d.top - st.top, b: d.bottom - st.top, words: (w.left + w.right) / 2 - st.left }; }); })()`);
+            await run(`document.getElementById('s3-labels').style.visibility = 'hidden'; document.getElementById('s3-turn')?.remove()`);
+            front.push({ at, png: await shot((await boxes(run)).stage) });
+        }
+        const onOwn = front.length === 2 ? (await differIn(front[0].png, front[1].png, [front[0].at[0]]))[0] : 0;
+        check(`a part before a wall has its dot on itself, not on the wall (${r}; ${onOwn} px of it)`, onOwn >= 40);
+        check('...and words at a point right of the middle run to the right', front.length === 2 && front[0].at[1].words > front[0].at[1].r);
         await open();
         r = await draw(ATOMS, { width: 300, dark: true, still: true });
         if (r === 'ok') {
@@ -1266,6 +1288,8 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
         const ring = await spanOf(RING, 'ring-640-dark');
         check(`a ring of balls seen from a corner draws (${ring.drawn})`, ring.drawn === 'ok');
         check(`...and is framed round the balls, not round the corners of its box (${pct(ring.span)} of the width)`, ring.span >= 0.8);
+        const bowl = await spanOf(`title('Bowl'); for (const half of [0, 1]) solid(new THREE.SphereGeometry(2, 48, 24, half * Math.PI, Math.PI, Math.PI / 2, Math.PI / 2), {color: 'red'}); views({'Side': [0, 0.1, 1]});`);
+        check(`a cut sphere is framed as what is left of it (${bowl.drawn}; ${pct(bowl.span)} of the width)`, bowl.span >= 0.8);
         const bareOrbit = await spanOf(TILT(false)), farAxis = await spanOf(TILT(true), 'tilt-640-dark');
         check(`an orbit with and without its axis drawn far into space draws (${bareOrbit.drawn}, ${farAxis.drawn})`, bareOrbit.drawn === 'ok' && farAxis.drawn === 'ok');
         check(`...and the far line leaves the orbit its size (${pct(farAxis.span)} of the width with it, ${pct(bareOrbit.span)} without)`,
