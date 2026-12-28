@@ -35,12 +35,19 @@
 //   5. the learner is told: a stamped exercise's practice card carries the
 //      stamp as a flag (never the reason), a checked one's does not, and the
 //      answer a second submit gets for a mark that wrote no evidence still
-//      says `unproven`, decided from the evidence table, not a guess.
+//      says `unproven`, decided from the evidence table, not a guess;
+//   7. a part of the page the photo could not show is neither a hit nor a miss:
+//      nothing is marked until it is read, what was read is ruled on once, the
+//      same photo or a send that arrives twice counts once, and no photo scores
+//      a page higher than a clear one; and the page's scan (scan/warp.ts) lets the
+//      marker see that something is there: a blurred line stays a smear and a page
+//      in the dark comes back up, where a hard cut-off left clean paper.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'paper-trust-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -57,7 +64,17 @@ let pageReadable = true;
 // What the stub's marker reports reading off the page; `undefined` leaves the
 // field out, as a small model's one-pass answer sometimes does.
 let pageTranscription = 'Line 1: 3x + 2 = 11. Line 2: 3x = 9. Line 3: x = 3. Check: 3 times 3 plus 2 is 11.';
+// Its ruling per rubric point: true, false, a word, 'left out' or { none: a word } with no comment; and what it was asked.
+let pageMet = {};
+let pageHidden = {};
+let pageStray = [];
+let markCalls = 0;
+let lastMarkBody = '';
 const auditCalls = [];
+const POINTS = {
+    r1: 'the constant is moved to the other side', r2: 'both sides are divided by the coefficient',
+    r3: 'the value of x is stated', r4: 'the answer is checked by substitution',
+};
 const tagIn = (s) => (String(s).match(/PAPER-(SILENT|CONFIRM|DISPUTE)-[A-Z]+/) || [])[0] || null;
 const stub = createServer((req, res) => {
     let body = '';
@@ -65,12 +82,17 @@ const stub = createServer((req, res) => {
     req.on('end', () => {
         let content;
         if (body.includes("You are marking a learner's handwritten work")) {
+            markCalls++; lastMarkBody = body;
             // What the background chain does while a mark is with the model (section 3).
             if (duringGrade) { duringGrade(); duringGrade = null; }
             content = JSON.stringify({
                 transcription: pageTranscription,
+                ...pageHidden,
                 readable: pageReadable,
-                rubric_results: ['r1', 'r2', 'r3', 'r4'].map(id => ({ id, met: true, comment: 'shown' })),
+                // Numbered from r1 in the order asked, as a marker does whatever ids it was given.
+                rubric_results: Object.keys(POINTS).filter(p => body.includes(`: ${POINTS[p]}`))
+                    .map((p, i) => { const met = pageMet[p] ?? true; return { id: `r${i + 1}`, comment: `about ${p}`, ...('none' in Object(met) ? { met: met.none, comment: met.says ?? '' } : { met }) }; })
+                    .filter(r => r.met !== 'left out').concat(pageStray),
                 feedback: 'Every step is shown.',
                 next_action: 'Try one with fractions.',
             });
@@ -88,10 +110,10 @@ const stub = createServer((req, res) => {
                 brief: `**Task.** ${tag}: solve 3x + 2 = 11 for x and show each step of the working.`,
                 materials: '',
                 rubric: [
-                    { id: 'r1', point: 'the constant is moved to the other side', weight: 1 },
-                    { id: 'r2', point: 'both sides are divided by the coefficient', weight: 2 },
-                    { id: 'r3', point: 'the value of x is stated', weight: 1 },
-                    { id: 'r4', point: 'the answer is checked by substitution', weight: 1 },
+                    { id: 'r1', point: POINTS.r1, weight: 1 },
+                    { id: 'r2', point: POINTS.r2, weight: 2 },
+                    { id: 'r3', point: POINTS.r3, weight: 1 },
+                    { id: 'r4', point: POINTS.r4, weight: 1 },
                 ],
                 reference_solution: 'Subtract 2 from both sides: 3x = 9. Divide both sides by 3: x = 3. Check: 3(3) + 2 = 11.',
             });
@@ -393,6 +415,126 @@ check('a photo over the size cap is answered 413 with a sentence, and the card s
     bigRes.status === 413 && /larger than 8 MB/.test(bigBody.error || '') && !/ref/i.test(bigBody.error || '')
     && db.prepare('SELECT status FROM feed_items WHERE id = ?').get(bigRow).status === 'ready' && attempts(bigNode) === 0,
     JSON.stringify({ status: bigRes.status, body: bigBody }));
+
+// ---- 7. could not be read is not wrong ------------------------------------------------
+console.log('\n--- 7. a part the photo could not show holds the mark; what was read is ruled on once ---');
+setSetting('paper_vision', 'always');
+let photoNo = 0;
+const paperTopic = async (letter) => {
+    const node = mkNode(`Linear equations PAPER-CONFIRM-${letter}`);
+    return { node, row: shelve(node, await generatePaperExercise(node, `Linear equations PAPER-CONFIRM-${letter}`)) };
+};
+const send = async (row, met, photo = `photo ${++photoNo}`) => {
+    pageMet = met;
+    const f = new FormData();
+    f.append('image', new Blob([Buffer.from(photo)], { type: 'image/jpeg' }), 'page.jpg');
+    return (await fetch(`${base}/api/paper/${row}/grade`, { method: 'POST', body: f })).json();
+};
+const statusOf = (row) => db.prepare('SELECT status FROM feed_items WHERE id = ?').get(row)?.status;
+const scoreOf = (node) => db.prepare("SELECT score, total FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'paper'").all(node);
+const ids = (r) => (r.unread ?? []).map(u => u.id).join();
+
+const part = await paperTopic('PA');
+const blurred = await send(part.row, { r1: false, r4: 'unreadable' }, 'the blurred page');
+check('a point that could not be read: not marked, no attempt, no evidence, the card stays',
+    blurred.status === 'unreadable' && attempts(part.node) === 0 && proof(part.node) === 0 && statusOf(part.row) === 'ready', JSON.stringify(blurred));
+check('...the learner is told which part, and nothing of how the rest was marked',
+    ids(blurred) === 'r4' && !/about r[123]|"met"|"score"/.test(JSON.stringify(blurred)), JSON.stringify(blurred));
+check('...also when they come back to it later',
+    ids(practiceCard(part.node) ?? {}) === 'r4');
+const before = markCalls;
+const same = await send(part.row, {}, 'the blurred page');
+check('the same photo again: the same answer, no model asked, nothing marked', ids(same) === 'r4' && markCalls === before && attempts(part.node) === 0, JSON.stringify(same));
+const clear = await send(part.row, { r1: true, r4: true }, 'a clearer photo');
+check('a clearer photo gets the mark: the part it shows counts, what was read before stands (wrong stays wrong)',
+    clear.status === 'graded' && clear.grade.score === 4 && clear.grade.total === 5 && clear.grade.results[0].met === false && clear.grade.results[3].met === true
+    && JSON.stringify(scoreOf(part.node)) === '[{"score":4,"total":5}]', JSON.stringify(clear.grade ?? clear));
+check('...asked only about the open part', lastMarkBody.includes(`: ${POINTS.r4}`) && !lastMarkBody.includes(`: ${POINTS.r1}`));
+const late = await send(part.row, {}, 'one more photo');
+check('...and once: another photo gets that same mark', late.duplicate === true && late.grade?.score === 4 && scoreOf(part.node).length === 1, JSON.stringify(late.grade ?? late));
+
+const wrong = await paperTopic('PB');
+const readWrong = await send(wrong.row, { r1: false, r2: false, r3: false, r4: false });
+check('points ruled wrong are marked wrong', readWrong.status === 'graded' && readWrong.grade.score === 0 && scoreOf(wrong.node)[0]?.score === 0, JSON.stringify(readWrong.grade ?? readWrong));
+const hidden = await paperTopic('PC');
+const open = await send(hidden.row, { r2: 'unreadable' });
+const shown = await send(hidden.row, { r2: false });
+check('a point held open and then ruled wrong costs its marks, out of the whole total', open.status === 'unreadable' && shown.grade?.score === 3 && shown.grade?.total === 5 && scoreOf(hidden.node)[0]?.total === 5, JSON.stringify(shown.grade ?? shown));
+const none = await paperTopic('PD');
+const dark = await send(none.row, { r1: 'unreadable', r2: 'unreadable', r3: 'unreadable', r4: 'unreadable' });
+const lit = await send(none.row, {});
+check('with every point unreadable nothing is kept, and the next photo is marked', dark.status === 'unreadable' && !dark.unread && lit.grade?.score === 5, JSON.stringify([dark, lit.grade]));
+
+const skipped = await paperTopic('PF');
+const first = await send(skipped.row, { r2: { none: null, says: 'you divided by 4' } });
+check('a point the marker passed over is not a miss', ids(first) === 'r2' && !first.unread[0].comment && proof(skipped.node) === 0, JSON.stringify(first));
+let asks = 0;
+const once = await paperTopic('PJ');
+const askedTwice = await send(once.row, { get r1() { return asks > 0; }, get r2() { return asks++ ? false : 'left out'; } });
+check('...and is asked about once more before another photo is wanted, the points already ruled on standing', askedTwice.grade?.score === 2 && asks === 2, JSON.stringify(askedTwice));
+asks = 0; const terse = await paperTopic('PK');
+const bare = await send(terse.row, { get r2() { return asks++ ? false : 'left out'; }, get r3() { return asks > 1 ? false : { none: 'unreadable' }; }, r4: 'cannot tell' });
+check('...but never about a point it said it could not read, in whatever word', ids(bare) === 'r3,r4' && asks === 2, JSON.stringify(bare));
+const words = pageTranscription; pageTranscription = '';
+const mute = [await send(terse.row, {}, 'no answer'), pageTranscription = words, await send(terse.row, { r3: true, r4: 'left out' }, 'no answer')];
+check('a photo the marker gave no reading of may be sent again, and a place once named stays named', ids(mute[0]) === 'r3,r4' && mute[0].again && ids(mute[2]) === 'r4' && mute[2].unread[0].comment === 'about r4', JSON.stringify(mute));
+const noHelp = await send(skipped.row, { r2: 'unreadable' }, 'no clearer');
+const askedOnce = markCalls;
+const again = await send(skipped.row, {}, 'no clearer');
+check('a second photo that shows no more is not asked about again either', ids(noHelp) === 'r2' && ids(again) === 'r2' && markCalls === askedOnce && attempts(skipped.node) === 0, JSON.stringify([noHelp, again]));
+
+const two = await paperTopic('PH');
+await send(two.row, { r2: 'unreadable', r4: 'unreadable' });
+pageStray = [{ id: 'r4', met: null, comment: 'nobody asked' }];
+const stray = await send(two.row, { r2: false });
+pageStray = [];
+check('a second look that rules on a point nobody asked about settles nothing', stray.status === 'error' && ids(practiceCard(two.node) ?? {}) === 'r2,r4', JSON.stringify(stray));
+const moved = await send(two.row, { r2: false, r4: true });
+check('a second look numbered from r1 again lands on the points it was asked about',
+    moved.grade?.results.map(r => `${r.id} ${r.met} ${r.comment}`).join() === 'r1 true about r1,r2 false about r2,r3 true about r3,r4 true about r4', JSON.stringify(moved));
+
+const drawing = await paperTopic('PG');
+pageHidden = { unclear: ['the top of the page is blurred'], hidden: ['r1', 'r3', 'r4'] };
+const top = await send(drawing.row, { r1: false, r2: false, r3: 'unreadable', r4: 'left out' });
+pageHidden = {};
+check('a miss the marker lists as hidden is held, one it does not list is not; its own place for a point is kept', ids(top) === 'r1,r3,r4' && top.unread[0].comment === 'the top of the page is blurred' && top.unread[1].comment === 'about r3', JSON.stringify(top));
+const sharp = await send(drawing.row, { r1: false });
+check('...and the next look settles it as the miss it is', sharp.grade?.results.filter(r => !r.met).map(r => r.id).join() === 'r1,r2', JSON.stringify(sharp));
+
+const twice = await paperTopic('PE');
+const both = await Promise.all([send(twice.row, { r3: 'unreadable' }, 'sent twice'), send(twice.row, { r3: 'unreadable' }, 'sent twice')]);
+const kept = JSON.parse(db.prepare('SELECT meta FROM feed_items WHERE id = ?').get(twice.row).meta);
+check('one photo that arrives twice is looked at as one', both.every(r => ids(r) === 'r3') && kept.reading.photos.length === 1 && !!kept.mode, JSON.stringify(kept));
+const end = await Promise.all([send(twice.row, {}, 'the clear one'), send(twice.row, {}, 'the clear one')]);
+check('...and its mark is written once', end.every(r => r.status === 'graded' && r.grade.score === 5) && attempts(twice.node) === 1 && scoreOf(twice.node).length === 1, JSON.stringify(end.map(r => r.status)));
+const slow = await paperTopic('PI');
+duringGrade = () => db.prepare('UPDATE feed_items SET meta = ? WHERE id = ?').run(JSON.stringify(kept), slow.row);
+pageReadable = false;
+const blankLate = await send(slow.row, {});
+pageReadable = true;
+check('a blank photo answered after another one settled points still names what is open', blankLate.status === 'unreadable' && ids(blankLate) === 'r3', JSON.stringify(blankLate));
+pageMet = {};
+setSetting('paper_vision', 'never');
+
+const scan = await bundleTs('src/utils/scan/warp.ts', scratch, { what: 'the page scan', needs: ['finishForMode'] });
+if (scan) {
+    globalThis.ImageData ??= class { constructor(w, h) { this.width = w; this.height = h; this.data = new Uint8ClampedArray(w * h * 4); } };
+    // Paper at `light`, one line of ink (y 100-105) that takes `ink` of that light, out of focus by `blur` rows.
+    const inked = (light, ink, blur = 0) => {
+        const page = new ImageData(400, 400);
+        for (let i = 0; i < 160000; i++) {
+            const y = Math.floor(i / 400), x = i % 400;
+            const on = x >= 60 && x < 340 ? Math.max(0, Math.min(106, y + blur + 1) - Math.max(100, y - blur)) / (2 * blur + 1) : 0;
+            page.data.set([0, 0, 0].fill(light * (1 - ink * on)), i * 4); page.data[i * 4 + 3] = 255;
+        }
+        const out = scan.finishForMode(page, 'document').data;
+        return { line: out[(102 * 400 + 200) * 4], paper: out[(300 * 400 + 200) * 4] };
+    };
+    const seen = { clear: inked(220, 0.6), smeared: inked(220, 0.3, 12), dark: inked(20, 0.3) };
+    check('the scan keeps a clear line black on white paper', seen.clear.line === 0 && seen.clear.paper === 255, JSON.stringify(seen));
+    check('...a line out of focus as a grey smear, not as clean paper', seen.smeared.line < 250 && seen.smeared.line > 100, JSON.stringify(seen));
+    check('...and a line on a page photographed in the dark', seen.dark.line < 60 && seen.dark.paper === 255, JSON.stringify(seen));
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await new Promise(r => stub.close(r));

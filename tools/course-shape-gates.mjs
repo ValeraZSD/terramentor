@@ -152,6 +152,7 @@ try {
         ['study time', (t) => ins(`INSERT INTO study_time (node_id, hour, activity, active_ms) VALUES (?, '2026-01-02T10', 'feed', 60000)`, t)],
         ['a paper attempt', (t) => ins(`INSERT INTO paper_attempts (node_id, mode) VALUES (?, 'document')`, t)],
         ['an explain-back', (t) => ins(`INSERT INTO explain_backs (node_id, part_index, explanation, verdict, created_at) VALUES (?, 0, 'words', 'good', ?)`, t, AT)],
+        ['a rated lesson part', (t) => ins(`INSERT INTO lesson_ratings (node_id, part_index, rating, rated_at) VALUES (?, 1, 'good', ?)`, t, AT)],
     ];
     // A row that tries the three move doors onto each kind.
     const roamer = node(c1, ph, 'A row that tries every door');
