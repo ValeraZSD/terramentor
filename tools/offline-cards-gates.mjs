@@ -17,8 +17,8 @@
  * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
 import {
-    finish, check, json, gone, diskOf, page, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD,
-    CONSUME, STATS, feedCard
+    finish, check, json, gone, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD, CONSUME, STATS,
+    diskOf, page, feedCard
 } from './lib/answerPage.mjs';
 
 /** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
@@ -187,7 +187,7 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         p.close();
     }
 }
-for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope)], ['the next page', s => s.extendFeed()], ['new teaching', s => s.pullFeedUpdates({ force: true })]]) {
+for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope)], ['the next page', s => s.extendFeed()], ['new teaching', s => s.pullFeedUpdates({ force: true })], ['the computer back', s => s.continueFeed()]]) {
     // A page of the stream asked for before a rating, or before one was taken back, comes after it.
     let bring;
     const p = page({ routes: { '/api/feed': () => new Promise(ok => { bring = missed => ok(json({ date: '2026-12-02', header: { stats: STATS }, items: [], exhausted: true, topicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed } })); }) } });
@@ -592,9 +592,15 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     const covers = n => JSON.stringify({ ask: n, hide: 'all', w: 800, h: 600, shapes: [1, 2, 3].map(k => ({ n: k, kind: 'box', at: [k / 5, 0.1, k / 5 + 0.1, 0.2], name: `part ${k}` })) });
     const cards = [1, 2, 3].map(n => ({ ...FC, id: 20 + n, front: '', back: `part ${n}`, covers: covers(n), cover_set: 's', media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) }));
     const set = { cardId: 21, nodeId: 5, picture: { hash: 'a'.repeat(64), w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 3, shapes: JSON.parse(covers(1)).shapes, cards: [1, 2, 3].map(n => ({ id: 20 + n, n, name: `part ${n}` })) };
+    // The list is read again a moment after a save, and has the saved cards then.
+    let now = cards;
     const p = page({ routes: {
-        '/api/ai/flashcards/5': () => json(cards), '/api/ai/quizzes/5': () => json([]),
-        '/api/covered-pictures/21': (_, body) => json(body ? { ...set, ...body, rows: cards.map(c => ({ ...c, front: body.heading })), added: 0, removed: 0 } : set),
+        '/api/ai/flashcards/5': () => json(now), '/api/ai/quizzes/5': () => json([]),
+        '/api/covered-pictures/21': (_, body) => {
+            if (!body) return json(set);
+            now = cards.map(c => ({ ...c, front: body.heading }));
+            return json({ ...set, ...body, rows: now, added: 0, removed: 0 });
+        },
     } });
     let counted = 0;
     p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, dashboardData: {}, loadDashboard: async () => { counted++; } }));

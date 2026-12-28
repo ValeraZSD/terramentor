@@ -100,6 +100,7 @@ export const CONTRACT = Object.freeze({
     'create.search_words': row('UTILITY', 'searchWords.js', 8192),
     'short.write_now': row('CREATE', 'shortCourses.js', 16384),
     'short.build': row('CREATE', 'shortCourses.js', 16384),
+    'wordlist.choose': row('CREATE', 'wordChoice.js', 8192),
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
     'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
