@@ -59,7 +59,7 @@ const stubs = {
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'
         + '};\n',
-    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__toasts?.push(a); } }) };\n',
+    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
     i18n: "const t = (s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''));\n"
         + "export const k = (s) => s;\nexport default { t, language: 'en' };\n",
 };
@@ -118,7 +118,7 @@ section('a run that is not sure of the parts holds its question while it waits')
     const question = { id: 'q1', until: Date.now() + 60_000, files: [] };
     const held = [];
     const now = () => Object.values(client.useCreationRuns.getState().runs).at(-1)?.question?.id ?? null;
-    globalThis.__toasts = [];
+    globalThis.__notices = [];
     const run = await play((function* () {
         client.useCreationRuns.setState({ viewing: null });
         yield { phase: 'choosing_parts', runId: 'r1', question };
@@ -130,7 +130,7 @@ section('a run that is not sure of the parts holds its question while it waits')
         yield { phase: 'cancelled', runId: 'r1' };
     })());
     check('it is there until the parts are chosen, and gone when the run is stopped', held.join() === 'q1,' && run.question === null, JSON.stringify([held, run.question]));
-    const said = globalThis.__toasts.map(a => a[1]);
+    const said = globalThis.__notices.map(a => a[1]);
     check('a learner on another screen is told once each time it asks, and told when nobody answered', said.slice(0, 3).join('|') === 'Which parts should it teach?|No answer came, so the app chose the parts|Which parts should it teach?', said.join('|'));
 }
 
