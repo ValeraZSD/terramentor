@@ -160,6 +160,25 @@ try {
     const deleted = await read(shared);
     check('deleting the course stops the sending, keeps the paid page, and is no finished run',
         deleted.read === 1 && deleted.unread === 1 && answers.length === 1 && tasks.listTasks().at(-1).status === 'cancelled', [deleted, tasks.listTasks().at(-1)]);
+    const twice = await stage([dutch, dutch, dutch, dutch]);
+    answers = [{ status: 500 }, { status: 500 }];
+    await read(twice);
+    answers = ['Een.', 'Twee.', { status: 500 }, { status: 500 }];
+    check('two pages that always fail do not hold up the rest', (await read(twice)).read === 2, scanSummary(twice.scan.hash));
+
+    // Another computer read the pages: its text came here, its record of them did not.
+    const synced = await stage([dutch, dutch]);
+    const words = 'Het hart is een pomp die het bloed door het hele lichaam duwt.';
+    answers = [words];
+    await read(synced);
+    staged.claimStaged([synced.id], projectId);
+    db.prepare("UPDATE page_readings SET state = 'unread', text = NULL WHERE file_hash = ? AND page = 1").run(synced.scan.hash);
+    check('a page a synced course has the text of is not read again', (await scanStatus(synced.scan.hash)).read === 2 && scanSummary(synced.scan.hash).unread === 0, scanSummary(synced.scan.hash));
+    const { adoptReadings, forgetReadings, withReadings } = await import('../server/pageReadings.js');
+    forgetReadings('imported');
+    adoptReadings('imported', `${words}\n\n-- 1 of 2 --\n\nNot this page: it has text of its own in the file.\n\n-- 2 of 2 --`, [1]);
+    const imported = withReadings('-- 1 of 2 --\n\nThe text of the file itself.\n\n-- 2 of 2 --', 'imported');
+    check('an imported course brings its reading of a scanned page, and of no other', imported.startsWith(words) && /file itself/.test(imported) && !/Not this/.test(imported), imported);
     const reply = tasks.registerExternal({ kind: 'chat', label: 'A reply', cancel() {} });
     const quiet = sent.pages.length;
     const polite = await stage([dutch]);

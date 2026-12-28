@@ -55,6 +55,25 @@ export function saveReading(hash, page, { state, text = null, method = null, mod
     q().save.run(state, state === 'read' ? text : null, method, model, hash, page);
 }
 
+/** Take over pages that were read elsewhere (another computer of the learner's, the
+ *  maker of an imported course) from a text that says more than the file's own
+ *  does, so nobody pays for them again. `pages`: those next to empty in the file.
+ *  @param {string} hash @param {string | null | undefined} text @param {number[]} pages */
+export function adoptReadings(hash, text, pages) {
+    const s = String(text || '');
+    const empty = new Set(pages);
+    const read = new Set(pageStates(hash)?.read);
+    const said = pageSpans(s).filter(p => empty.has(p.page) && !read.has(p.page))
+        .map(p => ({ page: p.page, text: s.slice(p.start, p.end).trim() }))
+        .filter(p => p.text.replace(/\s/g, '').length >= SPARSE_CHARS);
+    db.transaction(() => {
+        for (const { page, text: words } of said) {
+            q().found.run(hash, page);
+            saveReading(hash, page, { state: 'read', text: words });
+        }
+    })();
+}
+
 /** Counts and page numbers by state; null for a file with no page to read.
  *  @param {string | null | undefined} hash */
 export function pageStates(hash) {

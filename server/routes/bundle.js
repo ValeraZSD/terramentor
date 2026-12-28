@@ -17,6 +17,7 @@ import { assertZipSafe, extractText, MAX_FILE_BYTES, readZipEntry } from '../ext
 import { LIBRARY_MANIFEST, parseLibraryManifest } from '../libraryArchive.js';
 import { queueRecovery } from '../pdfRecovery.js';
 import { lookThroughLibrary } from '../scannedPages.js';
+import { adoptReadings, sparsePages, withReadings } from '../pageReadings.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
@@ -306,7 +307,10 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             if (fresh) written.vault.push(hash);
             restoredHash.set(d.file_hash, hash);
             if (read) {
-                reExtracted.set(hash, read.text);
+                // A scanned page has no text to extract, so the bundle's reading of it
+                // stands, unless this library has the file and can say for itself.
+                if (read.kind === 'pdf' && fresh) adoptReadings(hash, d.content, sparsePages(read.text).map(p => p.page));
+                reExtracted.set(hash, read.kind === 'pdf' ? withReadings(read.text, hash) : read.text);
                 reKind.set(hash, read.kind);
             }
         }

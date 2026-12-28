@@ -23,7 +23,7 @@ import { PDF_LOAD_OPTIONS, boundedScale } from './pdfOptions.js';
 import { dataPaths } from './paths.js';
 import { makePrivateDir } from './privateFiles.js';
 import { replaceDocumentText } from './documentText.js';
-import { withReadings } from './pageReadings.js';
+import { SPARSE_CHARS, adoptReadings, withReadings } from './pageReadings.js';
 import { transcribeImageToText, visionAvailability, getAISettings } from './ai.js';
 import { firstChoice } from './aiJobs.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
@@ -514,7 +514,9 @@ async function runRecovery(documentId, { force }) {
         // Each page keeps the mark pdf-parse writes after it ("-- 5 of 325 --"):
         // it is how a chunk is placed on its pages (sourceMap.js pageSpans), and a
         // course built from this book teaches each topic from its own pages.
-        // Pages read from their pictures meanwhile (scannedPages.js) stay read.
+        // Pages read from their pictures (scannedPages.js) stay read, those read on another computer too.
+        const before = /** @type {string} */ (db.prepare('SELECT content FROM live_documents documents WHERE id = ?').pluck().get(documentId));
+        adoptReadings(doc.file_hash, before, analysis.pages.filter(p => (p.text || '').replace(/\s/g, '').length < SPARSE_CHARS).map(p => p.page));
         const fullText = withReadings(analysis.pages
             .map(p => `${p.text || ''}\n\n-- ${p.page} of ${analysis.numPages} --`)
             .join('\n\n').trim(), doc.file_hash);

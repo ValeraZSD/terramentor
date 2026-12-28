@@ -390,6 +390,10 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         return wanted.slice(fresh.length);
     }, [pumpReads, addToast, t]);
 
+    // The file as read again does not name its reader; the row still knows it.
+    const withReader = (read: StagedDocument, had: SourceFile['doc']): StagedDocument => (read.ok && read.scan && had?.ok
+        ? { ...read, scan: { ...read.scan, reader: had.scan?.reader } } : read);
+
     const linkFixes = {
         mayLeave: async () => { const may = await mayLeave(); if (may) onCancel(); return may; },
         onScan: (key: string, scan: FileScan) => {
@@ -400,7 +404,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             const doc = filesRef.current.find(x => x.key === key)?.doc;
             if (!doc?.ok) return;
             void api.getStagedDocument(doc.id).then((read) => {
-                if (mounted.current) setFiles(prev => prev.map(f => (f.key === key ? { ...f, doc: read } : f)));
+                if (mounted.current) setFiles(prev => prev.map(f => (f.key === key ? { ...f, doc: withReader(read, f.doc) } : f)));
             }).catch((e: unknown) => addToast('error', t("Could not read it"), e instanceof Error ? e.message : undefined));
         },
         onRetry: (key: string) => {

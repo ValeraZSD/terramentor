@@ -13,12 +13,12 @@
 import db from './database.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
-import { aiConcurrency, provedBlind, runsNearby, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
+import { aiConcurrency, provedBlind, reasoningLoopDetected, runsNearby, transcribeImageToText, visionAvailability } from './ai.js';
 import { chainFor } from './aiJobs.js';
 import { endpointBody, errorBody, keyed } from './clientError.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
 import { replaceDocumentText } from './documentText.js';
-import { foundPages, lookedAt, pageStates, saveReading, sparsePages, withReadings } from './pageReadings.js';
+import { adoptReadings, foundPages, lookedAt, pageStates, saveReading, sparsePages, withReadings } from './pageReadings.js';
 import { drawPage, ocrPage, openPdf, readingModel, readingMode, renderPageToPng, scheduleOcrTeardown } from './pdfRecovery.js';
 import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { blobHeld } from './vaultBlobs.js';
@@ -42,7 +42,8 @@ const OCR_SURE = 75;
 /** From this many words on, a page the English reader is allowed to keep is known to be in English. */
 const ENOUGH_WORDS = 8;
 
-/** @typedef {{ kind: 'model' | 'ocr', model?: string | null, settings?: any, trusted?: boolean }} Reader */
+/** @typedef {{ kind: 'model' | 'ocr', model?: string | null, settings?: any, trusted?: boolean, paid?: boolean }} Reader
+ *  `paid`: a page may go to a paid service, if only to a later model on the list. */
 /** @typedef {{ error: string, messageKey?: string, params?: Record<string, unknown>, cause?: any }} Ending */
 /** @typedef {{ pages: number[], done: number, started: boolean, stop: AbortController, leave: () => void }} Run */
 /** @import { Reading } from './pageReadings.js' */
@@ -73,9 +74,24 @@ const looks = new Map();
  * @param {Uint8Array | null} buffer @param {string | null} hash @param {string | null} text
  */
 export async function lookForScans(buffer, hash, text) {
-    if (!hash || lookedAt(hash)) return;
+    if (!hash) return;
+    // Looked at before, but maybe through a course's text that another computer had read already.
+    const known = new Set(pageNumbers(hash));
+    if (lookedAt(hash) && sparsePages(text).every(p => known.has(p.page))) return;
     if (!looks.has(hash)) looks.set(hash, look(buffer, hash, text).finally(() => looks.delete(hash)));
     await looks.get(hash);
+}
+
+/** @param {string} hash */
+const pageNumbers = (hash) => { const s = pageStates(hash); return s ? [...s.unread, ...s.read, ...s.blank, ...s.unreadable] : []; };
+
+/** Pages still waiting here that a course's text has already, read on another computer. @param {string} hash */
+function takeRead(hash) {
+    const s = pageStates(hash);
+    const open = s ? [...s.unread, ...s.unreadable] : [];
+    if (!open.length || runs.has(hash)) return;
+    const texts = /** @type {string[]} */ (db.prepare('SELECT content FROM live_documents documents WHERE file_hash = ?').pluck().all(hash));
+    for (const text of texts) adoptReadings(hash, text, open);
 }
 
 /** @param {any} buffer @param {string} hash @param {string | null} text */
@@ -111,6 +127,7 @@ async function look(buffer, hash, text) {
             }
         }
         foundPages(hash, pages);
+        takeRead(hash);
     } catch (err) {
         console.warn(`[scans] could not look through a PDF: ${err.message}`);
     }
@@ -155,7 +172,7 @@ export async function pageReader() {
         for (const s of chain) {
             if (!s.enabled || !s.model || (mode !== 'always' && provedBlind(s))) continue;
             if (mode === 'always' || await visionAvailability(s.model, s, { unknown: 'maybe' }) !== 'no') {
-                return { kind: 'model', model: s.model, settings: s, trusted: mode === 'always' };
+                return { kind: 'model', model: s.model, settings: s, trusted: mode === 'always', paid: !chain.every(runsNearby) };
             }
         }
     }
@@ -166,6 +183,8 @@ export async function pageReader() {
 const runs = new Map();
 /** hash -> why the last run ended early, for the line that offers to go on. @type {Map<string, Ending>} */
 const endings = new Map();
+/** "hash page" of each page whose call failed. @type {Set<string>} */
+const failedPages = new Set();
 let queue = Promise.resolve();
 
 /** What a screen shows about one file; null when no page of it is a picture. @param {string} hash */
@@ -183,6 +202,7 @@ export function scanSummary(hash) {
 
 /** The same with what would read the rest, for the button that starts it. @param {string} hash */
 export async function scanStatus(hash) {
+    takeRead(hash);
     const scan = scanSummary(hash);
     if (!scan) return null;
     let reader;
@@ -203,9 +223,12 @@ export async function scanStatus(hash) {
 export async function readScan(hash, { again = false, title = '', projectId = null } = {}) {
     if (runs.has(hash)) return;
     const reader = await pageReader();
+    takeRead(hash);
     const states = pageStates(hash);
     if (!states || runs.has(hash)) return;
-    const pages = [...states.unread, ...(again ? states.unreadable : reader.kind === 'model' ? states.ocrOnly : [])].sort((a, b) => a - b);
+    const pages = [...states.unread, ...(again ? states.unreadable : reader.kind === 'model' ? states.ocrOnly : [])]
+        // One that failed before goes last, so it never holds up the rest.
+        .sort((a, b) => Number(failedPages.has(`${hash} ${a}`)) - Number(failedPages.has(`${hash} ${b}`)) || a - b);
     if (!pages.length) return;
     /** @type {Run} */
     const run = { pages, done: 0, started: false, stop: new AbortController(), leave: () => { } };
@@ -272,10 +295,10 @@ async function readPages(hash, run, reader, handle) {
     let lastError = null;
     let foreign = 0;
     // A cloud page on its way is paid for, so a stop waits for it and keeps it.
-    // One on a computer nearby is dropped: nothing is lost but its time.
+    // One that only computers nearby can get is dropped: nothing is lost but its time.
     const nearby = reader.kind === 'model' && runsNearby(reader.settings);
     const parallel = reader.kind === 'model' ? Math.min(PAGE_PARALLEL, aiConcurrency(reader.settings)) : 1;
-    const cut = nearby || reader.kind === 'ocr' ? signal : undefined;
+    const cut = reader.paid ? undefined : signal;
     // Nothing more leaves after a stop or once the file or its course is deleted, a second model's try included.
     const wanted = () => !signal.aborted && inUse(hash);
     const worker = async () => {
@@ -295,6 +318,7 @@ async function readPages(hash, run, reader, handle) {
                 if (!wanted()) return;
                 failed += 1;
                 lastError = err;
+                failedPages.add(`${hash} ${page}`);
                 console.warn(`[scans] page ${page} was not read: ${err.message}`);
                 if (err.noSight) ending ??= noSight(reader.model);
                 else if (err.final || failed >= FAILURES_IN_A_ROW) ending ??= { ...whyStopped(err, reader.model), cause: err };
