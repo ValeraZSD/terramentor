@@ -209,7 +209,7 @@ section('the finish date agrees with whether the course is finished');
     const stats = { ...base.stats, totalNodes: 200, completedNodes: 199, progressPercent: 100 };
     const row = (s) => s.doc.querySelector('[data-pace-here]')?.textContent ?? null;
     let s = await show({ stats }, { topic_count: 200 });
-    check('no date and one topic open at a rounded 100%: a date can still be set', /Set a finish date/.test(row(s) ?? ''), String(row(s)));
+    check('no date and one topic open at a rounded 100%: a date can still be set', /Set a deadline/.test(row(s) ?? ''), String(row(s)));
     s.close();
     s = await show({ stats: { ...stats, completedNodes: 200 } }, { topic_count: 200 });
     check('no date and every topic done: none is asked for', row(s) === null, String(row(s)));

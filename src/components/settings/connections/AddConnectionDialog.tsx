@@ -12,6 +12,7 @@ import { connectOpenRouter } from '../../../utils/openRouterConnect';
 import { FAILURE_TEXT, REGION_KEY_HINT, limitLinkOf, providerOf } from './providers';
 import ProviderPicker from './ProviderPicker';
 import { failureText } from '../../../utils/failureText';
+import { interfaceCodeOf } from '../../../../server/interfaceCode.js';
 
 type Step = 'pick' | 'form' | 'model';
 
@@ -20,12 +21,12 @@ type Step = 'pick' | 'form' | 'model';
  *  phone on one line. */
 const siteOf = (url: string) => { try { return new URL(url).hostname.split('.').slice(-2).join('.'); } catch { return ''; } };
 
-/** The region a new connection starts on: the mainland one for a Chinese
- *  interface (an account there is the likelier one), else the first listed. */
+/** The region a new connection starts on: the mainland one for an interface in
+ *  Simplified Chinese (an account there is the likelier one), else the first listed. */
 const MAINLAND = ['china', 'beijing'];
 function startRegion(rules: ConnectionKindRules | undefined, language: string): string {
     const regions = rules?.regions ?? [];
-    if (language.startsWith('zh')) {
+    if (interfaceCodeOf(language) === 'zh') {
         const mainland = regions.find(r => MAINLAND.includes(r.id));
         if (mainland) return mainland.id;
     }

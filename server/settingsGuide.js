@@ -149,7 +149,7 @@ export const SETTINGS_GUIDE = {
     'learner-profile': { does: 'What they wrote about themselves, which every lesson and answer is pitched to.', changes: 'How the tutor explains things, from the next message on.',
         readOnly: 'The words are theirs. A sentence they said about themselves can be offered with the remember block; anything else they type on the page.' },
     'remember-offers': { act: 'ask', does: 'Whether the assistant may offer to add a sentence they said about themselves to About you. Nothing is added until they press Add.', changes: 'Off, no such line is offered in answers from now on. What About you already holds stays.',
-        rows: { remember_offers: onOff(k("Let the assistant suggest lines")) } },
+        rows: { remember_offers: onOff(k("Let the assistant suggest additions")) } },
 
     // ---- AI & Models ----------------------------------------------------------
     'ai-enabled': { act: 'ask', does: 'The one switch for every AI feature: lessons, questions, checks and this assistant.', changes: 'Off, this conversation stops working too, and only the page can switch it on again. Saved courses, notes and flashcards still open.',

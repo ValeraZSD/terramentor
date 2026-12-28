@@ -545,7 +545,7 @@ console.log('\n5. the assistant\'s readers');
     // "auto" is the browser's list, not the server's own locale: the first language the app has.
     put.run('ui_language', 'auto');
     const byBrowser = (acceptLanguage) => readSettings('theme', { acceptLanguage }).label;
-    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('sv,fr;q=0.7'), byBrowser('sv')];
+    const auto = [byBrowser('ru-RU,ru;q=0.9,en;q=0.8'), byBrowser('nl;q=0.5,de-DE'), byBrowser('eu,fr;q=0.7'), byBrowser('eu')];
     const words = ['ru', 'de', 'fr', 'en'].map(l => (l === 'en' ? 'Theme' : JSON.parse(readFileSync(new URL(`../src/locales/${l}.json`, import.meta.url), 'utf8')).Theme));
     check('with the language on auto, a path follows the browser that asked', auto.join() === words.join(), `${auto} | ${words}`);
     const viaTool = await settingsTools({ acceptLanguage: 'ru' }).find(t => t.name === 'find_setting').run('dark mode');

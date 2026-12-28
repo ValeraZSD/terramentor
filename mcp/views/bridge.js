@@ -27,12 +27,16 @@ const TM = (() => {
     let appLanguage = null;
 
     function setLanguage(code) {
-        const c = String(code || '').replace('_', '-').trim();
-        const base = c.split('-')[0].toLowerCase();
+        const c = String(code || '').trim().replace(/_/g, '-');
+        // A host says zh-TW or iw: the same rule as server/interfaceCode.js, which a view cannot import.
+        const parts = c.toLowerCase().split('-').filter((p, i, all) => !all.slice(1, i + 1).some((q) => q.length === 1));
+        const has = (...names) => names.some((n) => parts.includes(n));
+        const base = parts[0] === 'iw' ? 'he' : parts[0] !== 'zh' ? parts[0] : has('hant') || (!has('hans') && has('tw', 'hk', 'mo')) ? 'zh-Hant' : 'zh';
         const pick = words[c] ? c : (words[base] ? base : 'en');
         table = words[pick] || {};
         try { plural = new Intl.PluralRules(c || pick); } catch { plural = new Intl.PluralRules(pick); }
         document.documentElement.lang = pick;
+        document.documentElement.dir = ['ar', 'fa', 'he'].includes(pick) ? 'rtl' : 'ltr';
     }
 
     /** The language the learner chose in Terramentor wins over the host's. */

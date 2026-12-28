@@ -15,10 +15,16 @@ const ROW_NAMES: Record<string, Record<string, string>> = {
     fr: { Dashboard: 'Suivi' },
     // overview
     ar: { Dashboard: 'نظرة عامة' },
+    // files
+    he: { Vault: 'קבצים' },
     // files; plan (the noun)
     id: { Vault: 'Berkas', Plan: 'Rencana' },
     // progress; table of contents (概要 would read as the outline)
     ja: { Dashboard: '進捗', Outline: '目次' },
+    // progress
+    ro: { Dashboard: 'Progres' },
+    // overview
+    sv: { Dashboard: 'Översikt' },
     // overview; documents; plan (the noun)
     vi: { Dashboard: 'Tổng quan', Vault: 'Tài liệu', Plan: 'Kế hoạch' },
 };
