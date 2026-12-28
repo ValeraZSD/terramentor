@@ -632,8 +632,12 @@ other limits.
   `127.0.0.1`, the sign-in works only in a browser on the computer the app runs on.
 - **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches, 3D scenes
   and compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
-  A 3D scene's library, three.js, is bundled into the app at build time and written into the
-  frame's document with the scene; the frame loads nothing from an address to get it.
+  The libraries a scene or a widget may use (three.js and its add-ons, D3, KaTeX, Matter.js, a
+  world map) are bundled into the app at build time and written into the frame's document; the
+  frame loads nothing from an address to get them. For a widget that uses modules or a worker,
+  the frame's policy also allows scripts from `blob:`, code the document already holds; a worker
+  started that way inherits the same policy, and an import of any other library is refused
+  before the widget is stored (`server/widgetStage.js`).
   The frame loads `/sandbox.html` (`server/sandboxFrame.js`), served with a policy of its own,
   and the page posts the sketch or widget document into it: a frame built from `srcdoc` would
   inherit the page's `script-src 'self'` and could not run the inline script it is made of.
@@ -649,7 +653,8 @@ other limits.
   (`src/components/visuals/sandboxLockdown.ts`). A newly built widget, or a sketch or 3D scene
   whose code names one of these ways out, is also sent back to be fixed before it runs
   (`server/leavingFrame.js`); a widget built before that check relies on the three layers
-  alone. Pinned by `tools/widget-csp-gates.mjs`; the browser half was measured with a local
+  alone. Pinned by `tools/widget-csp-gates.mjs` and, for modules and workers in a real browser,
+  `tools/widget-stage-gates.mjs`; the browser half was measured with a local
   listener: a navigation stopped in Edge, Firefox and WebKit; a WebRTC packet, sent directly,
   from a frame the code wrote, or from a document the frame navigated to, stopped in Edge
   (Firefox headless sent no packet even outside a sandbox, and the WebKit tested has no WebRTC).
