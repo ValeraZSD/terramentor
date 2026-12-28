@@ -114,24 +114,29 @@ export function lightsOf(tree: ScenePhase[], places: Map<string, Place>, still: 
     const put = (it: Pick<Light, 'id' | 'i' | 'n' | 'phase' | 'heading'>, doneAt: number | null, wait = 0) => {
         const place = places.get(it.id);
         if (!place) return;
+        // `wait`, for a heading: how long after its place is known the last of what is under it can land, when all their places come at once.
         const from = litFrom({ doneAt }, place);
-        all.push({ ...it, place, from, lit: from + wait });
+        all.push({ ...it, place, from, lit: it.heading && place.at > 0 ? Math.max(from, place.at + 0.35 + wait) : from + (it.heading ? 0 : wait) });
     };
     // A heading goes by when what is under it was written, not by its places: one that comes late, on
     // land of another course's, would put out a heading that is lit. With nothing under it, it is not written.
     const last = (done: (number | null)[]) => (done.length ? Math.max(...done.map(t => t ?? Infinity)) + air : null);
     for (const p of tree) {
+        let longest = 0;
         const sections = p.sections.map(s => {
+            let late = 0;
             const done = last(s.topics.map(t => {
                 // Its turn counts every topic, with a place or without: a place that comes late moves no other light.
                 const wait = (crowd++ % CROWD) * (t.doneDur < 1 ? stagger : 0);
+                late = Math.max(late, wait + air);
                 put({ id: t.id, i: t.i, n: n = t.n, phase: p.i, heading: false }, t.doneAt, wait);
                 return t.doneAt === null ? null : t.doneAt + wait;
             }));
-            if (!p.plain) put({ id: s.id, i: s.i, n, phase: p.i, heading: true }, done);
+            if (!p.plain) put({ id: s.id, i: s.i, n, phase: p.i, heading: true }, done, late);
+            longest = Math.max(longest, late + air);
             return done;
         });
-        if (!p.plain) put({ id: p.id, i: 0, n, phase: p.i, heading: true }, last(sections));
+        if (!p.plain) put({ id: p.id, i: 0, n, phase: p.i, heading: true }, last(sections), longest);
     }
     // A section left without topics is out of a finished tree, but still on the land: it keeps its ring.
     const drawn = new Set(all.map(l => l.id));

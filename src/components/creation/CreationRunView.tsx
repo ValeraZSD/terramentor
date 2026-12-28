@@ -193,7 +193,8 @@ function RunScreen({ run }: { run: CreationRun }) {
         // A globe that stands is told so by the server itself, and gives way to the list as it comes.
         const course = run.projectId;
         void askForPlaces(course === null || !shown.has(course)).then(() => {
-            const gives = givesPlaces(course) ?? false;
+            // The course may have got its number, and its places, since the question went out.
+            const gives = givesPlaces(folded.current?.projectId ?? course) ?? false;
             if (!gone && !unmapped.current && (gives || !placed.current)) setMapped(gives);
         });
         return () => { gone = true; };
