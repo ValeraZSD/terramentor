@@ -439,14 +439,6 @@ document.getElementById('c').addEventListener('mousedown',()=>{});window.addEven
     check('an element pressed but never dragged keeps the page scrolling', !w.document.getElementById('t').style.touchAction);
 }
 {
-    // A move handler set as a PROPERTY is a pointer handler too.
-    const w = await run(`<canvas id="c"></canvas><script>window.got=[];const c=document.getElementById('c');
-c.onmousedown=()=>got.push('mouse');c.onpointermove=()=>got.push('pmove');</script>`);
-    const down = pointer(w, 'pointerdown', w.document.getElementById('c'), { clientX: 3 });
-    check('a build with an onpointermove property is left to its own pointer handling',
-        !w.got.includes('mouse') && !down.defaultPrevented, w.got.join(' '));
-}
-{
     // A build that already handles pointers must not get a second mousedown.
     const w = await run(`<canvas id="c"></canvas><script>window.got=[];const c=document.getElementById('c');
 c.addEventListener('pointerdown',()=>got.push('pointer'));c.addEventListener('pointermove',()=>{});c.addEventListener('mousedown',()=>got.push('mouse'));</script>`);

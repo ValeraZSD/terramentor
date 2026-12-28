@@ -3588,6 +3588,34 @@ export async function* streamRepairVisualSpec(kind, code, errorMessage, options 
 const WIDGET_HTML_MAX_BYTES = 300_000;
 
 /**
+ * A build without its import maps and `<link>` tags. A script's own text is
+ * left alone: `i<link.length` there is a comparison, and a string may hold a tag.
+ * @param {string} html
+ */
+function withoutLinks(html) {
+    const markup = (/** @type {string} */ part) => {
+        // Until nothing changes: a cut can join two halves into another such tag.
+        for (let before = ''; before !== part;) {
+            before = part;
+            part = part.replace(/<link\b[^>]{0,2000}>/gi, '');
+        }
+        return part;
+    };
+    const opening = /<script\b[^<>]{0,2000}>/gi;
+    const closing = /<\/script\b[^>]{0,200}>/gi;
+    let out = '';
+    let done = 0;
+    for (let open; (open = opening.exec(html));) {
+        closing.lastIndex = opening.lastIndex;
+        if (!closing.exec(html)) break;
+        out += markup(html.slice(done, open.index));
+        done = opening.lastIndex = closing.lastIndex;
+        if (!/\btype\s*=\s*["']?importmap\b/i.test(open[0])) out += html.slice(open.index, done);
+    }
+    return out + markup(html.slice(done));
+}
+
+/**
  * Extract + mechanically validate the compiler's output. Throws a descriptive
  * error (which becomes the next repair prompt) rather than letting a broken or
  * non-self-contained document reach the sandbox. Mirrors the sanitizer
@@ -3613,12 +3641,7 @@ export function finalizeWidgetHtml(raw) {
     // What a model writes from habit and the frame has its own of: a CDN
     // import map, and stylesheet or font links (the libraries bring their
     // styles, and nothing is loaded from an address).
-    // Until nothing changes: a cut can join two halves into another such tag.
-    for (let before = ''; before !== text;) {
-        before = text;
-        text = text.replace(/<script\b[^>]{0,2000}\btype\s*=\s*["']?importmap\b[^<]{0,20000}<\/script\b[^>]{0,200}>/gi, '').replace(/<link\b[^>]{0,2000}>/gi, '');
-    }
-    const imports = stageImports(text);
+    const imports = stageImports(withoutLinks(text));
     if (imports.unknown.length) {
         throw new Error(`the build imports ${imports.unknown.map((s) => `"${s}"`).join(', ')}, which the frame does not have. It has: ${STAGE_LIBRARIES.join(', ')}, and under three/addons/: ${THREE_ADDONS.join(', ')}. Use those, or write the part yourself.`);
     }

@@ -8,6 +8,7 @@ import {
 } from './ai.js';
 import { widgetCompilePrompt } from './visualContract.js';
 import { builtBy } from './visualBuilds.js';
+import { firstChoice } from './aiJobs.js';
 import { isStageBuild } from './widgetStage.js';
 
 /**
@@ -109,7 +110,9 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
     let thinkingChars = 0;
     const answered = {};
     try {
-        const seen = !!picture && ['yes', 'listed'].includes(await visionAvailability(undefined, undefined, { signal }));
+        // The model that builds, which need not be the main one.
+        const builder = picture ? firstChoice('courses') : null;
+        const seen = !!builder?.enabled && !!builder.model && ['yes', 'listed'].includes(await visionAvailability(builder.model, builder, { signal }));
         const { system, user } = widgetCompilePrompt(spec, { error, previousHtml, improve, note, seen });
         // A first build is a piece of design and gets room for it; a repair is a correction.
         const temperature = error ? 0.3 : 1;
@@ -125,7 +128,7 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
         if (signal?.aborted) return { cancelled: true };
         const html = finalizeWidgetHtml(raw);
         // Not when a page sent back a build that failed there: that is the one stored now.
-        const was = error && previousHtml ? '' : getCachedBuild(spec)?.html;
+        const was = error && previousHtml && !improve ? '' : getCachedBuild(spec)?.html;
         if (was) storeBuild(beforeHash(spec), spec, was, null);
         storeBuild(hash, spec, html, answered.model || getAISettings().model);
         return { html, before: buildBefore(spec), specHash: hash };
