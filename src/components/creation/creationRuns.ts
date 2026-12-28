@@ -96,6 +96,9 @@ export interface CreationRun {
     /** How many topics a short course's write made; `tree` follows the
      *  database after a reload, which the learner may have added to since. */
     topicsWritten: number | null;
+    /** Parts of the files the goal did not ask for; null until the outline came in
+     *  a stream of this session (after a reload the course's row has them). */
+    leftOut: string[] | null;
     log: LogEntry[];
     model: string;
     summary: string;
@@ -209,7 +212,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
-        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
+        tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, leftOut: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
         attempt: 0, inputKnown: true, outlineRead: true,
         ...over,
@@ -252,12 +255,14 @@ function applyFrame(key: string, f: AIProjectProgress) {
                 // Drawn as topic rows (depth 1), not as phase headings.
                 if (f.topics?.length) {
                     next.topicsWritten = f.topics.length;
+                    next.leftOut = f.leftOut ?? [];
                     tree = addCategories([], f.topics.map((t, index) => ({ index, title: t.title, description: t.description || '' })))
                         .map(node => ({ ...node, depth: 1 }));
                 }
                 break;
             case 'categories_generated':
                 if (f.categories?.length) tree = addCategories(tree, f.categories);
+                next.leftOut = f.leftOut ?? [];
                 break;
             case 'generating_elements':
                 if (f.categoryIndex !== undefined) tree = markCategoryGenerating(tree, f.categoryIndex);
@@ -748,6 +753,7 @@ function applySnapshot(key: string, g: Snapshot) {
         shapeBy: g.shapeBy ?? run.shapeBy,
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
+        leftOut: g.leftOut ?? run.leftOut,
         log: reconcileShapeLog(run.log, g),
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),

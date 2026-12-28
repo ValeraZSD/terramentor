@@ -585,14 +585,16 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     // One job holds a course's outline and its lessons: the operation tells them apart.
     globalThis.__chainAsked = [];
     globalThis.__finalMode = true;
-    const { generateResponse, streamResponse } = await import(B + 'ai.js');
+    const { generateResponse, streamResponse, streamProjectThinking } = await import(B + 'ai.js');
     for (const operation of ['structure', 'authoring']) await generateResponse('x', '', [], { operation }).catch(() => { });
     try { for await (const _ of streamResponse('x', '', [], { job: 'courses', operation: 'instruments' })); } catch { /* the fetch hook refuses it */ }
     try { for await (const _ of streamResponse('x', '', [], { job: 'courses' })); } catch { /* the same */ }
+    // The planning notes an outline is written from say so themselves.
+    try { for await (const _ of streamProjectThinking('x', '')); } catch { /* the same */ }
     aiJobs.firstChoice('courses');
     globalThis.__finalMode = false;
     ok('...told the operation a call names, whole or streamed, and none where none is named',
-        globalThis.__chainAsked.join() === 'courses:structure,courses:authoring,courses:instruments,courses:undefined,courses:undefined', globalThis.__chainAsked.join());
+        globalThis.__chainAsked.join() === 'courses:structure,courses:authoring,courses:instruments,courses:undefined,courses:planning_notes,courses:undefined', globalThis.__chainAsked.join());
     globalThis.__chainAsked = undefined;
     let thrown = null;
     try { aiJobs.chainFor('vision'); } catch (e) { thrown = e; }
