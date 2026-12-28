@@ -98,7 +98,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             savedProfileRef.current = userProfile;
             noteAboutYou(userProfile);
         } catch (e: any) {
-            addToast('error', tr("Failed to save learner profile"), e?.message);
+            addToast('error', tr("That wasn't saved"), e?.message);
         }
     };
 
@@ -109,7 +109,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             useAboutYou.setState({ offers: on });
         } catch (e: any) {
             setOffersLines(!on);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -118,7 +118,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         try {
             await gateSaver(mode, gateMode, setGateMode, () => api.setSetting('mastery_gate_mode', mode));
         } catch (e: any) {
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 
@@ -164,7 +164,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             setField(show);
         } catch (e: any) {
             unsaved.current.add(key);
-            addToast('error', tr("Failed to save"), e.message);
+            addToast('error', tr("That wasn't saved"), e.message);
         }
     };
 

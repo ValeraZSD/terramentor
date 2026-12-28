@@ -12,6 +12,7 @@ import { api } from '../api';
 import Modal from './Modal';
 import { Button } from './ui/Button';
 import CourseUpdateChanges, { fieldName } from './CourseUpdateChanges';
+import { failureText } from '../utils/failureText';
 
 type Phase = 'preview' | 'applying' | 'done' | 'undoing' | 'undone';
 
@@ -58,7 +59,7 @@ export default function CourseUpdateModal() {
             const taken = Object.fromEntries(Object.entries(choices).filter(([, v]) => v === 'file'));
             await api.commitCourseUpdate(file, match.projectId, taken);
         } catch (e: any) {
-            setError(e?.message || String(e));
+            setError(failureText(e, t("That did not go through. Try again.")));
             setPhase('preview');
             return;
         }
@@ -74,7 +75,7 @@ export default function CourseUpdateModal() {
         try {
             await api.undoCourseUpdate(match.projectId);
         } catch (e: any) {
-            setError(e?.message || String(e));
+            setError(failureText(e, t("The update wasn't undone. Try again.")));
             setPhase('done');
             return;
         }

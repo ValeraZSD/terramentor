@@ -10,7 +10,7 @@ import { clearBuildFailure, recordBuildFailure } from './visualBuilds.js';
  * same brief hash so the card's lookup answers from the cache.
  *
  * It runs inside the feed's own task, not as a task of its own: a dock chip per
- * drawing would duplicate "Preparing feed lessons", and a queued task would
+ * drawing would duplicate "Your next lessons", and a queued task would
  * count as the learner's work. A drawing in flight is kept here by brief hash
  * for two readers: `pendingVisual` (never pick one twice) and the authoring
  * endpoint, whose lookup JOINS it (routes/visuals.js).

@@ -6,7 +6,7 @@
 import db from '../database.js';
 import { softDelete } from '../softDelete.js';
 import {
-    AI_PROMPTS, checkAnswerWithAI, generateResponse, probeAiReachable,
+    AI_PROMPTS, checkAnswerWithAI, generateResponse, probeAiReachable, tagAIError,
     streamResponse,
 } from '../ai.js';
 import { nodeContext } from '../promptContext.js';
@@ -70,7 +70,12 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
     };
     try {
         const reachable = await probeAiReachable({ job: 'questions' });
-        if (!reachable.ok) throw new KeyedError(reachable.messageKey || reachable.error, reachable.params);
+        if (!reachable.ok) {
+            const { httpStatus, endpoint, responseBody, final, noModel } = reachable;
+            throw tagAIError(new KeyedError(reachable.messageKey || reachable.error, reachable.params), {
+                httpStatus, endpoint, responseBody, final: final || noModel || undefined, noModel,
+            });
+        }
 
         loadingTimer = setInterval(() => {
             if (!firstTokenSeen && !signal.aborted) {
@@ -143,7 +148,7 @@ app.post('/api/ai/quiz/stream', (req, res) => {
     const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false, joinOnly = false } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
-    if (!info) return res.status(404).json(keyed('Node not found'));
+    if (!info) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     // The draw said a generation was running and it has ended since: the caller
     // draws again. Starting one here would write and bill a second bank.
     if (joinOnly && !tasks.findByDedupeKey(`quiz:${nodeId}`)) {

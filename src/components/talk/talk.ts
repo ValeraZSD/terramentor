@@ -19,6 +19,7 @@ import type { LearnerPage } from '../../utils/learnerPage';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
 import type { PreparedBox, TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
+import { failureText } from '../../utils/failureText';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
 export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string; /** How many prepared changes stand with it. */ changes?: number }
@@ -780,7 +781,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         // The conversation was deleted meanwhile: trying again begins a new one.
         if ((err as { status?: number } | null)?.status === 404 && lastStart) { lastStart.conversationId = null; set({ conversationId: null }); }
         const data = (err as { data?: { reason?: string; talk?: number | null } } | null)?.data;
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '', reason: data?.reason, talk: data?.talk } });
+        set({ problem: { kind: 'server', text: failureText(err, ''), reason: data?.reason, talk: data?.talk } });
     }
 }
 
@@ -861,7 +862,7 @@ export async function resumeTalk(): Promise<void> {
         if (get().phase !== 'paused') return pauseIfAway();
         // Still paused as shown: a server that did go on is told so, and the microphone stays off.
         r.held = 'pause';
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
+        set({ problem: { kind: 'server', text: failureText(err, '') } });
     }
 }
 
@@ -975,7 +976,7 @@ export async function sayInTalk(text: string): Promise<boolean> {
         void mine.said.then(() => onTheWay.delete(mine));
     }
     try { await sending; }
-    catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
+    catch (err) { if (run === r) set({ problem: { kind: 'server', text: failureText(err, '') } }); return false; }
     r.lastWords = Date.now();
     r.lastLoud = 0;
     // Anything changed in the field meanwhile stays, down to a space.

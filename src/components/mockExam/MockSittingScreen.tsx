@@ -18,6 +18,7 @@ import { ClockToggle, ExamFrame } from './ExamFrame';
 import { PractiseWeakest } from './PractiseWeakest';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { isCourseDetail, type CourseMockDetail, type MockDetail } from './mockExamTypes';
+import { failureText } from '../../utils/failureText';
 import { NTermDialog, useDutchExams } from './NTerm';
 import { NO_N_TERM, usesNoNTerm, wholeNTerm } from './nTermText';
 
@@ -28,7 +29,7 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
     const [detail, setDetail] = useState<MockDetail | CourseMockDetail | null>(null);
 
     const load = useCallback(() => {
-        api.getMock(sittingId).then(setDetail).catch(e => { addToast('error', e.message); onClose(); });
+        api.getMock(sittingId).then(setDetail).catch(e => { addToast('error', failureText(e, t("Couldn't open the mock exam. Try again."))); onClose(); });
     }, [sittingId, addToast, onClose]);
     useEffect(() => { load(); }, [load]);
     // A re-read when the page shows again: a failure (a phone waking with no
@@ -148,7 +149,7 @@ function ClockScreen({ detail, onChange, reload, onLeave }: { detail: MockDetail
         setBusy(true);
         api.mockAway(sitting.id, seconds)
             .then(r => { setAway(null); onChange({ ...detail, sitting: r.sitting }); })
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The clock didn't change. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -183,7 +184,7 @@ function ClockScreen({ detail, onChange, reload, onLeave }: { detail: MockDetail
         setBusy(true);
         api.mockClock(sitting.id, action)
             .then(r => onChange({ ...detail, sitting: r.sitting }))
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The clock didn't change. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -340,7 +341,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
         return write
             .then(d => { if (mine === seq.current) { onChange(d); setDrafts({}); } })
             .catch(e => {
-                addToast('error', e.message);
+                addToast('error', failureText(e, t("That wasn't saved. Try again.")));
                 if (partSeq.current[partId] === mine) setDrafts(d => { const next = { ...d }; delete next[partId]; return next; });
             });
     };
@@ -354,7 +355,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
             await chain.current;
             held = await api.getMock(sitting.id) as MockDetail;
         } catch (e) {
-            addToast('error', (e as Error).message);
+            addToast('error', failureText(e, t("The mock exam didn't finish. Your answers are saved. Try again.")));
             setFinishing(false);
             return;
         }
@@ -382,7 +383,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
             // "Give them 0" and the finish are one write on the server.
             onChange(await api.finishMock(sitting.id, { fillUnmarked: ungraded > 0 }));
         } catch (e) {
-            addToast('error', (e as Error).message);
+            addToast('error', failureText(e, t("The mock exam didn't finish. Your answers are saved. Try again.")));
             setFinishing(false);
         }
     };
