@@ -141,6 +141,7 @@ console.log('\n--- no route sends an error\'s own text ---');
         { file: 'isolatedProcess.js', line: /reply = \{ error: String\(err/ },
         { file: 'fsrsOptimizerWorker.js', line: /parentPort\.postMessage\(\{ error:/ },
         { file: 'pagePhotoWorker.js', line: /parentPort\.postMessage\(\{ n: job\.n, error:/ },
+        { file: 'labelFinderWorker.js', line: /parentPort\.postMessage\(\{ failed: / },
         // The ChatGPT adapter re-encodes ChatGPT's own answer as an
         // OpenAI-style reply for ai.js, which reads it like any provider's
         // and says it through clientError; it never answers a request itself.

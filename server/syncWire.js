@@ -25,7 +25,7 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { createHash } from 'node:crypto';
-import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
+import { CHANGE_GROUPS, LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { settingTravels } from './extension.js';
 import { deviceId, quietly } from './syncChanges.js';
@@ -440,12 +440,12 @@ export const keyColumn = (table) => (table === 'settings' ? 'key' : 'uuid');
 
 /**
  * A hash of the declaration as data: two builds with one digest read and write
- * the same columns the same way. Recorded per protocol below; the gate fails
+ * the same columns the same way, and send them in the same groups. Recorded per protocol below; the gate fails
  * when the declaration changes and the protocol does not.
  */
 export function declarationDigest() {
     const parts = WIRE_TABLES.map(t => `${t}{${Object.keys(WIRE[t]).sort().map(c => `${c}=${specText(WIRE[t][c])}`).join(';')}}`);
-    parts.push(`rules ${specText(TABLE_RULES)}`, `settings ${specText(SERVER_SETTING_CHECKS)}`);
+    parts.push(`rules ${specText(TABLE_RULES)}`, `settings ${specText(SERVER_SETTING_CHECKS)}`, `groups ${specText(CHANGE_GROUPS)}`);
     return createHash('sha256').update(`protocol ${WIRE_PROTOCOL}\n${parts.join('\n')}`).digest('hex');
 }
 
@@ -472,7 +472,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '7176748952dfe583c3b965e5b26c690daf19e939eee1353e9f66774af71e3027',
+    1: '069012bbf56b9773925c31500cf2a7f799be3f5a7cd6d9303f334009648c1696',
 });
 
 /**
