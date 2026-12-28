@@ -576,7 +576,7 @@ if (!HEAD) {
         ['live', {}, false, ['Outline', 'Stop creating', 'Close — creation carries on']],
         ['live, first lesson written', {}, true, ['Outline', 'Stop creating', 'Close — creation carries on', 'Start Studying']],
         ['finished', { status: 'complete', tree: course(4) }, false, ['Outline', 'Close', 'Go to Course']],
-        ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Go to Course', 'Start Studying']],
+        ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Start Studying', 'Go to Course']],
         ['stopped with a course', { status: 'cancelled', tree: course(2, 'cancelled') }, true, ['Outline', 'Close', 'Open Partial Course', 'Continue creating']],
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
         ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
@@ -633,11 +633,12 @@ if (!HEAD) {
     await elapse(40);
     check('Start Studying stays while the last topic is still in the air', !!button('Start Studying') && !button('Go to Course'), names().join());
     const study = button('Start Studying');
+    const slot = (name) => Number(/row-start-(\d)/.exec(button(name)?.className)?.[1]), placed = study.className;
     study.focus();
     scene.landed = 4;
     await elapse(3000);
-    check('...and is the same button, with the focus on it, when Go to Course comes up beside it',
-        !!button('Go to Course') && button('Start Studying') === study && doc.activeElement === study, names().join());
+    check('...and is the same button, with the focus on it, in its place, when Go to Course comes up under it',
+        !!button('Go to Course') && button('Start Studying') === study && doc.activeElement === study && study.className === placed && slot('Go to Course') === 2, names().join());
     let written;
     await show({ status: 'complete', tree: course(4) }, { lesson: new Promise(r => { written = r; }), landed: 4 });
     const alone = names().join(), toCourse = button('Go to Course');
@@ -645,6 +646,20 @@ if (!HEAD) {
     written(true);
     await elapse(400);
     check('...and so is Go to Course, when it was there first', !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse, `${alone} / ${names().join()}`);
+
+    await show({ status: 'complete', tree: course(4) }, { lesson: false, landed: 4 });
+    const onTop = slot('Go to Course');
+    globalThis.__lesson = true;
+    await act(async () => { globalThis.__store.aiTasks = [{ id: 'w', kind: 'feed', status: 'running', progress: { percent: 2 } }]; });
+    await patchRun({ leftOut: [] });
+    await elapse(400);
+    check('...and a lesson written after the end comes under Go to Course, which stays', onTop === 1 && slot('Go to Course') === 1 && slot('Start Studying') === 2, `${onTop} ${slot('Go to Course')} ${slot('Start Studying')}`);
+    globalThis.__store.aiTasks = [];
+    const note = () => [...dialog().querySelectorAll('p')].filter(p => /carries on/.test(p.textContent) && !p.getAttribute('aria-hidden')).map(p => p.textContent).join('|');
+    await show({ tree: course(2) });
+    const before = note();
+    await show({ tree: course(2) }, { lesson: true });
+    check('the note says that studying can start once it can', before === 'You can close this. The creation carries on.' && note() === 'You can start or close this. The creation carries on.', `${before} / ${note()}`);
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -697,7 +712,7 @@ if (!HEAD) {
     await act(async () => window.dispatchEvent(new window.Event('resize')));
     await elapse(200);
     check('...and the picture once the window has it, with the page up all the while', rows()?.classList.contains('sr-only') && !!dialog().querySelector('canvas')
-        && has('Topics: 3 of about 6') && !dialog().querySelector('.opacity-0'), dialog().innerHTML.slice(0, 600));
+        && has('Topics: 3 of about 6') && !dialog().querySelector('.opacity-0:not([aria-hidden])'), dialog().innerHTML.slice(0, 600));
     await show({ tree: course(3) }, { landed: 3 });
     const laidAt = scene.laid;
     for (const tall of [80, 0, 80, 0]) {
@@ -715,7 +730,7 @@ if (!HEAD) {
     // The whole screen comes in as one: the words are not kept back from it, or the page stood empty between the form and the globe.
     await show({ covered: () => { covered++; } });
     check('the form stays under the screen while it comes in, and the task card stays away as long', covered === 0 && rising() === true && dialog().classList.contains('animate-fade-in'), `${covered}, ${rising()}`);
-    check('...with its words and its buttons, not before them', !dialog().querySelector('.opacity-0') && has('Music') && !!button('Outline'));
+    check('...with its words and its buttons, not before them', !dialog().querySelector('.opacity-0:not([aria-hidden])') && has('Music') && !!button('Outline'));
     await act(async () => dialog().querySelector('canvas').dispatchEvent(new window.Event('animationend', { bubbles: true })));
     check('...and not let go by something in it that ends', covered === 0);
     await act(async () => dialog().dispatchEvent(new window.Event('animationend', { bubbles: true })));
@@ -759,7 +774,7 @@ if (!HEAD) {
     };
     await depart();
     await elapse(80);
-    check('the press shows before the page is made', state() === 'pressed' && !globalThis.__opened.length && !!dialog().querySelector('.opacity-0'), state());
+    check('the press shows before the page is made', state() === 'pressed' && !globalThis.__opened.length && !!dialog().querySelector('.opacity-0:not([aria-hidden])'), state());
     await elapse(80);
     check('then the page is opened, behind the planet', state() === 'waiting' && globalThis.__opened.join() === '7', `${state()}, ${globalThis.__opened}`);
     Object.assign(store, { currentProjectId: 7, dashboardLoading: true });

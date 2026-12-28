@@ -57,7 +57,7 @@ import { stoppedWords, useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
 import { foldScene, type PhaseStand, phaseStands, type SceneFrame, type SceneMemory } from './sceneState';
-import { useFirstLessonWritten } from './useFirstLesson';
+import { useFirstLesson } from './useFirstLesson';
 import {
     type CreationRun, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
     footOffersStudy, isRunLive, leaveToSetUp, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
@@ -162,7 +162,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const { fmt } = progress;
     const live = isRunLive(run);
     // Asked only where a foot can offer Study: a course, live or finished.
-    const firstLesson = useFirstLessonWritten(run?.projectId ?? null, footOffersStudy(run));
+    const firstLesson = useFirstLesson(run?.projectId ?? null, footOffersStudy(run));
 
     // ---- the scene's memory of this run: when each thing came
     const openedAt = useRef(performance.now());
@@ -451,21 +451,11 @@ function RunScreen({ run }: { run: CreationRun }) {
         bar = Math.max(kept.current.bar ?? 0, m.total ? landed / m.total.n : 1);
     } else kept.current = { now, bar };
 
-    const foot = runFoot(run, firstLesson);
+    const foot = runFoot(run, firstLesson === true);
     const retry = canRetry(run);
     // Stop, Continue and Try again go when they are pressed.
     // Under the Outline the keyboard is the Outline's.
     useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, pictured, narrow]);
-    // Go to Course comes up beside Start Studying, which moves over for it.
-    const row = useRef<HTMLDivElement>(null);
-    const studyAt = useRef<number | null>(null);
-    useLayoutEffect(() => {
-        const button = row.current?.querySelector<HTMLElement>('[data-study]');
-        const was = studyAt.current, at = studyAt.current = button ? button.offsetLeft + button.offsetWidth / 2 : null;
-        if (button && was !== null && at !== null && Math.abs(at - was) > 1 && !motionReduced()) button.animate([{ transform: `translateX(${was - at}px)` }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
-    }, [foot, landing, sized]);
-    // Its key keeps it the same button when Go to Course comes up beside it.
-    const study = <Button key="study" data-study variant="primary" size="lg" className={cx(ACTION, 'animate-fade-in')} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the picture's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: ink.chip, color: ink.ink } } as const;
@@ -473,6 +463,19 @@ function RunScreen({ run }: { run: CreationRun }) {
     // paused: sending it again changes nothing.
     const fix = run.failure ? failureFix(run.failure) : 'again';
     const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    // The way on has two places, one under the other, kept from the start: a button that is there never
+    // moves for the one that comes. Start Studying is the upper one, and what may be said or opened
+    // instead is under it. Only a course that had no lesson yet when it ended keeps Go to Course on top.
+    const courseFirst = useRef(false);
+    if (foot === 'finished' && firstLesson === false && !landing) courseFirst.current = true;
+    const offersStudy = foot === 'live-study' || foot === 'finished-study';
+    const offersCourse = (foot === 'finished' || foot === 'finished-study') && !landing;
+    const place = (top: boolean) => {
+        const at = cx('col-start-1 w-60 max-w-full animate-fade-in', top ? 'row-start-1' : 'row-start-2');
+        return top ? { variant: 'primary', size: 'lg', className: at } as const : { ...plain, className: cx(at, hover) };
+    };
+    const studyButton = offersStudy && <Button key="study" {...place(!courseFirst.current)} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
+    const courseButton = offersCourse && <Button key="course" {...place(courseFirst.current || !offersStudy)} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>;
     /** Failed with not one part written: there is no half course to open. */
     const nothingMade = run.status === 'error' && !m.tree.length;
     const again = (how: 'primary' | 'plain') => {
@@ -567,7 +570,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                     <Phases stands={stands} words={phrases} shown={!pictured} comes={live} beside={beside} />
 
                     <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : pictured ? 'mt-auto' : 'mb-auto')}>
-                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.75rem]' : 'min-h-[12.375rem]')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[13rem]' : 'min-h-[13.625rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
                                 <div className="mt-1 flex w-full flex-1 flex-col">
@@ -593,36 +596,25 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         {bar != null && <ProgressBar value={Math.round(bar * 100)} minVisible={2} label={t("Topics written")} size="sm" className="w-60 max-w-full" />}
                                     </div>
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
-                                    {run.status === 'complete' && !landing && leftOut.length > 0 && (
-                                        // Named here, since the way on goes past the Outline, which lists them all.
+                                    {leftOut.length > 0 && (
+                                        // Named here, since the way on goes past the Outline, which lists them all. From the
+                                        // plan on: a line that came with the end would push the button away.
                                         <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
                                     )}
                                 </>
                             )}
-                            <div ref={row} className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
+                            {ended ? <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                                {creditUrl || thenAgain ? (
                                     <>
                                         {thenAgain}
                                         {helps}
                                     </>
-                                ) : foot === 'live-study' ? (
-                                    // The first lesson is written: studying is the way
-                                    // on, and leaving for it stops nothing.
-                                    study
                                 ) : foot === 'continue' ? (
                                     // Stopped with a course half written: finishing it is
                                     // the way on, and what is there can be opened as it is.
                                     <>
                                         {!nothingMade && <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
                                         {helps}
-                                    </>
-                                ) : foot === 'finished' ? (
-                                    <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                                ) : foot === 'finished-study' ? (
-                                    // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
-                                    <>
-                                        <Button key="course" {...plain} className={cx(plain.className, 'animate-fade-in')} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
-                                        {study}
                                     </>
                                 ) : foot === 'setup' ? (
                                     // A run that stopped before it made a project: the one
@@ -633,8 +625,13 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         {helps}
                                     </>
                                 ) : null}
-                            </div>
-                            {live && <p key={foot} className={cx('animate-fade-in text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                            </div> : (
+                                <div className={cx('grid w-full grid-rows-[repeat(2,minmax(2.75rem,auto))] justify-items-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                                    {courseFirst.current ? [courseButton, studyButton] : [studyButton, courseButton]}
+                                    <Note shown={live && !offersStudy}>{t("You can close this. The creation carries on.")}</Note>
+                                    <Note shown={live && offersStudy}>{t("You can start or close this. The creation carries on.")}</Note>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -647,6 +644,11 @@ function RunScreen({ run }: { run: CreationRun }) {
 
 /** Buttons on the picture share one line; where they need two, each fills its own. */
 const ACTION = 'min-w-0 grow';
+
+/** One wording of the line under the button. Each keeps its room while the other is read, and after. */
+function Note({ shown, children }: { shown: boolean; children: ReactNode }) {
+    return <p aria-hidden={!shown || undefined} className={cx('col-start-1 row-start-2 text-balance text-body transition-opacity duration-200', !shown && 'pointer-events-none select-none opacity-0')}>{children}</p>;
+}
 
 /** "Writing: NAME": the name runs in its own direction and is cut at its own end. */
 function Named({ phrase, name }: { phrase: string; name: string }) {
@@ -713,7 +715,7 @@ function Phases({ stands, words, shown, comes, beside }: { stands: PhaseStand[];
         <ol
             aria-label={t("Phases")}
             className={shown
-                ? cx('list-scroll mx-auto min-h-24 w-full self-stretch max-w-xl divide-y divide-hairline overflow-y-auto px-1', beside ? 'mb-3 mt-2 flex-1' : 'mb-6 mt-auto')
+                ? cx('list-scroll mx-auto min-h-24 w-full self-stretch max-w-xl divide-y divide-line overflow-y-auto px-1', beside ? 'mb-3 mt-2 flex-1' : 'mb-6 mt-auto')
                 : 'sr-only'}
         >
             {stands.map(p => (

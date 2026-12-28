@@ -505,13 +505,12 @@ export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
  *
  * Stop creating and Close stand in the corners of the picture, not here.
  *
- *  - `live`: no button, only the line that says closing stops nothing.
+ *  - `live`: no button yet, only the line that says closing stops nothing.
  *  - `live-study`: Start Studying: the course can be studied while it is written.
  *  - `continue`: stopped with a course; carrying on comes first, and the
  *    course as it is can be opened. Not Study as well: a third button.
- *  - `finished` / `finished-study`: Go to Course, with Start Studying as the
- *    way on once the lesson is there, so a button offered mid-run stays put
- *    when the run ends.
+ *  - `finished` / `finished-study`: Go to Course, under Start Studying once the
+ *    lesson is there, so a button offered mid-run stays put when the run ends.
  *  - `setup`: failed before it made a course; `close`: nothing more to do.
  */
 export type RunFoot = 'live' | 'live-study' | 'continue' | 'finished' | 'finished-study' | 'setup' | 'close';

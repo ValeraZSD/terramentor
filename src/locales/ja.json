@@ -5320,6 +5320,7 @@
   "You can keep studying. Stopping keeps what has arrived, and nothing restarts without asking you.": "学習はそのまま続けられます。停止しても、ここまでに届いた分は残り、確認なしに再開されることはありません。",
   "You can keep using Terramentor meanwhile.": "その間も Terramentor を使い続けられます。",
   "You can remove it later in Settings, under {{place}}.": "あとで「設定」の {{place}} から削除できます。",
+  "You can start or close this. The creation carries on.": "学習を始めても、閉じても大丈夫です。作成は続きます。",
   "You can study now": "もう学習できます",
   "You can type. The talk still costs.": "入力はできます。会話の費用はかかり続けます。",
   "You can wait: the counts here update by themselves.": "待っても大丈夫です。ここの数は自動で更新されます。",

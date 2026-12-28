@@ -21,11 +21,7 @@ import { feedGenSignal } from '../../utils/feedPlacement';
 
 const RETRY_MS = 5000;
 
-export function useFirstLessonWritten(projectId: number | null, asking: boolean): boolean {
-    return useFirstLesson(projectId, asking) === true;
-}
-
-/** The same, with null for "not answered yet". */
+/** Null while it has not been answered. */
 export function useFirstLesson(projectId: number | null, asking: boolean): boolean | null {
     // A string, so the task list's ~4 snapshots a second re-render nothing
     // until the writer actually moves on.
