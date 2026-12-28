@@ -162,7 +162,7 @@ function PasswordSecurity() {
                 was `text-lg` in near-black, the only section heading on the Data
                 tab that announced itself as loudly as the page title. */}
             <h2 className={GROUP_CAPTION}>{t("Security")}</h2>
-            <div className="mb-2 px-1">
+            <div className="mb-2">
                 <SettingNote>
                     {t("Optional: a phone connected above needs none. While a password is set, Tailscale alone lets no device in.")}
                 </SettingNote>

@@ -1,5 +1,5 @@
-// The running talk, drawn: one clock for every picture of it (the orb, the
-// wave on the bar's edge), so they move together, and the drawing itself.
+// The running talk, drawn: one clock for every picture of it, so they move
+// together, and the drawing itself.
 //
 // The picture says who is speaking without colour alone: the tutor's voice goes
 // outward from the orb, the learner's comes in toward it. In silence nothing
@@ -111,20 +111,16 @@ export function onTalkFrame(draw: Drawer): () => void {
 // ---- the drawing ------------------------------------------------------------
 
 /** Colours as `r g b`, read from the page now and then: a theme, or a course's own accent, can change under a talk. */
-export function readColours(el: HTMLElement): (inBar?: HTMLElement | null) => { accent: string; mark: string; idle: string; rim: string; bar: string; line: string } {
+export function readColours(el: HTMLElement): () => { accent: string; mark: string; idle: string; rim: string } {
     let at = -1e9;
-    let got = { accent: '0 0 0', mark: '0 0 0', idle: '0 0 0', rim: '0 0 0', bar: 'transparent', line: 'transparent' };
-    return (inBar = el.parentElement) => {
+    let got = { accent: '0 0 0', mark: '0 0 0', idle: '0 0 0', rim: '0 0 0' };
+    return () => {
         const now = performance.now();
         if (now - at > 400) {
             at = now;
             const css = getComputedStyle(el);
             const of = (name: string) => css.getPropertyValue(name).trim() || '0 0 0';
-            const bar = inBar ? getComputedStyle(inBar) : null;
-            got = {
-                accent: of('--accent-rgb'), mark: of('--color-bg-on-accent'), idle: of('--color-bg-fill'), rim: of('--color-text-secondary'),
-                bar: bar?.backgroundColor ?? 'transparent', line: (el.dataset.side === 'bottom' ? bar?.borderBottomColor : bar?.borderTopColor) ?? 'transparent',
-            };
+            got = { accent: of('--accent-rgb'), mark: of('--color-bg-on-accent'), idle: of('--color-bg-fill'), rim: of('--color-text-secondary') };
         }
         return got;
     };
@@ -152,23 +148,11 @@ interface Mote { x: number; y: number; vx: number; vy: number; age: number; r: n
 /** What one orb remembers from frame to frame. */
 export interface OrbMemory { motes: Mote[]; loud: boolean }
 
-export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, colour: { accent: string; mark: string; idle: string; rim: string }, memory: OrbMemory, { over, beside }: {
-    /** A word stands right under the orb: what is around it fades out before it gets there. */
-    over: boolean;
-    /** Words stand right beside it: its waves stay close. */
-    beside: boolean;
-}): void {
+export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, colour: { accent: string; mark: string; idle: string; rim: string }, memory: OrbMemory, /** Words stand right beside it: its waves stay close. */ beside: boolean): void {
     const { mix, learner, tutor, still } = f;
     const m = box / 2, r = box / ORB_ROOM / 2;
     const spread = beside ? 0.5 : 1;
     const live = mix.listen + mix.speak + mix.think;
-    const around = (triplet: string, alpha: number): string | CanvasGradient => {
-        if (!over) return rgb(triplet, alpha);
-        const fade = c.createLinearGradient(0, m + r * 0.35, 0, m + r * 1.12);
-        fade.addColorStop(0, rgb(triplet, alpha));
-        fade.addColorStop(1, rgb(triplet, 0));
-        return fade;
-    };
     const circle = (radius: number) => { c.beginPath(); c.arc(m, m, radius, 0, TAU); };
 
     // The tutor's voice: soft layers that swell outward, each with a waving edge.
@@ -184,7 +168,7 @@ export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, 
                 c.lineTo(m + d * Math.cos(at), m + d * Math.sin(at));
             }
             c.closePath();
-            c.fillStyle = around(colour.accent, [0.34, 0.22, 0.14][i] * Math.min(1, mix.speak * (0.35 + tutor)));
+            c.fillStyle = rgb(colour.accent, [0.34, 0.22, 0.14][i] * Math.min(1, mix.speak * (0.35 + tutor)));
             c.fill();
         }
     }
@@ -194,13 +178,13 @@ export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, 
             const p = (f.in * 0.9 + i / 2) % 1;
             circle(r * (1.06 + 0.56 * spread * (1 - p)));
             c.lineWidth = 1.2 + 1.2 * p;
-            c.strokeStyle = around(colour.accent, Math.min(1, learner * 1.4) * Math.sin(Math.PI * p) * 0.8);
+            c.strokeStyle = rgb(colour.accent, Math.min(1, learner * 1.4) * Math.sin(Math.PI * p) * 0.8);
             c.stroke();
         }
     }
     // Live and quiet: a thin still rim.
     const rim = mix.listen * (1 - Math.min(1, learner * 2));
-    if (rim > 0) { circle(r + 2.5); c.lineWidth = 1; c.strokeStyle = around(colour.accent, 0.45 * rim); c.stroke(); }
+    if (rim > 0) { circle(r + 2.5); c.lineWidth = 1; c.strokeStyle = rgb(colour.accent, 0.45 * rim); c.stroke(); }
     // On its way: an open ring.
     if (mix.link > 0) {
         const dash = TAU * (r + 2.5) / 8;
@@ -285,52 +269,5 @@ export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, 
         o.x += o.vx * f.dt; o.y += o.vy * f.dt;
         c.beginPath(); c.arc(o.x, o.y, o.r, 0, TAU);
         c.fillStyle = rgb(colour.accent, Math.sin(Math.PI * Math.min(1, o.age * 1.05)) * 0.85); c.fill();
-    }
-}
-
-/** How far the wave reaches along the bar, each way. */
-const REACH = 190;
-
-/** The bar's edge around the orb: it rises to hold it, and carries the voice away along the bar or back toward it. */
-export function drawEdge(c: CanvasRenderingContext2D, w: number, h: number, f: TalkFrame, colour: { accent: string; bar: string; line: string }, { x, rise, down }: {
-    /** Where the orb stands. */
-    x: number;
-    /** How far the edge rises around it at rest. */
-    rise: number;
-    /** The bar is above the page: its lower edge moves. */
-    down: boolean;
-}): void {
-    const voice = Math.max(f.tutor * f.mix.speak, f.learner);
-    const room = h - 2 - rise;
-    const way = f.learner > f.tutor ? f.in * 5.5 : -f.out * 2.4;
-    const tall = (at: number) => {
-        // Rounded at the orb itself, or two waves that meet there make a point.
-        const d = Math.hypot(at - x, 16) - 16;
-        const hold = rise * Math.exp(-((d / 27) ** 4));
-        if (f.still || voice < 0.004) return hold;
-        const near = Math.exp(-((d / 78) ** 2));
-        return hold + voice * room * near * (0.52 + 0.33 * Math.sin(d * 0.115 + way) + 0.15 * Math.sin(d * 0.061 + way * 0.7 + 1));
-    };
-    // Only where it leaves the bar's own border: a line over a line would show as a thicker piece.
-    let from = Math.max(0, x - REACH), to = Math.min(w, x + REACH);
-    while (from < to && tall(from) < 0.1) from += 2;
-    while (to > from && tall(to) < 0.1) to -= 2;
-    if (to <= from) return;
-    // As thick as the browser draws the bar's own border, which it lies on: whole pixels of the screen.
-    const px = c.getTransform().a || 1, thick = Math.max(1, Math.floor(px)) / px;
-    const y = (up: number) => (down ? thick / 2 + up : h - thick / 2 - up);
-    c.beginPath(); c.moveTo(from, y(0));
-    for (let at = from; at < to; at += 2) c.lineTo(at, y(tall(at)));
-    c.lineTo(to, y(tall(to)));
-    c.save();
-    c.lineTo(to, down ? 0 : h); c.lineTo(from, down ? 0 : h); c.closePath();
-    c.fillStyle = colour.bar; c.fill();
-    c.restore();
-    const edge = () => { c.beginPath(); for (let at = from; at < to; at += 2) c.lineTo(at, y(tall(at))); c.lineTo(to, y(tall(to))); };
-    edge(); c.lineWidth = thick; c.strokeStyle = colour.line; c.stroke();
-    if (voice > 0.004) {
-        const lit = c.createLinearGradient(x - REACH, 0, x + REACH, 0);
-        lit.addColorStop(0.1, rgb(colour.accent, 0)); lit.addColorStop(0.5, rgb(colour.accent, Math.min(1, voice * 1.6))); lit.addColorStop(0.9, rgb(colour.accent, 0));
-        edge(); c.lineWidth = 1.5; c.strokeStyle = lit; c.stroke();
     }
 }
