@@ -8,6 +8,12 @@ import { motionReduced } from '../../utils/accessibility';
  */
 const SAID_GAP = 3.5;
 
+const BOX = {
+    marginInline: 'calc(-1 * var(--pad))',
+    marginBottom: 'calc(-1 * var(--pad))',
+    padding: '0.5rem var(--pad) max(var(--pad), var(--safe-bottom))',
+};
+
 /**
  * Why a press did nothing, brought into view: a step says it in its own text,
  * which can lie under the row or out of the window. The ref goes on the
@@ -17,7 +23,7 @@ const SAID_GAP = 3.5;
 export function useSaidInView<T extends HTMLElement>(problem: unknown) {
     const said = useRef<T>(null);
     useEffect(() => {
-        const row = document.querySelector('[data-step-bar]');
+        const row = document.querySelector('.step-bar');
         if (!problem || !said.current || !row) return;
         const at = said.current.getBoundingClientRect();
         if (!at.height) return;
@@ -48,12 +54,16 @@ export function useSaidInView<T extends HTMLElement>(problem: unknown) {
  * a pointer only, a keyboard reaches what is below by itself. The empty
  * element after the row stays at the card's foot, one card padding above its
  * edge: out of sight, the row is held over text; in sight, over the gap above
- * it at most.
+ * it (on a wide card up to 0.75rem more, its padding is larger than the gap).
  *
  * A window too short to give up a row (a phone on its side, a page zoomed far
  * in, a browser whose keyboard shrinks the page) leaves it at the card's
- * foot. `index.css` ([data-step-bar]) holds it, keeps a focused field clear of
- * it at the same window height, and lets it cover the card from edge to edge.
+ * foot. `index.css` (.step-bar) holds it and keeps a focused field clear of it, at
+ * the same window height.
+ *
+ * The box is a style of its own, not classes: first-load CSS has a budget. The
+ * negative margins are the card's padding, so the row covers it from edge to
+ * edge, and they win over the bottom margin the step's `space-y` sets.
  */
 export default function StepBar({ children }: { children: ReactNode }) {
     const foot = useRef<HTMLDivElement>(null);
@@ -69,8 +79,8 @@ export default function StepBar({ children }: { children: ReactNode }) {
     return (
         <>
             <div
-                data-step-bar=""
-                className="bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface"
+                style={BOX}
+                className="step-bar bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-b-2xl bg-surface"
             >
                 {lifted && (
                     <button
