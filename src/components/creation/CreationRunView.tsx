@@ -428,8 +428,16 @@ function RunScreen({ run }: { run: CreationRun }) {
     // Stop, Continue and Try again go when they are pressed.
     // Under the Outline the keyboard is the Outline's.
     useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot, pictured, narrow]);
+    // Go to Course comes up beside Start Studying, which moves over for it.
+    const row = useRef<HTMLDivElement>(null);
+    const studyAt = useRef<number | null>(null);
+    useLayoutEffect(() => {
+        const button = row.current?.querySelector<HTMLElement>('[data-study]');
+        const was = studyAt.current, at = studyAt.current = button ? button.offsetLeft + button.offsetWidth / 2 : null;
+        if (button && was !== null && at !== null && Math.abs(at - was) > 1 && !motionReduced()) button.animate([{ transform: `translateX(${was - at}px)` }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
+    }, [foot, landing, sized]);
     // Its key keeps it the same button when Go to Course comes up beside it.
-    const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
+    const study = <Button key="study" data-study variant="primary" size="lg" className={cx(ACTION, 'animate-fade-in')} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the picture's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: ink.chip, color: ink.ink } } as const;
@@ -528,10 +536,10 @@ function RunScreen({ run }: { run: CreationRun }) {
                 </div>
 
                 <div className={cx('flex min-h-0 flex-1', beside ? 'gap-4' : 'flex-col', (beside || !pictured) && 'overflow-y-auto')}>
-                    <Phases stands={stands} words={phrases} shown={!pictured} />
+                    <Phases stands={stands} words={phrases} shown={!pictured} beside={beside} />
 
-                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : 'mt-auto')}>
-                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
+                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : pictured ? 'mt-auto' : 'mb-auto')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.75rem]' : 'min-h-[12.375rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
                                 <div className="mt-1 flex w-full flex-1 flex-col">
@@ -563,7 +571,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     )}
                                 </>
                             )}
-                            <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
+                            <div ref={row} className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
                                 {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
                                     <>
                                         {thenAgain}
@@ -585,7 +593,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 ) : foot === 'finished-study' ? (
                                     // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
                                     <>
-                                        <Button key="course" {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                        <Button key="course" {...plain} className={cx(plain.className, 'animate-fade-in')} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                                         {study}
                                     </>
                                 ) : foot === 'setup' ? (
@@ -598,7 +606,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     </>
                                 ) : null}
                             </div>
-                            {live && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                            {live && <p key={foot} className={cx('animate-fade-in text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
                         </div>
                     </div>
                 </div>
@@ -663,20 +671,21 @@ interface PhaseWords {
     all: (n: number) => string;
 }
 
-/** The course in words: for a screen reader, and for everyone where there is no picture. */
-function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => PhaseWords; shown: boolean }) {
+/** The course in words: for a screen reader, and for everyone where there is no picture. There it stands right
+ *  over the page's words, the two of them in the middle, and its room is kept until it comes. */
+function Phases({ stands, words, shown, beside }: { stands: PhaseStand[]; words: () => PhaseWords; shown: boolean; beside: boolean }) {
     const { t } = useTranslation();
     const w = words();
     const says = (p: PhaseStand) => p.state === 'done' ? w.all(p.of)
         : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
             : p.state === 'some' ? w.some(p.n, p.of)
                 : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
-    if (!stands.length) return null;
+    if (!stands.length) return shown && !beside ? <div className="mt-auto h-60 shrink" /> : null;
     return (
         <ol
             aria-label={t("Phases")}
             className={shown
-                ? 'list-scroll mx-auto mb-3 mt-2 min-h-24 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
+                ? cx('list-scroll mx-auto min-h-24 w-full self-stretch max-w-xl divide-y divide-hairline overflow-y-auto px-1', beside ? 'mb-3 mt-2 flex-1' : 'mb-6 mt-auto')
                 : 'sr-only'}
         >
             {stands.map(p => (
