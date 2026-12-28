@@ -38,7 +38,7 @@ import { BASE_ROOT_PX, useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
-import { isRtl } from '../../utils/direction';
+import { isolate, isRtl } from '../../utils/direction';
 import { addCreditUrl, failureFix, settingsKey, tooLong, failureIsCalm } from '../../utils/failureCause';
 import { checkFreshness } from '../../utils/freshness';
 import { confirmUnreachable } from '../../utils/serverReach';
@@ -50,6 +50,8 @@ import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
+import { listFormat } from '../../utils/locale';
+import { useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
@@ -458,6 +460,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     });
 
     // ---- the words
+    const leftOut = useLeftOut(run);
     const stands = phaseStands(m);
     const inWork = stands.find(p => p.current && p.state !== 'done');
     const { current, label, timeLeft, why, short, buildCount } = progress;
@@ -693,6 +696,10 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         {bar != null && <ProgressBar value={Math.round(bar * 100)} minVisible={2} label={t("Topics written")} size="sm" className="w-60 max-w-full" />}
                                     </div>
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
+                                    {run.status === 'complete' && !landing && leftOut.length > 0 && (
+                                        // Named here, since the way on goes past the Outline, which lists them all.
+                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
+                                    )}
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
