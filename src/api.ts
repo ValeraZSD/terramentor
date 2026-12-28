@@ -23,7 +23,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasArrivals, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep, CourseParts, CoursePartsPlan } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
@@ -2765,14 +2765,19 @@ export const api = {
 
     // ATLAS — the library as one space (server/atlas.js). Never rejects on a
     // missing topic space: `available:false` + `reason` is the answer.
-    getAtlas: (opts: { refresh?: boolean; archived?: boolean } = {}) => {
+    getAtlas: (opts: { refresh?: boolean; archived?: boolean; names?: boolean } = {}) => {
         const params = new URLSearchParams();
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
+        // false: no model is asked to name what has no name yet.
+        if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
         // Many new topics are seated first, which takes longer than an ordinary answer.
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
+    mapArrivals: (projectId: number) =>
+        request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
     /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
      *  the press: asked again with the same name, one that took too long is not drawn twice. */
     redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),

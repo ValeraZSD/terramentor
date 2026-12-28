@@ -30,6 +30,7 @@ import {
     embeddingReady,
     enqueueVectorJob,
     getEmbeddingConfig,
+    storedSpaceIsStale,
 } from './embeddings.js';
 import * as tasks from './tasks.js';
 import { estimateProven } from './mastery.js';
@@ -187,32 +188,42 @@ function dropStaleRows() {
     return removed;
 }
 
-const upsertRow = () => db.prepare(`
+const UPSERT_ROW = `
     INSERT INTO node_embeddings (node_id, text_hash, model, status, updated_at)
     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(node_id) DO UPDATE SET
         text_hash = excluded.text_hash,
         model = excluded.model,
         status = excluded.status,
-        updated_at = CURRENT_TIMESTAMP
-`);
+        updated_at = CURRENT_TIMESTAMP`;
+const upsertRow = () => db.prepare(UPSERT_ROW);
 
 // A failed batch still records a row so Settings can report it, with an EMPTY
-// hash no real text produces, so the next reconcile picks the topic up again.
+// hash no real text produces, so the next reconcile picks the topic up again. One
+// that failed the same way before is left as it is: the atlas reads a newer date as
+// a change, and would be built again after every try.
 function markFailed(nodes, status, model) {
-    const stmt = upsertRow();
+    const stmt = db.prepare(`${UPSERT_ROW}
+        WHERE text_hash != excluded.text_hash OR status IS NOT excluded.status OR model IS NOT excluded.model`);
     db.transaction(() => { for (const n of nodes) stmt.run(n.id, '', model, status); })();
 }
 
-async function runSync({ force = false } = {}) {
+// `only`: one course, for a page that asks by itself, again and again, while it is written. The
+// task list hears nothing of it, or a model that is away would be a new task at every try; and
+// a text of another course that the model cannot take is not this one's trouble.
+/** @param {{ force?: boolean, only?: number | null }} [opts] */
+async function runSync({ force = false, only = null } = {}) {
     if (!vecAvailable || !embeddingReady()) return { skipped: 'unavailable', embedded: 0, removed: 0 };
 
+    // Its first batch would drop every vector of the space before: then all of them are due, after its own.
+    const whole = only !== null && storedSpaceIsStale();
     const removed = dropStaleRows();
-    const pending = pendingNodes({ force });
+    const due = pendingNodes({ force: force || whole }), its = due.filter(n => n.project_id === only);
+    const pending = only === null ? due : whole ? [...its, ...due.filter(n => n.project_id !== only)] : its;
     if (pending.length === 0) return { embedded: 0, removed, pending: 0 };
 
     const model = getEmbeddingConfig().model;
-    const handle = tasks.registerExternal({
+    const register = () => tasks.registerExternal({
         kind: 'embed',
         label: `Mapping ${pending.length} topic${pending.length === 1 ? '' : 's'}`,
         labelKey: 'Mapping {{count}} topics',
@@ -220,11 +231,14 @@ async function runSync({ force = false } = {}) {
         origin: { surface: 'app', job: 'index_topics' },
         cancel: () => { },
     });
+    let handle = only === null ? register() : null;
 
     let embedded = 0;
     try {
-        for (let i = 0; i < pending.length; i += NODE_BATCH) {
-            const batch = pending.slice(i, i + NODE_BATCH);
+        while (embedded < pending.length) {
+            // No text of another course in a batch of its own.
+            const end = embedded < its.length ? Math.min(its.length, embedded + NODE_BATCH) : embedded + NODE_BATCH;
+            const batch = pending.slice(embedded, end);
             const vectors = await embedBatch(batch.map(n => nodeEmbedText(n)));
             const dim = vectors[0]?.length;
             if (!dim) throw new Error('embedding model returned empty vectors');
@@ -232,32 +246,36 @@ async function runSync({ force = false } = {}) {
 
             const del = db.prepare('DELETE FROM vec_nodes WHERE rowid = ?');
             const ins = db.prepare('INSERT INTO vec_nodes (rowid, embedding) VALUES (?, ?)');
-            const row = upsertRow();
+            const row = upsertRow(), bad = [];
             db.transaction(() => {
                 batch.forEach((n, j) => {
                     const unit = normalize(vectors[j]);
-                    if (!unit) { row.run(n.id, '', model, 'error'); return; }
+                    if (!unit) { bad.push(n); return; }
                     del.run(n.id);              // idempotent re-index
                     // vec0 rejects a plain JS number as a rowid PK — BigInt only.
                     ins.run(BigInt(n.id), toBlob(unit));
                     row.run(n.id, n.hash, model, 'indexed');
                 });
+                if (bad.length) markFailed(bad, 'error', model);
             })();
             embedded += batch.length;
+            // The model answers, so the long rest is said once.
+            if (whole && embedded < pending.length) handle ??= register();
             const percent = Math.round((embedded / pending.length) * 100);
-            handle.update({ progress: percent, percent });
+            handle?.update({ progress: percent, percent });
         }
-        handle.finish();
+        handle?.finish();
         return { embedded, removed, pending: pending.length };
     } catch (err) {
         const status = isUnavailable(err) ? 'unavailable' : 'error';
-        markFailed(pending.slice(embedded), status, model);
+        // While nothing has been stored the other courses still have their vectors.
+        markFailed(whole && !embedded ? its : pending.slice(embedded), status, model);
         if (status === 'unavailable') {
             console.warn(`[VEC] topic mapping paused — no embedding model: ${err.message}`);
-            handle.finish();
+            handle?.finish();
         } else {
             console.error(`[VEC] topic mapping failed: ${err.message}`);
-            handle.fail(err.message, err);
+            handle?.fail(err.message, err);
         }
         return { embedded, removed, ...publicBody(err), status };
     }
