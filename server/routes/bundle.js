@@ -16,6 +16,7 @@ import { freeMediaFiles, freeVaultBlobs } from '../vaultBlobs.js';
 import { assertZipSafe, extractText, MAX_FILE_BYTES, readZipEntry } from '../extract.js';
 import { LIBRARY_MANIFEST, parseLibraryManifest } from '../libraryArchive.js';
 import { queueRecovery } from '../pdfRecovery.js';
+import { lookThroughLibrary } from '../scannedPages.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import {
     applyImportedCardDial, childrenLookup, claimUuid, exportedFlashcards, exportedQuestions, exportedResourceRows,
@@ -402,6 +403,8 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
         // Re-read any math dropped by a restored PDF's text layer (no-op if clean
         // or if recovery is off) — the blob was restored above, so it's available.
         importedPdfIds.forEach(id => queueRecovery(id));
+        // Any scanned pages among them are only counted, not read.
+        if (importedPdfIds.length) void lookThroughLibrary().catch(() => {});
 
         const newProject = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(result);
         console.log(`Imported bundle "${newProject.name}" (id ${result}) with ${(documents || []).length} document(s)${cardCount ? `, ${cardCount} card(s), ${mediaByName.size} media file(s)` : ''}${warnings.length ? ` (${warnings.length} warning(s))` : ''}`);

@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+// Scanned pages of a PDF (server/scannedPages.js): found for free, read only
+// when asked, paid for once, and never filled with a guess.
+// The scans are made here: the app's own renderer draws a page of text (with
+// its bundled fonts, so no system font matters) and it goes into a PDF as a
+// JPEG. The model is a stub on loopback that counts what it is sent.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+
+const scratch = mkdtempSync(join(tmpdir(), 'scanned-pages-gates-'));
+process.env.DB_PATH = join(scratch, 'scratch.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+for (const k of ['AI_PROVIDER', 'AI_BASE_URL', 'AI_MODEL', 'AI_API_KEY', 'OPENAI_API_KEY', 'AI_CONCURRENCY']) delete process.env[k];
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label} — ${JSON.stringify(extra)}`); }
+};
+const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+const { DIGITS } = await import('../server/sightTest.js');
+
+/** The model of every page the stub was sent, and of every sight test. */
+const sent = { pages: [], tests: [] };
+/** The answers to the next pages: a string, `{ status }`, `{ cut }` or `{ meanwhile }`. */
+let answers = [];
+const server = createServer(async (req, res) => {
+    const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.url.endsWith('/endpoints')) return req.url.includes('sees') ? json(200, { data: { architecture: { input_modalities: ['text', 'image'] } } }) : json(404, {});
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    if (!req.url.endsWith('/chat/completions')) return json(404, {}); // the search index
+    const { model, messages } = JSON.parse(Buffer.concat(parts).toString());
+    const [ask, picture] = messages[0].content;
+    const reply = (content, finish_reason = 'stop') => json(200, { choices: [{ message: { content }, finish_reason }] });
+    if (/number shown/.test(ask.text)) {
+        sent.tests.push(model);
+        if (model === 'no-money') return json(400, { error: { message: 'Your credit balance is too low' } });
+        return reply(model === 'bluffer' ? '11868' : await readDigits(picture.image_url.url));
+    }
+    sent.pages.push(model);
+    const a = answers.shift() ?? 'Nothing planned';
+    if (a.status) return json(a.status, { error: { message: 'the model is down' } });
+    if (a.meanwhile) return a.meanwhile();
+    return a.cut ? reply(a.cut, 'length') : reply(a);
+});
+/** The number in the sight test, read off its squares. */
+async function readDigits(url) {
+    const img = await loadImage(Buffer.from(url.split(',')[1], 'base64'));
+    const ctx = createCanvas(img.width, img.height).getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const lit = (x, y) => (ctx.getImageData(x * 14 + 7, y * 14 + 7, 1, 1).data[0] < 128 ? '1' : '0');
+    return [0, 1, 2, 3, 4].map(i => Object.keys(DIGITS).find(d => DIGITS[d].split(' ')
+        .every((line, y) => [...line].every((on, x) => on === lit(2 + i * 7 + x, 3 + y))))).join('');
+}
+await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+
+const db = (await import('../server/database.js')).default;
+const { cleanReading, pageReader, readScan, readingSettled, scanSummary, stopReading } = await import('../server/scannedPages.js');
+const staged = await import('../server/stagedDocuments.js');
+const jobs = await import('../server/aiJobs.js');
+const { drawPage, openPdf } = await import('../server/pdfRecovery.js');
+
+/** A PDF of these pages: `{ text }` in its text layer, `{ jpeg }` as a picture, `{}` empty.
+ *  It has no cross-reference table: pdf.js finds the objects itself. */
+let made = 0;
+function pdf(pages) {
+    const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+    const stream = (head, body) => objects.push(Buffer.concat([Buffer.from(`<< ${head} /Length ${body.length} >>\nstream\n`), body, Buffer.from('\nendstream')]));
+    const kids = pages.map(({ text, jpeg }) => {
+        const picture = jpeg && stream(`/Type /XObject /Subtype /Image /Width ${jpeg.w} /Height ${jpeg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, jpeg.data);
+        const drawn = stream('', Buffer.from(text ? `BT /F 14 Tf 60 780 Td 20 TL ${text.split('\n').map(l => `(${l}) Tj T*`).join(' ')} ET`
+            : jpeg ? 'q 595 0 0 842 0 0 cm /I Do Q' : ' '));
+        return objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${drawn} 0 R /Resources << /Font << /F 3 0 R >> ${picture ? `/XObject << /I ${picture} 0 R >>` : ''} >> >>`);
+    });
+    objects[1] = `<< /Type /Pages /Count ${kids.length} /Kids [${kids.map(n => `${n} 0 R`).join(' ')}] >>`;
+    // The count makes each file a different one, so nothing read before is reused.
+    return Buffer.concat([`%PDF-1.4\n% ${++made}\n`, ...objects.flatMap((o, i) => [`${i + 1} 0 obj\n`, o, '\nendobj\n']), 'trailer << /Root 1 0 R >>\n%%EOF'].map(b => Buffer.from(b)));
+}
+async function scanOf(text) {
+    const doc = await openPdf(pdf([{ text }]));
+    const canvas = await drawPage(doc, 1, () => 2);
+    await doc.destroy();
+    return { jpeg: { w: canvas.width, h: canvas.height, data: canvas.toBuffer('image/jpeg', 80) } };
+}
+const english = await scanOf('The heart is a pump that pushes blood\nthrough the body. It has four parts, and\neach of them has walls that are strong.\nBlood comes back to the heart from the\nlungs, where it takes up the oxygen.');
+const dutch = await scanOf('Het hart is een pomp die het bloed door\nhet lichaam duwt. Het heeft vier delen en\nelk van deze delen heeft een sterke wand.\nHet bloed komt terug naar het hart uit de\nlongen, waar het de zuurstof opneemt.');
+const typed = { text: 'This page has a text layer of its own, with enough\nwords on it to be a page nobody has to read from a picture.' };
+
+const stage = (pages) => staged.stageFile(Buffer.isBuffer(pages) ? pages : pdf(pages), 'scan.pdf');
+const read = async ({ scan: { hash } }, options) => { await readScan(hash, options); await readingSettled(); return scanSummary(hash); };
+const textOf = ({ id }) => db.prepare('SELECT content FROM staged_documents WHERE id = ?').get(id).content;
+const set = (key, value) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+const base = `http://127.0.0.1:${server.address().port}/v1`;
+for (const [key, value] of [['ai_provider', 'openai'], ['ai_openai_base_url', base], ['ai_enabled', 'true'], ['ai_openai_model', 'sees-main']]) set(key, value);
+
+try {
+    console.log('\n--- found without asking a model ---');
+    const bytes = pdf([typed, dutch, {}, english]);
+    const one = await stage(bytes);
+    check('two pictures wait; the typed and the empty page do not', one.scan?.unread === 2 && one.scan.pages === 2, one.scan);
+    check('a PDF with text on every page has nothing to read, and no model was asked', (await stage([typed, typed])).scan === null && sent.pages.length + sent.tests.length === 0, sent);
+
+    console.log('\n--- read once, in place ---');
+    answers = ['```markdown\nHet hart\n-- 9 of 9 --\nis een pomp.\n```', 'The heart is a pump.'];
+    const done = await read(one);
+    check('both pages are read, one call each', done.read === 2 && sent.pages.length === 2 && done.running === null, { done, sent });
+    check('a page\'s text stands before that page\'s mark, with no mark or fence of the model\'s',
+        /-- 1 of 4 --\s+Het hart\n9 of 9\nis een pomp\.\s+-- 2 of 4 --\s+-- 3 of 4 --\s+The heart is a pump\.\s+-- 4 of 4 --/.test(textOf(one)), textOf(one));
+    const again = await stage(bytes);
+    check('the same file added again is read already, for nothing', again.scan.read === 2 && !again.noText && /is een pomp/.test(textOf(again)) && sent.pages.length === 2, again);
+
+    console.log('\n--- a page nobody can read ---');
+    const hard = await stage([dutch, dutch, dutch, dutch]);
+    const projectId = db.prepare("INSERT INTO projects (name) VALUES ('Biology')").run().lastInsertRowid;
+    const courseText = () => db.prepare('SELECT content FROM documents WHERE project_id = ?').get(projectId).content;
+    answers = ['[[unreadable]]', '[illegible] [illegible]', { cut: 'the the the' }, '[[blank]]'];
+    const bad = await read(hard);
+    check('a refusal, only gaps and a cut answer are unreadable, an empty page is blank, and none became text',
+        bad.unreadable === 3 && bad.blank === 1 && staged.textChars(textOf(hard)) === 0, bad);
+    staged.claimStaged([hard.id], projectId);
+    answers = ['Nu wel.', 'Nu wel.', 'Nu wel.'];
+    const left = (await read(hard)).unreadable;
+    check('they are tried again only when asked, and the course gets the text', left === 3 && (await read(hard, { again: true })).read === 3 && /Nu wel/.test(courseText()), courseText());
+
+    console.log('\n--- stopped, failed, continued ---');
+    const long = await stage([dutch, dutch, dutch]);
+    const before = sent.pages.length;
+    answers = ['Een.', { meanwhile: () => stopReading(long.scan.hash) }];
+    const half = await read(long);
+    check('a stop keeps the page that was read', half.read === 1 && half.unread === 2 && /Een\./.test(textOf(long)), half);
+    answers = [{ status: 500 }, 'Drie.'];
+    const rest = await read(long);
+    check('going on sends only the rest, and one failed page does not end it', rest.read === 2 && rest.unread === 1 && sent.pages.length === before + 4, rest);
+    const down = await stage([dutch, dutch, dutch]);
+    answers = [{ status: 500 }, { status: 500 }, 'never'];
+    const gaveUp = await read(down);
+    check('a model that is down ends the run after two pages and says why; every page still waits', gaveUp.unread === 3 && !!gaveUp.ending?.error && answers.length === 1, gaveUp);
+
+    console.log('\n--- which model reads ---');
+    const conn = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', ?, 'sees-main', '2026-01-01')").run(base).lastInsertRowid;
+    const reader = async () => (await pageReader()).model;
+    jobs.setJobRoute('vision', [{ connectionId: conn, model: 'sees-photos' }]);
+    check('reading files follows the model for pictures', await reader() === 'sees-photos', await reader());
+    jobs.setJobRoute('files', [{ connectionId: conn, model: 'sees-files' }]);
+    check('...until it has its own', await reader() === 'sees-files', await reader());
+    jobs.clearJobRoutes();
+    set('ai_openai_model', 'bluffer');
+    const count = sent.pages.length;
+    const bluffed = await read(down);
+    check('a model that does not see the test number is sent no page', sent.pages.length === count && bluffed.unread === 3 && /test picture/.test(bluffed.ending?.error), bluffed);
+    set('ai_openai_model', 'no-money');
+    const broke = await read(down);
+    check('an account without credit is not called a model without sight', !!broke.ending?.error && !/test picture/.test(broke.ending.error), broke.ending);
+    set('ai_openai_model', 'quiet-eye');
+    answers = ['Een.', 'Twee.', 'Drie.'];
+    check('one that sees it is tested once and reads', (await read(down)).read === 3 && sent.tests.filter(m => m === 'quiet-eye').length === 1, sent.tests);
+
+    console.log('\n--- no model: the English reader only ---');
+    set('ai_enabled', 'false');
+    const plain = await stage([english]);
+    check('a clear English page is read inside the app', (await read(plain)).read === 1 && /pump that pushes blood/.test(textOf(plain)), textOf(plain));
+    const foreign = await stage([dutch, dutch, dutch, dutch]);
+    const refused = await read(foreign);
+    check('Dutch is not kept as English garbage, and it stops after three pages', refused.unreadable === 3 && refused.unread === 1
+        && staged.textChars(textOf(foreign)) === 0 && /not in English/.test(refused.ending?.error), refused);
+    set('ai_enabled', 'true');
+    set('ai_openai_model', 'sees-main');
+    answers = ['Een.', 'Twee.', 'Drie.', 'Vier.'];
+    check('...and a model then gets all four', (await read(foreign)).read === 4, scanSummary(foreign.scan.hash));
+    staged.discardStaged(foreign.id);
+    check('a file that goes takes its readings with it', scanSummary(foreign.scan.hash) === null);
+    check('a reading with marks inside a line comes through as it is', cleanReading('a -- 1 of 2 -- b\n\n$x^2$') === 'a -- 1 of 2 -- b\n\n$x^2$');
+} catch (err) {
+    fail++;
+    console.log(`  FAIL  threw: ${err.stack}`);
+} finally {
+    server.closeAllConnections();
+    server.close();
+    db.close();
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the runner clears it */ }
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

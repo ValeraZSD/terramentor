@@ -6,16 +6,19 @@
 import db from './database.js';
 import vaultStorage, { mediaStorage } from './vaultStorage.js';
 import { fileNamed } from './storedFiles.js';
+import { forgetReadings } from './pageReadings.js';
 
 /** Does any row still name these bytes? */
 export function blobHeld(hash) {
     return fileNamed(db, 'vault', hash);
 }
 
-/** Delete each blob no row names any more. Callers delete their rows FIRST. */
+/** Delete each blob no row names any more, and what its scanned pages were read as. Callers delete their rows FIRST. */
 export function freeVaultBlobs(hashes) {
     for (const hash of new Set((hashes || []).filter(Boolean))) {
-        if (!blobHeld(hash)) vaultStorage.remove(hash);
+        if (blobHeld(hash)) continue;
+        vaultStorage.remove(hash);
+        forgetReadings(hash);
     }
 }
 

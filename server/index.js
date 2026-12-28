@@ -26,6 +26,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
+import { lookThroughLibrary } from './scannedPages.js';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { resumeWordListWork } from './wordListDeck.js';
 import { settleStalePhotos } from './topicPhotos.js';
@@ -297,6 +298,10 @@ if (startsModelWork) scheduleTransferSweep({ delay: 45000, ...getGateConfig() })
 // lost but the DB still shows it running/pending). Deferred so it doesn't compete
 // with startup; runs on its own serial chain and yields to interactive work.
 if (startsModelWork) setTimeout(() => { try { resumePendingRecovery(); } catch { /* never fatal */ } }, 8000);
+
+// Which stored PDFs have scanned pages nobody read (server/scannedPages.js). It
+// asks no model; only a PDF with a near-empty page is opened, and once.
+if (startsModelWork) setTimeout(() => { void lookThroughLibrary().catch(() => { /* never fatal */ }); }, 12000);
 
 // A word list's translations and example sentences a restart interrupted: the
 // words still waiting are kept per deck (server/wordListDeck.js).

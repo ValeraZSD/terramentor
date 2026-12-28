@@ -159,6 +159,7 @@ export const CONTRACT = Object.freeze({
     'paper.grade_text': row('GRADE', 'paper.js gradeTranscription', 8192),
 
     'vision.pdf': row('UTILITY', 'pdfRecovery.js', 16384, { vision: true }),
+    'vision.page': row('UTILITY', 'scannedPages.js', 16384, { vision: true }),
     'vision.describe': row('DRAW', 'mediaDescribe.js', 16384, { vision: true }),
     'visual.author': row('DRAW', 'visualAuthor.js', 16384, { thinking: true }),
     'visual.caption': row('DRAW', 'ai.js captionVisual', 8192),

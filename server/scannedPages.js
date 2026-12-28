@@ -1,0 +1,318 @@
+// server/scannedPages.js: find a PDF's pages that are pictures, and read them.
+//
+// Finding costs nothing and runs when a file arrives: only the pages whose own
+// text is next to none are opened, and a large picture on one is noticed by its
+// size, never decoded. Reading costs a model call a page, so it starts only when
+// the learner presses the button that names the number of pages.
+//
+// A page is saved as soon as it is read (pageReadings.js), so a stop, a failure
+// or a restart loses none, and the next run goes on with the rest. The file's
+// rows get the text when the run ends. A page nobody could read is marked so and
+// never filled with a guess.
+
+import db from './database.js';
+import * as tasks from './tasks.js';
+import vaultStorage from './vaultStorage.js';
+import { aiConcurrency, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
+import { chainFor } from './aiJobs.js';
+import { endpointBody, errorBody, keyed } from './clientError.js';
+import { detectWrittenLanguage } from './creationLanguage.js';
+import { replaceDocumentText } from './documentText.js';
+import { foundPages, lookedAt, pageStates, saveReading, sparsePages, withReadings } from './pageReadings.js';
+import { drawPage, ocrPage, openPdf, readingModel, readingMode, renderPageToPng, scheduleOcrTeardown } from './pdfRecovery.js';
+import { buildSourceMap, mapOnText } from './sourceMap.js';
+import { blobHeld } from './vaultBlobs.js';
+
+/** A picture with this many pixels is a scan or a photo, not a logo. */
+const PICTURE_PIXELS = 600_000;
+/** Pages in a row that fail before a run gives up: the model is down, not the page. */
+const FAILURES_IN_A_ROW = 2;
+/** Pages the English reader may give up on in a row before the file is taken to be in another language. */
+const FOREIGN_IN_A_ROW = 3;
+/** The long side of a page as a model gets it: small print stays readable, and
+ *  models that see scale a larger picture down anyway. */
+const PAGE_SIDE = 2000;
+const PAGE_PARALLEL = 3;
+/** The English reader's own certainty, below which its text is not kept. */
+const OCR_SURE = 75;
+
+/** Whether a drawn page has anything on it. A scan of an empty sheet is not
+ *  pure white, so what counts is ink: spots much darker than the sheet. */
+function hasInk(canvas) {
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+    const step = 4 * Math.max(1, Math.floor((width * height) / 250_000));
+    const light = [];
+    for (let i = 0; i < data.length; i += step) light.push(data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11);
+    const sheet = [...light].sort((a, b) => a - b)[light.length >> 1];
+    const ink = light.filter(v => Math.abs(v - sheet) > 60).length;
+    return ink / light.length > 0.0002;
+}
+
+/**
+ * Note which pages of a stored PDF are pictures without text. Never throws: a
+ * file it cannot open is one this feature has nothing to say about.
+ */
+export async function lookForScans(buffer, hash, text) {
+    if (!hash || lookedAt(hash)) return;
+    const pages = [];
+    const sparse = sparsePages(text);
+    try {
+        if (sparse.length) {
+            // A picture over the bound is left out before it is decoded. The
+            // strict document stops its list there, the other goes on, so two
+            // lists of different length mean a large picture; pdf.js reports
+            // it in no other way.
+            const bounded = await openPdf(buffer, { maxImageSize: PICTURE_PIXELS });
+            const strict = await openPdf(buffer, { maxImageSize: PICTURE_PIXELS, stopAtErrors: true });
+            const drawn = async (doc, n) => {
+                const page = await doc.getPage(n);
+                const { length } = await page.getOperatorList().then(l => l.fnArray, () => []);
+                page.cleanup();
+                return length;
+            };
+            try {
+                for (const { page: n, chars } of sparse) {
+                    const all = await drawn(bounded, n);
+                    const picture = all !== await drawn(strict, n);
+                    // A title page has few words and a small emblem: that is all it says.
+                    if (picture || (!chars && all && hasInk(await drawPage(bounded, n, () => 0.5)))) pages.push(n);
+                    // The server answers others between pages.
+                    await new Promise(resolve => setImmediate(resolve));
+                }
+            } finally {
+                await Promise.all([bounded.destroy(), strict.destroy()]);
+            }
+        }
+        foundPages(hash, pages);
+    } catch (err) {
+        console.warn(`[scans] could not look through a PDF: ${err.message}`);
+    }
+}
+
+/**
+ * PDFs stored before the app looked for scans, or brought in by a course file:
+ * looked at one after another, each opened only if a page has next to no text.
+ */
+export async function lookThroughLibrary() {
+    const rows = db.prepare(`SELECT id, file_hash FROM live_documents documents
+        WHERE file_type = 'pdf' AND file_hash IS NOT NULL AND status = 'ready'`).all();
+    for (const { id, file_hash: hash } of rows) {
+        if (lookedAt(hash)) continue;
+        const text = db.prepare('SELECT content FROM live_documents documents WHERE id = ?').pluck().get(id);
+        let buffer = null;
+        try { buffer = sparsePages(text).length ? vaultStorage.readBuffer(hash) : null; } catch { continue; }
+        await lookForScans(buffer, hash, text);
+    }
+}
+
+/**
+ * What reads a page now: the first model on the list that may see pictures,
+ * else the English reader inside the app. `chain` errors (a removed connection)
+ * are the learner's to fix and are thrown.
+ */
+export async function pageReader() {
+    const mode = readingMode();
+    if (mode !== 'never') {
+        let chain = [];
+        try { chain = chainFor('files', { model: readingModel(), quiet: true }); } catch (err) { if (err?.jobRouteGone) throw err; }
+        for (const s of chain) {
+            if (!s.enabled || !s.model) continue;
+            if (mode === 'always' || await visionAvailability(s.model, s, { unknown: 'maybe' }) !== 'no') {
+                return { kind: 'model', model: s.model, settings: s, trusted: mode === 'always' };
+            }
+        }
+    }
+    return { kind: 'ocr' };
+}
+
+/** hash -> the run on it, waiting or reading. Kept until its text is in place. */
+const runs = new Map();
+/** hash -> why the last run ended early, for the line that offers to go on. */
+const endings = new Map();
+let queue = Promise.resolve();
+
+/** What a screen shows about one file; null when no page of it is a picture. */
+export function scanSummary(hash) {
+    const s = pageStates(hash);
+    if (!s) return null;
+    const run = runs.get(hash);
+    return {
+        hash, pages: s.pages, read: s.read.length, blank: s.blank.length, unread: s.unread.length, unreadable: s.unreadable.length,
+        ocrOnly: s.ocrOnly.length,
+        running: run ? { done: run.done, total: run.pages.length, stopping: run.stop.signal.aborted } : null,
+        ending: run ? null : endings.get(hash) ?? null,
+    };
+}
+
+/** The same with what would read the rest, for the button that starts it. */
+export async function scanStatus(hash) {
+    const scan = scanSummary(hash);
+    if (!scan) return null;
+    let reader;
+    try {
+        const r = await pageReader();
+        reader = { kind: r.kind, model: r.model ?? null };
+    } catch (err) {
+        reader = { kind: 'none', model: null, ...errorBody(err) };
+    }
+    return { ...scan, reader };
+}
+
+/**
+ * Start reading. `again`: the pages no reader could read are tried once more.
+ * Pressing twice is one run.
+ */
+export async function readScan(hash, { again = false, title = '', projectId = null } = {}) {
+    if (runs.has(hash)) return;
+    const reader = await pageReader();
+    const states = pageStates(hash);
+    if (!states || runs.has(hash)) return;
+    const pages = [...states.unread, ...(again ? states.unreadable : reader.kind === 'model' ? states.ocrOnly : [])].sort((a, b) => a - b);
+    if (!pages.length) return;
+    const run = { pages, done: 0, stop: new AbortController() };
+    runs.set(hash, run);
+    endings.delete(hash);
+    const owner = projectId ? db.prepare('SELECT name, color FROM live_projects projects WHERE id = ?').get(projectId) : null;
+    const handle = tasks.registerExternal({
+        kind: 'scan',
+        label: `Reading scanned pages of "${title}"`,
+        labelKey: 'Reading scanned pages of “{{title}}”',
+        labelParams: { title },
+        origin: { surface: projectId ? 'project' : 'projects', projectId },
+        projectId, projectName: owner?.name ?? null, projectColor: owner?.color ?? null,
+        cancel: () => run.stop.abort(),
+    });
+    queue = queue.then(() => readPages(hash, run, reader, handle)).then((ending) => {
+        applyReadings(hash);
+        if (run.stop.signal.aborted) handle.cancelled();
+        else if (ending) handle.fail(ending.error, ending.cause);
+        else handle.finish();
+        if (ending) endings.set(hash, { error: ending.error, messageKey: ending.messageKey, params: ending.params });
+    }).catch((err) => {
+        console.error('[scans]', err);
+        endings.set(hash, errorBody(err));
+        try { handle.fail(err.message, err); } catch { /* settled already */ }
+    }).finally(() => runs.delete(hash));
+}
+
+export function stopReading(hash) {
+    runs.get(hash)?.stop.abort();
+}
+
+/** Resolves when no run is waiting or reading. */
+export const readingSettled = () => queue;
+
+/** Read a run's pages; answers why it ended early, or null. */
+async function readPages(hash, run, reader, handle) {
+    const { signal } = run.stop;
+    if (signal.aborted || !blobHeld(hash)) return null;
+    const doc = await openPdf(vaultStorage.readBuffer(hash));
+    const waiting = [...run.pages];
+    let ending = null;
+    let failed = 0;
+    let foreign = 0;
+    // A cloud page on its way is paid for, so a stop waits for it and keeps it.
+    // One on this computer is dropped: nothing is lost but its time.
+    const parallel = reader.kind === 'model' ? Math.min(PAGE_PARALLEL, aiConcurrency(reader.settings)) : 1;
+    const cut = parallel > 1 ? undefined : signal;
+    const worker = async () => {
+        while (waiting.length && !ending && !signal.aborted && blobHeld(hash)) {
+            const page = waiting.shift();
+            try {
+                const reading = await readPage(doc, page, reader, cut);
+                if (!blobHeld(hash)) return;
+                saveReading(hash, page, reading);
+                failed = 0;
+                foreign = reading.state === 'unreadable' && reading.method === 'ocr' ? foreign + 1 : 0;
+                if (foreign >= FOREIGN_IN_A_ROW) ending ??= notEnglish();
+            } catch (err) {
+                if (signal.aborted) return;
+                failed += 1;
+                console.warn(`[scans] page ${page} was not read: ${err.message}`);
+                if (err.noSight) ending ??= noSight(reader.model);
+                else if (err.final || failed >= FAILURES_IN_A_ROW) ending ??= { ...whyStopped(err, reader.model), cause: err };
+            }
+            run.done += 1;
+            handle.update({
+                phase: 'recover', message: `Page ${run.done} of ${run.pages.length}`, messageKey: 'Page {{page}} of {{total}}',
+                params: { page: run.done, total: run.pages.length }, percent: Math.round((run.done / run.pages.length) * 100),
+            });
+        }
+    };
+    try {
+        await Promise.all(Array.from({ length: parallel }, worker));
+    } finally {
+        await doc.destroy();
+        scheduleOcrTeardown();
+    }
+    return ending;
+}
+
+/** The model's own refusal in words, or that nothing answered at its address. */
+const whyStopped = (err, model) => (err.httpStatus || err.expose || err.final ? errorBody(err) : endpointBody(model ?? '', err));
+const notEnglish = () => keyed('These pages are not in English, or not clear enough. Without a model that reads pictures, only clear English pages can be read.');
+const noSight = (model) => keyed('{{model}} could not read a test picture, so no page was sent to it. Choose a model that reads pictures.', { model });
+
+const PROMPT = 'You transcribe a scanned page. Write out everything on it as clean GitHub-flavoured Markdown, in reading order.\n'
+    + 'Rules:\n'
+    + '- Write in the language and script of the page. Never translate, correct or complete it.\n'
+    + '- Put every mathematical expression in LaTeX: inline as $...$, displayed as $$...$$. Write tables as Markdown tables.\n'
+    + '- Where a word or a line cannot be read, write [illegible] in its place. Never guess what it might say.\n'
+    + '- Note a figure only as a short italic line, like *(figure: a leaf cut in half)*.\n'
+    + '- If nothing on the page can be read, answer only [[unreadable]]. If the page is empty, answer only [[blank]].\n'
+    + '- Output only the transcription: no preamble, no comment, no code fence around it.';
+
+async function readPage(doc, page, reader, signal) {
+    if (reader.kind === 'ocr') {
+        if (!hasInk(await drawPage(doc, page, () => 1))) return { state: 'blank' };
+        const { text, confidence } = await ocrPage(await renderPageToPng(doc, page));
+        const language = detectWrittenLanguage(text);
+        const kept = text && confidence >= OCR_SURE && (!language || language === 'en');
+        return kept ? { state: 'read', text: cleanReading(text), method: 'ocr' } : { state: 'unreadable', method: 'ocr' };
+    }
+    const canvas = await drawPage(doc, page, ({ width, height }) => PAGE_SIDE / Math.max(width, height));
+    if (!hasInk(canvas)) return { state: 'blank' };
+    const answered = {};
+    const said = await transcribeImageToText(canvas.toBuffer('image/jpeg', 85), {
+        job: 'files', model: readingModel(), callId: 'vision.page', mime: 'image/jpeg', prompt: PROMPT, whole: true,
+        seenOnly: reader.trusted ? false : 'proved', signal, answered,
+    }).catch((err) => {
+        // Going round in circles until the length limit: the page beat the model.
+        if (err.cutShort) return '';
+        throw err;
+    });
+    const by = { method: 'model', model: answered.model ?? reader.model };
+    if (/^\W*\[\[blank\]\]\W*$/i.test(said)) return { state: 'blank', ...by };
+    const text = cleanReading(said);
+    const words = text.replace(/\[illegible\]/gi, '').replace(/[^\p{L}\p{N}]/gu, '');
+    if (!words || /\[\[unreadable\]\]/i.test(said) || reasoningLoopDetected(said)) return { state: 'unreadable', ...by };
+    return { state: 'read', text, ...by };
+}
+
+/** A reading without a fence around all of it, and with no line of its own that
+ *  looks like a page mark: topics find their pages by those. */
+export const cleanReading = (text) => String(text || '')
+    .replace(/^\s*```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, '$1')
+    .replace(/^-- (\d+ of \d+) --$/gm, '$1')
+    .trim();
+
+/** Put what was read into every row that holds the file: a file waiting in the
+ *  New course window, and each course's copy. */
+export function applyReadings(hash) {
+    for (const row of db.prepare('SELECT id, content, source_map, original_filename FROM staged_documents WHERE file_hash = ?').all(hash)) {
+        const text = withReadings(row.content, hash);
+        if (text === row.content) continue;
+        const old = JSON.parse(row.source_map || '{}');
+        // Bookmarks are in the file, not in its text; any other outline is read
+        // off the text, which now says more. The file's own title stays.
+        const map = (old.method === 'bookmarks' && mapOnText(old, text, 'pdf'))
+            || { ...buildSourceMap({ text, kind: 'pdf', filename: row.original_filename }), title: old.title, titleFrom: old.titleFrom };
+        db.prepare('UPDATE staged_documents SET content = ?, source_map = ? WHERE id = ?').run(text, JSON.stringify(map), row.id);
+    }
+    // A deleted course's copy too: its Restore brings the text back with it.
+    for (const { id, content } of db.prepare('SELECT id, content FROM documents WHERE file_hash = ?').all(hash)) { /* with deleted */
+        const text = withReadings(content, hash);
+        if (text !== content) replaceDocumentText(id, text);
+    }
+}

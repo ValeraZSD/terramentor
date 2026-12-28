@@ -2085,6 +2085,23 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_staged_documents_created ON staged_documents(created_at);
 `);
 
+// The scanned pages of a stored PDF and what each was read as
+// (server/pageReadings.js), by the file's hash: a page is paid for once however
+// many courses hold the file. Goes with the file (server/vaultBlobs.js).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS page_readings (
+    id INTEGER PRIMARY KEY,
+    file_hash TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    text TEXT,
+    method TEXT,
+    model TEXT,
+    read_at TEXT,
+    UNIQUE (file_hash, page)
+  );
+`);
+
 // Where a topic built from the learner's files came from: the document and the
 // pages (or, for a file without pages, the stretch of text) its section of the
 // source covers. Written by an AI creation from files (routes/createProject.js),

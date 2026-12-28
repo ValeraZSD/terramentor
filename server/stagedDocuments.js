@@ -14,6 +14,7 @@ import { chunkText } from './ai.js';
 import { indexDocument } from './embeddings.js';
 import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
+import { applyReadings, lookForScans, scanSummary } from './scannedPages.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
 import { NoRoomError, RoomHookError, keepFile, noRoomBody } from './storageRoom.js';
@@ -127,10 +128,11 @@ export function stagedSummary(row, { hint = null } = {}) {
         file_size: row.file_size,
         page_count: row.page_count,
         char_count: chars,
-        // A scan: it still goes into the project (PDF recovery can read it with
-        // OCR or a vision model later), but there is nothing in it yet for the
-        // outline to follow, and the dialog says so.
+        // A scan nobody has read yet: it still goes into the project, but
+        // there is nothing in it for the outline to follow, and the dialog says so.
         noText: chars === 0,
+        // Its pages that are pictures, and how many of them were read.
+        scan: scanSummary(row.file_hash),
         // Read for its text only: too big to keep the original (stageFile).
         textOnly: !row.file_hash && !row.origin && (row.file_size ?? 0) > MAX_FILE_BYTES,
         // Its text ran past what is read (extract.js MAX_TEXT_CHARS): the rest
@@ -220,11 +222,14 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
         throw err;
     }
     const { hash, size } = kept;
+    if (kind === 'pdf') await lookForScans(buffer, hash, text);
     const id = randomUUID();
     db.prepare(`INSERT INTO staged_documents
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, title, originalname, kind, text, hash, size, meta?.pageCount ?? null, JSON.stringify(map), new Date(now).toISOString());
+    // A file some course holds already: its pages were paid for once.
+    if (kind === 'pdf') applyReadings(hash);
     return stagedSummary(db.prepare('SELECT * FROM staged_documents WHERE id = ?').get(id), { hint });
 }
 

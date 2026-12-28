@@ -599,7 +599,7 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     return { reason: 'other', status: status || null, detail: (message || body).slice(0, 300) };
 }
 
-function failureOf(err) {
+export function failureOf(err) {
     return describeConnectionFailure({
         status: err?.httpStatus ?? (Number(/\((\d{3})\)/.exec(err?.message || '')?.[1]) || undefined),
         body: err?.responseBody || '',

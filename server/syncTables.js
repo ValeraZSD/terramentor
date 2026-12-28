@@ -138,6 +138,7 @@ const TABLE_LIST = [
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
     ['staged_documents', { class: 'device' }],
+    ['page_readings', { class: 'device' }],
     // Where a document's text was read from on the web (passageLinks.js); a
     // copy without it still opens the text at the passage.
     ['document_addresses', { class: 'device' }],
