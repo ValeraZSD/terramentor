@@ -3189,6 +3189,7 @@ scenario('a course that comes by itself puts no question to the learner', async 
 scenario('the app on the Home Screen has the courses by itself', async (c) => {
     const one = bigCourse(), recent = bigCourse(), done = bigCourse(), made = bigCourse();
     const failed = { id: insert('projects', { name: 'Not made', made_from: 'link' }), name: 'Not made' };
+    const stopped = { id: insert('projects', { name: 'Stopped before its first topic', creation_finished: 0 }), name: 'Stopped before its first topic' };
     insert('nodes', { project_id: recent.id, title: 'Known already', status: 'completed', completed_at: new Date().toISOString() });
     statusOf(done, 'completed');
     db.prepare('UPDATE projects SET ai_generating = 1 WHERE id = ?').run(made.id);
@@ -3212,7 +3213,7 @@ scenario('the app on the Home Screen has the courses by itself', async (c) => {
     rest.open();
     c.check('every course being studied is here', await p.has(one, recent), await p.held());
     await sleep(IN_VAIN_MS);
-    c.check('…not a finished one, nor one that is being written or could not be made', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed)]);
+    c.check('…not a finished one, nor one that is being written or could not be made', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) + p.asked(stopped) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed), p.asked(stopped)]);
     c.check('…each came once', p.came(one) === 1 && p.came(recent) === 1, [p.came(one), p.came(recent)]);
     const now = await p.card(recent);
     c.check('…no card and no message says it: that is how it should be', now.says === null && (await p.card(one)).says === null && now.high === before.high && !/ownload/.test(await p.tab.run(onCard.toasts)), [before, now, await p.tab.run(onCard.toasts)]);
