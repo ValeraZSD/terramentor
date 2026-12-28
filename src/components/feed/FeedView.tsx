@@ -186,6 +186,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
         && reportsByRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null) : [];
     const marked = asked.filter(c => feedDone[c.key] && feedAnswers[c.key] && !feedAnswers[c.key].unsure);
     const roundOver = asked.every(c => feedDone[c.key]);
+    const score = roundOver && marked.length > 0 ? tr("{{score}} of {{total}} right", { score: marked.filter(c => feedAnswers[c.key].correct).length, total: marked.length }) : null;
 
     // The background lesson generator's state, if it is working right now.
     // Selected as PRIMITIVES on purpose: the task list is replaced ~4×/s while
@@ -246,6 +247,15 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
         moveToCard(el);
         flashElement(el);
     }, []);
+
+    // More practice: its button leaves with the score, so the reader is taken to the first new question.
+    const moreFrom = useRef<number | null>(null);
+    useEffect(() => {
+        if (moreFrom.current == null || feedCards.length <= moreFrom.current) return;
+        const el = cardRefs.current.get(feedCards[moreFrom.current].key);
+        moreFrom.current = null;
+        if (el) moveToCard(el);
+    }, [feedCards]);
 
     const markFeedCardDone = useStore(s => s.markFeedCardDone);
     const handleDone = useCallback((key: string) => {
@@ -868,6 +878,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                         </CourseBlock>
                     );
                 })}
+                {practising && <p className="sr-only" role="status">{score}</p>}
                 {!resting && roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
                 {!resting && roundAt < 0 && feedLoading && feedCards.length > 0 && (
                     <div className="flex justify-center py-4">
@@ -881,10 +892,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     // where its parts land; nothing more is appended below.
                     practising ? roundOver && (
                         <div className="text-center py-6 space-y-3">
-                            {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedAnswers[c.key].correct).length, total: marked.length })}</p>}
+                            {score && <p className="text-heading font-semibold text-strong">{score}</p>}
                             {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}
                             <ActionLine className="justify-center">
-                                {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={practiseMore}>{tr("More practice")}</Button>}
+                                {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={() => { moreFrom.current = feedCards.length; practiseMore(); }}>{tr("More practice")}</Button>}
                                 <Button variant={weakest?.left ? 'neutral' : 'primary'} onClick={() => openProject(studyProjectId ?? 0)}>{tr("Back to the course")}</Button>
                             </ActionLine>
                         </div>
