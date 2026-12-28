@@ -312,6 +312,7 @@ export function lessonFailureFacts(write: LessonWrite): FailureFacts {
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
         noModel: write.noModel ?? null,
+        modelPermission: write.modelPermission ?? null,
         messageKey: write.messageKey ?? null,
         params: write.params ?? null,
         // Only an empty reply says what it spent; nothing else is claimed.

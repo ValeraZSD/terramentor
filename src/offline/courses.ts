@@ -15,6 +15,7 @@
 // opened in between, a course shows it as answered. Kept too long it does no
 // harm, for the engine counts an answer once by its id, as the server does.
 import { api, setSignedOutHandler } from '../api';
+import { phoneApp } from '../phoneApp';
 import { engineFiles, keepApp } from '../sw-register';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { sendWaiting, setJournal } from './answerSender';
@@ -286,8 +287,9 @@ export interface Following { signal?: AbortSignal; onShare?: (share: number) => 
 /** What a first download shows for the app and the engine, which are more than most courses. */
 const FILES_SHARE = 0.5;
 
-/** Can this browser keep a course at all? Over plain http it has no service worker, so the app itself would not open. */
-export const canKeep = (): boolean => !!disk && !!engineFiles() && 'caches' in window && 'serviceWorker' in navigator && window.isSecureContext;
+/** Can this browser keep a course at all? Over plain http it has no service worker, so the app itself would not open.
+ *  The phone app is given none either (`registerSW`). */
+export const canKeep = (): boolean => !phoneApp() && !!disk && !!engineFiles() && 'caches' in window && 'serviceWorker' in navigator && window.isSecureContext;
 
 /** How long the computer may be silent about one of them, which would hold up every tab. */
 const FILE_MS = 120_000;

@@ -37,7 +37,7 @@ import { isWrittenInPhases } from '../utils/tree';
 import { continueCreationForProject } from './creation/creationRuns';
 import { sourceOf } from './projects/madeFrom';
 import { changedOf } from '../utils/changedOf';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 
 /** `away`: it is not on this device, and the computer cannot be reached. A dialog open on it stays, with what was typed. */
@@ -188,7 +188,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     // A course whose topics could not be written: the same call again, on the
     // input it was started with (the server kept it).
     const retry = async () => {
-        if (stoppedEmpty) { continueCreationForProject(project.id, project.name, project.color); return; }
+        if (stoppedEmpty) { withModel(() => continueCreationForProject(project.id, project.name, project.color)); return; }
         setRetrying(true);
         try {
             await api.retryShortCourse(project.id);

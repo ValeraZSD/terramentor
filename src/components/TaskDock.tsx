@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, useId } from 'react';
-import { api } from '../api';
+import { api, withModel } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, BookOpen, ChevronUp, CirclePause, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
@@ -844,7 +844,7 @@ export default function TaskDock() {
     };
     const retryOf = (task: AITaskSummary) => {
         const again = retryForTask(task);
-        return again && (() => { setReading(null); setExpanded(false); again(); });
+        return again && (() => { setReading(null); setExpanded(false); withModel(again); });
     };
     // Portalled to the body by their own files, so the card's transform (which
     // would be the containing block of anything `fixed` inside it) never

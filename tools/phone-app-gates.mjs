@@ -58,6 +58,7 @@ const bundle = (await esbuild.build({
             import * as session from './src/phoneSession';
             import * as files from './src/utils/openOrSave';
             import { registerSW } from './src/sw-register';
+            import { canDownload } from './src/offline/downloads';
             import * as freshness from './src/utils/freshness';
             import { setModelPermissionHandler } from './src/modelPermission';
             import { isUnreached } from './src/utils/serverReach';
@@ -83,7 +84,7 @@ const bundle = (await esbuild.build({
                 await act(async () => { root.render(createElement(MemoryRouter, { initialEntries: [location.pathname + location.search] }, createElement(Path), ...children)); });
                 return () => act(async () => { root.unmount(); });
             };
-            window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, giveAnswer, waitingAnswers, useStore, phone, session, files, registerSW, freshness, installNewBuild,
+            window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, giveAnswer, waitingAnswers, useStore, phone, session, files, registerSW, canDownload, freshness, installNewBuild,
                 PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, failureText, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
@@ -107,9 +108,10 @@ const SIGNED_OUT = { status: 401, body: { error: 'Sign in again', authRequired: 
  * module of the site's own (src/clientExtension.ts). `kept`: the answers the
  * phone kept at an earlier start, as its storage holds them. `look`: the theme
  * and accessibility choices an earlier visit left there. `p.system(query, on)`
- * is the device changing its own dark mode or contrast.
+ * is the device changing its own dark mode or contrast. `keeps`: a disk to
+ * keep courses on, which never answers here.
  */
-function page({ native = null, extension = null, kept = null, look = null, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
+function page({ native = null, extension = null, kept = null, look = null, keeps = false, answer = () => ({ status: 200, body: {} }), at = '/' } = {}) {
     const p = {};
     // A reload is a navigation, which jsdom only reports.
     const reported = new VirtualConsole();
@@ -135,6 +137,10 @@ function page({ native = null, extension = null, kept = null, look = null, answe
     w.Headers = Headers;
     w.Response = Response;
     w.isSecureContext = true;
+    if (keeps) {
+        w.indexedDB = { open: () => ({}) };
+        w.document.head.insertAdjacentHTML('beforeend', '<meta name="study-engine" content="/a.js /a.wasm">');
+    }
     const reg = { waiting: null, addEventListener() { }, unregister: async () => { p.workers.unregistered++; return true; } };
     Object.defineProperty(w.navigator, 'serviceWorker', {
         configurable: true,
@@ -248,6 +254,8 @@ section('no worker, no reload for a newer build');
     check('a browser registers its worker and hears of the build', [browser.registered > 0, browser.unregistered, browser.stale], [true, 0, 1]);
     const app = await drive({});
     check('the app registers none and hears nothing', [app.registered, app.stale], [0, 0]);
+    check('a course is offered for download in a browser, never in the app, which has no worker to open it with',
+        [null, {}].map((native) => page({ native, keeps: true }).g.canDownload()), [true, false]);
     check('it removes a worker it finds, with its caches', [app.unregistered, app.caches], [1, 0]);
     const reloads = async (native, go) => {
         const p = page({ native, answer: newer });
