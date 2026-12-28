@@ -557,6 +557,10 @@ export async function writeShortCourseNow({ name = '', goal = '', asked = goal, 
     // Under three topics is not a short course; the run builds it in phases.
     if (items.length < SHORT.minTopics) throw new Error(`The model wrote ${items.length} topics for this short course.`);
 
+    // Everything it was shown left out (the source was cut to fit): the plan in
+    // phases sees every part.
+    if (leftOut.length && !items.some(t => t.sections.length)) throw new Error('The short course leaves out every part it was shown.');
+
     // Where it came from: the first source, and how many more there were.
     const firstOrigin = firstRow ? (parseJson(firstRow.origin) || { kind: fileKind(firstRow.file_type), file: firstRow.original_filename }) : null;
     const madeFrom = firstOrigin ? madeFromOf(firstOrigin, firstRow.map?.title || firstRow.title) : { kind: 'topic', title: title.slice(0, 300) };

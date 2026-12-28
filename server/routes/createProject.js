@@ -286,6 +286,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             // How many topics a short course's write made: the tree a
             // reattached page rebuilds from the database may hold more since.
             topicsWritten: null,
+            // The parts of the files the goal leaves out, once planned.
+            leftOut: null,
         },
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
@@ -324,6 +326,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
+        if (Array.isArray(data.leftOut)) s.leftOut = data.leftOut;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
@@ -1218,7 +1221,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by FROM live_projects projects WHERE id = ?');
+    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by, left_out FROM live_projects projects WHERE id = ?');
     let project = readProject.get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
@@ -1295,9 +1298,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
         // Without a record of what the learner typed, nothing is left out.
-        const asked = !kept ? '' : kept.goal === goal ? kept.asked || ''
+        const asked = !kept ? '' : kept.goal === goal && kept.name === project.name ? kept.asked || ''
             : wordsAfterEdit({
-                goal, name: project.name, asked: kept.asked || '',
+                goal, name: project.name, wasName: kept.name, asked: kept.asked || '',
                 // With no goal the row's description was the summary's first words.
                 was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
             });
@@ -1326,6 +1329,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: sectionsOf(r.id) });
         const asTopic = (r) => ({ id: r.id, title: r.title, description: r.description || '', links: r.links });
         let phases = outline.phases.map(asItem);
+        // A course that leaves parts out goes on doing so.
+        if (project.left_out) ctx.taught = phases.flatMap(p => p.sections);
 
         resuming();
         setGeneratingFlag(projectId, true);

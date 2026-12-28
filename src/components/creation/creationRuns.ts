@@ -706,6 +706,7 @@ function applySnapshot(key: string, g: Snapshot) {
         shapeBy: g.shapeBy ?? run.shapeBy,
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
+        leftOut: g.leftOut ?? run.leftOut,
         log: reconcileShapeLog(run.log, g),
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),

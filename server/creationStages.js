@@ -20,7 +20,7 @@ import { findResourcesForSubElement, planSectionQueries } from './resourceSearch
 import { buildSourceMap, mapOnText } from './sourceMap.js';
 import { askFirstLessons, FIRST_LESSON_TOPICS, requestNode } from './feedGen.js';
 import {
-    coverTopLevel, creationSources, hasSources, leftOutTitles, phaseBlock, planBlock, sectionRefs, subtree, topicsBlock,
+    coverTopLevel, creationSources, hasSources, leftOutTitles, phaseBlock, planBlock, sectionRefs, subtree, taughtRefs, topicsBlock,
     withoutSourceRefs,
 } from './sourceMaterial.js';
 
@@ -466,6 +466,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
             ctx.asked ? sectionRefs(leftOut, src) : []);
         categories.forEach((c, i) => { c.sections = claims[i]; });
         ctx.leftOut = leftOutTitles(src, out);
+        if (out.length) ctx.taught = claims.flat();
     }
     return categories;
 }
@@ -474,8 +475,11 @@ const leftOutStmt = db.prepare('UPDATE projects SET left_out = ? WHERE id = ?');
 
 /** Write planned phases at the top of the project, and what they leave out of the files; sets each one's `id`. */
 export async function writePhases(ctx, categories) {
-    insertLevel(ctx, null, categories);
-    leftOutStmt.run(ctx.leftOut?.length ? JSON.stringify(ctx.leftOut) : null, ctx.projectId);
+    // Together: the run that continues this one reads the phases as narrowed by the list.
+    db.transaction(() => {
+        insertLevel(ctx, null, categories);
+        leftOutStmt.run(ctx.leftOut?.length ? JSON.stringify(ctx.leftOut) : null, ctx.projectId);
+    })();
     await tick();
 }
 
@@ -511,7 +515,7 @@ export async function writeSections(ctx, catIdx, category) {
     cleanSourceRefs(answer, src);
     const elements = keepFiled(src, answer, keepNew(answer, soFar(ctx).sections, shape.sections[1]));
     rememberWritten(ctx, catIdx, category, elements);
-    elements.forEach(e => { e.sections = sectionRefs(e.sections, src); });
+    elements.forEach(e => { e.sections = taughtRefs(src, sectionRefs(e.sections, src), ctx.taught); });
     ctx.tracker.sectionsPlanned(catIdx, elements.length);
 
     ctx.counts.elements += elements.length;
@@ -640,7 +644,7 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
     // size.
     cleanSourceRefs(subElements, src);
     subElements = keepFiled(src, subElements, keepNew(subElements, soFar(ctx).topics, shapeOf(ctx).topics[1]));
-    subElements.forEach(s => { s.sections = sectionRefs(s.sections, src); });
+    subElements.forEach(s => { s.sections = taughtRefs(src, sectionRefs(s.sections, src), ctx.taught); });
     ctx.tracker.topicsPlanned(catIdx, elIdx, subElements.length);
 
     ctx.counts.subElements += subElements.length;

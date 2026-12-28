@@ -292,7 +292,8 @@ section('a run met after a reload keeps what is written, while the model thinks 
         const m = c.foldScene(null, run(), 0, 'return');
         return { run: run(), done: m.done, states: c.phaseStands(m).map(p => p.state), at: c.stoppedLeaf(run().tree)?.title ?? null };
     };
-    const live = await read('mid', { outcome: 'running', phase: 'finding_resources' });
+    const live = await read('mid', { outcome: 'running', phase: 'finding_resources', leftOut: ['Sound'] });
+    check('it names the parts left out', live.run.leftOut?.[0] === 'Sound', JSON.stringify(live.run.leftOut));
     const thinks = await read('thinks', { outcome: 'running', phase: 'thinking' });
     check('a model that thinks between two topics un-writes none of them', live.done === 2 && thinks.done === 2, JSON.stringify([live.done, thinks.done]));
     // The front topic is in the database: what is saved counts as written.

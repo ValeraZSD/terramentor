@@ -1048,6 +1048,8 @@ export const api = {
             sizeChoice?: SizeChoice | null;
             /** How many topics a short course's write made. */
             topicsWritten?: number | null;
+            /** The parts of the files the goal leaves out, once planned. */
+            leftOut?: string[] | null;
         }>;
     }>('/ai/creation-status'),
     getProject: (id: number) => request<Project>(`/projects/${id}`),

@@ -97,7 +97,7 @@ const DUTCH = Array.from({ length: 12 }, () => 'Een indexfonds koopt alle bedrij
 
 const calls = [];          // every model call: { kind, system, user }
 let shapeReply = 'short';  // 'short' | 'phased' | 'garbage' | 'fail'
-let shortLeaves = null;    // the short answer's "left_out"; null: no such field
+let shortLeaves = null;    // the short answer's "left_out"; null: no such field; 'shown': every part in the prompt, no topic citing one
 let shortReply = 'good';   // 'good' | 'garbage' | 'two' (two topics, under the floor)
 let onShape = null;        // run while the shape call is answered: another request's work meanwhile
 let identityReply = null;  // the identity call's answer; null = that call fails like the rest
@@ -132,8 +132,8 @@ const stub = createServer((req, res) => {
                 description: 'What an index fund is, why its low cost matters, and how to keep one balanced.',
                 topics: ['Why fees matter', 'What an index holds', 'Rebalancing once a year', 'Choosing a fund']
                     .slice(0, shortReply === 'two' ? 2 : 4)
-                    .map((title, i) => ({ title, description: `What ${title.toLowerCase()} means for a saver.`, sections: [Math.min(i + 1, shortLeaves ? 2 : 3)] })),
-                ...(shortLeaves && { left_out: shortLeaves }),
+                    .map((title, i) => ({ title, description: `What ${title.toLowerCase()} means for a saver.`, sections: shortLeaves === 'shown' ? [] : [Math.min(i + 1, shortLeaves ? 2 : 3)] })),
+                ...(shortLeaves && { left_out: shortLeaves === 'shown' ? [...user.matchAll(/^§(\d+)/gm)].map(m => Number(m[1])) : shortLeaves }),
             });
         }
         // Anything else (the phased pipeline's calls) fails: a run judged
@@ -388,6 +388,11 @@ shapeReply = 'short';
     ok('...and so does a wish typed as its name', wished.said && wished.stored === narrow.stored, wished);
     const whole = await part('');
     ok('...and with no goal it leaves out nothing, whatever the model says', !whole.said && whole.stored === null && !whole.frame?.length, whole);
+    // So many parts that the prompt holds only the first ones, all of them left out.
+    shortLeaves = 'shown';
+    const wide = await stage('Funds.txt', Array.from({ length: 390 }, (_, i) => `# ${i + 1}. ${'Fund house '.repeat(9)}\n\nOne line.`).join('\n\n'));
+    const none = await create({ name: 'Fund houses', description: 'Only the last house.', documentIds: [wide?.id] });
+    ok('a short answer that leaves out every part it was shown builds in phases', none.frames.filter(f => f.phase === 'sized').map(f => `${f.shape}/${f.by}`).join(',') === 'short/model,phased/fallback', none.frames.map(f => f.phase));
     shortLeaves = null;
     // Material in another language than the learner writes in leaves the
     // language open: the identity call settles it before the short course.

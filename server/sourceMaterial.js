@@ -437,7 +437,8 @@ export function sectionRefs(raw, src) {
     return out;
 }
 
-const LEFT_OUT_MAX = 200;
+// Whole, the list stays under what one synced column may hold (syncWire.js).
+const LEFT_OUT_MAX = 900;
 /** Parts left out of a course, by their own titles, as `projects.left_out` keeps them. */
 export function leftOutTitles(src, ids) {
     return ids.slice(0, LEFT_OUT_MAX).map(id => src.byId.get(id).title.slice(0, 200));
@@ -487,6 +488,17 @@ export function leaveOut(src, claims, leftOut, skip = []) {
         return under(id).some(x => outTree.has(x)) ? chapters(id).flatMap(without) : [id];
     };
     return { claims: claims.map(c => [...new Set(c.flatMap(without))]), leftOut: out, without };
+}
+
+/**
+ * The parts a section or a topic cites, without those the goal leaves out:
+ * `taught` is what the phases hold between them. A cited part around some of
+ * those stands for them. With no `taught` nothing is left out.
+ */
+export function taughtRefs(src, refs, taught) {
+    if (!taught?.length) return refs;
+    const inside = new Set(taught.flatMap(id => subtree(src, id)));
+    return [...new Set(refs.flatMap(id => (inside.has(id) ? [id] : subtree(src, id).filter(x => taught.includes(x)))))];
 }
 
 /**

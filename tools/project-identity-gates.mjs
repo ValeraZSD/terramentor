@@ -188,6 +188,11 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
     check('after an edit, what the app wrote is still not the learner\'s words', edited(`${AI} Exam in May.`, AI, '') === 'Exam in May.' && edited(`${AI}\n\nno sowing\nexam in May`, `${AI}\n\nno sowing`, 'no sowing') === 'no sowing\nexam in May');
     check('...nor with its marks or lines changed', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, '') === 'Exam in May.' && edited('केवल मिट्टी सीखें। मई में परीक्षा।', 'केवल मिट्टी सीखें।', '') === 'मई में परीक्षा।', edited('Learn only\nthe soil, then harvest! Exam in May.', AI, ''));
     check('...and words of theirs they took out are gone', edited('Only soil and mulch', `${AI}\n\nno sowing`, 'no sowing') === 'Only soil and mulch');
+    check('...nor when it stands inside a longer sentence', edited('Learn only the soil exam in May', 'Learn only the soil', '') === 'exam in May' && edited('Learn only the soil.exam in May', 'Learn only the soil.', '') === 'exam in May'
+        && edited('只学习土壤的知识和五月的考试', '只学习土壤的知识', '') === '和五月的考试', edited('Learn only the soil exam in May', 'Learn only the soil', ''));
+    check('...but a sentence of theirs made longer is theirs whole', edited('Learn only the soil exam in May', 'Learn only the soil', 'Learn only the soil').endsWith('\nLearn only the soil exam in May'));
+    const renamed = (name) => P.wordsAfterEdit({ goal: AI, was: AI, name, wasName: 'Garden' });
+    check('a wish typed as the new name is theirs, a new title is not', renamed('I want to learn only the harvest') === 'I want to learn only the harvest' && renamed('Kitchen garden') === '');
     const both = (o) => P.withLearnerWords({ rewrite, typed, name: 'Guitar', typedName: 'Guitar', ...o });
     check('the rewrite, then the words as typed', both({}) === `${rewrite}\n\n${typed}`, both({}));
     check('words the rewrite holds are not repeated, whatever their case and marks', both({ typed: 'Guitar chords, and STRUMMING!' }) === rewrite, both({ typed: 'Guitar chords, and STRUMMING!' }));
