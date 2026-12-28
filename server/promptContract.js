@@ -100,6 +100,7 @@ export const CONTRACT = Object.freeze({
     'create.search_words': row('UTILITY', 'searchWords.js', 8192),
     'short.write_now': row('CREATE', 'shortCourses.js', 16384),
     'short.build': row('CREATE', 'shortCourses.js', 16384),
+    'wordlist.choose': row('CREATE', 'wordChoice.js', 8192),
     'wordlist.batch': row('CREATE', 'wordListDeck.js', 8192),
 
     'feed.outline': row('TEACH', 'feedGen.js', 8192, { context: 3000,
@@ -168,6 +169,7 @@ export const CONTRACT = Object.freeze({
     // Photos for topics learned by sight (topicPhotos.js): the examples a
     // course's topics are shown by, the pick among the archive's search
     // results, and a look at the photo picked.
+    'covers.picture_searches': row('UTILITY', 'pictureSearches.js', 8192),
     'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),

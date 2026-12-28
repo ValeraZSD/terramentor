@@ -102,11 +102,13 @@ export function cleanCover(raw, maxPoints = MAX_COVER_POINTS) {
     return out;
 }
 
+/** How many points each outline of a picture may have, so that together they stay under the picture's. */
+export const pointsEach = (shapes) => Math.min(MAX_COVER_POINTS, Math.floor(MAX_PICTURE_POINTS / Math.max(1, shapes.filter(s => s?.kind === 'polygon').length)));
+
 /** Every usable shape of a list, in its order. */
 export function cleanCovers(list) {
     const shapes = Array.isArray(list) ? list.slice(0, MAX_COVERS) : [];
-    const outlines = shapes.filter(s => s?.kind === 'polygon').length;
-    const maxPoints = Math.min(MAX_COVER_POINTS, Math.floor(MAX_PICTURE_POINTS / Math.max(1, outlines)));
+    const maxPoints = pointsEach(shapes);
     return shapes.map(s => cleanCover(s, maxPoints)).filter(Boolean);
 }
 
@@ -206,6 +208,13 @@ export const coverNumbers = (shapes) => [...new Set(shapes.map(s => s.n))].sort(
 
 /** What the part under cover `n` is called: the first name among its shapes. */
 export const nameOfCover = (shapes, n) => shapes.find(s => s.n === n && s.name)?.name ?? '';
+
+/**
+ * The covers of a saved picture that make no card: an imported picture can have
+ * parts that are always covered and never asked. Named here, one becomes a card.
+ */
+export const neverAsked = (shapes, saved) => coverNumbers(shapes).filter(n => saved.shapes.some(s => s.n === n)
+    && !saved.cards.some(c => c.n === n) && nameOfCover(shapes, n) === nameOfCover(saved.shapes, n));
 
 /**
  * A number for a cover drawn on the page, until it is saved. `used`: numbers of

@@ -25,6 +25,8 @@ import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageL
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
+import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
 import { isSceneCode } from './scene3dCheck.js';
@@ -4443,6 +4445,9 @@ the sentence, on one line
 // module, so a name the prompt offers is always one the door accepts.
 // tools/assistant-edits-gates.mjs reads the prompt for every name.
 // ---------------------------------------------------------------------------
+/** The languages a word list can be in, as its block names them. */
+const LIST_LANGUAGES = LANGUAGES.map(l => `${l.code} (${l.name})`).join(', ');
+
 const ASSISTANT_EDITS_GUIDE = `- A CHANGE TO ONE OF THEIR COURSES, when they ask for one: a new name, an icon, a colour, a better description, archiving it, restoring it, marking it finished, or — for a course with cards — how many new cards it brings in a day. One block per course, at most 2 per message, and only the fields that change. The app shows the course as it is now beside your change, with Apply, and an Undo after:
 \`\`\`project
 project: PROJECT_ID
@@ -4496,6 +4501,15 @@ topics:
 - the next one, one per line, ${rangeText(SHORT_TOPICS)} in all, in the order they are best learned
 \`\`\`
 Only from a link the learner gave or a file of this conversation, never an address you found or rebuilt. For a whole subject with no single source, prepare A NEW COURSE instead. If the link cannot be read, the app says why and offers its own way on.
+- A LIST OF WORDS TO LEARN, whenever they ask, in whatever language they write, for a list of words or vocabulary in a language ("make me 40 Dutch words for a job interview", "I want to learn the most common Spanish verbs", "сделай список из 20 немецких слов для врача"). The answer to that is ALWAYS this block and never a list of words you write out, not even a short one. Pressing makes a new deck of flashcards: the app chooses the words, leaves out the ones they already have, and checks each meaning and example sentence. At most 1 per message:
+\`\`\`words
+name: a short name for the list
+about: what the words are for and the level, as they said it; one line
+words in: the code of the language they learn, one of ${LIST_LANGUAGES}
+meaning in: the code of the language they want the meanings in, from the same codes
+count: how many words, at most ${WORD_ASK_MAX}
+\`\`\`
+Only for a list they asked for: never for a question about a word, a translation or grammar, and not as an extra under such an answer. One to three words are flashcards, not a list. Say in one or two sentences what the list is for, and that the button under your answer makes it; give the button no name of your own and promise no words by name, as the app chooses them. If you cannot tell which language they learn, ask that first; for a language not among the codes, say the app cannot make a list in it and prepare nothing. With no number said, use ${WORD_ASK_DEFAULT}; when they want more than ${WORD_ASK_MAX}, prepare ${WORD_ASK_MAX} and say another list can follow. It is always a deck of its own, also when they have one already.
 EVERYTHING YOU PREPARE IS CHECKED before they can press it: every value by the app's own rules (an icon or a colour not on the lists is refused and shown as refused), a card by a second model that answers its front without seeing your back, a page by opening it. So write what is right, not what sounds right, and when a check refuses something, say so plainly rather than argue with it.`;
 
 /**
@@ -4966,6 +4980,25 @@ Topic titles, in course order:
 ${titles.map(t => `- ${t}`).join('\n')}
 
 Write the search words.`
+    }),
+    // The searches that find labelled pictures of a topic in an English-language
+    // archive (server/pictureSearches.js). The learner's words may be in any
+    // language; the course and topic only settle what they mean.
+    picture_searches: ({ words, topic = '', section = '', course = '' }) => ({
+        system: `You write searches for Wikimedia Commons, an archive whose files have English names and descriptions. A learner wants diagrams, maps or drawings WITH LABELS on them, to cover each label and recall it. They typed a few words in any language; the course, section and topic only tell you what the words mean.
+
+CRITICAL: Output ONLY a JSON object: {"searches": ["...", "..."]}
+
+Rules:
+1. 1 to 3 searches, the most useful first, each 2 to 5 plain English words, the way a file there is named: "human heart diagram", "plant cell structure", "map of the provinces of the Netherlands", "four-stroke engine diagram".
+2. The first search is the thing the learner named, translated to English, as exactly as they named it. When they typed a name, a species, a place, a kind of picture or a style, keep it.
+3. A second and a third only when another picture shows other labelled parts of the same thing ("heart valves diagram", "electrical conduction system of the heart"). Never the same search in other words, never a neighbouring subject.
+4. When the words can mean more than one thing, choose what fits the course.
+5. No quotes, no operators, no words like "labeled", "free", "high resolution" or "Wikimedia".`,
+        user: `The learner typed: "${words}"
+${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic && `Topic: "${topic}"`].filter(Boolean).join('\n')}
+
+Write the searches.`
     }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now

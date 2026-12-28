@@ -6,6 +6,7 @@ import startSqlite from '@sqlite.org/sqlite-wasm';
 import schema from 'engine:schema';
 import { driverOf } from './driver.js';
 import { use } from './database.js';
+import { NUMBERED_FROM } from './reads.js';
 
 /** SQLite's own ways to keep a file in the browser: not used, and some ask for a worker of their own. */
 const NO_FILES = { vfs: { opfs: true, 'opfs-sahpool': true, 'opfs-wl': true, kvvfs: true } };
@@ -26,8 +27,6 @@ const quoted = (name) => `"${name.replace(/"/g, '""')}"`;
 
 /** Two courses can bring the same row of these: a preference, a comparison between their topics. */
 const SHARED = new Set(['settings', 'topic_comparisons']);
-/** Rows made here are numbered from this on, so that no number of theirs is one of the computer's. */
-const NUMBERED_FROM = 1_000_000_000;
 
 /** Put the copies' rows in. A column this build does not know is left out; one the copy lacks takes its default. */
 function fill(db, copies) {

@@ -31,6 +31,18 @@ export const WORD_LIST_MAX_CHARS = 1_000_000;
 export const WORD_FIELD_MAX = 200;
 /** The longest example sentence a card takes. */
 export const EXAMPLE_FIELD_MAX = 500;
+/** The most words the assistant's word list may ask a model to choose
+ *  (server/wordChoice.js): past this a list is made in parts. */
+export const WORD_ASK_MAX = 100;
+/** How many it holds when nobody said a number. */
+export const WORD_ASK_DEFAULT = 30;
+/** The longest description of what a list is for. */
+export const WORD_ABOUT_MAX = 300;
+/** A number of words as a list takes it: whole, from 1 to WORD_ASK_MAX. */
+export const wordAskCount = (raw: unknown): number => {
+    const n = Number(String(raw ?? '').match(/\d+/)?.[0] ?? NaN);
+    return n >= 1 ? Math.min(n, WORD_ASK_MAX) : WORD_ASK_DEFAULT;
+};
 /** How many problems the reader lists one by one; the rest are counted. */
 export const WORD_LIST_MAX_PROBLEMS = 200;
 
