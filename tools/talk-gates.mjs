@@ -352,7 +352,32 @@ try {
         await settle();
         ok('a tool that does not exist is refused', !!t.f.answers.at(-1).response.error);
         t.s.end('learner');
-        ok('no tool offered can record progress', JSON.stringify(TALK_TOOLS.map(x => x.name).sort()) === '["find_in_files","show_source"]');
+        ok('no tool offered can record progress', JSON.stringify(TALK_TOOLS.map(x => x.name).sort()) === '["end_talk","find_in_files","show_source"]');
+    }
+    {
+        // The tutor ends the talk itself, in real time; the three run beside each other.
+        const goodbye = async () => {
+            const t = await makeTalk({ now: Date.now });
+            heard(t.f, 'That is all for today, goodbye.');
+            t.f.emit({ type: 'tool', id: 'bye', name: 'end_talk', args: {} });
+            tells(t.f, 'Goodbye, ', 'well done.');
+            t.f.emit({ type: 'turn' });
+            return t;
+        };
+        const [t, more, wrote, soon] = await Promise.all([goodbye(), goodbye(), goodbye(), goodbye()]);
+        setTimeout(() => heard(soon.f, 'Wait,'), 1200);
+        const told = t.f.answers.at(-1);
+        await wait(1700);
+        ok('asked to end the talk, it is told the talk closes by itself, and the talk stays open while its goodbye is heard',
+            told.id === 'bye' && !told.response.error && told.scheduling === 'SILENT' && !t.ended, told);
+        heard(more.f, 'Wait, one more thing.');
+        heard(soon.f, ' one more thing.');
+        wrote.s.say('One more question');
+        await wait(1800);
+        ok('...and ends once it has been, by the tutor', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
+        ok('the learner speaking first keeps it open, and so does typing', !more.ended && !wrote.ended, [more.ended, wrote.ended]);
+        ok('...and so do words begun right after the goodbye', !soon.ended, soon.ended);
+        more.s.end('learner'); wrote.s.end('learner'); soon.s.end('learner');
     }
     {
         // Half a sentence, as the engine writes it: no full stop at its end. It answers it all the same.
