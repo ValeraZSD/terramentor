@@ -5170,7 +5170,7 @@ Colours: ${colours.join(', ')}
 Rules:
 1. The icon is the one a learner would expect beside this title: the thing the course is about, else its field. A course that teaches a language is "languages".
 2. Prefer an icon of the subject itself to a general one (book, graduation, idea, target, star, brain).
-3. The colour is the one people connect with the subject (plants and ecology green, the sea and the sky blue, fire and energy orange). When there is no such colour, choose a lively one that sets the course apart; blue is only for what is blue.
+3. The colour is the one people connect with the subject (plants and ecology green, the sea and the sky blue, fire and energy orange). When none is, choose the one that suits it best.
 4. Copy both names exactly as they stand above. When the title names no subject at all, answer {"icon": null, "colour": null}.`,
         user: `The course is called: "${name}"
 
