@@ -2544,7 +2544,7 @@ console.log('\n--- the planet behind a page ---');
     let frames = 0; const behind = map.view().spot(u).front < 0;
     globalThis.__act(() => map.face(u, 1.9, { omega: 1.3 }));
     while ((!map.atRest(1) || !frames) && frames < 3000) { flush(1); frames++; }
-    check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
+    check('it turns to a topic and is at rest when it is there, not before', behind && frames > 10 && frames < 3000 && map.view().spot(u).front > 0.99, `${behind}, ${frames} frames`);
     const at = (type, x) => globalThis.__act(() => land.dispatchEvent(new PointerEventPolyfill(type, { clientX: x, clientY: 300, bubbles: true, pointerId: 1 })));
     at('pointerdown', 450); at('pointermove', 453); at('pointerup', 453); const pressed = taken;
     at('pointerdown', 450); at('pointermove', 470); at('pointermove', 500); at('pointerup', 500);

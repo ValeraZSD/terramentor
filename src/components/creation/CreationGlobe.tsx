@@ -433,6 +433,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const m = memory.current, g = globe.current;
             if (!m || !g?.view()) return;
             if (began.current === null) {
+                // Out of memory for a canvas, a browser gives no context: nothing was drawn, and nothing will be.
+                if (!g.canvas()?.getContext('2d')) { cancelAnimationFrame(frame); live.current.onNone(false); return; }
                 began.current = performance.now();
                 if (!resumed) openedAt.current = began.current;
                 readPlaces(false);

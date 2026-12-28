@@ -246,16 +246,17 @@ async function runSync({ force = false, only = null } = {}) {
 
             const del = db.prepare('DELETE FROM vec_nodes WHERE rowid = ?');
             const ins = db.prepare('INSERT INTO vec_nodes (rowid, embedding) VALUES (?, ?)');
-            const row = upsertRow();
+            const row = upsertRow(), bad = [];
             db.transaction(() => {
                 batch.forEach((n, j) => {
                     const unit = normalize(vectors[j]);
-                    if (!unit) { markFailed([n], 'error', model); return; }
+                    if (!unit) { bad.push(n); return; }
                     del.run(n.id);              // idempotent re-index
                     // vec0 rejects a plain JS number as a rowid PK — BigInt only.
                     ins.run(BigInt(n.id), toBlob(unit));
                     row.run(n.id, n.hash, model, 'indexed');
                 });
+                if (bad.length) markFailed(bad, 'error', model);
             })();
             embedded += batch.length;
             // The model answers, so the long rest is said once.

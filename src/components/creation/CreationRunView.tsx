@@ -174,11 +174,15 @@ function RunScreen({ run }: { run: CreationRun }) {
     const pageTint = useStore(s => s.pageTint);
     /** Null while it is being asked. */
     const [mapped, setMapped] = useState(givesPlaces);
+    /** The first picture is drawn. */
+    const begun = useRef(false);
+    begun.current = frame.begun;
     /** The globe said there is no map after all. */
     const unmapped = useRef(false);
     useEffect(() => {
         let gone = false;
-        void askForPlaces().then(() => { if (!gone && !unmapped.current) setMapped(givesPlaces ?? false); });
+        // A globe that stands is told so by the server itself, and gives way to the islands as they come.
+        void askForPlaces().then(() => { if (!gone && !unmapped.current && (givesPlaces || !begun.current)) setMapped(givesPlaces ?? false); });
         return () => { gone = true; };
     }, []);
     const globe = picked === 'globe' && mapped !== false;
@@ -651,8 +655,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     value={globe ? 'globe' : 'islands'}
                                     onChange={show}
                                     options={[
-                                        { value: 'islands', label: <PictureName icon={<Palmtree className="h-5 w-5" aria-hidden="true" />} name={t("Islands")} short={phone} />, title: t("Islands") },
-                                        { value: 'globe', label: <PictureName icon={<Globe2 className="h-5 w-5" aria-hidden="true" />} name={t("Globe")} short={phone} />, title: t("Globe") },
+                                        { value: 'islands', label: <PictureName icon={<Palmtree className="h-5 w-5" aria-hidden="true" />} name={t("Islands")} short={phone || wordless} />, title: t("Islands") },
+                                        { value: 'globe', label: <PictureName icon={<Globe2 className="h-5 w-5" aria-hidden="true" />} name={t("Globe")} short={phone || wordless} />, title: t("Globe") },
                                     ]}
                                 />
                             </div>
