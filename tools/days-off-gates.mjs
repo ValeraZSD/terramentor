@@ -582,6 +582,13 @@ section('studied on a day off, a day off beside a chosen pace, more than a share
     const [piled, app] = both(['2026-08-11', '2026-08-12', '2026-08-13']);
     check('a pile after days off: the first day back asks for a share, on the phone too', piled.join() === app.join() && piled[0] === 0 && piled[2] > 0 && piled[2] < 70, [piled, app]);
 
+    // Nobody planned to be away: the third day without study makes the next one the first day back.
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-09'));
+    goTo('2026-08-11');
+    const [alone, meanwhile] = both(['2026-08-11', '2026-08-12', '2026-08-13', '2026-08-14']);
+    check('days away without a plan: the pile until then, and a share from the fourth day on', alone.join() === meanwhile.join() && alone[1] === 70 && alone[2] > 0 && alone[2] < 70, [alone, meanwhile]);
+
     start(70, '2026-08-05');
     insLog.run(pile[75], at('2026-08-01'));
     goTo('2026-08-11');

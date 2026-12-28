@@ -327,13 +327,14 @@ export function mostAsked(days, { now = new Date() } = {}) {
     const { date: today, timeZone } = gate.day;
     const nowIso = now.toISOString();
     const isOff = offFrom(today);
-    const last = lastStudied(gate.day) ?? today;
+    const studied = lastStudied(gate.day);
+    const last = studied ?? today;
     let share = gate.plan?.perDay ?? null;
     let coming = null;
-    // The first day back: shared out anew when it is a pile, as `startPlan` will then.
+    // Back after days off or days away: shared out anew when it is a pile, as `startPlan` will then.
     // A pace the learner chose goes on after a day or two.
     const back = (k) => {
-        if (gate.plan?.chosen && daysBetween(last, addDays(today, k)) - 1 < MISSED_DAYS) return share;
+        if (gate.plan?.chosen && (last < gate.plan.from ? daysBetween(gate.plan.from, addDays(today, k)) : daysBetween(last, addDays(today, k)) - 1) < MISSED_DAYS) return share;
         coming ??= comingDue(nowIso, gate.day, isOff);
         const owed = waitingNow(nowIso, gate.day) + coming.slice(0, k).reduce((a, b) => a + b, 0);
         const usual = usualReviews(last, timeZone);
@@ -342,7 +343,8 @@ export function mostAsked(days, { now = new Date() } = {}) {
     const out = [];
     for (let k = 0; k < days; k++) {
         const off = k === 0 ? gate.off : isOff(k);
-        if (!off && k > 0 && out[k - 1].off) share = back(k);
+        const away = studied && daysBetween(last, addDays(today, k)) - 1 >= MISSED_DAYS;
+        if (!off && k > 0 && (out[k - 1].off || away)) share = back(k);
         let most = off ? 0 : share;
         if (k === 0 && most) most = Math.max(0, most * sharesToday(gate.plan, today) - gate.done) + againNow(nowIso, gate.day);
         out.push({ off, most });

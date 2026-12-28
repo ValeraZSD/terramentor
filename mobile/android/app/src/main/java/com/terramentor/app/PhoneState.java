@@ -148,8 +148,8 @@ final class PhoneState {
             if (read == null || !list.has("topics")) return read;
             JSONObject plan = list.getJSONObject("topics");
             JSONArray days = plan.getJSONArray("days");
-            JSONArray most = plan.has("reviews") ? plan.getJSONArray("reviews") : new JSONArray();
-            return read.withPlan(LocalDate.parse(plan.getString("from")), numbers(days), numbers(most));
+            long[] most = plan.has("reviews") ? numbers(plan.getJSONArray("reviews")) : new long[0];
+            return read.withPlan(LocalDate.parse(plan.getString("from")), numbers(days), most);
         } catch (DateTimeException e) {
             return null;
         }
