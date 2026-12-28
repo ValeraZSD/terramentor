@@ -21,7 +21,7 @@ import { noteCancelledRefusal } from './cancelledRefusal';
 import type { Cover, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonRating, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -2483,6 +2483,9 @@ export const api = {
     getMockExams: (projectId: number) => request<MockExamList>(`/projects/${projectId}/mock-exams`),
     addExamPaper: (projectId: number, paper: ExamPaperInput) =>
         request<{ paper: ExamPaper }>(`/projects/${projectId}/mock-exams`, { method: 'POST', body: JSON.stringify(paper) }),
+    /** A Dutch central exam's N-term, or null to take it away; finished mocks follow it. */
+    setNTerm: (paperId: number, nTerm: number | null) =>
+        request<{ paper: ExamPaper }>(`/mock-exams/papers/${paperId}/n-term`, { method: 'PUT', body: JSON.stringify({ nTerm }) }),
     deleteExamPaper: (paperId: number) => request<{ ok: true }>(`/mock-exams/papers/${paperId}`, { method: 'DELETE' }),
     startMock: (paperId: number, question: string | null) =>
         request<{ sitting: MockSitting }>(`/mock-exams/papers/${paperId}/sittings`, { method: 'POST', body: JSON.stringify({ question }) }),
@@ -2787,6 +2790,10 @@ export const api = {
     // Try again on a topic whose first lesson could not be written.
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
+
+    // By the record of the text on screen; `null` takes the rating back.
+    rateLesson: (lessonId: number, rating: LessonRating | null) =>
+        request<{ rating: LessonRating | null }>(`/feed/lessons/${lessonId}/rating`, { method: 'PUT', body: JSON.stringify({ rating }) }),
 
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
