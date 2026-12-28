@@ -2714,6 +2714,8 @@ export interface ConfirmDialogState {
     // danger = destructive (delete/remove), warning = reversible-but-notable,
     // info = benign confirmation (e.g. bulk upload) — never red/trash.
     variant: 'danger' | 'warning' | 'info';
+    /** The answer the message advises, which gets the filled button: `cancel` where going ahead is the lesser choice. */
+    advise?: 'cancel';
     resolvePromise: ((value: boolean) => void) | null;
 }
 
@@ -2723,6 +2725,7 @@ export interface ShowConfirmOptions {
     confirmLabel?: string;
     cancelLabel?: string;
     variant?: 'danger' | 'warning' | 'info';
+    advise?: 'cancel';
 }
 
 // Study Dashboard Types
