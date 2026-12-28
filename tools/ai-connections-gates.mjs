@@ -365,8 +365,10 @@ const brokenOff = aw.createAnthropicFetch({ fetchImpl: async (url) => (String(ur
         start(c) { for (const ev of declined(textBlock(0, FRAGMENT)).slice(0, -1)) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(ev)}\n\n`)); },
         async pull(c) { await new Promise(r => setTimeout(r, 20)); c.error(new Error('socket hang up')); },
     }), { status: 200 })) });
-const afterBreak = await (await brokenOff('https://broken.example/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'stub-claude', stream: true, messages: [{ role: 'user', content: 'x' }] }) })).text().catch(e => `threw: ${e.message}`);
-check('...and when it breaks off right after the refusal', /"finish_reason":"content_filter"/.test(afterBreak), afterBreak.slice(-200));
+for (const stream of [true, false]) {
+    const afterBreak = await brokenOff('https://broken.example/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'stub-claude', stream, messages: [{ role: 'user', content: 'x' }] }) }).then(r => r.text()).catch(e => `threw: ${e.message}`);
+    check(`...and when it breaks off right after the refusal${stream ? '' : ', asked for whole'}`, /"finish_reason":"content_filter"/.test(afterBreak), afterBreak.slice(-200));
+}
 anth.script = () => declined();
 said = null;
 try { await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
@@ -392,8 +394,9 @@ check('a model that has one is sent the default choice of it, with its header', 
 
 await ai.generateResponse('x', 's', [], { operation: 'summary', pick: (chain) => chain.slice(0, 1) });
 check('a call that picked its model asks for no other to finish it', !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
+anth.requests = [];
 await streamOf({ pick: (chain) => chain.slice(0, 1) });
-check('...streamed too', !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
+check('...streamed too', anth.requests.some(q => q.method === 'POST') && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
 
 const spent = (first, second) => ({
     input_tokens: second.input_tokens, output_tokens: second.output_tokens,
@@ -1493,6 +1496,13 @@ check('neither its fragment nor its question stays in the conversation', keptBef
 db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'And a virus?')").run(chatId);
 await assistantTurn('And a virus?', chatId);
 check('...nor one an earlier, interrupted turn had left there', turnRows().length === 2, JSON.stringify(turnRows()));
+{
+    const asked = Number(db.prepare("INSERT INTO chat_messages (conversation_id, role, content) VALUES (?, 'user', 'And this file?')").run(chatId).lastInsertRowid);
+    const file = Number(db.prepare("INSERT INTO chat_attachments (conversation_id, message_id, name, kind, file_type, mime, file_hash, file_size, content, created_at) VALUES (?, ?, 'notes.txt', 'document', 'txt', 'text/plain', 'none', 5, 'A note', ?)").run(chatId, asked, new Date().toISOString()).lastInsertRowid);
+    await assistantTurn('And this file?', chatId);
+    check('...but one with a file stays, its file with it', turnRows().length === 3 && db.prepare('SELECT message_id FROM chat_attachments WHERE id = ?').get(file)?.message_id === asked, JSON.stringify(turnRows()));
+    db.prepare('DELETE FROM chat_attachments WHERE id = ?').run(file); db.prepare('DELETE FROM chat_messages WHERE id = ?').run(asked);
+}
 anth.script = null;
 await assistantTurn('Thank you', chatId);
 check('…so the next turn does not send them', !JSON.stringify(anth.requests.at(-1).body).includes('And a virus?'));

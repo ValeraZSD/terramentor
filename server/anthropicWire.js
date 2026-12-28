@@ -547,7 +547,9 @@ export function createAnthropicFetch({ fetchImpl = fetch, handover = true } = {}
 
         if (body.stream !== true) {
             // The caller wants one answer; the upstream still streamed it.
-            try { for await (const ev of events()) translator.push(ev); } finally { reader.cancel().catch(() => { }); }
+            try { for await (const ev of events()) translator.push(ev); }
+            catch (err) { if (!translator.refusedUnended || signal?.aborted) throw err; } // broken off after a refusal: still the refusal
+            finally { reader.cancel().catch(() => { }); }
             const failed = translator.failure;
             if (failed) return jsonResponse(failed.status, { type: 'error', error: { type: failed.type, message: failed.message } });
             return jsonResponse(200, fromAnthropicMessage(translator.message()));
