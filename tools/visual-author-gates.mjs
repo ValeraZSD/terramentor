@@ -51,7 +51,7 @@ const { visualAuthorPrompt, reviseVisualPrompt, visualCaptionPrompt } = ai;
 
 section('the specialist carries the motion and design rules the reports earned');
 const built = visualAuthorPrompt('animation', 'Shows: a wave.\nDraw: a string.\nMoves: it travels.\nNotice: transverse.');
-for (const rule of ['ONE CLOCK', 'EMISSION', 'ATTACHMENT', 'HAND-OFF', 'TRAJECTORIES', 'ACCELERATION', 'LINKED ROTATION', 'CAMERA', 'Z-ORDER', 'SCALE', 'WHITE IS THE PAGE', 'SILHOUETTES', 'SOMETHING MUST MOVE', 'A STEADY PROCESS NEVER STOPS']) {
+for (const rule of ['ONE CLOCK', 'EMISSION', 'ATTACHMENT', 'HAND-OFF', 'TRAJECTORIES', 'ACCELERATION', 'LINKED ROTATION', 'CAMERA', 'Z-ORDER', 'SCALE', 'THE PAGE', 'EVERY OTHER COLOUR IS YOURS', 'DRAW THE REAL THING', 'SOMETHING MUST MOVE', 'A STEADY PROCESS NEVER STOPS']) {
     check(`animation specialist states ${rule}`, built.system.includes(rule));
 }
 // "Pause briefly when the sum is flat" was drawn as four held values a cycle, and the
@@ -76,6 +76,8 @@ check('a dark page is named, and white is explained as the page', /DARK page/.te
 check('"more visible" is routed to the strongest ink', /strongest ink or a saturated hue/.test(noted.user));
 const notedNoPrev = visualAuthorPrompt('animation', 'Shows: two cars.', { readerNote: 'Make it move', theme: 'light' });
 check('without a previous drawing it builds from the brief, honouring the note', /Build the drawing from the brief/.test(notedNoPrev.user));
+const openNote = visualAuthorPrompt('animation', 'Shows: two cars.', { readerNote: 'x', theme: 'dark', previousSpec: '<svg viewBox="0 0 360 240"><text fill="var(--w-fg)">a</text></svg>' }).user;
+check('a drawing in the page\'s own colours is not told the app re-maps them', /DARK page/.test(openNote) && !/re-maps/.test(openNote));
 check('a light page is named as light', /light page/.test(notedNoPrev.user) && !/DARK/.test(notedNoPrev.user));
 const errored = visualAuthorPrompt('animation', 'Shows: x.', { error: 'boom', previousSpec: '<svg/>' });
 check('a renderer error still takes the repair framing', /FAILED with this error:\nboom/.test(errored.user));
@@ -89,7 +91,7 @@ check('with a revision clause appended', /REVISION MODE/.test(svgRev.system));
 check('the reader\'s words are quoted', svgRev.user.includes('the arrow points the wrong way'));
 check('the colour note rides along on a dark page', /DARK page/.test(svgRev.user));
 const p5Rev = reviseVisualPrompt('p5', 'function setup(){} function draw(){}', 'too fast', {});
-check('a p5 sketch is revised by its own specialist', /p5\.js sketch engineer/.test(p5Rev.system) && /REVISION MODE/.test(p5Rev.system));
+check('a p5 sketch is revised by its own specialist', /simulations in p5\.js/.test(p5Rev.system) && /REVISION MODE/.test(p5Rev.system));
 const mermaidRev = reviseVisualPrompt('mermaid', 'flowchart TD', 'add a step', {});
 check('mermaid keeps the hint-driven revision', /Wrap EVERY node/.test(mermaidRev.system) && !/REVISION MODE/.test(mermaidRev.system));
 
@@ -172,6 +174,10 @@ check('the source element is untouched', svgT.querySelector('animate').getAttrib
 // has no page CSS, so every dot would print. The file copy drops them.
 const svgK = parseSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L10 10"/><g ${exp.SCREEN_ONLY_ATTR}=""><circle r="4"/></g></svg>`);
 check('a file copy leaves the screen-only layer out', exp.cloneForFile(svgK).querySelector('circle') === null && exp.cloneForFile(svgK).querySelector('path') !== null);
+svgK.style.setProperty('--w-fg', '#eeeeee');
+svgK.style.setProperty('width', '100%');
+check('a file keeps the page colours a drawing names, and no other screen style',
+    /style="--w-fg:\s*#eeeeee;?"/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
 check('…and so does each GIF frame', !/<circle/.test(exp.svgDocumentAtTime(svgK, 0, 10, 10)));
 check('…while the live drawing keeps it', svgK.querySelector('circle') !== null);
 const exportSrc = readFileSync(fileURLToPath(new URL('../src/utils/exportVisual.ts', import.meta.url)), 'utf8');
