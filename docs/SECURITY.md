@@ -445,7 +445,7 @@ other limits.
     start at login, window mode, restore a library, and, while a password is set, download or
     install an update) or
     change where the app sends requests (the model connections and addresses, the models each
-    job runs on, the search address, the hosted search keys, the embeddings provider, the
+    job runs on, the search address and its test, the hosted search keys, the embeddings provider, the
     ChatGPT sign-in, pulling or deleting a local model): those stay with this computer or a password session. A connected device cannot read or change the API key, which
     needs the password. With no password, whoever is in (a connected device, the owner's
     Tailscale) may also connect or remove devices: no password means the owner trusts
