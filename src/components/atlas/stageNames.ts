@@ -18,7 +18,7 @@ const OTHERS = 0.6;
 const ROUND_PX = 60;
 /** A name wholly on ground that is not its own costs as much as so many circles. */
 const STRANGE = 28;
-/** So much of a name may lie on another course's land: a name all at sea, which counts 0.4, stands nowhere. */
+/** So much of a name may lie on another course's land: a name all at sea, which counts 0.4, does not come. */
 const ABROAD = 0.39;
 /** While the course is written the land goes on changing: a name that stands there stays up to this. */
 const ASTRAY = 0.5;
