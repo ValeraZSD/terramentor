@@ -33,6 +33,7 @@ import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
+import { scanLeft } from './ScanReader';
 import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
 import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 import { Button } from './ui/Button';
@@ -434,9 +435,11 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
     // Scanned pages the course would be made without, said beside the button.
-    const pages = (of: 'unread' | 'unreadable') => files.reduce((n, f) => n + (f.doc?.ok ? f.doc.scan?.[of] ?? 0 : 0), 0);
-    const missingPages = pages('unread') ? t("{{count}} scanned pages are not read yet.", { count: pages('unread') })
-        : pages('unreadable') ? t("{{count}} scanned pages could not be read.", { count: pages('unreadable') }) : '';
+    const pages = (of: 'waiting' | 'failed') => files.reduce((n, f) => n + (f.doc?.ok && f.doc.scan ? scanLeft(f.doc.scan)[of] : 0), 0);
+    const missingPages = [
+        pages('waiting') && t("{{count}} scanned pages are not read yet.", { count: pages('waiting') }),
+        pages('failed') && t("{{count}} scanned pages could not be read.", { count: pages('failed') }),
+    ].filter(Boolean).join(' ');
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';
     const name = newName.trim();

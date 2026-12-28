@@ -2523,8 +2523,9 @@ export interface FileScan extends Record<'pages' | 'read' | 'blank' | 'unread' |
     running: { waiting: boolean; done: number; total: number; stopping: boolean } | null;
     /** Why the last run ended before its last page. */
     ending: ServerLine | null;
-    /** What would read the rest; only on the scan's own route. `none` says why in words. */
-    reader?: { kind: 'model' | 'ocr' | 'none'; model: string | null } & ServerLine;
+    /** What would read the rest; only on the scan's own route. `none` says why in words;
+     *  `appOnly`: the learner chose "OCR only". */
+    reader?: { kind: 'model' | 'ocr' | 'none'; model: string | null; appOnly?: boolean } & ServerLine;
 }
 
 export interface Document {

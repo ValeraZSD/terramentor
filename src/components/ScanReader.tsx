@@ -12,6 +12,13 @@ import ProgressBar from './ui/ProgressBar';
 /** Whether there is something to say about a file's scanned pages. */
 export const scanOpen = (scan?: FileScan | null) => !!scan && (!!scan.running || scan.unread + scan.unreadable > 0);
 
+/** The pages a reading would take now, and those that could not be read. The
+ *  ones the English reader gave up on are new to a model that sees. */
+export function scanLeft(scan: FileScan) {
+    const waiting = scan.unread + (scan.reader?.kind === 'model' ? scan.ocrOnly : 0);
+    return { waiting, failed: scan.unread + scan.unreadable - waiting };
+}
+
 /**
  * THE SCANNED PAGES OF ONE FILE, under its row in the New course window and in
  * a course's Vault: how many are not read, what would read them, and the press
@@ -88,14 +95,12 @@ export default function ScanReader({ scan: given, onScan, onDone, mayLeave }: {
     }
 
     const { reader, ending } = scan;
-    // Pages the English reader gave up on are new to a model that sees.
-    const waiting = scan.unread + (reader?.kind === 'model' ? scan.ocrOnly : 0);
-    const failed = scan.unread + scan.unreadable - waiting;
+    const { waiting, failed } = scanLeft(scan);
     const stuck = reader && serverText(reader);
     // Another try with the same reader ends the same way: only a model helps.
     const needsModel = reader?.kind === 'none' || (reader?.kind === 'ocr' && waiting === 0);
     const toSettings = async () => {
-        if (!mayLeave || await mayLeave()) navigate(reader?.kind === 'none' ? '/settings#jobs' : '/settings#ai');
+        if (!mayLeave || await mayLeave()) navigate(reader?.appOnly ? '/settings#jobs/pdf-math' : '/settings#ai/job-models');
     };
     return (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
