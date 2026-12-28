@@ -37,7 +37,7 @@ export default function DeckForecast({ forecast }: { forecast: DeckData['forecas
     if (total === 0 && forecast.beyond === 0) {
         return (
             <p className="text-sm text-slate-500 dark:text-slate-400">
-                {t("Nothing is scheduled to come back yet — the forecast fills in as you study.")}
+                {t("No reviews are scheduled yet — the forecast fills in as you study.")}
             </p>
         );
     }

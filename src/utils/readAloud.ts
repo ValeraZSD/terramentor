@@ -13,6 +13,8 @@
  * show Stop on itself and Read aloud everywhere else.
  */
 
+import { interfaceCodeOf } from '../../server/interfaceCode.js';
+
 let speakingId: string | null = null;
 /** Counts utterances, so a late end event of an old one is ignored. */
 let generation = 0;
@@ -29,16 +31,18 @@ export function subscribeSpeaking(listener: () => void): () => void {
 export const currentSpeaker = (): string | null => speakingId;
 
 /** The installed voices that run on this computer, for a language tag
- *  (`nl`, `pt-BR`). An exact region match first, then the language alone; the
- *  system's default voice first within each. */
+ *  (`nl`, `pt-BR`). An exact region match first, then the same script of Chinese
+ *  (a zh-TW voice for `zh-Hant`), then the language alone; the system's default
+ *  voice first within each. */
 export function localVoicesFor(lang: string | null | undefined): SpeechSynthesisVoice[] {
     if (!speechAvailable() || !lang) return [];
     const want = lang.toLowerCase().replace('_', '-');
-    const base = want.split('-')[0];
+    const own = interfaceCodeOf(want);
+    const base = own.split('-')[0];
     const local = window.speechSynthesis.getVoices().filter(v => v.localService);
     const tag = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().replace('_', '-');
-    const rank = (v: SpeechSynthesisVoice) => (tag(v) === want ? 0 : 1) * 2 + (v.default ? 0 : 1);
-    return local.filter(v => tag(v).split('-')[0] === base).sort((a, b) => rank(a) - rank(b));
+    const rank = (v: SpeechSynthesisVoice) => (tag(v) === want ? 0 : interfaceCodeOf(tag(v)) === own ? 1 : 2) * 2 + (v.default ? 0 : 1);
+    return local.filter(v => interfaceCodeOf(tag(v)).split('-')[0] === base).sort((a, b) => rank(a) - rank(b));
 }
 
 /** Every local voice, for the settings line that says what is installed. */

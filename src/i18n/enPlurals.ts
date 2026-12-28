@@ -638,7 +638,7 @@ const enPlurals: Record<string, string> = {
     "Writing search words for {{count}} courses_other": "Writing search words for {{count}} courses",
     "You and the new edition both changed this_one": "You and the new edition both changed this",
     "You and the new edition both changed this_other": "You and the new edition both changed these",
-    "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "You proved “{{title}}” in {{project}} and {{count}} other topic, which look like the same material, so this one starts at {{priorPct}}% instead of zero.",
+    "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._one": "You proved “{{title}}” in {{project}} and {{count}} other topic, which looks like the same material, so this one starts at {{priorPct}}% instead of zero.",
     "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero._other": "You proved “{{title}}” in {{project}} and {{count}} other topics, which look like the same material, so this one starts at {{priorPct}}% instead of zero.",
     "You proved this {{count}} days ago — still got it?_one": "You proved this {{count}} day ago — still got it?",
     "You proved this {{count}} days ago — still got it?_other": "You proved this {{count}} days ago — still got it?",
