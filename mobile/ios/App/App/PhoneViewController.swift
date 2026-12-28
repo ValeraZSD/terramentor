@@ -1,6 +1,7 @@
 import Capacitor
 import PhoneLogic
 import UIKit
+import os
 import WebKit
 
 /// The app's one screen: the site's client in a web view, and what it needs from the phone around it.
@@ -219,6 +220,8 @@ final class PhoneViewController: CAPBridgeViewController {
         dropCover()
         if screenUp { return }
         screenUp = true
+        // The build's check waits for this line (.github/workflows/mobile.yml).
+        Logger(subsystem: "com.terramentor.app", category: "page").notice("first screen up")
         let record = PhoneStore.app.record
         if record.account != .ended { tell("tm:account", ["accountId": record.accountId.map { $0 as Any } ?? NSNull()]) }
         tellSignInFailure()

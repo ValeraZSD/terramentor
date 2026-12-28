@@ -2,8 +2,8 @@ name: Phone app
 
 # Tests and builds the apps under mobile/ when a pull request changes them or a
 # file their tools read. A change of the web client alone does not start it: the
-# client has its own checks. The builds are unsigned or signed with a debug key
-# made on the runner: no secret is read and nothing is published. It is not a
+# client has its own checks. The builds are unsigned or signed with keys made on
+# the runner and thrown away with it: no secret is read and nothing is published. It is not a
 # required check, and a pull request that leaves the apps alone does not start it.
 #
 # The iPhone app's logic is a Swift package without UIKit, so its tests run on
@@ -69,6 +69,21 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew --no-daemon testDebugUnitTest assembleDebug -PtmHost=learn.example
+
+      # The code people get is shortened first. The page calls the plugin by name, so its names must outlive that.
+      - name: A release build, with keys of its own
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          keys="$RUNNER_TEMP/keys"
+          mkdir -p "$keys"
+          word=$(openssl rand -hex 16)
+          "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$keys/app.p12" -storetype PKCS12 -storepass "$word" -keypass "$word" \
+            -alias app -keyalg RSA -keysize 2048 -validity 2 -dname CN=check
+          printf '%s\n' "storeFile=$keys/app.p12" "storePassword=$word" keyAlias=app "keyPassword=$word" > "$keys/signing"
+          public=mobile/android/app/release-build-key.pem
+          [ -f "$public" ] || node mobile/tools/publish.mjs --new-key "$keys/build.key" --public "$public"
+          (cd mobile/android && ./gradlew --no-daemon assembleRelease -PtmHost=learn.example -PtmSigning="$keys/signing")
+          node mobile/tools/release-check.mjs mobile/android/app/build/outputs/apk/release/app-release.apk
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -143,7 +158,8 @@ jobs:
           done
           exit "${failed:-0}"
 
-      # A build can still stop at its first screen. The artifact shows what that screen was.
+      # A build can still stop at its first screen, or show an empty one: the app writes a line once the
+      # page has said that its first screen is up. The artifact shows what that screen was.
       - name: Start it in a simulator
         working-directory: mobile/ios/App
         run: |
@@ -160,9 +176,15 @@ jobs:
           for look in light dark; do
             xcrun simctl ui "$phone" appearance "$look"
             pid=$(xcrun simctl launch --terminate-running-process "$phone" "$id" | sed 's/.*: //')
-            sleep 20
+            up=
+            for _ in $(seq 20); do
+              sleep 3
+              if xcrun simctl spawn "$phone" log show --last 3m --predicate "processID == $pid AND category == 'page'" | grep -q 'first screen up'; then up=1; break; fi
+            done
+            sleep 3
             xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/start-$look.png"
             kill -0 "$pid"
+            [ -n "$up" ] || { echo "$look: the page never said that its first screen is up"; exit 1; }
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
