@@ -95,6 +95,8 @@ const pinsOf = (run: RefObject<SceneMemory | null>) => PINS.get(run) ?? PINS.set
 
 /** The end each run was named at, for a planet that is shown again after it. */
 const NAMED = new WeakMap<RefObject<SceneMemory | null>, number>();
+/** What the planet showed last: closed and opened again, the screen comes with it and not empty. */
+let last: { course: number; got: AtlasArrivals } | null = null;
 
 export default function CreationGlobe({ memory, openedAt, projectId, color, look, envKey, width, height, resumed, leaving, onFrame, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
@@ -239,6 +241,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
             }
             veiled.current = !!veil;
             nodes.current = next.nodes;
+            if (projectId !== null) last = { course: projectId, got: next };
             setRegions(land);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
             // nothing under it is still coming. The names lie over both, each in the place it had.
@@ -268,7 +271,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
             let early: Promise<AtlasArrivals> | null = null;
             if (course != null && regionsRef.current === null && memory.current?.tree.some(p => p.sections.some(s => s.topics.some(t => t.doneAt !== null)))) {
                 early = api.mapArrivals(course);
-                const first = await Promise.race([
+                early.catch(() => { /* Read where it is asked for. */ });
+                const first = last?.course === course ? last.got : await Promise.race([
                     early.then(got => got.ready && !got.atlas.off ? got : null, () => null),
                     new Promise<null>(done => { window.setTimeout(done, PATIENCE_MS, null); }),
                 ]);
