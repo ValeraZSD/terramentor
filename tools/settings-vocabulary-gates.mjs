@@ -3,8 +3,8 @@
  * settings-vocabulary-gates.mjs — a switch never says ON over a save that failed.
  *
  * What a setting LOOKS like (nothing shouts, one disclosure shape, a named
- * disclosure, its own width, a switch and not a tick) is reported by
- * `node tools/style-lint.mjs --only setting`.
+ * disclosure, its own width, a switch and not a tick) is reported, and fails
+ * nothing, by `node tools/style-lint.mjs` (`--only caps`, `stump` or `setting`).
  *
  * The rule is re-run against the shapes it was written for (PRE_FIX at the
  * bottom): one that no longer fires on the code that caused it is a comment.

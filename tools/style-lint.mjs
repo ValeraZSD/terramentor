@@ -175,12 +175,12 @@ const HEX_RE = /#[0-9a-fA-F]{3,8}\b/;
 // --- 8-10: text rules over a whole file. A file extension, a currency code or
 // one letter's own capital is not a shouted label; a stump counts only on a line
 // that is building classes, so prose ("any text-based file") is not read as one.
-const FUSED_TYPE = /(?:^|[\s"'`:{])((?:text-(?:xs|sm|base|lg|[2-9]?xl|\[[\d.]+(?:px|rem|em)\])|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black))[a-z]+)(?![\w-])/;
+const FUSED_TYPE = /(?:^|[\s"'`:{])((?:text-(?:xs|sm|base|lg|[2-9]?xl|\[[\d.]+(?:px|rem|em)\])|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black))[a-z]+)(?![\w-])/g;
 const CLASS_LINE = /(?:^|[\s"'`])(?:bg|border|rounded|flex|grid|gap|items|justify|[pm][xytblr]?|[wh]|text-(?:slate|gray|accent|red|amber|white))-/;
 const IN_SETTINGS = /^src\/components\/(?:Settings|SearchProvidersPanel|SecuritySettings|OtherDevices|settings\/.+|ui\/(?:SettingRow|List))\.tsx$/;
 const VIEWPORT_VARIANT = /(?<![\w-])(?:(?:max-)?(?:sm|md|lg|xl|2xl)|(?:min|max)-\[[^\]\s]+\]):[^\s'"`]*/g;
 // Ticks that pick several things from a list, or confirm: how many a file may hold.
-const CHECKLISTS = { ServingEndpointsPicker: 1, VisualKindsPanel: 1, LabsPanel: 1, TalkLabs: 1 };
+const CHECKLISTS = Object.fromEntries(['ServingEndpointsPicker', 'LabsPanel', 'TalkLabs'].map(n => [`src/components/settings/${n}.tsx`, 1]));
 function textRules(text, rel) {
   if (!/\.tsx?$/.test(rel)) return;
   const say = (check, line, token, msg) => push({ check, level: 'error', file: rel, line, token, msg });
@@ -189,15 +189,14 @@ function textRules(text, rel) {
     if (/\buppercase\b/.test(line)) say('caps', i + 1, 'uppercase', 'a shouted label: sentence case (GROUP_CAPTION in ui/List.tsx)');
     const up = /(\w[\w.]*)\.toUpperCase\(\)/.exec(line);
     if (up && !/file_type|extension|\bext\b|charAt|hex|code/i.test(line)) say('caps', i + 1, up[0], 'displayed text upper-cased: draw the string as it was written');
-    const stump = CLASS_LINE.test(line) && FUSED_TYPE.exec(line);
-    if (stump) say('stump', i + 1, stump[1], 'not a class: a size or weight with letters fused on');
+    if (CLASS_LINE.test(line)) for (const m of line.matchAll(FUSED_TYPE)) say('stump', i + 1, m[1], 'not a class: a size or weight with letters fused on');
   });
   each(/\bgroup-open:/g, 'also fires for an open parent disclosure: `[details[open]>summary>&]:`');
   if (IN_SETTINGS.test(rel) || rel === 'src/components/ui/Disclosure.tsx') each(VIEWPORT_VARIANT, 'keyed on the window, not on the width the row has: `SettingRow`, a flex basis, an auto-fit grid or a container rule');
   if (!IN_SETTINGS.test(rel)) return;
   each(/<(?:details|summary)\b/g, 'hand-written disclosure: <Explain> (prose) or <ExpandableSection> (controls)');
-  each(/<Explain\b[\s\S]{0,200}?summary=\{(?:tr|t|k)\("(?:more|details?|show|info|learn more|read more)"\)\}/gi, 'the disclosure names nothing: say what is inside it');
-  const ticks = [...text.matchAll(/<Checkbox\b/g)].slice(CHECKLISTS[rel.split('/').pop().replace('.tsx', '')] ?? 0);
+  each(/<Explain\b[\s\S]{0,200}?summary=\{(?:tr|t|k)\("\s*(?:more|details?|show|info|learn more|read more)\s*"\)\}/gi, 'the disclosure names nothing: say what is inside it');
+  const ticks = [...text.matchAll(/<Checkbox\b/g)].slice(CHECKLISTS[rel] ?? 0);
   for (const m of ticks) say('setting', lineAt(text, m.index), m[0], 'an on/off setting drawn as a tick: ui/Switch, on the right of its name');
 }
 const files = walk(SRC);
