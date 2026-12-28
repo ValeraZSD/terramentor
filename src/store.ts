@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -1356,6 +1356,8 @@ interface AppState {
     repairFeedVisual: (key: string, originalCode: string, repairedCode: string) => void;
     /** The opening round of a lesson card was answered or skipped: drop it, so a remount does not ask it again. */
     settlePreQuestions: (key: string) => void;
+    /** What a photo of a paper exercise left unread, so a remount still asks for it. */
+    keepUnread: (key: string, unread: PaperUnreadPoint[]) => void;
     /**
      * Mark a card done locally and give its answer to the server
      * (lesson/question/recall; `src/offline/answerSender.ts`). `shown`: what
@@ -3179,6 +3181,10 @@ export const useStore = create<AppState>((set, get) => ({
         feedCards: state.feedCards.map(c => (c.key === key && c.kind === 'lesson' && c.preQuestions
             ? { ...c, preQuestions: undefined }
             : c)),
+    })),
+
+    keepUnread: (key, unread) => set(state => ({
+        feedCards: state.feedCards.map(c => (c.key === key && c.kind === 'practice' ? { ...c, unread } : c)),
     })),
 
     consumeFeedCard: async (key, payload, shown) => {
