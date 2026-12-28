@@ -498,7 +498,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false && recordRefused.json?.recordRefused === true && recordRefused.json?.switchRefused === false, JSON.stringify([labsFree, labsRefused, recordRefused].map((r) => r.json?.recordRefused)));
     ok('...the search box and the assistant offer the screen teacher\'s Labs rows, and neither where the switch is refused',
         foundFree === 3 && readFree === 3 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
-    ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
+    ok('...and all but the record row where the record switch alone is refused', foundNoRecord === 2 && readNoRecord === 2, JSON.stringify({ foundNoRecord, readNoRecord }));
 
     // The status names the assistant's model, which asks the chain hook.
     globalThis.__chainBroken = true;
