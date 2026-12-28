@@ -69,8 +69,6 @@ export interface CreationRun {
     taskId: string | null;
     input: CreationInput;
     name: string;
-    /** What this run's picture is drawn from: `name` may still change. */
-    seed: string;
     color: string;
     projectId: number | null;
     status: CreationStatus;
@@ -208,7 +206,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
     const firstFile = input.documents.find(d => d.ok);
     const name = input.name.trim() || (firstFile?.ok ? firstFile.suggestedTitle : '') || input.name;
     return {
-        key, runId: null, taskId: null, input, name, seed: name || key, color: input.color, projectId: null,
+        key, runId: null, taskId: null, input, name, color: input.color, projectId: null,
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
@@ -575,37 +573,24 @@ export function dismissCreationRun(key: string) {
     });
 }
 
-/** What a run's screen grows out of: a pressed button (its middle, its size,
- *  its corners, its colour), and what to do once the screen covers the page. */
-interface Opening { key: string; at: { x: number; y: number; w: number; h: number; r: number; fill: [number, number, number] | null } | null; covered?: () => void }
+/** What to do once a run's screen covers the page. */
+interface Opening { key: string; covered?: () => void }
 let opening: Opening | null = null;
 const COVER_MS = 5000;
 
-/** A colour as three parts of one; one that is mostly see-through has none of its own. A button under the pointer is a little so. */
-function solid(color: string): [number, number, number] | null {
-    const [r, g, b, a = 1] = (/^rgba?\((.+)\)$/.exec(color)?.[1] ?? '').split(/[\s,/]+/).map(Number);
-    return a > 0.5 && b !== undefined ? [r / 255, g / 255, b / 255] : null;
-}
-
 /**
- * Open the screen of a run. `from`: the button it was opened with, else the
- * one that has the focus. `covered` is called once, when the screen stands
+ * Open the screen of a run. `covered` is called once, when the screen stands
  * over the page or is gone again: the New course form stays under it until
  * then, or the page would show through between the two. A screen whose code
  * never arrives does not keep the form.
  */
-export function openCreationRun(key: string, from?: Element | null, covered?: () => void) {
+export function openCreationRun(key: string, covered?: () => void) {
     if (useCreationRuns.getState().viewing !== key) {
-        const active = typeof document === 'undefined' ? null : document.activeElement;
-        const el = from ?? (active === document.body ? null : active);
-        const r = el?.getBoundingClientRect();
-        const look = el && getComputedStyle(el);
         let told = false;
         // Another screen that was still coming: its form has waited long enough.
         opening?.covered?.();
         opening = {
             key,
-            at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,
             covered: covered && (() => { if (!told) { told = true; useCreationRuns.setState({ rising: false }); covered(); } }),
         };
         if (covered) {

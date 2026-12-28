@@ -2,16 +2,20 @@
  * The lights of a course being written, drawn over the learner's own globe.
  *
  * The globe itself (`GlobeMap`) draws the land; this draws what is new on it, from
- * the same memory the islands are drawn from (`sceneState.ts`):
+ * the page's memory of the run (`sceneState.ts`):
  *
  *  - a planned topic is a small ring at the place its meaning gave it;
  *  - the topic in work is a ring that breathes;
  *  - a written topic is lit: a spark flies to it over the ground from the topic
  *    written before, and its light comes on where the spark lands.
  *
+ * They have the course's own colour, the one its land is painted in, at a tone that stands
+ * off any land: far brighter on a dark page, far deeper on a light one (`lightTones`).
+ *
  * Pure drawing: no React, no clock of its own, no request. Everything is a function
  * of the moment it is given, so a frame drawn again is the same frame.
  */
+import { type CourseHue, fillAtLuminance } from '../../atlas/atlasColors';
 import type { GlobeView } from '../../atlas/GlobeMap';
 import { slerp } from '../../atlas/globeFlight';
 import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
@@ -56,7 +60,10 @@ export interface LightsLook {
     /** Motion is reduced: nothing flies or breathes, things fade in. */
     still: boolean;
     em: number;
+    /** The app's colour, in the air and the stars. */
     accent: [number, number, number];
+    /** The course's, as its land has it. */
+    hue: CourseHue;
     /** The colour a light stands off the land with. */
     ring: string;
     /** Where the page's own words begin. */
@@ -107,6 +114,16 @@ export function landedAt(moment: SceneMoment): number {
     return n;
 }
 
+/**
+ * The tones of the lights, by how bright they come out and not by how light their colour is: a yellow
+ * and an indigo stand off their land by the same step. `body` is the glow and the trail, `line` a ring,
+ * `core` the point itself.
+ */
+export function lightTones({ h, s }: CourseHue, dark: boolean): Record<'body' | 'line' | 'core', number[]> {
+    const tone = (lum: number, sat = s) => (fillAtLuminance(h, sat, lum).match(/\d+/g) ?? []).map(v => Number(v) / 255);
+    return dark ? { body: tone(0.36), line: tone(0.6), core: tone(0.86) } : { body: tone(0.13), line: tone(0.09), core: tone(0.07) };
+}
+
 function glow(size: number, stops: [number, string][]): HTMLCanvasElement {
     const c = document.createElement('canvas');
     c.width = c.height = size;
@@ -134,15 +151,14 @@ export interface Lights {
 
 export function createLights(look: LightsLook): Lights {
     const { w, h, dark, still, em, accent } = look;
-    const bright = dark ? mix(accent, [1, 1, 1], 0.45) : accent;
+    const { body, line: edge, core: point } = lightTones(look.hue, dark);
     const halo = glow(128, dark
-        ? [[0, css(bright, 0.95)], [0.18, css(accent, 0.62)], [0.48, css(accent, 0.2)], [1, css(accent, 0)]]
-        : [[0, css(accent, 0.62)], [0.3, css(accent, 0.36)], [0.62, css(accent, 0.12)], [1, css(accent, 0)]]);
+        ? [[0, css(edge, 0.95)], [0.18, css(body, 0.62)], [0.48, css(body, 0.2)], [1, css(body, 0)]]
+        : [[0, css(body, 0.62)], [0.3, css(body, 0.36)], [0.62, css(body, 0.12)], [1, css(body, 0)]]);
     const spark = glow(48, dark
-        ? [[0, css([1, 1, 1], 1)], [0.3, css(bright, 0.8)], [1, css(accent, 0)]]
-        : [[0, css(accent, 1)], [0.4, css(accent, 0.55)], [1, css(accent, 0)]]);
-    const core = dark ? css(mix(accent, [1, 1, 1], 0.86), 1) : css(accent, 1);
-    const line = dark ? css(bright, 0.9) : css(accent, 0.9);
+        ? [[0, css([1, 1, 1], 1)], [0.3, css(edge, 0.8)], [1, css(body, 0)]]
+        : [[0, css(point, 1)], [0.4, css(body, 0.55)], [1, css(body, 0)]]);
+    const core = css(point, 1), line = css(edge, 0.9);
     const unit = clamp(Math.min(w, look.bottom) / 620, 0.72, 1.15) * Math.sqrt(em);
 
     const stamp = (g: CanvasRenderingContext2D, img: HTMLCanvasElement, x: number, y: number, r: number, a: number) => {

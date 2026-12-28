@@ -1,5 +1,5 @@
 /**
- * What the islands show of one creation run, worked out from the run alone.
+ * What the creation screen shows of one run, worked out from the run alone.
  *
  * The run store says what exists (liveTree.ts); the scene also has to know WHEN
  * each thing came, so that it rises once and is simply there afterwards. That
@@ -8,8 +8,7 @@
  *  - `foldScene` folds the run into the memory each time the run changes;
  *  - `sceneAt` reads it at one moment, for one drawn frame.
  *
- * Every number on the screen (the line under the course name, the count under
- * each island) comes from this one tree. The run's own counter (`track`) and
+ * Every number on the screen comes from this one tree. The run's own counter (`track`) and
  * its tree arrive at different moments after a reload, so the two said
  * different numbers when each fed its own place.
  *
@@ -57,31 +56,32 @@ export interface ScenePhase {
     title: string;
     at: number;
     atDur: number;
-    /** A short course: the one island has no name of its own. */
+    /** A short course: its topics stand in one phase that has no name of its own. */
     plain: boolean;
     sections: SceneSection[];
 }
 
 export type SceneEnd = 'complete' | 'cancelled' | 'error';
-export type Opening = 'create' | 'return';
+
+/** What the picture says of itself, for the page's own words. */
+export interface SceneFrame {
+    /** Topics it shows as written. */
+    landed: number;
+    /** The page may say the course is ready: its last topics have landed. */
+    said: boolean;
+    /** The first picture is drawn. */
+    begun: boolean;
+}
 
 export interface SceneMemory {
-    /** `create`: grows out of the button that started it; `return`: met later. */
-    open: Opening;
     tree: ScenePhase[];
-    /** One island without a name of its own, or phases; null until the course has its size. */
-    short: boolean | null;
-    /** From when that is known. */
-    sizedAt: number;
-    /** Begun as a short course and carried on with phases: from when to when it was one. */
-    wasShort: { from: number; to: number } | null;
     /** The topic in work, or the one a stopped run stopped in. */
     active: SceneTopic | null;
     /** The phase the run is at, or stopped in, by its place; null while none is marked. */
     front: number | null;
     /** The outline this run already had is still being read from the database. */
     unread: boolean;
-    /** Topics written: the ones the islands show as written. */
+    /** Topics written. */
     done: number;
     /** How many it will be: exact once every phase has its topics. */
     total: { n: number; exact: boolean } | null;
@@ -95,19 +95,11 @@ export interface SceneMemory {
 
 export interface SceneMoment extends SceneMemory {
     now: number;
-    /** Seconds since the end, or -1 while there is none. */
-    endAge: number;
     said: boolean;
 }
 
 /** The parts of a run the scene reads. */
-export type SceneRun = Pick<CreationRun, 'name' | 'status' | 'shape' | 'attempt' | 'startedAt' | 'tree' | 'track'> & Partial<Pick<CreationRun, 'outlineRead'>>;
-
-/** Does the scene open out of the button that started this run, or on what is already there? */
-export function openingOf(run: SceneRun, nowMs: number): Opening {
-    const live = run.status === 'starting' || run.status === 'live';
-    return live && run.attempt === 0 && run.tree.length === 0 && nowMs - run.startedAt < 4000 ? 'create' : 'return';
-}
+export type SceneRun = Pick<CreationRun, 'name' | 'status' | 'shape' | 'attempt' | 'tree' | 'track'> & Partial<Pick<CreationRun, 'outlineRead'>>;
 
 const endOf = (status: CreationRun['status']): SceneEnd | null =>
     status === 'complete' || status === 'cancelled' || status === 'error' ? status : null;
@@ -115,7 +107,7 @@ const endOf = (status: CreationRun['status']): SceneEnd | null =>
 /** Is the run at this node or under it, or did it stop there? */
 const marked = (n: LiveNode): boolean => n.status === 'generating' || n.status === 'cancelled' || n.status === 'error' || n.children.some(marked);
 
-export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, open: Opening = prev?.open ?? 'return'): SceneMemory {
+export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number): SceneMemory {
     const end = endOf(run.status);
     const endedAt = end === null ? -1 : prev === null ? LONG_AGO : prev.end === end ? prev.endedAt : t;
     const resumedAt = prev === null ? LONG_AGO : end === null && prev.end !== null ? t : prev.resumedAt;
@@ -136,10 +128,8 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     }
 
     // The outline in the scene's own three levels. A short course has only its
-    // topics; they stand on one island.
+    // topics; they stand in one phase.
     const plain = run.shape === 'short' || run.tree.some(n => n.depth === 1);
-    const short = run.shape === null ? prev?.short ?? null : run.shape === 'short';
-    const wasShort = prev?.short && short === false ? { from: prev.sizedAt, to: t } : prev?.wasShort ?? null;
     const outline: { title: string; sections: { si: number; title: string; topics: LiveNode[] }[] }[] = !run.tree.length ? []
         : plain ? [{ title: run.name, sections: [{ si: 0, title: run.name, topics: run.tree }] }]
             : run.tree.map(p => ({
@@ -203,7 +193,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
             : Math.max(endedAt, last) + (together > 3 || (plain && together > 0) ? LAND_MANY_S : LAND_ONE_S);
 
     return {
-        open, tree, short, sizedAt: prev && prev.short === short ? prev.sizedAt : t, wasShort, done: done.length, total, end, endedAt, resumedAt, readyAt,
+        tree, done: done.length, total, end, endedAt, resumedAt, readyAt,
         active: topics.find(x => x.doneAt === null) ?? null,
         // The last one marked: a phase left with a gap keeps its mark while the run goes on.
         front: plain ? null : run.tree.reduce<number | null>((at, p, i) => marked(p) ? i : at, null),
@@ -213,10 +203,10 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
 
 /** The scene at one moment, for one frame. */
 export function sceneAt(memory: SceneMemory, t: number): SceneMoment {
-    return { ...memory, now: t, endAge: memory.end === null ? -1 : t - memory.endedAt, said: memory.end === 'complete' && t >= memory.readyAt };
+    return { ...memory, now: t, said: memory.end === 'complete' && t >= memory.readyAt };
 }
 
-/** What one phase says about itself, under its island and in the plain list. */
+/** What one phase says about itself in the list. */
 export interface PhaseStand {
     id: string;
     title: string;

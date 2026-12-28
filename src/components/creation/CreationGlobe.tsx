@@ -1,9 +1,9 @@
 /**
  * A course being written, as lights on the learner's own globe.
  *
- * The other picture of the creation screen (`CreationScene` is the islands), with
- * the same promises to it: it says when its first picture stands, how many topics
- * it shows as written, and asks for the islands where there is no map to show.
+ * The picture of the creation screen (`CreationRunView`). It tells the page when its
+ * first frame stands and how many topics it shows as written, and that there is no
+ * map to show: the page has a plain list for that.
  *
  * The globe is the library's (`GlobeMap`), with every course that is on it. While
  * the course is written, the server gives its topics their places by meaning
@@ -20,18 +20,16 @@ import { DEFAULT_THEME_TINT, useStore } from '../../store';
 import { namesOf } from './globe/globeNames';
 import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
-import { courseHues } from '../atlas/atlasColors';
+import { accentHue, courseHues } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle, type StagePart, type StagePins } from '../atlas/GlobeMap';
 import { prepareLand } from '../atlas/landBuild';
-import type { SceneFrame } from './CreationScene';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
 import { createLights, landedAt, type Named, type Place, placeAt } from './globe/globeLights';
-import { type SceneMemory, sceneAt } from './sceneState';
+import { type SceneFrame, type SceneMemory, sceneAt } from './sceneState';
 
-/** The planet comes in, and goes, in this long. */
+/** The planet comes in in this long. */
 const ENTER_MS = 900;
-const LEAVE_MS = 380;
 /** New land shows through the picture it replaces in this long. */
 const LAND_MS = 900;
 /** …and the first of the course in this long: the planet turns to it at once. */
@@ -91,39 +89,38 @@ export interface GlobeLook {
 }
 
 const NONE: AtlasRegion[] = [];
-/** Where the names of each run stand: the islands may be shown in between. */
+/** Where the names of each run stand: the list may be shown in between. */
 const PINS = new WeakMap<RefObject<SceneMemory | null>, StagePins>();
 const pinsOf = (run: RefObject<SceneMemory | null>) => PINS.get(run) ?? PINS.set(run, new Map()).get(run)!;
 
 /** The end each run was named at, for a planet that is shown again after it. */
 const NAMED = new WeakMap<RefObject<SceneMemory | null>, number>();
 
-export default function CreationGlobe({ memory, openedAt, projectId, look, envKey, width, height, resumed, replaces, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
+export default function CreationGlobe({ memory, openedAt, projectId, color, look, envKey, width, height, resumed, leaving, onFrame, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
     /** `performance.now()` at the scene's second 0; moved to its first frame. */
     openedAt: RefObject<number>;
     /** The course, once the run has made it. */
     projectId: number | null;
+    /** Its own colour: its land is painted from it, and so are the lights. */
+    color: string | null;
     look: () => GlobeLook | null;
     envKey: string;
     width: number;
     height: number;
-    /** Another picture stood here before: this one takes up where the run is. */
+    /** The list stood here before: the globe takes up where the run is. */
     resumed: boolean;
-    /** That picture still stands over this one, and its going is this one's entrance. */
-    replaces: boolean;
+    /** The course's page is being let through: the planet does not turn on by itself. */
     leaving: boolean;
-    onDrawn: () => void;
     onFrame: (frame: SceneFrame) => void;
-    onLeft: () => void;
-    /** There is no globe to show: `ever` when this computer makes no map at all, else only now. */
-    onNone: (ever: boolean) => void;
+    /** There is no globe to show. */
+    onNone: () => void;
     onNoRoom: () => void;
 }) {
     const themeTint = useStore(s => s.pageTint);
     const accentColor = useStore(s => s.accentColor);
-    const live = useRef({ replaces, onDrawn, onFrame, onLeft, onNone, onNoRoom, look });
-    live.current = { replaces, onDrawn, onFrame, onLeft, onNone, onNoRoom, look };
+    const live = useRef({ onFrame, onNone, onNoRoom, look });
+    live.current = { onFrame, onNone, onNoRoom, look };
 
     const globe = useRef<GlobeMapHandle | null>(null);
     const host = useRef<HTMLDivElement>(null);
@@ -162,8 +159,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         if (!seen) { live.current.onNoRoom(); return; }
         still.current = seen.still;
         setEnv(seen);
-        // The first time it is there with its entrance.
-        if (began.current !== null) live.current.onDrawn();
     }, [envKey, width, height]);
     // Beside the words the planet has their side of the window for itself; above them it has the whole width.
     const box = env && (env.beside ? { left: env.field.x, width: env.field.w } : { left: 0, width: env.w });
@@ -289,14 +284,14 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 try {
                     const atlas = await api.getAtlas({ names: false }); // The writer has the model.
                     if (gone) return;
-                    if (atlas.off) { live.current.onNone(true); return; }
+                    if (atlas.off) { live.current.onNone(); return; }
                     await traced(atlas.regions ?? NONE);
                     if (gone) return;
                     setRegions(regionsRef.current = atlas.regions ?? NONE);
                     failed = 0;
                 } catch {
                     if (gone) return;
-                    if (++failed > TRIES) { live.current.onNone(false); return; }
+                    if (++failed > TRIES) { live.current.onNone(); return; }
                     await later();
                     if (gone) return;
                 }
@@ -325,7 +320,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         got = await ask;
                     } catch { /* As an answer that is not ready. */ }
                     if (gone) return;
-                    if (got?.atlas.off) { live.current.onNone(true); return; }
+                    if (got?.atlas.off) { live.current.onNone(); return; }
                     if (!got?.ready) {
                         // What has its place already is lit meanwhile.
                         const placed = new Set(got?.atlas.regions?.flatMap(r => r.topics.map(t => t.id)));
@@ -334,7 +329,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         if (end) readPlaces(true);
                         // Nothing of the course has a place yet: the planet turns on until it is asked again.
                         if (!places.current.size && !taken.current) setDrift(true);
-                        if (++failed > BARE_TRIES && !places.current.size && ![...nodes.current, ...(got?.nodes ?? [])].some(n => n.waits)) { live.current.onNone(false); return; }
+                        if (++failed > BARE_TRIES && !places.current.size && ![...nodes.current, ...(got?.nodes ?? [])].some(n => n.waits)) { live.current.onNone(); return; }
                         // Named with the places there are: the others may be long in coming.
                         if (end && m) complete.current = m.endedAt;
                         atEnd = end ? atEnd + 1 : 0;
@@ -390,12 +385,20 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still || opening.current });
     }, [env]);
 
+    // ---- colours
+    // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
+    // It is counted among them from the start, before it has land, so that no course changes its colour when it comes.
+    const hues = useMemo(() => new Map([...courseHues([...(regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))), ...(projectId === null ? [] : [{ id: projectId, color }])])]
+        .map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [regions, projectId, color, env?.dark]);
+    // The lights have the colour of its land, whatever land one of them stands on.
+    const { h: hue, s: sat } = hues.get(projectId ?? -1) ?? accentHue(color ?? accentColor);
+
     // ---- frames
     const lights = useMemo(() => env && box && createLights({
-        w: box.width, h: env.h, dark: env.dark, still: env.still, em: env.em, accent: env.accent,
+        w: box.width, h: env.h, dark: env.dark, still: env.still, em: env.em, accent: env.accent, hue: { h: hue, s: sat },
         ring: atlasSurfaces(env.dark).ring, bottom: env.beside ? env.h - 8 : env.quiet.y,
         // The rest of `box` follows from `env`.
-    }), [env]); // eslint-disable-line react-hooks/exhaustive-deps
+    }), [env, hue, sat]); // eslint-disable-line react-hooks/exhaustive-deps
     const told = useRef('');
     /** The names that are on the planet now: a light under one is dimmed. */
     const written = useRef<Named[]>([]);
@@ -442,9 +445,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 // Seen to its end before, it has its names already.
                 whole.current = m.end !== null && NAMED.get(memory) === m.endedAt;
                 setEntered(true);
-                const el = live.current.replaces ? null : host.current;
-                live.current.onDrawn();
-                if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
+                host.current?.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? STILL_MS : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
             // Cities that took longer than the land was held for move a place into their middle.
@@ -468,7 +469,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
             else if (!moves && (!still.current || t - drawnAt > 50)) { drawnAt = t; painter.current(); }
-            const said = { landed: landedAt(moment), said: moment.said, begun: true, covers: true };
+            const said = { landed: landedAt(moment), said: moment.said, begun: true };
             const key = Object.values(said).join();
             if (key !== told.current) { told.current = key; live.current.onFrame(said); }
         };
@@ -476,24 +477,6 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         return () => cancelAnimationFrame(frame);
     }, [standing, memory, now, openedAt, resumed, readPlaces]);
 
-    // ---- leaving: the planet comes a little nearer and lets the page through
-    useEffect(() => {
-        if (!leaving) return;
-        const el = host.current;
-        if (!el || began.current === null) { live.current.onLeft(); return; }
-        let gone = false;
-        const done = () => { if (!gone) live.current.onLeft(); };
-        // From what is seen now: closed while it still comes in, it does not light up first.
-        const out = el.animate(still.current ? { opacity: 0 } : { opacity: 0, transform: 'scale(1.06)' },
-            { duration: still.current ? 200 : LEAVE_MS, easing: 'ease-in', fill: 'forwards' });
-        out.finished.then(done, done);
-        // Closed meanwhile: a page opened since is not this one's to close.
-        return () => { gone = true; out.cancel(); };
-    }, [leaving]);
-
-    // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
-    const hues = useMemo(() => new Map([...courseHues((regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))))]
-        .map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [regions, projectId, env?.dark]);
     const covered = useMemo(() => {
         if (!env || !box) return [];
         // A phone's buttons leave no room between them; a wide window's stand in its corners.

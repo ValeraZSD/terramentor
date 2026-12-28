@@ -1948,8 +1948,6 @@ export type AtlasColorMode = 'mastery' | 'course';
  * prefers the globe should still get the globe tomorrow.
  */
 export type AtlasSurface = 'map' | 'globe';
-/** What a course being written is shown as: islands of its own, or lights on the library's globe. */
-export type CreationView = 'islands' | 'globe';
 
 export interface AtlasTopic {
     id: number;
