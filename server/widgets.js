@@ -124,10 +124,11 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
         }
         if (signal?.aborted) return { cancelled: true };
         const html = finalizeWidgetHtml(raw);
-        const was = improve ? getCachedBuild(spec)?.html : '';
+        // Not when a page sent back a build that failed there: that is the one stored now.
+        const was = error && previousHtml ? '' : getCachedBuild(spec)?.html;
         if (was) storeBuild(beforeHash(spec), spec, was, null);
         storeBuild(hash, spec, html, answered.model || getAISettings().model);
-        return { html, specHash: hash };
+        return { html, before: buildBefore(spec), specHash: hash };
     } catch (err) {
         if (signal?.aborted) return { cancelled: true };
         console.error('Widget compile error:', err.message);

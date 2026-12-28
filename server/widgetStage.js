@@ -68,7 +68,7 @@ function codeOnly(src) {
     const string = /(["'])(?:\\[\s\S]|(?!\1)[^\\\n])*\1?/y;
     const pattern = /\/(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,1000}\/[a-z]*/y;
     const text = /(?:\\[\s\S]|\$(?!\{)|[^\\`$])*/y;
-    const word = /[\w$]+/y;
+    const word = /[\p{ID_Continue}$]+/yu;
     /** @param {RegExp} re @param {number} at */
     const read = (re, at) => { re.lastIndex = at; return re.exec(src)?.[0] ?? ''; };
     /** Braces open inside each `${…}` we are in. @type {number[]} */
@@ -90,7 +90,7 @@ function codeOnly(src) {
             const closed = piece.length > 1 && piece.endsWith(c);
             out += c + blank(piece.slice(1, closed ? -1 : undefined)) + (closed ? c : '');
             last = c;
-        } else if (c === '/' && (!last || BEFORE_PATTERN.has(last) || (/^[^\w$)\]"'`]/.test(last) && last !== '++' && last !== '--')) && (piece = read(pattern, i))) {
+        } else if (c === '/' && (!last || BEFORE_PATTERN.has(last) || (/^[^\p{ID_Continue}$)\]"'`]/u.test(last) && last !== '++' && last !== '--')) && (piece = read(pattern, i))) {
             out += blank(piece);
             last = ')';
         } else if ((piece = read(word, i))) { out += piece; last = piece; }

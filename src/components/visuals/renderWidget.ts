@@ -328,7 +328,7 @@ async function compileVerified(
             if (isAbort(e) || (e as { cancelled?: boolean })?.cancelled || isConnectionFailure(e) || attempt === 1) throw e;
             lastError = e instanceof Error ? e.message : String(e);
             opts = { error: lastError };
-            ctx.onProgress?.(i18n.t("Build failed — asking the builder to fix it…"));
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
             continue;
         }
         try {
@@ -356,13 +356,17 @@ async function compileVerified(
                 throw e;
             }
             opts = { error: lastError, previousHtml: html };
-            ctx.onProgress?.(i18n.t("Build failed at runtime — asking the builder to fix it…"));
+            ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
         }
     }
     throw new Error(lastError || 'the widget build failed.');
 }
 
-const staysAsItWas = (e: unknown) => i18n.t("The widget stays as it was: {{reason}}", { reason: e instanceof Error ? e.message : String(e) });
+/** The builder's or the frame's own words are for the console. */
+const staysAsItWas = (e: unknown) => {
+    console.error(e);
+    return i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");
+};
 
 type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a

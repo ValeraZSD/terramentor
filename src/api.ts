@@ -1809,7 +1809,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { id: json.id, questions: json.questions };
         }
@@ -2366,7 +2366,7 @@ export const api = {
                 throw Object.assign(new Error('Generation was cancelled.'), { cancelled: true });
             }
             if (json.error) {
-                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null });
+                throw Object.assign(new Error(serverText(json) ?? String(json.error)), { rawResponse: json.rawResponse ?? null, inTaskBar: true });
             }
             if (json.done) return { count: json.count, ids: json.ids };
         }

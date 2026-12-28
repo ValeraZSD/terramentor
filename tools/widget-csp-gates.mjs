@@ -884,7 +884,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     rebuild?.click();
     await tick(60);
     check('a rebuild that fails when it runs leaves the working widget on screen', stage.querySelector('iframe') === shown, 'the frame was replaced');
-    check('…and says why next to the button', /boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
+    check('…and says so next to the button, without the program\'s words', /couldn't be rebuilt, so the old one stays/.test(stage.textContent) && !/boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
     check('…and the button is usable again', rebuild && !rebuild.disabled);
     check('…and the working build is put back over the broken one the server stored', kept.length === 1 && /GOOD_BUILD/.test(kept[0][1]), JSON.stringify(kept));
     check('…and the server is told the stored build does not run, with the runtime error',
