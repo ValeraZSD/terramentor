@@ -417,7 +417,8 @@ async function micPermission(): Promise<PermissionState | null> {
 
 /** Opens the microphone. The problem when it could not be. */
 async function openMic(r: Run): Promise<TalkProblem | null> {
-    if (r.mic) return null;
+    // Not after End either: the talk is still shown until the server has answered.
+    if (r.mic || r.held === 'end') return null;
     if (!navigator.mediaDevices?.getUserMedia) return { kind: 'mic-address' };
     const gen = ++r.micGen;
     let stream: MediaStream;

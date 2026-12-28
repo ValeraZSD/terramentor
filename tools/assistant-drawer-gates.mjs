@@ -27,10 +27,10 @@
 //  11. a change the tutor prepared in a talk is said at that control while nobody has seen it,
 //      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, relative } from 'node:path';
 import { questionHash } from '../src/utils/questionHash.ts';
 
 const require = createRequire(import.meta.url);
@@ -55,6 +55,24 @@ const baseFiles = {
         build.onLoad({ filter: /[\\/]src[\\/]components[\\/]AssistantDrawer\.tsx$/ }, () => ({
             contents: execFileSync('git', ['show', `${BASE}:src/components/AssistantDrawer.tsx`], { cwd: root, encoding: 'utf8' }),
             loader: 'tsx',
+        }));
+        // What only the drawer of that revision imports comes from there too, with its neighbours in the
+        // same folder. Not talk.ts: it holds the talk itself, which the cases set and read.
+        const atBase = (path) => {
+            try { return execFileSync('git', ['show', `${BASE}:${path}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
+            catch { return null; }
+        };
+        build.onResolve({ filter: /^\./ }, ({ path, resolveDir, namespace }) => {
+            const file = resolve(resolveDir, path);
+            const ends = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'];
+            const neighbour = namespace === 'base' && dirname(file) === resolveDir && !/[\\/]talk$/.test(file);
+            if (!neighbour && ends.some(end => existsSync(file + end) && statSync(file + end).isFile())) return;
+            const from = relative(root, file).replaceAll('\\', '/');
+            const end = ends.slice(1).find(e => atBase(from + e) !== null);
+            return end && { path: resolve(root, from + end), namespace: 'base' };
+        });
+        build.onLoad({ filter: /.*/, namespace: 'base' }, ({ path }) => ({
+            contents: atBase(relative(root, path).replaceAll('\\', '/')), loader: 'tsx', resolveDir: dirname(path),
         }));
     },
 };

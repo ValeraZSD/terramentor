@@ -809,6 +809,16 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
 }
 
 {
+    // End is on its way to the server, and the microphone is asked for again.
+    await begin();
+    const ending = talk.endTalk(); await settle();
+    const off = micsOpen;
+    talk.switchMic(true); await settle();
+    ok('no microphone opens again once End is pressed', off === 0 && micsOpen === 0, [off, micsOpen]);
+    waiting('end')[0].res(ended([])); await ending; await settle();
+}
+
+{
     // The microphone is allowed, and fails after the server has begun.
     let refuse; micDelay = new Promise((_, no) => { refuse = () => no(new Error('in use')); }); micDelay.catch(() => { });
     talks++; calls.length = 0;
