@@ -16,7 +16,7 @@ import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
 import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
-import { KeptNote } from '../ConnectionLine';
+import { KeptNote } from '../AnswerNotes';
 import { useProjectRetention } from '../../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { RATING_ORDER, RATING_STYLES } from '../flashcards/ratingStyles';

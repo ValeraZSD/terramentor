@@ -1958,7 +1958,7 @@ export const operationTimeoutMs = (operation) => OPERATION_TIMEOUTS[operation] ?
 export async function generateResponse(prompt, system_prompt = '', context = [], options = {}) {
     const { jobOf, chainFor } = await aiJobs();
     const job = jobOf(options);
-    const chain = callChain(chainFor, job, options.pick, { model: options.model || null });
+    const chain = callChain(chainFor, job, options.pick, { model: options.model || null, operation: options.operation });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
     return withFallback(job, chain, options.signal, options.answered,
         (settings) => generateOnce(settings, prompt, system_prompt, context, options),
@@ -2197,7 +2197,7 @@ const isTransportStall = (err) => [err?.code, err?.cause?.code]
 export async function* streamResponse(prompt, systemPrompt = '', context = [], options = {}) {
     const { jobOf, chainFor, fallsOver } = await aiJobs();
     const job = jobOf({ job: options.job, operation: 'chat' });
-    const chain = callChain(chainFor, job, options.pick);
+    const chain = callChain(chainFor, job, options.pick, { operation: options.operation });
     for (let i = 0; ; i++) {
         let yielded = false;
         const [p, s] = i ? answeringAs(prompt, systemPrompt, chain[0].model, chain[i].model) : [prompt, systemPrompt];
