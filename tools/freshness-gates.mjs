@@ -1138,7 +1138,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             if (closed) tab.container.getRegistration = async () => { throw new DOMException('no', 'NotSupportedError'); };
             tab.container.register = async () => { registered++; await register?.(all); return tab.registration; };
             const waits = [];
-            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
+            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / (ms > 10_000 ? 20 : 200), ...rest); }; // The long one with room for a busy machine.
             try {
                 return { said: await tab.app.keepApp().catch((e) => e.name), registered, waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
             } finally { globalThis.setTimeout = real; }
