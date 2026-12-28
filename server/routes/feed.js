@@ -15,6 +15,7 @@ import { getAISettings } from '../ai.js';
 import { EXPLANATION_MAX, markExplanation, markingAlreadyGiven, recordPreQuestions } from '../lessonPrompts.js';
 import { answerIs } from '../answerTime.js';
 import { lessonSummary } from '../savedLessons.js';
+import { LESSON_RATINGS, rateLesson } from '../lessonRatings.js';
 
 const app = routeTable('feed');
 
@@ -197,6 +198,26 @@ app.post('/api/feed/nodes/:nodeId/pre-questions', (req, res) => {
         res.json({ ok: true, ...(out.duplicate ? { duplicate: true } : {}) });
     } catch (err) {
         if (err instanceof AttemptReusedError) return res.status(err.status).json(errorBody(err, err.status));
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// Was this lesson text explained well: `good`, `not_good`, or null to take it
+// back (server/lessonRatings.js). By the text's own record, so a tap on a text
+// written again meanwhile still rates the one that was read. No model, no
+// evidence, nothing the lesson waits on.
+app.put('/api/feed/lessons/:lessonId/rating', (req, res) => {
+    try {
+        const lessonId = Number(req.params.lessonId);
+        const rating = req.body?.rating;
+        if (!Number.isInteger(lessonId) || lessonId <= 0) return res.status(400).json(apiError('lessonId required'));
+        if (rating !== null && !LESSON_RATINGS.includes(rating)) {
+            return res.status(400).json(apiError(`rating must be null or one of: ${LESSON_RATINGS.join(', ')}`));
+        }
+        const out = rateLesson(lessonId, rating);
+        if (!out) return res.status(404).json(keyed('Lesson not found'));
+        res.json(out);
+    } catch (err) {
         res.status(500).json(errorBody(err));
     }
 });

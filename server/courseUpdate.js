@@ -72,6 +72,8 @@ export const topicsWithState = (projectId) => {
     for (const s of stateQueries) for (const r of s.all(projectId)) ids.add(r.id);
     // A practice set this library's model wrote is the learner's too.
     for (const r of prep('SELECT DISTINCT node_id AS id FROM live_quizzes quizzes WHERE generated_by IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
+    // A rating taken back leaves its row (server/lessonRatings.js) and is no longer anything of theirs.
+    for (const r of prep('SELECT DISTINCT node_id AS id FROM lesson_ratings WHERE rating IS NOT NULL AND node_id IN (SELECT id FROM live_nodes nodes WHERE project_id = ?)').all(projectId)) ids.add(r.id);
     return ids;
 };
 /** Whether a topic holds anything of the learner's; `withState` is `topicsWithState`. */
@@ -418,7 +420,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         const writeBase = (kind, uuid, fields) => {
             for (const [f, v] of Object.entries(fields)) put.run(projectId, kind, uuid, f, v.hash, v.edited ? 1 : 0);
         };
-        const resolveMedia = (media) => {
+        const resolveMedia = (media, front) => {
             if (!media) return null;
             const out = {};
             for (const side of ['front', 'back']) {
@@ -430,7 +432,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     // does not load and the media sweep deletes the bytes.
                     prep(`INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
                         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`).run(projectId, found.hash, found.filename ?? m.name, found.mime, found.kind, found.size);
-                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
+                    kept.push({ hash: found.hash, kind: found.kind, name: m.name, alt: m.alt || '', ...(side === 'front' && found.kind === 'image' && !front ? { prompt: true } : {}), ...(m.at ? { at: m.at } : {}), ...(m.say ? { say: m.say } : {}) });
                 }
                 if (kept.length) out[side] = kept;
             }
@@ -567,7 +569,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     if (picture) continue;
                     // Names the file's bytes did not bring cannot be stored; the card keeps what it has.
                     if (!mediaByName) continue;
-                    const stored = resolveMedia(v);
+                    const stored = resolveMedia(v, o.source?.front);
                     if (stored == null && namesMedia(v)) continue;
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
@@ -594,7 +596,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const nodeId = resolveNode(o.parent);
             if (nodeId == null) continue;
             const c = o.source || {};
-            let media = resolveMedia(c.media);
+            let media = resolveMedia(c.media, c.front);
             if (c.covers) {
                 // A file with no pictures cannot add it: the next one that brings the picture does.
                 const picture = coveredPicture(media, c.covers);

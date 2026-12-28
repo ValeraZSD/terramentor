@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -65,6 +65,8 @@ import {
 let authUnknown = false;
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
+/** The last rating tapped for each lesson text whose rating is being saved (`rateLesson`). */
+const ratingsWanted = new Map<number, LessonRating | null>();
 interface MissedCard { id: number; node_id: number }
 /** The ratings given in the stream, by name (`again`: the card answered so, `listed`: this rating put it on the topic's list), and on which of its cards: one flashcard can stand in it twice. */
 const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string; again?: MissedCard; listed?: boolean }>();
@@ -1372,8 +1374,12 @@ interface AppState {
      * repair happens once rather than on every page load.
      */
     repairFeedVisual: (key: string, originalCode: string, repairedCode: string) => void;
+    /** Rate a lesson text, or take its rating back (`null`). Shown at once; put back, and said, when it was not saved. */
+    rateLesson: (lessonId: number, rating: LessonRating | null) => Promise<void>;
     /** The opening round of a lesson card was answered or skipped: drop it, so a remount does not ask it again. */
     settlePreQuestions: (key: string) => void;
+    /** What a photo of a paper exercise left unread, so a remount still asks for it. */
+    keepUnread: (key: string, unread: PaperUnreadPoint[]) => void;
     /**
      * Mark a card done locally and give its answer to the server
      * (lesson/question/recall; `src/offline/answerSender.ts`). `shown`: what
@@ -3214,10 +3220,45 @@ export const useStore = create<AppState>((set, get) => ({
         if (feedItemId) api.repairFeedVisual(feedItemId, originalCode, repairedCode).catch(() => { });
     },
 
+    rateLesson: async (lessonId, rating) => {
+        const show = (to: LessonRating | null) => set(state => ({
+            feedCards: state.feedCards.map(c => (c.kind === 'lesson' && c.lessonId === lessonId ? { ...c, rating: to } : c)),
+        }));
+        const card = get().feedCards.find(c => c.kind === 'lesson' && c.lessonId === lessonId);
+        let stored = (card?.kind === 'lesson' && card.rating) || null;
+        const sending = ratingsWanted.has(lessonId);
+        ratingsWanted.set(lessonId, rating);
+        show(rating);
+        // One request at a time per text: two quick taps sent side by side
+        // could land the wrong way round. The one running sends the last tap.
+        if (sending) return;
+        try {
+            while (stored !== ratingsWanted.get(lessonId)) {
+                const wanted = ratingsWanted.get(lessonId) ?? null;
+                await api.rateLesson(lessonId, wanted);
+                stored = wanted;
+            }
+            // A page of the stream loaded meanwhile may have come without it.
+            show(stored);
+        } catch (e) {
+            show(stored);
+            // 404: the text is gone, or its topic was deleted (and may be restored).
+            get().addToast('error', (e as { status?: number }).status === 404
+                ? i18n.t("This part is no longer in the course, so it can't be rated.")
+                : i18n.t("Your rating was not saved. Try again."));
+        } finally {
+            ratingsWanted.delete(lessonId);
+        }
+    },
+
     settlePreQuestions: (key) => set(state => ({
         feedCards: state.feedCards.map(c => (c.key === key && c.kind === 'lesson' && c.preQuestions
             ? { ...c, preQuestions: undefined }
             : c)),
+    })),
+
+    keepUnread: (key, unread) => set(state => ({
+        feedCards: state.feedCards.map(c => (c.key === key && c.kind === 'practice' ? { ...c, unread } : c)),
     })),
 
     consumeFeedCard: async (key, payload, shown) => {

@@ -9,6 +9,8 @@ export type DeckCardState = 'new' | 'learning' | 'young' | 'mature';
 export interface DeckStage {
     nodeId: number;
     title: string;
+    /** False for a deck with decks under it: no new card goes there. */
+    leaf: boolean;
     description: string;
     parentTitle: string | null;
     status: 'not_started' | 'in_progress' | 'completed' | 'skipped';
@@ -1152,6 +1154,9 @@ export interface FeedCardCommon {
     nodeTitle: string;
 }
 
+/** The learner's word on how well a lesson part was explained (`server/lessonRatings.js`). */
+export type LessonRating = 'good' | 'not_good';
+
 export interface FeedLessonCard extends FeedCardCommon {
     kind: 'lesson';
     /** feed_items row id for generated lessons; null for degraded reading cards. */
@@ -1160,6 +1165,10 @@ export interface FeedLessonCard extends FeedCardCommon {
     partCount: number;
     partTitle: string | null;
     markdown: string;
+    /** The record of the text shown, which a rating is given on; absent when
+     *  no model wrote the part for this lesson (a topic's own Overview). */
+    lessonId?: number;
+    rating?: LessonRating | null;
     /** The sentences it took from the course's sources. Absent when none, and on parts written before they were kept. */
     citations?: Citation[];
     /** true = composed from the node's own notes (AI off / not generated yet). */
@@ -1439,6 +1448,14 @@ export interface FeedPracticeCard extends FeedCardCommon {
     rubric: PaperRubricPoint[];
     /** Its worked solution was never confirmed, so a mark on it is practice only. */
     unchecked?: true;
+    /** What earlier photos of the work could not show; the rest is read and kept. */
+    unread?: PaperUnreadPoint[];
+}
+
+/** A rubric point a photo did not show legibly: `comment` says where on the page. */
+export interface PaperUnreadPoint {
+    id: string;
+    comment: string;
 }
 
 export interface PaperRubricResult extends PaperRubricPoint {
@@ -1458,7 +1475,7 @@ export interface PaperGrade {
 /** Result of POST /api/paper/:id/grade — see gradePaperAttempt in server/paper.js. */
 export type PaperGradeResponse =
     | { status: 'graded'; attemptId: number; imageHash: string; transcription: string; grade: PaperGrade; mastery: unknown; unproven?: true }
-    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string }
+    | { status: 'unreadable'; imageHash?: string; transcription?: string; reason: string; messageKey?: string; unread?: PaperUnreadPoint[]; again?: boolean }
     | { status: 'no_vision'; reason: string }
     | { status: 'error'; imageHash?: string; transcription?: string; error: string };
 

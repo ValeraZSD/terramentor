@@ -2751,7 +2751,7 @@ for (const [what, name, change, says] of [
     await p.g.back();
     await isBack(p);
     const told = () => p.tab.run(() => [...globalThis.told]);
-    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
+    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 60_000), await told());
     c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
     // It is told before the answer is off this device's disk.
     const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, 10_000);

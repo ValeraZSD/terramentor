@@ -28,6 +28,13 @@ if (!atlas.available) {
     await library.cleanup();
     process.exit(fatal ? 1 : 0);
 }
+// The checks below measure names, dots and drags at places on this map, so the fixture's
+// countries lie where they are put here: where a layout puts them is map-places-gates' subject.
+if (library.mode === 'fixture') {
+    const AT = [[0.62378, 0.76537, -0.15848], [-0.09685, 0.81702, 0.56842], [0.52421, -0.75958, 0.38503], [-0.42727, -0.04598, -0.90296], [-0.92616, -0.35632, 0.12352]];
+    if (atlas.regions.length !== AT.length) throw new Error(`the fixture has ${atlas.regions.length} countries, not ${AT.length}`);
+    for (const r of atlas.regions) r.u = AT[r.id];
+}
 console.log(`atlas built from the ${library.mode} library: ` +
     `${atlas.stats.mapped} topics, ${atlas.regions.length} regions`);
 
