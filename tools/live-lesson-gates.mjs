@@ -357,6 +357,9 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     // Every fact the writer records reaches the words and the order of the buttons.
     const refused = { nodeId: 1, state: 'failed', reason: 'rate limited', httpStatus: 429, attempts: 3 };
     const looped = { nodeId: 1, state: 'failed', reason: 'stopped', looped: true };
+    const declined = lessonFailureFacts({ ...emptyReply, finishReason: 'content_filter', reasoningTokens: 40 });
+    check('a request the model declined says that, and leads to the model settings', failureFix(declined) === 'settings'
+        && /declined/.test(plainCause(declined)?.messageKey || ''));
     const thought = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, reasoningTokens: 800 };
     const thoughtChars = { nodeId: 1, state: 'failed', reason: 'no answer', emptyReply: true, thinkingChars: 900 };
     check('a rate limit that kept refusing says to wait minutes, one met once a moment',
