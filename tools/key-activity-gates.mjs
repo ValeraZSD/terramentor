@@ -126,6 +126,7 @@ console.log('\n--- a saved connection: add, change, clear, set again, remove ---
     const id = added.json?.id;
     check('the connection was saved', Number.isInteger(id), JSON.stringify(added.json));
     db.prepare('UPDATE ai_connections SET base_url = ? WHERE id = ?').run(MARKED_BASE, id);
+    put('ai_openai_base_url', MARKED_BASE); // the connection in use stands in the settings as well
     expectRows('adding it with a key writes one key.added naming it', [`ai key.added connection=${id} kind=custom`]);
 
     okStatus('PATCH a new key', await api(`/api/ai/connections/${id}`, 'PATCH', { apiKey: KEYS.conn2 }));
