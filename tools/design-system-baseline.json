@@ -810,10 +810,6 @@
  "src/components/visuals/renderScene3d.ts": {
   "hex": 11
  },
- "src/components/visuals/renderWidget.ts": {
-  "raw": 4,
-  "dark": 2
- },
  "src/components/visuals/sandboxTheme.ts": {
   "hex": 29
  },
