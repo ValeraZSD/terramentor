@@ -1808,6 +1808,10 @@ function lineWithout(projectId: number, { completionPending, completionWaiting }
     return { completionPending: first, completionWaiting: rest };
 }
 
+/** This practice round is the one on the page, with a question still to answer. */
+const midPractice = (state: Pick<AppState, 'feedScope' | 'feedCards' | 'feedDone'>, scope: FeedScope) =>
+    scopeKey(state.feedScope) === scopeKey(scope) && state.feedCards.some(c => c.kind === 'question' && !state.feedDone[c.key]);
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -2908,6 +2912,13 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     practiseWeakest: (projectId, section) => {
+        const scope: FeedScope = { kind: 'practice', id: projectId, section };
+        // Pressed on the practice page itself: the address may not change, so
+        // the next round is asked for here.
+        if (get().view === 'workspace' && get().workspaceView === 'practice' && !midPractice(get(), scope)) {
+            set({ feedScope: null, feedCards: [], feedWeakest: null });
+            void get().loadFeed(scope);
+        }
         const nav = get()._navigate;
         if (nav) nav(`/project/${projectId}/practice${section == null ? '' : `/${section}`}`);
     },
@@ -3320,7 +3331,10 @@ export const useStore = create<AppState>((set, get) => ({
                 body: { key, ...payload, attemptId }, node: topicName(payload.nodeId) ?? undefined, shown,
             });
             const { result } = payload;
-            if (result && !result.unsure) set(state => ({ feedMarks: { ...state.feedMarks, [key]: result.correct === true } }));
+            if (result) set(state => {
+                const { [key]: _earlier, ...marks } = state.feedMarks;
+                return { feedMarks: result.unsure ? marks : { ...marks, [key]: result.correct === true } };
+            });
             return true;
         } catch (e: unknown) {
             // The server refused it: the card opens again, so the learner can
@@ -3579,9 +3593,11 @@ export const useStore = create<AppState>((set, get) => ({
         // WORKSPACE
         if (projectId == null || Number.isNaN(projectId)) { get()._navigate?.('/'); return; }
         const wsView = VALID_WORKSPACE_VIEWS.has(workspaceView) ? workspaceView : 'dashboard';
-        // Practice is asked anew each time its page is opened: the round left
-        // behind is answered, and the weakest topics may be others by now.
-        if (wsView === 'practice' && get().workspaceView !== 'practice' && get().feedScope?.kind === 'practice') {
+        const node = nodeId != null && nodeId > 0 ? nodeId : null;
+        // A round left in the middle is still there on the way back. A finished
+        // one is not: the weakest topics may be others by now.
+        if (wsView === 'practice' && get().workspaceView !== 'practice' && get().feedScope?.kind === 'practice'
+            && !midPractice(get(), { kind: 'practice', id: projectId, section: node })) {
             set({ feedScope: null, feedCards: [], feedWeakest: null });
         }
         // Switch the shell to workspace up front so the header updates immediately,
@@ -3607,7 +3623,6 @@ export const useStore = create<AppState>((set, get) => ({
         // PRACTICE: the same page with questions from the course's weakest
         // topics; its node is the section they are under.
         if (wsView === 'study' || wsView === 'practice') {
-            const node = nodeId != null && !Number.isNaN(nodeId) ? nodeId : null;
             const scope: FeedScope = wsView === 'practice' ? { kind: 'practice', id: projectId, section: node }
                 : node != null ? { kind: 'node', id: node }
                     : { kind: 'project', id: projectId };

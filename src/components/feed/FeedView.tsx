@@ -181,8 +181,10 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const practiseMore = useStore(s => s.practiseMore);
     const feedMarks = useStore(s => s.feedMarks);
     // What the learner answered on this page of practice; a reported question counts neither way.
-    const marked = practising ? feedCards.filter(c => c.kind === 'question' && feedDone[c.key] && feedMarks[c.key] != null
+    const asked = practising ? feedCards.filter(c => c.kind === 'question'
         && reportsByRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null) : [];
+    const marked = asked.filter(c => feedDone[c.key] && feedMarks[c.key] != null);
+    const roundOver = asked.every(c => feedDone[c.key]);
 
     // The background lesson generator's state, if it is working right now.
     // Selected as PRIMITIVES on purpose: the task list is replaced ~4×/s while
@@ -878,7 +880,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                 {!resting && roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
                     // A finished topic's new version is said on its own card,
                     // where its parts land; nothing more is appended below.
-                    practising ? (
+                    practising ? roundOver && (
                         <div className="text-center py-6 space-y-3">
                             {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedMarks[c.key]).length, total: marked.length })}</p>}
                             {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}

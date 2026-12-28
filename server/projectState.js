@@ -277,7 +277,7 @@ export function projectStateText(projectId, { markers = true, spoken = false } =
         if (closed.length > recent.length) lines.push(`(${closed.length - recent.length} more closed topics not listed)`);
     }
     // The group the course page offers to practise, for the assistant to offer too.
-    const weakest = status === 'active' ? weakestGroup(p.id) : null;
+    const weakest = weakestGroup(p.id);
     if (weakest) lines.push('', `Weakest topics${weakest.title ? ` (in ${weakest.title})` : ''}: ${weakest.topics.map(t => t.title).join(', ')}.${markers && !spoken ? ` [[practise:${p.id}${weakest.section ? `:${weakest.section}` : ''}]] draws a button to practise them.` : ''}`);
     // The course's own sections, by id: an outline change ("add three topics to
     // Travel") names the section it goes into, and the topic lines above name

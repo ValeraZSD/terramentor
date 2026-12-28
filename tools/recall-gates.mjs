@@ -344,6 +344,17 @@ console.log('\n--- practising the weakest topics of a course ---');
     check('...all three of them', weakestGroup(flat).topics.length, 3);
     db.prepare("UPDATE nodes SET status = 'skipped' WHERE project_id = ?").run(flat);
     check('a skipped topic is not offered', weakestGroup(flat), null);
+    const nested = project('Nested');
+    const outer = topic(nested, 'Outer'), inner = under(nested, outer, 'Inner');
+    for (const [t, parent, right] of [['Near', outer, 1], ['Nearer', outer, 1], ['Deep', inner, 0]]) {
+        const id = under(nested, parent, t);
+        bank(id, many(t, 3)); answered(id, right, 5);
+    }
+    check('a named section names the weak topic in its subsection too, as its round asks it',
+        [weakestGroup(nested)?.title, weakestGroup(nested)?.topics.map(t => t.title).sort(), [...new Set(feed({ projectId: nested, weakest: { section: outer, rounds: 1 } }).items.map(i => i.nodeTitle))].sort()],
+        ['Outer', ['Deep', 'Near', 'Nearer'], ['Deep', 'Near', 'Nearer']]);
+    db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(nested);
+    check('the assistant reads the group of a finished course, which its page offers', /Weakest topics \(in Outer\)/.test(projectStateText(nested)), true);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
