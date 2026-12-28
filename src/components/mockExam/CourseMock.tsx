@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { api, newAttemptId } from '../../api';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, IconButton } from '../ui/Button';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import Stepper from '../ui/Stepper';
@@ -153,9 +154,9 @@ export function CourseStartPanel({ projectId, course, onStarted, onChanged }: {
                     </p>
                 )}
             </div>
-            <div className="mt-4 flex justify-end">
+            <ActionLine end className="mt-4">
                 <Button variant="primary" busy={busy} onClick={start}>{t("Start the mock")}</Button>
-            </div>
+            </ActionLine>
             {describing && (
                 <RealExamDialog projectId={projectId} exam={exam}
                     onClose={() => setDescribing(false)}
@@ -827,9 +828,9 @@ export function CourseResultScreen({ detail, onDone }: { detail: CourseMockDetai
                 </div>
             </Panel>
 
-            <div className="flex justify-end">
+            <ActionLine end>
                 <Button variant={weakest ? 'neutral' : 'primary'} onClick={onDone}>{t("Done")}</Button>
-            </div>
+            </ActionLine>
         </div>
     );
 }

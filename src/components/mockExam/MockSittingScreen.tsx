@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
 import Stepper from '../ui/Stepper';
 import ProgressBar from '../ui/ProgressBar';
@@ -444,12 +445,12 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
                             {t("{{count}} parts have no points yet. They count as 0 in the grade.", { count: unmarked.length })}
                         </p>
                     )}
-                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    <ActionLine end className="mt-4">
                         {index > 0 && <Button onClick={() => setIndex(i => i - 1)}>{t("Previous")}</Button>}
                         {last
                             ? <Button variant="primary" busy={finishing} onClick={finish}>{t("See my result")}</Button>
                             : <Button variant="primary" onClick={() => setIndex(i => i + 1)}>{t("Next question")}</Button>}
-                    </div>
+                    </ActionLine>
                 </Panel>
             </div>
         </div>
@@ -575,7 +576,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                         })} />
                 )}
             </Panel>
-            <div className="flex flex-wrap justify-end gap-2">
+            <ActionLine end>
                 {paper.solutionDocumentId != null && (
                     <ButtonLink href={api.documentOriginalUrl(paper.solutionDocumentId)} target="_blank" rel="noopener" >
                         {t("See the worked solution")}
@@ -583,7 +584,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                 )}
                 {/* Practising the weakest topic is the way on when there is one; Done is then the quiet way out. */}
                 <Button variant={result.weakest ? 'neutral' : 'primary'} onClick={onDone}>{t("Done")}</Button>
-            </div>
+            </ActionLine>
         </div>
     );
 }

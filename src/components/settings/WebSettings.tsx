@@ -16,7 +16,7 @@ export default function WebSettings({ active, snapshot }: { active: boolean; sna
             <WebAnswersSection active snapshot={snapshot} />
             <section id={settingTargetId('search-links')}>
                 <h2 className={GROUP_CAPTION}>{tr("Search links")}</h2>
-                <SettingNote className="mb-stack px-1">
+                <SettingNote className="mb-stack">
                     {tr("Turned-on links appear on topics and on answers you got wrong. The AI never reads them.")}
                 </SettingNote>
                 <SearchProvidersPanel />

@@ -6,6 +6,7 @@ import InlineQuestion, { GradedAnswer } from './InlineQuestion';
 import { FeedQuestionCard, FeedReaskCard, FeedRecallCard } from '../../types';
 import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import ReportItem, { FLAG_FLOAT_XS, FLAG_IN_ROW, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
@@ -138,11 +139,11 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     // A kept answer is already on its way: no Continue to send it a second time.
     const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
-        <div className="mt-4 flex justify-end">
+        <ActionLine end className="mt-4">
             <Button variant="primary" onClick={() => void handleContinue()} trailing={<ArrowDown className="w-4 h-4" aria-hidden="true" />}>
                 {t("Continue")}
             </Button>
-        </div>
+        </ActionLine>
     );
 
     if (inChapter) {
