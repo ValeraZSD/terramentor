@@ -365,7 +365,7 @@ console.log('\n--- the toolbar: Fix and Save in the row, Code and Copy under "Mo
     check('Copy from the menu copies the code and says so to a screen reader',
         globalThis.__copied[0] === SPEC && window.document.querySelector('[data-announcer]')?.textContent === 'Copied!',
         `${JSON.stringify(globalThis.__copied)} | ${window.document.querySelector('[data-announcer]')?.textContent}`);
-    check('…and on the card, in words', /Copied!/.test(text()) && !!more(), text());
+    check('…and on the card, in words', button(/^Fix$/).parentElement.previousElementSibling.textContent === 'Copied!' && !!more(), text());
     m.unmount();
 }
 

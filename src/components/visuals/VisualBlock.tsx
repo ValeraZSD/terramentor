@@ -1241,7 +1241,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     {copied
                         ? <><Check size={14} className="text-success" aria-hidden="true" /><span className={cx(!nameShown && 'sr-only')}>{tr("Copied!")}</span></>
                         : <span className={cx(!nameShown && 'sr-only')}>{label}</span>}
-                    {status === 'pending' && <Loader2 size={12} className="animate-spin" />}
+                    {status === 'pending' && !copied && <Loader2 size={12} className="animate-spin" />}
                 </span>
                 <div className="flex items-center shrink-0 -me-2.5">
                     {/* SAME BUTTON, FIRST IN THE ROW, EVERY VISUAL.
