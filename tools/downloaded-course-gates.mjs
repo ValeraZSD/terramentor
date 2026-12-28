@@ -246,7 +246,7 @@ const browser = await startTabs(exe, join(scratch, 'profile'));
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
 /** `alone`: its phone has to hold every course being studied, so it is played in a library of its own. */
-const scenario = (title, run, alone) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run, alone }); };
+const scenario = (title, run, alone) => { if (!only || (args.includes('--alone') ? title.toLowerCase() === only : title.toLowerCase().includes(only))) scenarios.push({ title, run, alone }); };
 
 async function play({ title, run }) {
     const lines = [], tabs = [], ways = [], ends = [], ratings = [];
@@ -3096,7 +3096,7 @@ const ABSENT = ['Not downloaded', 'Download'], WAITS = ['Waiting its turn', 'Sto
 /** What is said when one is stopped by hand. */
 const stoppedSay = (d) => `Download stopped. “\u2068${d.name}\u2069” won't be downloaded automatically.`;
 /** How long one that is to stay away gets to come after all. */
-const IN_VAIN_MS = 2_500;
+const IN_VAIN_MS = 4_000;
 /** What a window of the app there is asked, and told. */
 const atHome = (p) => Object.assign(p, {
     set: (word, on = true) => p.tab.run((key, on) => { if (on) localStorage.setItem(key, ''); else localStorage.removeItem(key); }, `suite.${word}`, on),
@@ -3602,11 +3602,11 @@ scenario('an answer given while the courses come by themselves', async (c) => {
 /** One that needs a library to itself: this suite again, for it alone. */
 const elsewhere = ({ title }) => new Promise((ok) => {
     let said = '';
-    const run = spawn(process.execPath, [fileURLToPath(import.meta.url), '--only', title, '--browser', exe, ...(verbose ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
-    run.stdout.on('data', (text) => { said += text; });
-    run.once('close', () => {
+    const run = spawn(process.execPath, [fileURLToPath(import.meta.url), '--alone', '--only', title, '--browser', exe, ...(verbose ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    run.stdout.setEncoding('utf8').on('data', (text) => { said += text; });
+    run.once('close', (code) => {
         const [, all, once, , good, bad] = /\nAnswers given: (\d+)\. Held by the server exactly once: (\d+)\.\n(PASS|FAIL): (\d+) passed, (\d+) failed\s*$/.exec(said) ?? [0, 0, 0, '', 0, 1];
-        given += +all; heldOnce += +once; pass += +good; fail += +bad;
+        given += +all; heldOnce += +once; pass += +good; fail += +bad || (code || !+good ? 1 : 0);
         ok(console.log(+good ? said.slice(0, said.lastIndexOf('\nAnswers given')).trimEnd() : `\n--- ${title} ---\n${said}\n  FAIL  it did not end by itself`));
     });
 });
