@@ -1001,6 +1001,13 @@ for (const [what, save] of [['a new connection', () => conns.addConnection({ kin
 }
 check('a failure names the address without a key typed into it', ai.tagAIError(new Error('x'), { endpoint: 'http://me:hunter2@host.test:81/v1?api_key=sk-1#a' }).endpoint === 'http://host.test:81/v1'
     && ai.tagAIError(new Error('x'), { endpoint: 'https://host.test/v1' }).endpoint === 'https://host.test/v1');
+{
+    const no = createServer((_req, res) => { res.writeHead(404); res.end('nothing here'); });
+    const at = `http://127.0.0.1:${await listen(no)}/v1`;
+    const said = await ai.listModelsFor({ provider: 'openai', baseUrl: `${at}?api_key=sk-typed-here`, apiKey: '' }).then(() => null, e => e);
+    no.close();
+    check('...nor does its message', !!said && said.message.includes(at) && !said.message.includes('sk-typed-here'), String(said?.message));
+}
 check('an unknown region is refused, not guessed', threw?.status === 400 && /region/i.test(threw?.message || ''), String(threw?.message));
 const tryDo = (fn) => { try { return fn(); } catch (e) { return e; } };
 const zaiId = tryDo(() => conns.addConnection({ kind: 'zai', region: 'china', apiKey: 'zai-key-1111', model: 'typed-model' }));

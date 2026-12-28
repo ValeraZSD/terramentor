@@ -773,8 +773,14 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     const started = talk.startTalk({ nodeId: 5 }); await settle();
     waiting('start')[0].res(state()); await started; await settle();
     ok('...and so does a refused stream', now().phase === 'idle' && micsOpen === 0, [now().phase, micsOpen]);
-    for (const c of waiting('end')) c.res(state({ state: 'ended' }));
-    await settle();
+    waiting('end')[0].rej(refused); await settle();
+    mock.timers.tick(120_000); await settle();
+    ok('...and a page that is signed out does not go on asking', waiting('end').length === 1, waiting('end').length);
+
+    await begin();
+    const first = talk.endTalk(), second = talk.endTalk(); await settle();
+    ok('ending twice asks the server once', waiting('end').length === 1, waiting('end').length);
+    waiting('end')[0].res(state({ state: 'ended' })); await first; await second; await settle();
 }
 {
     // The real store: every other file it imports is a stand-in that does nothing, under the names it asks for.

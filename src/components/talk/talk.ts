@@ -871,7 +871,8 @@ export async function resumeTalk(): Promise<void> {
 
 export async function endTalk(): Promise<void> {
     const r = run;
-    if (!r) return;
+    // Ending already: a sign-out the server had made before asks twice.
+    if (!r || r.held === 'end') return;
     // Nothing more is captured or played from the press on.
     r.held = 'end';
     const heard = playedMs(r);
@@ -907,7 +908,8 @@ async function endOnServer(id: string): Promise<void> {
             return;
         }
         catch (err) {
-            if ((err as { status?: number } | null)?.status === 404) {
+            // Signed out, the server ends the talk by itself once no page follows it.
+            if (isOver((err as { status?: number } | null)?.status)) {
                 set(s => ({ lost: s.lost.map(turn => (turn.talk === id && !turn.sure ? { ...turn, open: true } : turn)) }));
                 return;
             }
