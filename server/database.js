@@ -1399,6 +1399,22 @@ try {
   console.error('[Migration] lessons table (non-fatal):', e.message);
 }
 
+// A lesson text's rating (server/lessonRatings.js). `rating` NULL: taken back.
+// `lesson_id` is SET NULL, not CASCADE: a part keeps one earlier version, and
+// the rating of a text written over twice stays, with the model that wrote it.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lesson_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id INTEGER UNIQUE REFERENCES lessons(id) ON DELETE SET NULL,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    part_index INTEGER NOT NULL,
+    rating TEXT CHECK (rating IN ('good', 'not_good')),
+    generated_by TEXT,
+    rated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_lesson_ratings_node ON lesson_ratings(node_id);
+`);
+
 // Paper practice (work-it-on-paper exercises graded from a photo): one row per
 // submitted attempt. `image_hash` is in the vault's blob store (vaultStorage.js);
 // the PROCESSED image is kept, never the raw phone photo.

@@ -274,6 +274,38 @@ console.log('--- two copies change the same thing ---');
     check('...no copy holds a loop, every copy the same', [S.whole(d1), S.whole(d2), S.whole(w.master), await w.settle(), w.same()], [[], [], [], true, [0, 0]]);
     w.close();
 }
+{
+    // Ratings of a lesson part: each is named by the text it rates, and stays when that text goes.
+    const w = world();
+    const [d1, d2] = w.ds;
+    const site = w.master;
+    const { X } = course(d1);
+    let n = 0;
+    const tap = (c, text, rating) => (c.one('SELECT 1 FROM lesson_ratings WHERE uuid = ?', text)
+        ? c.run('UPDATE lesson_ratings SET rating = ?, rated_at = ? WHERE uuid = ?', rating, c.iso(), text)
+        : c.run('INSERT INTO lesson_ratings (lesson_id, node_id, part_index, rating, rated_at) VALUES (?, ?, ?, ?, ?)', idOf(c, 'lessons', text), idOf(c, 'nodes', X), n, rating, c.iso()));
+    for (const [what, steps, named, rating] of [
+        ['rated on two copies apart: one rating, the later one', [[d1, 'good'], [d2, 'not_good']], 1, 'not_good'],
+        ['changed before its text went elsewhere, sent after: it stands, naming no text', [[d1, 'not_good'], [d1, 'sent'], [d2, 'sent'], [d2, 'good'], [site, 'gone']], 0, 'good'],
+        ['a later first tap, made after the text went and sent after: it stands', [[d1, 'good'], [d1, 'sent'], [site, 'gone'], [d2, 'not_good']], 0, 'not_good'],
+        ['a later first tap, made before the text went and sent after: it stands', [[d1, 'good'], [d1, 'sent'], [d2, 'not_good'], [site, 'gone']], 0, 'not_good'],
+        ['changed on a desktop before it was sent, after another copy\'s tap: the change stands', [[d1, 'not_good'], [d2, 'not_good'], [d1, 'good'], [d2, 'sent']], 1, 'good'],
+        ['changed on the site before it was sent, after another copy\'s tap: the change stands', [[site, 'not_good'], [d2, 'not_good'], [site, 'good'], [d2, 'sent']], 1, 'good'],
+    ]) {
+        d1.stamp(() => d1.run('INSERT INTO lessons (node_id, part_index, content, created_at) VALUES (?, ?, ?, ?)', idOf(d1, 'nodes', X), ++n, `Text ${n}`, d1.iso()));
+        await w.settle();
+        const text = uuidOf(d1, 'lessons', 'part_index = ?', n);
+        for (const [c, step] of steps) {
+            if (step === 'sent') { await w.sync(c); continue; }
+            w.later();
+            c.stamp(() => (step === 'gone' ? c.run('DELETE FROM lessons WHERE uuid = ?', text) : tap(c, text, step)));
+        }
+        await w.settle();
+        check(`a lesson part ${what}`, [site, d1, d2].map(c => c.all('SELECT lesson_id IS NOT NULL AS named, rating FROM lesson_ratings WHERE uuid = ?', text)), Array(3).fill([{ named, rating }]));
+    }
+    check('...and the word that gave way is no version to offer back', [site, d1, d2].map(c => kept(c).filter(k => k.tbl === 'lesson_ratings').length), [0, 0, 0]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- deletes ---');
