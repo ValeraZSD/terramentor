@@ -17,6 +17,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
+import { endTalk } from './components/talk/talk';
 import { isolate } from './utils/direction';
 import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
@@ -2229,6 +2230,9 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     logout: async () => {
+        // While this device may still say so; its microphone is off at once, and a server that
+        // does not answer holds the sign-out up for two seconds at most.
+        await Promise.race([endTalk(), new Promise(res => setTimeout(res, 2000))]);
         try { await api.logout(); } catch { /* best effort */ }
         closeCourses(true);
         void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
@@ -2239,7 +2243,10 @@ export const useStore = create<AppState>((set, get) => ({
     // Called when a protected request returns 401 mid-session (session expired or
     // the gate was switched on elsewhere) — flip to the locked screen.
     lockApp: () => {
-        if (get().authenticated) set({ authenticated: false, authEnabled: true });
+        if (!get().authenticated) return;
+        set({ authenticated: false, authEnabled: true });
+        // The lock screen has no End button.
+        void endTalk();
     },
 
     setAccentColor: async (hex) => {
