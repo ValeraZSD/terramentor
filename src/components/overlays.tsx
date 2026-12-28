@@ -27,9 +27,12 @@ type Assistant = typeof import('./AssistantDrawer')['default'];
 type Mastery = typeof import('./MasteryGateModal')['default'];
 type Placement = typeof import('./PlacementModal')['default'];
 type Anki = typeof import('./AnkiImportModal')['default'];
+/** A run through a topic's cards. */
+type CardsRun = typeof import('./feed/CardsOverPage')['default'];
+/** The preview of a course's update. */
+type CourseUpdate = ComponentType<{ open: boolean; onClose: () => void }>;
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
-type CourseUpdate = ComponentType<{ open: boolean; onClose: () => void }>;
 type TaskDetail = typeof import('./TaskDetailModal')['default'];
 
 /** The panel once KaTeX's faces are here too, so a formula in it does not change
@@ -44,9 +47,10 @@ const assistant = onDemand<Assistant>(() => withFonts(import('./AssistantDrawer'
 const mastery = onDemand<Mastery>(() => withFonts(import('./MasteryGateModal')));
 const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')));
 const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
+const cardsRun = onDemand<CardsRun>(() => withFonts(import('./feed/CardsOverPage')));
+const courseUpdate = onDemand<CourseUpdate>(async () => (await import('./CourseUpdateModal')).default);
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
-const courseUpdate = onDemand<CourseUpdate>(async () => (await import('./CourseUpdateModal')).default);
 const taskDetail = onDemand<TaskDetail>(() => import('./TaskDetailModal').then(m => m.default));
 
 /**
@@ -86,10 +90,7 @@ function AssistantOnItsWay({ docked, width, onClose }: ComponentProps<Assistant>
 export const AssistantDrawer = overlay<ComponentProps<Assistant>>(assistant, p => ({ open: p.open, close: p.onClose }), p => <AssistantOnItsWay {...p} />);
 export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
-export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
-export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
-export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
-
+export const CardsOverPage = overlay<ComponentProps<CardsRun>>(cardsRun, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 const CourseUpdateOverPage = overlay(courseUpdate, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 /** Opened by the import doors through the store, so it is asked for there too. */
 export function CourseUpdateModal() {
@@ -97,6 +98,9 @@ export function CourseUpdateModal() {
     const close = useStore(s => s.closeCourseUpdate);
     return <CourseUpdateOverPage open={open} onClose={close} />;
 }
+export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 /** Waits for a selection, not a press: nobody is kept waiting, so nothing is
  *  said when it is late. A first selection made before its code asks for it. */
@@ -116,11 +120,16 @@ export function SelectionExplain() {
     return Loaded ? <Loaded /> : null;
 }
 
+/** What a course page opens, fetched after the rest: the page asks for it later. */
+export async function preloadCourseOverlays(): Promise<void> {
+    await Promise.all([cardsRun, courseUpdate].map(o => o.preload()));
+}
+
 /**
  * Fetch it all ahead of need, the stream's cards first: they are what a new
  * course shows. A failure is left to the opening that needs it.
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki, courseUpdate, taskDetail, taskFailure].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, anki, taskDetail, taskFailure].map(o => o.preload()));
 }

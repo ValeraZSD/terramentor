@@ -264,6 +264,9 @@ function cellToString(v) {
     return String(v);
 }
 
+/** A bar inside a cell, told from the bars between cells by its no-break spaces. */
+const ownBar = (s) => s.replace(/\s\|(?=\s|$)/g, '\u00A0|').replace(/\|\s/g, '|\u00A0');
+
 async function extractXlsx(buffer) {
     const ExcelJS = await parser('ExcelJS');
     const wb = new ExcelJS.Workbook();
@@ -277,7 +280,8 @@ async function extractXlsx(buffer) {
             const values = Array.isArray(row.values) ? row.values.slice(1) : [];
             // A line break inside a cell would cut the row in two, its other values under the wrong headings.
             const cells = values.map(cellToString)
-                .map(s => (/[\r\n]/.test(s) ? s.split(/[\r\n]+/).map(x => x.trim()).filter(Boolean).join(' ') : s));
+                .map(s => (/[\r\n]/.test(s) ? s.split(/[\r\n]+/).map(x => x.trim()).filter(Boolean).join(' ') : s))
+                .map(ownBar);
             if (cells.some((c) => c.trim() !== '')) parts.push(cells.join(' | '));
         });
         parts.push('');
@@ -297,7 +301,7 @@ function docxTable(table) {
     const rows = (table.children || []).map(row => {
         if (row.type !== 'tableRow') return { text: docxText(row) };
         const cells = (row.children || []).filter(c => c.type === 'tableCell').map(c => {
-            const text = docxText(c), said = text.trim().replace(/\s+/g, ' ');
+            const text = docxText(c), said = ownBar(text.trim().replace(/\s+/g, ' '));
             return { c, text, said, long: said.length > DOCX_CELL_MAX || (c.children || []).some(x => x.type === 'table') };
         });
         const line = [];

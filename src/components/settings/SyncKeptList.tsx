@@ -26,6 +26,8 @@ const TABLE_ICON: Record<string, LucideIcon> = {
 };
 /** Where the note says to copy the text, a Copy stands where others have Restore. */
 const COPIED_BY_HAND: (SyncRestoreState | undefined)[] = ['no_place', 'by_hand'];
+/** Restore can bring the item back, now or once what it waits for is over. */
+const COMES_BACK: (SyncRestoreState | undefined)[] = ['ready', 'topic_first', 'clock', 'deleted'];
 /** A kept field under the name its editor gives it (server/syncDriver.js `WRITTEN_COLUMNS`). */
 const FIELD_WORD: Record<string, string> = {
     // A card's two sides as its editor names them: "Back" is the word of a Back button in most languages.
@@ -125,12 +127,11 @@ export default function SyncKeptList({ active, press, count, changes, locale, pr
     const dismiss = async (item: SyncKeptItem, place: number) => {
         // Asked wherever text goes, also where the course has it as well: that was
         // true when the list was read, and this may be the only copy by now.
-        if (item.fields.length > 0 && !(await showConfirm({
-            title: t("Delete the kept text?"),
-            message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }),
-            confirmLabel: t("Delete"),
-            variant: 'danger',
-        }))) return;
+        // A card of pictures and sounds has no text, and goes for good all the same.
+        const ask = item.fields.length > 0
+            ? { title: t("Delete the kept text?"), message: t("“{{title}}” leaves this list, and its kept text cannot be brought back. Your courses stay as they are.", { title: nameOf(item, t) }) }
+            : item.table === 'flashcards' && COMES_BACK.includes(item.restore) ? { title: t("Delete this card?"), message: t("This cannot be undone.") } : null;
+        if (ask && !(await showConfirm({ ...ask, confirmLabel: t("Delete"), variant: 'danger' }))) return;
         const key = keyOf(item);
         pressed.current = true;
         setGone(s => new Set(s).add(key));

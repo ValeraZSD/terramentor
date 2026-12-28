@@ -53,10 +53,11 @@ for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'N
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // The device: a finger and no mouse (no query matches), or `desktop`, a mouse and keys.
 // `narrow`: a window under 640px, whatever the pointer.
-let desktop = false, narrow = false;
+// `sideways`: a phone on its side.
+let desktop = false, narrow = false, sideways = false;
 const onMedia = new Set();
 window.matchMedia = window.matchMedia || (q => ({ 
-    get matches() { return (desktop && /pointer: fine/.test(q)) || (narrow && q === 'not all and (min-width: 640px)'); },
+    get matches() { return (desktop && /pointer: fine/.test(q)) || (narrow && q === 'not all and (min-width: 640px)') || (sideways && q === '(max-height: 30rem)'); },
     media: q, addEventListener(_, f) { onMedia.add(f); }, removeEventListener(_, f) { onMedia.delete(f); }, addListener() { }, removeListener() { },
 }));
 globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
@@ -229,6 +230,15 @@ console.log('\n--- FlashcardView: a refused rating stays on the card ---');
     check('rated again and taken: sent once more, and the session moves on', ratingCalls().length === 2 && text(doc.body).includes('Question 2'),
         `${ratingCalls().length} calls`);
     check('and only now offers its undo', !!undoButton(doc));
+    // A new card rated Good comes round again too, so the number is no count of mistakes.
+    const again = [...doc.querySelectorAll('span[title]')].find(e => /will come round again/.test(e.title));
+    check('the card that comes round again is said in words, in no rating\'s colour', /1 coming back/.test(again?.textContent ?? '') && !/red|danger/.test(again.className), again?.outerHTML ?? 'nothing');
+    // With every card met, "3 of 3" would stand still for all the answers still to give.
+    for (let i = 0; i < 2; i++) { await key(' '); await key('3'); }
+    check('every card met: it says how many are left, and no place that stands still', text(doc.body).includes('3 cards left') && !/\d of 3|coming back/.test(text(doc.body)), text(doc.body).slice(0, 120));
+    await key(' ');
+    await key('4');
+    check('…one fewer once a card is done with', text(doc.body).includes('2 cards left'), text(doc.body).slice(0, 120));
     m.unmount();
 }
 
@@ -269,6 +279,20 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     await click(button(doc.body, 'Study again'));
     for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
     check('Study again takes the list as it is now and counts all of it', text(doc.body).includes('You reviewed all 3 flashcards'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
+console.log('\n--- FlashcardView: every card deleted on the way ---');
+{
+    await reset();
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    for (let i = 0; i < 3; i++) {
+        await click(button(doc.body, 'Edit this card'));
+        await click(doc.querySelector('button[aria-label="Delete this card"]'));
+        await flush();
+    }
+    check('the run is over, and offers no other of no cards', text(doc.body).includes('Session complete') && !button(doc.body, 'Study again') && !!button(doc.body, 'Done'), text(doc.body).slice(0, 160));
     m.unmount();
 }
 
@@ -717,6 +741,69 @@ const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).include
     check('Escape goes back to the finish screen, and the keyboard to what opened the list', !doc.querySelector('[role="dialog"]') && text(doc.body).includes('Session complete') && doc.activeElement?.dataset.lists === doors[0], doc.activeElement?.outerHTML.slice(0, 80));
     m.unmount();
 }
+
+console.log('\n--- GlobalFlashcardReview: the missed cards, practised twice ---');
+{
+    // The clock stands still: only what the first run left tells the two apart.
+    const RealDate = globalThis.Date, instant = Date.parse('2026-12-01T09:00:00.000Z');
+    globalThis.Date = class PinnedDate extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [instant])); }
+        static now() { return instant; }
+    };
+    await reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    await rate('1');
+    await finish(doc);
+    const again = async () => {
+        await click(button(doc.body, 'Practise the 1 card you missed'));
+        await rate('1');
+        const sent = ratingCalls().at(-1).data;
+        await key('Escape');
+        return sent;
+    };
+    const first = await again(), second = await again();
+    check('a second run goes on from what the first one left', second.stability < first.stability, JSON.stringify([first, second]));
+    m.unmount();
+    globalThis.Date = RealDate;
+}
+
+console.log('\n--- FlashcardView: a topic\'s run ends on the same lists ---');
+{
+    await reset();
+    respond = saved;
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    const over = () => text(doc.body).includes('You reviewed all');
+    const toTheEnd = async () => { for (let i = 0; i < 6 && !over(); i++) await rate('4'); };
+    await rate('1'); await rate('4');
+    await click(undoButton(doc));
+    // On screen with its answer open. All three end on Easy: Hard brings a new card back too.
+    await key('2'); await toTheEnd();
+    const counts = answersOn(doc);
+    check('each answer is counted once a card, without the one taken back', JSON.stringify(counts) === '{"Again":1,"Hard":1,"Easy":3}', JSON.stringify(counts));
+    await openList(doc, 'again');
+    const missed = listRows(doc);
+    check('the missed card is listed with every answer it got', missed.length === 1 && missed[0].front === 'Question 1' && missed[0].answers.includes('Again') && missed[0].answers.includes('Easy'), JSON.stringify(missed.map(r => [r.front, r.answers])));
+    await key('Escape');
+    // The run after a miss is the missed cards alone, and keeps the dates they have now.
+    const sent = calls.length;
+    await click(button(doc.body, 'Practise the 1 card you missed'));
+    check('the missed cards go once more on their own', text(doc.body).includes('Question 1') && text(doc.body).includes('1 of 1'), text(doc.body).slice(0, 120));
+    await toTheEnd();
+    check('…and a card known then keeps its date: nothing is sent', JSON.stringify(answersOn(doc)) === '{"Knew it":1}' && calls.length === sent, JSON.stringify([answersOn(doc), calls.length - sent]));
+    check('…with nothing missed, the way on is the whole run again', !button(doc.body, 'Practise the 1 card you missed') && !!button(doc.body, 'Study again'));
+    await click(button(doc.body, 'Study again'));
+    await click(button(doc.body, 'Edit this card'));
+    await click(doc.querySelector('button[aria-label="Delete this card"]'));
+    await flush();
+    await toTheEnd();
+    const again = answersOn(doc);
+    check('a second run counts only itself, in its own words, without the card deleted in it', JSON.stringify(again) === '{"Knew it":2}', JSON.stringify(again));
+    m.unmount();
+}
 {
     // Pictures and sounds: both sides on screen at once, and several cards of them.
     await reset();
@@ -1105,6 +1192,43 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     check('a card answered, then deleted: the session is complete, not "No cards due"', text(doc.body).includes('Session complete') && !text(doc.body).includes('No cards due'), text(doc.body).slice(0, 160));
     m.unmount();
 }
+for (const kind of ['view', 'global']) {
+    await reset();
+    respond = saved;
+    desktop = true;
+    const m = globalThis.__mount(kind, mkCards().slice(0, 2));
+    await flush();
+    const doc = window.document;
+    const edit = async () => {
+        const opener = button(doc.body, 'Edit');
+        opener.focus();
+        await click(opener);
+        await click(button(doc.querySelector('[role="dialog"][aria-modal="true"]:last-of-type') ?? doc.body, 'Cancel'));
+        await flush();
+    };
+    /** Space where the focus is, as a keyboard sends it. */
+    const space = async () => { await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); }); await flush(); };
+    await edit();
+    check(`${kind}: with a keyboard, closing the editor goes on from Reveal answer`, doc.activeElement === button(doc.body, 'Reveal answer'), doc.activeElement?.outerHTML.slice(0, 90));
+    await click(doc.activeElement);
+    await edit();
+    check(`${kind}: …and from the ratings once the answer shows`, doc.activeElement?.getAttribute('role') === 'group', doc.activeElement?.outerHTML.slice(0, 90));
+    await space();
+    check(`${kind}: …where Space turns the card and opens no editor`, !!button(doc.body, 'Reveal answer') && !button(doc.body, 'Cancel'));
+    m.unmount();
+    desktop = false;
+}
+{
+    await reset();
+    for (sideways of [false, true]) {
+        const m = globalThis.__mount('view', mkCards());
+        await flush();
+        const doc = window.document, edits = $$(doc.body, 'button').filter(b => text(b).trim() === 'Edit this card');
+        check(`Edit can be reached, once, on a phone ${sideways ? 'on its side' : 'held upright'}`, edits.length === 1, edits.length);
+        m.unmount();
+    }
+    sideways = false;
+}
 
 // Last: from here on what waits is sent, once the server says which version it is.
 globalThis.__api.getBuild = async () => ({ buildId: 'gate', answerTimes: 2 });
@@ -1267,9 +1391,9 @@ for (const how of ['loads', 'fails']) {
     check(`heard while the next round ${how}: that round starts at its first card, whole`, text(doc.body).includes('Question 4') && !text(doc.body).includes('deleted'), text(doc.body).slice(0, 200));
     m.unmount();
 }
-{
+for (const kind of ['view', 'global']) {
     await reset();
-    const m = globalThis.__mount('global', mkCards());
+    const m = globalThis.__mount(kind, mkCards());
     await flush();
     const doc = window.document;
     respond = offline;
@@ -1279,15 +1403,15 @@ for (const how of ['loads', 'fails']) {
     check('fixture: three answers', counts(doc) === '{"Easy":3}', counts(doc));
     respond = goneFirst(saved);
     await sendAll();
-    check('the answers in the summary are those that count', text(doc.body).includes('You reviewed 2 flashcards') && counts(doc) === '{"Easy":2}', `${counts(doc)} ${text(doc.body).slice(0, 200)}`);
+    check(`${kind}: the answers in the summary are those that count`, /You reviewed (all )?2 flashcards/.test(text(doc.body)) && counts(doc) === '{"Easy":2}', `${counts(doc)} ${text(doc.body).slice(0, 200)}`);
     const all = await listed(doc);
     check('…and the list behind the count holds those cards only', JSON.stringify(all) === '{"Question 2":"Easy","Question 3":"Easy"}', JSON.stringify(all));
     m.unmount();
 }
-{
+for (const kind of ['view', 'global']) {
     // The only card under its answer, and its list is being read.
     await reset();
-    const m = globalThis.__mount('global', mkCards());
+    const m = globalThis.__mount(kind, mkCards());
     await flush();
     const doc = window.document;
     respond = offline;
@@ -1298,15 +1422,15 @@ for (const how of ['loads', 'fails']) {
     await openList(doc, 'easy');
     respond = goneFirst(saved);
     await sendAll();
-    check('a card heard to be deleted stays in the list that is open', listRows(doc).map(r => r.front).join() === 'Question 1', text(doc.querySelector('[role="dialog"]') ?? doc.body).slice(0, 200));
+    check(`${kind}: a card heard to be deleted stays in the list that is open`, listRows(doc).map(r => r.front).join() === 'Question 1', text(doc.querySelector('[role="dialog"]') ?? doc.body).slice(0, 200));
     await key('Escape');
     await flush();
     check('…and leaves the counts once it is closed', counts(doc) === '{"Good":2}' && !doc.querySelector('[role="dialog"]'), counts(doc));
     m.unmount();
 }
-{
+for (const kind of ['view', 'global']) {
     await reset();
-    const m = globalThis.__mount('global', mkCards());
+    const m = globalThis.__mount(kind, mkCards());
     await flush();
     const doc = window.document;
     respond = saved;
@@ -1315,7 +1439,7 @@ for (const how of ['loads', 'fails']) {
     await key('z');
     respond = saved;
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
-    check('a card found deleted by its undo takes its answer along', text(doc.body).includes('You reviewed 2 flashcards') && counts(doc) === '{"Easy":2}', `${counts(doc)} ${text(doc.body).slice(0, 200)}`);
+    check(`${kind}: a card found deleted by its undo takes its answer along`, /You reviewed (all )?2 flashcards/.test(text(doc.body)) && counts(doc) === '{"Easy":2}', `${counts(doc)} ${text(doc.body).slice(0, 200)}`);
     m.unmount();
 }
 {

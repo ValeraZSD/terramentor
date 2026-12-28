@@ -10,6 +10,7 @@ import { Button } from '../ui/Button';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Radio from '../ui/Radio';
 import SegmentedControl from '../ui/SegmentedControl';
+import { useSaidInView } from './StepBar';
 import ModelPicker from '../ModelPicker';
 import { DEFAULT_OLLAMA_URL } from '../settings/aiDefaults';
 import PrivacyNote from './PrivacyNote';
@@ -62,6 +63,7 @@ export default function ConnectModel({ onStatus }: {
     const [model, setModel] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const said = useSaidInView<HTMLParagraphElement>(error);
 
     // The "key" card's fields.
     const [baseUrl, setBaseUrl] = useState(OPENROUTER_URL);
@@ -168,6 +170,7 @@ export default function ConnectModel({ onStatus }: {
 
     const chooseModel = (id: string) => {
         setModel(id);
+        setError(null);
         const key = status?.provider === 'ollama' ? 'ai_model' : 'ai_openai_model';
         api.setSetting(key, id).catch(e => setError(failureText(e, t("Could not save the model"))));
     };
@@ -325,7 +328,7 @@ export default function ConnectModel({ onStatus }: {
             )}
 
             {error && (
-                <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
+                <p ref={said} role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
             )}
 
             {ready && (

@@ -96,6 +96,8 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
         // ...and whether one started now would be let through (a spent allowance, a main model that is down).
         coursesNow: jobOpen('courses', health),
+        // A word list is written by the Questions job, made only where a main model is chosen (assistantEdits.js).
+        wordsNow: !!settings.model && jobOpen('questions', health),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
         // Every model held back for now: said here, before the learner starts something it would refuse.

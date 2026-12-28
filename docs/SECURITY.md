@@ -144,6 +144,8 @@ other limits.
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
+    Also when you press **Search** for a picture to make cards from, described under "Pictures
+    found for covered cards".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -751,6 +753,9 @@ other limits.
   (`server/isolatedProcess.js`), so other imports and Office text extraction wait for it. A
   reader ends itself if the app stops first, which matters on Linux and macOS,
   where a child process outlives its parent (`tools/anki-gates.mjs`).
+  A picture's masks can be SVG files. They are read as data and never drawn, with limits on
+  their size, elements and outline points, for one file and for a deck
+  (`server/ankiCovers.js`, `tools/anki-covers-gates.mjs`).
   Archive entry names are never used as filesystem paths — media files and vault originals are
   stored under the SHA-256 of their own bytes.
 
@@ -987,7 +992,7 @@ Docker and git installs are shown the command to run instead (see below).
   and then, by HTTP Range requests, only
   the files that changed, from the release's zip on `github.com/<owner>/<repo>/releases/download/`
   (GitHub redirects the bytes to its file host). Between two releases that is typically a few
-  megabytes of a ~120 MB zip. A server that refuses ranges gets the whole zip instead, resumed
+  megabytes of a ~160 MB zip. A server that refuses ranges gets the whole zip instead, resumed
   after a cut. The `User-Agent` names the app and its version, as for the check.
 - **Each press asks again first.** "Download" and "Restart to update" each repeat the check
   above once (the same single GET, at most one a minute however often it is pressed), so the
@@ -1394,6 +1399,32 @@ The assistant can show a real photo in an answer when the look of something is t
   it only when you ask for a part to be shown. The marks belong to
   the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
+## Pictures found for covered cards
+
+Cards can hide the parts of a picture and ask for them. The picture is your own file, or one you
+look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
+
+- **Only when you press Search.** The field starts with the topic's title; nothing is sent before
+  the press. The searches made are shown over the results.
+- **With a model connected, it words the search** (`server/pictureSearches.js`). Your words and the
+  course, section and topic titles go to the model you connected, which answers with up to three
+  short English searches. Without one, or when it does not answer in 20 seconds, your own words are
+  searched for, once with "diagram" behind them. No model picks a picture.
+- **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. For each
+  search the same address is asked up to three times: for files named after the words, then the
+  names once more, less strictly, then the full search, and no more once enough fit. When the
+  archive is too busy to answer, the start of a file's name is looked up instead, and the search is
+  asked again only when that finds nothing. The pictures shown, at most 12, are fetched one at a
+  time without the pause a course's photos keep.
+- **What it sends.** Those searches, with the archive's search operators taken out, at most 120
+  characters each, and your IP, as a browser would. The labels on each picture are counted on
+  this computer.
+- **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
+  itself. One you make cards of is stored in the library with its author, licence and source page,
+  each checked again when the cards are saved: a picture that is not free, or names no author where
+  its licence asks for one, makes no card.
+
 ## Talk with the tutor
 
 A Labs feature: a spoken conversation about one topic of a course, in the assistant
@@ -1756,6 +1787,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
+   words in the field only.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks

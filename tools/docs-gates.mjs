@@ -93,6 +93,9 @@ function interfacePaths(markdown) {
             if (LABELS.has(words)) first = words;
         }
         if (!first) continue;
+        // "Open Settings → …" is an instruction and a path, though a button is called "Open Settings" too.
+        const place = first.replace(/^(Open|Press|Pick) /, '');
+        if (LABELS.has(place)) first = place;
         const steps = [first];
         let rest = text.slice(m.index + 3);
         for (;;) {

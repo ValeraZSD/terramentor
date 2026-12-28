@@ -45,7 +45,7 @@ const AHEAD_DAYS = 14;
  */
 export default function CardsPanel({
     projectId, showStages = false, studyNow = false, stageNodeId = null, todayOnly = false, compact = false,
-    reloadKey, onSessionEnd,
+    reloadKey, onSessionEnd, onDeck,
 }: {
     projectId: number;
     /**
@@ -79,6 +79,8 @@ export default function CardsPanel({
     todayOnly?: boolean;
     /** A session closed: the counts behind pace and progress have moved. */
     onSessionEnd?: () => void;
+    /** The deck as just read, for a page that prints its counts too. */
+    onDeck?: (deck: DeckData) => void;
 }) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -99,6 +101,9 @@ export default function CardsPanel({
     const [retentionReturn, setRetentionReturn] = useState(false);
     useEffect(() => { if (retentionReturn) setRetentionReturn(false); }, [retentionReturn]);
     const [limitDraft, setLimitDraft] = useState('20');
+    // A read that lands while the number is being typed leaves it alone.
+    const typingLimit = useRef(false);
+    typingLimit.current = editingLimit;
     const autoStarted = useRef(false);
     // Loads can overlap (a session ends while the page around it refreshes):
     // only the newest request may write, or an older count lands last.
@@ -112,15 +117,19 @@ export default function CardsPanel({
             const data = await api.getDeck(projectId);
             if (seq !== loadSeq.current) return;
             setDeck(data);
-            setLimitDraft(String(data.newPerDay));
+            onDeck?.(data);
+            if (!typingLimit.current) setLimitDraft(String(data.newPerDay));
         } catch (e: any) {
-            if (seq === loadSeq.current) addToast('error', t("Couldn't load these cards"), e.message);
+            // Read again in the background and the deck is gone: the page is
+            // leaving it (Workspace), and an error over it would be noise.
+            if (seq === loadSeq.current && !(opts.silent && e.status === 404)) addToast('error', t("Couldn't load these cards"), e.message);
         } finally {
             if (seq === loadSeq.current) setLoading(false);
         }
-    }, [projectId, addToast]);
+    }, [projectId, addToast, onDeck]);
 
-    useEffect(() => { void load(); }, [load]);
+    // Left, or turned to another deck: an answer still out belongs to neither.
+    useEffect(() => { void load(); return () => { loadSeq.current++; }; }, [load]);
     // The page around the panel saw the cards change (its own count of them
     // moved: a bulk generation, another device, the Refresh button finding
     // new work): recount quietly. The first value is the mount's own load.
@@ -132,10 +141,11 @@ export default function CardsPanel({
     }, [reloadKey, load]);
     // This deck's card tasks starting or ending (a word-list run, one a model
     // connection started): read the deck again, so its waiting line and Continue
-    // show once the run stops, and the line hides while one runs.
+    // show once the run stops, and the line hides while one runs. Its percent
+    // moves with each batch of cards written: a deck fills as it is read.
     const deckTasks = useStore(s => s.aiTasks
         .filter(task => task.kind === 'flashcards' && task.projectId === projectId)
-        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? 'on' : 'off'}`)
+        .map(task => `${task.id}:${task.status === 'queued' || task.status === 'running' ? `on${task.progress?.percent ?? ''}` : 'off'}`)
         .join(','));
     const seenDeckTasks = useRef(deckTasks);
     useEffect(() => {
@@ -307,6 +317,19 @@ export default function CardsPanel({
         );
     }
 
+    // Not one card yet: "Done for today" and a forecast of nothing would be
+    // untrue. What the deck waits for is the page.
+    if (deck.totals.cards === 0) {
+        const running = !!deck.wordList?.running;
+        return (
+            <DashboardSection icon={Layers} title={running ? t("Making the deck…") : t("No cards yet")}>
+                {deck.wordList && (
+                    <WordListWaiting place="alone" projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
+                )}
+            </DashboardSection>
+        );
+    }
+
     return (
         <>
             {sessionView}
@@ -332,6 +355,11 @@ export default function CardsPanel({
                         }}
                     />
                 </ContentLang>
+            )}
+
+            {/* ---- words with no card yet: above the cards there are ---- */}
+            {!todayOnly && deck.wordList && deck.wordList.words > 0 && (
+                <WordListWaiting place="top" projectId={projectId} status={deck.wordList} cards={deck.totals.cards} onStarted={() => void load({ silent: true })} />
             )}
 
             {/* ---- today: the one thing to do ------------------------ */}
@@ -392,7 +420,7 @@ export default function CardsPanel({
                 )}
             >
                 <DeckBar totals={deck.totals} matureDays={deck.matureDays} />
-                {deck.wordList && (
+                {deck.wordList && deck.wordList.words === 0 && (
                     <WordListWaiting projectId={projectId} status={deck.wordList} onStarted={() => void load({ silent: true })} />
                 )}
                 {deck.reviewed > 0 && (
