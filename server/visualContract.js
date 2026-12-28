@@ -30,7 +30,7 @@ THE STAGE
     import katex from 'katex';                 // its stylesheet is loaded
     import Matter from 'matter-js';            // 2D rigid bodies
     import { countries, land, borders } from 'world';   // the real world map as GeoJSON for d3.geoPath: 241 countries with properties.name, the land, the lines between countries
-- The app is around you: --w-bg, --w-fg, --w-muted, --w-border, --w-accent are its colours, and html has class "dark" when it is dark. They change while the page is open: read them again on the window's "themechange" event wherever a script holds a colour. Sit naturally in the app, or bring a world of your own when the subject calls for one (deep space is dark on any page).
+- The app is around you: --w-bg, --w-fg, --w-muted, --w-border are its colours, --w-accent its accent as a fill (white reads on it, in the light and in the dark), --w-accent-fg the accent for words and thin lines, and html has class "dark" when it is dark. They change while the page is open: read them again on the window's "themechange" event wherever a script holds a colour. Sit naturally in the app, or bring a world of your own when the subject calls for one (deep space is dark on any page).
 
 WHAT MAKES IT GOOD
 - True. The physics, the anatomy, the history, the numbers and the handedness are right, computed and not faked; check your formula against a case you know. A sentence about the result is chosen by the numbers of that moment, so it is never false at another setting. This teaches people; a beautiful wrong picture is worse than none.

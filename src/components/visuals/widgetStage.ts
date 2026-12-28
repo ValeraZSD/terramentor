@@ -109,7 +109,7 @@ export const FRAME_ATTEMPTS_JS = `
  */
 export function stageThemeCss(p: VisualPalette, rootPx: number): string {
     const px = Number.isFinite(rootPx) && rootPx > 0 ? Math.round(rootPx * 100) / 100 : 16;
-    return `:root,:root:root{${widgetThemeVars(p)}color-scheme:${p.dark ? 'dark' : 'light'};}`
+    return `:root,:root:root{${widgetThemeVars(p)}--w-accent-fg:${p.accentFg};color-scheme:${p.dark ? 'dark' : 'light'};}`
         + `html{font-size:${px}px;background:var(--w-bg);}html,body{margin:0;padding:0;}`
         + 'body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--w-fg);}'
         + ':where(input[type=range],input[type=checkbox],input[type=radio],progress){accent-color:var(--w-accent);}';

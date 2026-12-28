@@ -150,7 +150,7 @@ async function inBrowser() {
             const w = new Worker(URL.createObjectURL(new Blob(['postMessage(6*7)']))); await new Promise((ok, no) => { w.onmessage = (e) => (e.data === 42 ? ok() : no(new Error('worker'))); w.onerror = () => no(new Error('worker')); });
             </script>`));
         check('every library, add-on, font, worker and store the brief promises is there', all.ok, all.error);
-        const theme = await run(doc(`<div id="d">x</div><script>const v=getComputedStyle(document.documentElement);if(!v.getPropertyValue('--w-accent').trim()||document.documentElement.classList.contains('dark'))throw new Error('theme '+v.getPropertyValue('--w-accent'));document.getElementById('d').style.height='90px'</script>`), 'quick');
+        const theme = await run(doc(`<div id="d">x</div><script>const v=getComputedStyle(document.documentElement);if(!v.getPropertyValue('--w-accent').trim()||!v.getPropertyValue('--w-accent-fg').trim()||document.documentElement.classList.contains('dark'))throw new Error('theme '+v.getPropertyValue('--w-accent'));document.getElementById('d').style.height='90px'</script>`), 'quick');
         check('the app\'s colours are there from the first line', theme.ok, theme.error);
 
         section('what the hidden run finds');
