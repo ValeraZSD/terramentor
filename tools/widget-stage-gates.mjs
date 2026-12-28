@@ -59,8 +59,7 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
-        if (page) /;import 'missing'/.test(page);
-        const page = \`
+        if (page) /;import 'missing'/.test(page); const page = \`
             import math from "./math.js"\`;
         </script><p>import tea from 'China'</p><!-- <script>import 'missing'</script> -->`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
