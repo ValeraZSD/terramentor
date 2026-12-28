@@ -358,7 +358,7 @@ function settle(key: string, status: 'complete' | 'cancelled' | 'error', failed:
     // A failure the task bar holds is said there, with its reason, until it is
     // dismissed: a toast beside it said the same two lines twice.
     if (status === 'error' && run.taskId) return;
-    if (status === 'complete') addToast('success', run.changes ? i18n.t("Course changed") : i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
+    if (status === 'complete') addToast('success', run.changes ? i18n.t("The new topics are ready") : i18n.t("Course \"{{newName}}\" created with AI!", { newName: run.name }));
     else if (status === 'cancelled') addToast('info', i18n.t("Creation stopped"), run.projectId ? i18n.t("Partial course saved.") : i18n.t("No course was created."));
     else addToast('error', i18n.t("“{{name}}” stopped before it was finished", { name: run.name }), run.failure ? failureReason(run.failure, i18n.t) : storedError(said ?? run));
 }

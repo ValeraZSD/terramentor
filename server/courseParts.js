@@ -53,7 +53,7 @@ const prep = statementCache();
  *     left_out: string | null, ai_generating: number, creation_finished: number | null, generated_by: string | null,
  *     content_language: string | null, learning_language: string | null }} ProjectRow */
 /** @typedef {{ removed: number[], deletedAt: Record<string, string>, skipped: number[], restored: number[], reopened: Record<string, string>,
- *     created: number[], leftOut: string, out: string[] }} After */
+ *     created: number[], leftOut: string, out: string[], parts: { added: string[], removed: string[] } }} After */
 /** @typedef {Awaited<ReturnType<typeof load>>} Course */
 const MAPS_KEPT = 40;
 /** @type {Map<number, { mark: string, map: any }>} */
@@ -205,6 +205,10 @@ function wrappers(src, doc) {
 
 export async function courseParts(/** @type {number} */ projectId) {
     const c = await load(projectId);
+    const last = changesOf(projectId).at(-1);
+    // Topics that stayed when their part was taken out: named on the part.
+    const stayed = c.taught.map(n => ({ title: n.title, cites: [...c.citedBy(n)] }))
+        .filter(n => n.cites.length && !n.cites.some(x => c.on.has(c.unitOf.get(x) ?? '')));
     return {
         files: c.src.docs.map(doc => {
             const outer = wrappers(c.src, doc.n);
@@ -212,14 +216,15 @@ export async function courseParts(/** @type {number} */ projectId) {
                 documentId: Number(doc.stagedId),
                 title: doc.suggested,
                 parts: c.src.sections.filter(s => s.doc === doc.n && s.depth >= outer).map(s => (
-                    { title: s.title, depth: s.depth - outer, from: s.from, to: s.to, units: [...new Set(c.under(s.id).map(x => c.unitOf.get(x)))] })),
+                    { title: s.title, depth: s.depth - outer, from: s.from, to: s.to, units: [...new Set(c.under(s.id).map(x => c.unitOf.get(x)))],
+                        kept: stayed.filter(n => c.under(s.id).some(x => n.cites.includes(x))).map(n => n.title) })),
             };
         }),
         picked: [...c.on],
         missing: c.missing,
         locked: lockOf(c.project),
         ai: aiConfigured(),
-        undo: changesOf(projectId).at(-1)?.id ?? null,
+        undo: last ? { id: last.id, ...last.after.parts } : null,
     };
 }
 
@@ -373,6 +378,8 @@ function judge(c, picked) {
         write: write.map(id => c.src.byId.get(id)?.title ?? ''),
         back: [...back.topics, ...reopened.map(r => r.n)].map(n => n.title),
         remove: remove.map(n => n.title),
+        // A phase or section in that list goes with all its topics.
+        removeTopics: remove.map(n => treeOf(n).filter(x => !x.is_note && !topicsOf(x).length).length),
         cards: count(removedNodes.map(n => n.id)),
         keep: keep.map(n => n.title),
         skip: skip.map(n => n.title),
@@ -380,7 +387,8 @@ function judge(c, picked) {
     const stamp = createHash('sha256').update(JSON.stringify([
         summary, [...after].sort(), c.project.left_out, c.live.map(n => [n.id, n.parent_id, n.position, n.status]),
     ])).digest('hex').slice(0, 32);
-    return { summary, stamp, remove, skip, back, reopened, write, toWrite, leftOut, out: [...new Set([...out].map(x => /** @type {string} */ (c.unitOf.get(x))))] };
+    const parts = { added: summary.add, removed: outermost(c, removedLeaves, { rows: true }).map(id => c.src.byId.get(id)?.title ?? '') };
+    return { summary, stamp, parts, remove, skip, back, reopened, write, toWrite, leftOut, out: [...new Set([...out].map(x => /** @type {string} */ (c.unitOf.get(x))))] };
 }
 
 export async function planParts(/** @type {number} */ projectId, /** @type {unknown} */ picked) {
@@ -481,7 +489,7 @@ export async function applyParts(/** @type {number} */ projectId, /** @type {unk
     /** @type {{ leftOut: string | null, skipped: Record<string, { status: string, completed_at: string | null }> }} */
     const before = { leftOut: c.project.left_out, skipped: {} };
     /** @type {After} */
-    const after = { leftOut: JSON.stringify(plan.leftOut), out: plan.out, removed: [], deletedAt: {}, skipped: [], restored: [], reopened: {}, created: [] };
+    const after = { leftOut: JSON.stringify(plan.leftOut), out: plan.out, parts: plan.parts, removed: [], deletedAt: {}, skipped: [], restored: [], reopened: {}, created: [] };
     const deletedAt = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
     const setStatus = prep(`UPDATE nodes SET status = ?, completed_at = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
     let editId = 0;

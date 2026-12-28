@@ -752,6 +752,8 @@ ok('taking a part out keeps what was studied, as skipped, and names what goes', 
 done = await api(`projects/${course}/parts/apply`, { picked: original, stamp: seen.stamp });
 ok('...and Apply does that', statusOf('Germination') === 'skipped' && !statusOf('Transplanting') && !!statusOf('Compost')
     && storedLeft() === '["Part II Sowing"]' && !(await api(`projects/${course}/parts`)).picked.includes(unitsOf(got, 'Part II ')[0]), JSON.stringify([nodesNow(), storedLeft()]));
+const out = await api(`projects/${course}/parts`);
+ok('...the part names the topic that stayed, and Undo what it would put back', JSON.stringify([out.files[0].parts.find(p => p.title.startsWith('Part II ')).kept, out.undo]) === JSON.stringify([['Germination'], { id: done.id, added: [], removed: ['Part II Sowing'] }]), JSON.stringify(out.undo));
 seen = await api(`projects/${course}/parts/preview`, { picked: widened });
 ok('putting it back restores those topics, writing nothing', !seen.write.length && seen.back.includes('Transplanting') && seen.back.includes('Germination'), JSON.stringify(seen));
 ok('Undo brings back what the change took', !!(await api(`assistant/edits/${done.id}/undo`, {})).restored?.length

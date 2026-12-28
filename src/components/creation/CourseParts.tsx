@@ -14,6 +14,7 @@ import { Button, IconButton } from '../ui/Button';
 import { api } from '../../api';
 import { refreshCourse, useStore } from '../../store';
 import { failureText } from '../../utils/failureText';
+import { listFormat } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import { continueCreationForProject, redrawFinishedRuns, useCreationRuns } from './creationRuns';
 import type { CoursePart, CourseParts as Parts, CoursePartsPlan } from '../../types';
@@ -57,13 +58,19 @@ function showRows(row: HTMLElement | null, depth: number) {
     });
 }
 
-function TitleList({ heading, titles, note }: { heading: string; titles: string[]; note?: string }) {
+function TitleList({ heading, titles, topics, note }: { heading: string; titles: string[]; topics?: number[]; note?: string }) {
+    const { t } = useTranslation();
     if (!titles.length) return null;
     return (
         <section>
             <h3 className="text-help font-medium text-secondary">{heading}</h3>
             <ul className="mt-1.5 list-disc space-y-1 ps-5 text-body text-primary">
-                {titles.map((title, i) => <li key={i} className="break-words"><bdi>{title}</bdi></li>)}
+                {titles.map((title, i) => (
+                    <li key={i} className="break-words">
+                        <bdi>{title}</bdi>
+                        {(topics?.[i] ?? 1) > 1 && <span className="ms-2 whitespace-nowrap text-caption text-muted">{t("{{count}} topics", { count: topics![i] })}</span>}
+                    </li>
+                ))}
             </ul>
             {note && <p className="mt-1.5 text-help text-muted">{note}</p>}
         </section>
@@ -71,8 +78,8 @@ function TitleList({ heading, titles, note }: { heading: string; titles: string[
 }
 
 /** One box and its title: a part, or a whole file (`whole`) over its parts. */
-function PartRow({ part, picked, disabled, onTick, pages, whole = false }: {
-    part: Pick<CoursePart, 'title' | 'units'>; picked: Set<string>; disabled: boolean; onTick: (units: string[], on: boolean) => void; pages?: string; whole?: boolean;
+function PartRow({ part, picked, disabled, onTick, pages, note, whole = false }: {
+    part: Pick<CoursePart, 'title' | 'units'>; picked: Set<string>; disabled: boolean; onTick: (units: string[], on: boolean) => void; pages?: string; note?: string; whole?: boolean;
 }) {
     const on = part.units.filter(u => picked.has(u)).length;
     return (
@@ -82,6 +89,7 @@ function PartRow({ part, picked, disabled, onTick, pages, whole = false }: {
             <span className={`min-w-0 flex-1 text-body text-primary ${whole ? 'font-medium' : ''}`}>
                 <bdi className="break-words">{part.title}</bdi>
                 {pages && <span className="ms-2 whitespace-nowrap text-caption text-muted">{pages}</span>}
+                {note && <span className="block break-words text-help text-muted">{note}</span>}
             </span>
         </label>
     );
@@ -182,7 +190,7 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
             footer={data && !locked ? <>
                 <Button variant="quiet" onClick={onClose}>{t("Cancel")}</Button>
                 <Button variant="primary" busy={busy} disabled={busy || (review ? needsModel : !changed || !picked.size)}
-                    onClick={() => { void (review ? apply(review) : change()); }}>{t("Change course")}</Button>
+                    onClick={() => { void (review ? apply(review) : change()); }}>{t("Apply")}</Button>
             </> : <>
                 <Button variant="quiet" onClick={onClose}>{t("Close")}</Button>
                 {failed && <Button variant="primary" onClick={() => { void read(); }}>{t("Try again")}</Button>}
@@ -195,9 +203,9 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                 </p>
             ) : review ? (
                 <div className="space-y-4">
-                    <TitleList heading={t("Added")} titles={review.add}
+                    <TitleList heading={t("Will be added")} titles={review.add}
                         note={needsModel ? t("Connect a model to write these.") : undefined} />
-                    <TitleList heading={t("Removed")} titles={review.remove}
+                    <TitleList heading={t("Will be removed")} titles={review.remove} topics={review.removeTopics}
                         note={[review.cards ? t("{{value}} cards go with them.", { count: review.cards, value: num(review.cards) }) : '', t("You can bring them back from Recently deleted in Settings.")].filter(Boolean).join(' ')} />
                     <TitleList heading={t("Kept, because you studied them")} titles={review.keep}
                         note={review.skip.length ? t("Those not finished are marked Skipped.") : undefined} />
@@ -207,7 +215,11 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                     {locked && <p className="text-body text-secondary">{locked === 'writing' ? t("This course is being written. Its parts can be changed when that is done.") : t("This course is not finished yet. Its parts can be changed once it is.")}</p>}
                     {/* Above the parts: under a long book nobody would find it. */}
                     {data.undo != null && locked !== 'writing' && (
-                        <ActionLine><Button size="sm" disabled={changed || busy} onClick={() => { const id = data.undo!; setData(null); void undo(id).then(ok => (ok ? onClose() : read())); }}>{t("Undo the last change")}</Button></ActionLine>
+                        <div className="space-y-1.5">
+                            <ActionLine><Button size="sm" disabled={changed || busy} onClick={() => { const { id } = data.undo!; setData(null); void undo(id).then(ok => (ok ? onClose() : read())); }}>{t("Undo the last change")}</Button></ActionLine>
+                            {data.undo.added.length > 0 && <p className="break-words text-help text-muted">{t("Added: {{titles}}", { titles: listFormat(data.undo.added) })}</p>}
+                            {data.undo.removed.length > 0 && <p className="break-words text-help text-muted">{t("Removed: {{titles}}", { titles: listFormat(data.undo.removed) })}</p>}
+                        </div>
                     )}
                     {!data.files.length && !locked && <p className="py-6 text-center text-body text-muted">{t("This course has no files to choose parts from.")}</p>}
                     {data.files.map(file => (
@@ -217,7 +229,8 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                                 {file.parts.length > 1 && shown(file.parts, file.documentId, open).map(({ part, key, folds }) => {
                                     return (
                                         <li key={key} data-depth={part.depth} aria-level={part.depth + 1} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
-                                            <PartRow part={part} picked={picked} disabled={!!locked || busy} onTick={tick} pages={pages(part)} />
+                                            <PartRow part={part} picked={picked} disabled={!!locked || busy} onTick={tick} pages={pages(part)}
+                                                note={part.kept.length && !(folds && open.has(key)) && !part.units.some(u => picked.has(u)) ? t("Kept: {{titles}}", { titles: listFormat(part.kept) }) : undefined} />
                                             {folds && <IconButton size="sm" label={t("Parts of {{name}}", { name: part.title })} aria-expanded={open.has(key)}
                                                 tooltip={false} className="mt-px touch:mt-0" icon={open.has(key) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                                                 onClick={e => {
