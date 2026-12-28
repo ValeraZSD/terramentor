@@ -327,7 +327,11 @@ async function compileVerified(
             // shell resumes the render when the connection is back.
             if (isAbort(e) || (e as { cancelled?: boolean })?.cancelled || isConnectionFailure(e) || attempt === 1) throw e;
             lastError = e instanceof Error ? e.message : String(e);
-            opts = { error: lastError };
+            // A repair whose reply was refused is still a repair of that page: sent
+            // without it, the server would take the broken page for one that ran.
+            opts = opts.error && opts.previousHtml
+                ? { error: `${opts.error}\n${lastError}`, previousHtml: opts.previousHtml }
+                : { error: lastError };
             ctx.onProgress?.(i18n.t("Not right yet. Building it again…"));
             continue;
         }
