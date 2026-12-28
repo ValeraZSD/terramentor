@@ -30,17 +30,26 @@ export interface HeldCourse {
     tag: string;
     /** When the computer was last asked, and said that this is still it, by this device's clock. */
     at: number;
-    /** Length of its text. */
+    /** Its text, in bytes. */
     size: number;
+    /** What the learner has with it (`holds` in server/offlineCopy.js). */
+    holds?: { topics: number; lessons: number; files: boolean };
 }
+
+/** A course of the library as the list of courses shows one that is not here. */
+export interface KnownCourse { id: number; name: string; color: string; icon: string; status?: string }
 
 /** Why a course could not be kept: no way to on this browser, no room, or a copy only a newer build can read. */
 export type NotKept = 'unsupported' | 'room' | 'newer';
 export class NotKeptError extends Error {
     constructor(readonly reason: NotKept) { super(`The course was not kept on this device: ${reason}`); }
 }
+/** While the computer was asked about it, this course was taken off the device. */
+export class TakenOff extends Error { }
 
 const LIST = 'terramentor.courses';
+/** Every course there is by name (`KnownCourse`), for as long as one is kept here. */
+const NAMES = 'terramentor.courseNames';
 const SHUT = 'terramentor.coursesClosed';
 /** Changed with every write to the journal, so that another tab knows to read it again. */
 const STAMP = 'terramentor.courseJournal';
@@ -56,7 +65,7 @@ interface Copy { uuid: string; text: string }
 type Stores = (name: string) => IDBObjectStore;
 
 const disk = diskOf('terramentor-courses', { copies: 'uuid', courses: 'uuid', state: 'name', journal: 'id' }, 20_000);
-const SHUT_ROW = 'shut';
+const SHUT_ROW = 'shut', NAMES_ROW = 'names';
 
 /** This page is the kept copy of the app, opened because the computer did not answer (src/sw-template.js). */
 export const fromCopy = typeof document !== 'undefined' && !!document.querySelector('meta[name="from-copy"]');
@@ -79,11 +88,20 @@ export function heldCourses(): readonly HeldCourse[] {
     return list;
 }
 
+const watchers = new Set<() => void>();
+/** Told when the courses on this device may have changed, in this tab or in another. */
+export function onCoursesChange(fn: () => void): () => void {
+    watchers.add(fn);
+    return () => { watchers.delete(fn); };
+}
+
 const written = () => { try { return window.localStorage.getItem(LIST); } catch { return null; } };
 /** It holds until localStorage says another. */
 function take(next: readonly HeldCourse[]): void {
     listText = written();
     list = next;
+    mirrorNames();
+    for (const w of watchers) w();
 }
 /** Read the list, to the other tabs: localStorage has no room for it, and so no word of it for them. */
 const tabs = typeof window !== 'undefined' && 'BroadcastChannel' in window ? new BroadcastChannel('terramentor-courses') : null;
@@ -97,6 +115,39 @@ function mirror(next: readonly HeldCourse[]): void {
     } catch { /* the next page asks the disk */ }
     take(next);
     if (listText === before) tabs?.postMessage('');
+}
+
+/** The library as the computer last told this page, and when: another tab may have heard of it since. */
+interface Library { at: number; all: readonly KnownCourse[] }
+let library: Library | null = null;
+let namesText: string | null = null;
+let names: readonly KnownCourse[] = [];
+function mirrorNames(): void {
+    try {
+        if (!list.length) window.localStorage.removeItem(NAMES);
+        else if (library && !(JSON.parse(window.localStorage.getItem(NAMES) ?? '{}').at >= library.at)) window.localStorage.setItem(NAMES, JSON.stringify(library));
+    } catch { /* the disk has them */ }
+}
+
+/** The list of courses came from the computer: without it, those that are not here are still named. */
+export function noteLibrary(all: readonly KnownCourse[]): void {
+    library = { at: Date.now(), all: all.map(({ id, name, color, icon, status }) => ({ id, name, color, icon, status })) };
+    if (!heldCourses().length || JSON.stringify(library.all) === JSON.stringify(libraryNames())) return;
+    mirrorNames();
+    void disk?.('readwrite', ['courses', 'state'], coursesNamed).catch((e) => { console.error('[courses] the names of the others could not be written down:', e); });
+}
+
+/** Every course there is by name, while one is kept here. The same array for as long as nothing changed. */
+export function libraryNames(): readonly KnownCourse[] {
+    try {
+        const now = window.localStorage.getItem(NAMES);
+        if (now !== namesText) {
+            namesText = now;
+            const read: unknown = JSON.parse(now ?? '{}').all;
+            names = Array.isArray(read) ? read.filter((c): c is KnownCourse => Number.isInteger(c?.id) && typeof c.name === 'string') : [];
+        }
+    } catch { /* what this page was told last */ }
+    return names;
 }
 
 /**
@@ -116,6 +167,16 @@ function say(is: Word['is'], n = word().n + 1): void {
     try { window.localStorage.setItem(SHUT, `${n} ${is}`); } catch { /* the disk has it */ }
 }
 const writeWord = (s: Stores) => s('state').put({ name: SHUT_ROW, ...word() });
+/** The courses that are kept, and in the same write the names of all: they stay for as long as a course does. */
+function coursesNamed(s: Stores): IDBRequest<HeldCourse[]> {
+    const there: IDBRequest<Library | undefined> = s('state').get(NAMES_ROW);
+    const held: IDBRequest<HeldCourse[]> = s('courses').getAll();
+    held.onsuccess = () => {
+        if (!held.result.length) s('state').delete(NAMES_ROW);
+        else if (library && !(there.result && there.result.at >= library.at)) s('state').put({ name: NAMES_ROW, ...library });
+    };
+    return held;
+}
 
 /**
  * One tab at a time writes what is kept, and its mirror with it. Held for the
@@ -132,7 +193,7 @@ const change = (act: (s: Stores) => void, kept?: string): Promise<boolean> => wr
     mirror(await disk('readwrite', ['copies', 'courses', 'state'], (s) => {
         act(s);
         writeWord(s);
-        return s('courses').getAll() as IDBRequest<HeldCourse[]>;
+        return coursesNamed(s);
     }));
     return true;
 });
@@ -146,9 +207,10 @@ async function mend(): Promise<void> {
     if (mended) return;
     if (disk && await anyHere()) {
         await writing(async () => {
-            let row: IDBRequest<unknown> | undefined;
+            let row: IDBRequest<unknown> | undefined, all: IDBRequest<unknown> | undefined;
             const found = await disk('readonly', ['courses', 'state'], (s) => {
                 row = s('state').get(SHUT_ROW);
+                all = s('state').get(NAMES_ROW);
                 return s('courses').getAll() as IDBRequest<HeldCourse[]>;
             });
             const kept = row?.result as Word | undefined;
@@ -157,6 +219,7 @@ async function mend(): Promise<void> {
             // The computer has said since who is signed in.
             const now = leaving ? 'gone' : is === 'gone' ? is : told ?? is;
             if (now !== is) say(now);
+            library ??= (all?.result as Library | undefined) ?? null;
             mirror(found);
         });
         // A first download that was cut short: what is there of its files says that a course is here (src/sw-template.js).
@@ -166,10 +229,10 @@ async function mend(): Promise<void> {
     if (word().is === 'gone') await empty();
 }
 
-/** One tab at a time asks the computer for courses, where the browser can arrange that, and only then do their files go. */
-function alone<T>(work: () => Promise<T>): Promise<T> {
+/** One tab at a time asks the computer for courses, where the browser can arrange that, and only then do their files go. `signal`: no longer wait for the turn. */
+function alone<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const mine = async () => { await mend(); return work(); };
-    return navigator.locks ? navigator.locks.request('terramentor-courses', mine) as Promise<T> : mine();
+    return navigator.locks ? navigator.locks.request('terramentor-courses', signal ? { signal } : {}, mine) as Promise<T> : mine();
 }
 
 let asking: Promise<void> | null = null;
@@ -213,21 +276,55 @@ async function clearFiles(): Promise<void> {
     if (!heldCourses().length) await caches.delete(FILES);
 }
 
+/** How a screen follows a download: called once it is this one's turn, and then with how much is here, 0 to 1. */
+export interface Following { signal?: AbortSignal; onShare?: (share: number) => void }
+
+/** What a first download shows for the app and the engine, which are more than most courses. */
+const FILES_SHARE = 0.5;
+
+/** Can this browser keep a course at all? Over plain http it has no service worker, so the app itself would not open. */
+export const canKeep = (): boolean => !!disk && !!engineFiles() && 'caches' in window && 'serviceWorker' in navigator && window.isSecureContext;
+
 /** How long the computer may be silent about one of them, which would hold up every tab. */
 const FILE_MS = 120_000;
-async function keepFiles(): Promise<void> {
+/** Ends with `signal`, or after `ms`. (`AbortSignal.any` is younger than some phones.) */
+function within(ms: number, signal?: AbortSignal): AbortSignal {
+    const ends = new AbortController();
+    for (const s of [AbortSignal.timeout(ms), signal]) {
+        if (s?.aborted) ends.abort(s.reason);
+        s?.addEventListener('abort', () => ends.abort(s.reason), { once: true });
+    }
+    return ends.signal;
+}
+/** What `work` comes to, or `signal`: for work that cannot be told to end, and ends unheard. */
+function heardUntil<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return work;
+    return new Promise((ok, bad) => {
+        const stop = () => bad(signal.reason);
+        if (signal.aborted) stop();
+        signal.addEventListener('abort', stop, { once: true });
+        void work.then(ok, bad).finally(() => signal.removeEventListener('abort', stop));
+    });
+}
+
+/** Returns the share of the download that this was: none when they were here. */
+async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
     const files = engineFiles();
     if (!files || !disk || !('caches' in window)) throw new NotKeptError('unsupported');
     const cache = await caches.open(FILES);
-    for (const url of files) {
-        if (await cache.match(url, { ignoreVary: true })) continue;
-        const res = await fetch(url, { signal: AbortSignal.timeout(FILE_MS) });
+    const missing: string[] = [];
+    for (const url of files) if (!await cache.match(url, { ignoreVary: true })) missing.push(url);
+    let here = 0;
+    for (const url of missing) {
+        const res = await fetch(url, { signal: within(FILE_MS, signal) });
         if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${url} is not there`);
         await cache.put(url, res);
+        onShare?.(FILES_SHARE * ++here / (missing.length + 1));
     }
-    const kept = await keepApp();
+    const kept = await heardUntil(keepApp(), signal);
     if (kept === null) throw new NotKeptError('unsupported');
     if (!kept) throw new Error('not all of the app could be kept on this device');
+    return missing.length ? FILES_SHARE : 0;
 }
 
 // ---- the journal ------------------------------------------------------------------
@@ -301,19 +398,19 @@ const hasThem = (uuid: string, ids?: readonly string[]): Promise<void> => writin
 const full = (e: unknown) => (e as { name?: string } | null)?.name === 'QuotaExceededError';
 
 /** Ask the computer for a course; with `had`, only if it is no longer as it is here. */
-async function fetchCourse(id: number, had?: HeldCourse): Promise<HeldCourse> {
+async function fetchCourse(id: number, had?: HeldCourse, following: Following = {}): Promise<HeldCourse> {
     // Before the request leaves: what is in the journal now is in the copy that comes.
     await readJournal();
     const known = [...journal.keys()];
     const at = Date.now();
-    const got = await api.getCourseCopy(id, had?.tag);
+    const got = await api.getCourseCopy(id, had?.tag, following);
     let course: HeldCourse, text: string | null = null;
     if (got === null) {
         course = { ...had!, at };
     } else {
-        const copy = JSON.parse(got.text) as { version: number; course: { id: number; uuid: string; name: string } };
+        const copy = JSON.parse(got.text) as { version: number; course: { id: number; uuid: string; name: string }; holds: HeldCourse['holds'] };
         if (!(copy.version <= COPY_VERSION)) throw new NotKeptError('newer');
-        course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at, size: got.text.length };
+        course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at, size: got.size, holds: copy.holds };
         // Another library was put in its place, and the number is another course's now.
         if (had && had.uuid !== course.uuid) throw new Gone();
         text = got.text;
@@ -326,25 +423,32 @@ async function fetchCourse(id: number, had?: HeldCourse): Promise<HeldCourse> {
     await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
     return course;
 }
-/** While the computer was asked about it, this course was taken off the device. */
-class TakenOff extends Error { }
 class Gone extends Error { }
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
 
-/** Keep a course on this device, or keep it as it is now. Rejects with what stood in the way; then nothing was changed. */
-export function downloadCourse(id: number): Promise<HeldCourse> {
+/**
+ * Keep a course on this device, or keep it as it is now. Rejects with what stood in the way; then nothing was changed.
+ * One at a time: `onShare` is first called when the turn is this one's.
+ */
+export function downloadCourse(id: number, { signal, onShare }: Following = {}): Promise<HeldCourse> {
     return alone(async () => {
+        const wasHere = heldCourses().some(c => c.id === id);
         try {
-            await keepFiles();
-            let course = await fetchCourse(id);
+            onShare?.(0);
+            const before = await keepFiles({ signal, onShare });
+            onShare?.(before);
+            let course = await fetchCourse(id, undefined, { signal, onShare: share => onShare?.(before + (1 - before) * share) });
             // An answer that the computer took while the copy was on its way is not in it,
             // and was not kept for a course that was not here yet. So: is this still it?
             try {
-                course = await fetchCourse(id, course);
+                course = await fetchCourse(id, course, { signal });
             } catch {
-                if (!await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
+                if (!signal?.aborted && !await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
             }
+            // Stopped with all of it here.
+            if (signal?.aborted && !wasHere) await drop([course.uuid]);
+            signal?.throwIfAborted();
             // Asks the browser not to clear this site when the device runs short. It may say no.
             void navigator.storage?.persist?.().catch(() => false);
             return course;
@@ -352,7 +456,7 @@ export function downloadCourse(id: number): Promise<HeldCourse> {
             await clearFiles().catch(() => { /* the next page does it */ });
             throw full(e) ? new NotKeptError('room') : e;
         }
-    });
+    }, signal);
 }
 
 async function takeOff(uuids: readonly string[]): Promise<void> {
@@ -422,6 +526,7 @@ async function dropLost(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => { if (e.key === LIST || e.key === null) for (const w of watchers) w(); });
     // In `writing`: what another tab writes meanwhile comes after this, or is in it.
     if (tabs) tabs.onmessage = () => void writing(async () => { if (disk) take(await disk('readonly', ['courses'], s => s('courses').getAll() as IDBRequest<HeldCourse[]>)); })
         .catch((e) => { console.error('[courses] the list of another tab could not be read:', e); });

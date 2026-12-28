@@ -811,8 +811,9 @@ const REASONS = {
     'components/ScheduleModal.tsx': [1, 'to go through, with the same notice in store.ts'],
     'components/StudyTools.tsx': [5, 'to go through; deleting the cards of a picture carries Undo and stays'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
+    'components/projects/download.tsx': [2, 'a download that took minutes has ended, with what it lacks; one was removed from a menu that has closed'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
-    'store.ts': [17, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed'],
+    'store.ts': [18, 'to go through; a deletion with Undo is among them and stays, and so does a check the computer passes that this device had not, sent long after its dialog closed, and the answers that had waited for the computer, sent wherever the learner is'],
 };
 const found = {};
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);

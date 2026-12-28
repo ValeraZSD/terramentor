@@ -40,10 +40,11 @@ export function CompactCard({
     meta?: ReactNode;
     /** What the course is about; shown only in a grid of few cards with room. */
     description?: string | null;
-    menu: ReactNode;
+    menu?: ReactNode;
     /** An active course's progress and its one action. */
     footer?: ReactNode;
-    onOpen: () => void;
+    /** Without it there is nothing here to press: the course is only named, in grey. */
+    onOpen?: () => void;
     data?: string;
     style?: CSSProperties;
     className?: string;
@@ -55,30 +56,34 @@ export function CompactCard({
             data-compact={data}
             style={{ ...accent, ...style }}
             onClick={onOpen}
-            className={cx('h-full rounded-xl border border-line bg-surface p-4 flex flex-col gap-3 cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-sm transition-[border-color,box-shadow]', className)}
+            className={cx('h-full rounded-xl border border-line bg-surface p-4 flex flex-col gap-3', onOpen && 'cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 hover:shadow-sm transition-[border-color,box-shadow]', className)}
         >
             {/* Two title lines high whatever the name's length (2 x 1.375rem),
                 so the mark, the name and the menu sit at one height on every
                 card of a row, and what is under them starts on one line. */}
             <div data-card-head="" className="flex items-center gap-3 min-w-0 min-h-11">
-                <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-on-accent bg-accent">
+                <div className={cx('w-10 h-10 rounded-lg flex items-center justify-center shrink-0', onOpen ? 'text-on-accent bg-accent' : 'text-muted bg-fill')}>
                     <ProjectIcon icon={icon} className="h-5 w-5" />
                 </div>
                 {/* Each course is a heading under the page's h2, so a screen reader can move card to card. */}
                 <h3 className="min-w-0 flex-1">
-                    <button
-                        type="button"
-                        onClick={e => { e.stopPropagation(); onOpen(); }}
-                        aria-label={t("Open {{name}}", { name })}
-                        title={name}
-                        data-row="title"
-                        className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-strong line-clamp-2', FOCUS_RING)}
-                    >
-                        {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
-                        <bdi>{name}</bdi>
-                    </button>
+                    {onOpen ? (
+                        <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); onOpen(); }}
+                            aria-label={t("Open {{name}}", { name })}
+                            title={name}
+                            data-row="title"
+                            className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-strong line-clamp-2', FOCUS_RING)}
+                        >
+                            {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
+                            <bdi>{name}</bdi>
+                        </button>
+                    ) : (
+                        <span title={name} data-row="title" className="font-medium leading-snug text-muted line-clamp-2"><bdi>{name}</bdi></span>
+                    )}
                 </h3>
-                <div className="shrink-0 -me-1" onClick={e => e.stopPropagation()}>{menu}</div>
+                {menu && <div className="shrink-0 -me-1" onClick={e => e.stopPropagation()}>{menu}</div>}
             </div>
             {description && (
                 <p data-card-desc="" className="text-sm text-muted"><bdi>{description}</bdi></p>
