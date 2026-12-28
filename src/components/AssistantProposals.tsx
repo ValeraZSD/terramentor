@@ -1905,7 +1905,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                 {/* One button that becomes Open or Try again, so the focus stays on
                     it; the second press of a double-click never opens the deck. */}
                 <Button
-                    ref={main} size="sm" variant="neutral" className="scroll-mb-20"
+                    ref={main} size="sm" variant="neutral" style={{ scrollMarginBottom: '5rem' }}
                     icon={<Mark className={cx('w-3.5 h-3.5', busy && 'animate-spin')} aria-hidden="true" />}
                     disabled={!deck && !busy && (!ready || deck === undefined)} aria-busy={busy || undefined} aria-disabled={busy || undefined}
                     onClick={e => { if (!busy && e.detail < 2) { if (failed && deck) void retry(deck.projectId); else if (deck) onOpen(deck.projectId); else void make(); } }}
