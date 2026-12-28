@@ -73,7 +73,7 @@ const stub = createServer((req, res) => {
     });
 });
 // A port without "502"/"503"/"504" in it. feedGen's isTransient reads the
-// status (feed-retry-gates.mjs), but server code that reads those digits from
+// status (ai-retry-gates.mjs), but server code that reads those digits from
 // the error's text, URL included, takes the stub's 400 for flashcards as
 // transient, retries it, backs off for 15 s, and the "bank written short"
 // section times out behind it.

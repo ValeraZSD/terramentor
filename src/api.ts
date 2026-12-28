@@ -29,7 +29,7 @@ import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, Live
 import type { TalkEvent, TalkShown, TalkStatus } from './components/talk/talkTypes';
 import type { LearnerPage } from './utils/learnerPage';
 import type { ExplainKind } from './utils/lessonSelection';
-import type { Citation, OpenedPassage } from './types';
+import type { Citation, FileScan, OpenedPassage } from './types';
 
 const BASE = '/api';
 
@@ -2489,6 +2489,15 @@ export const api = {
             method: 'POST',
             body: JSON.stringify({ projectId, ids }),
         }),
+
+    getStagedDocument: (id: string) => request<StagedDocument>(`/documents/staged/${encodeURIComponent(id)}`),
+
+    /** The scanned pages of a stored PDF; reading them starts only with `readScan`. */
+    getScan: (hash: string) => request<FileScan>(`/scans/${hash}`),
+    /** `again`: also the pages that could not be read before. */
+    readScan: (hash: string, again: boolean) =>
+        request<FileScan>(`/scans/${hash}/read`, { method: 'POST', body: JSON.stringify({ again }) }),
+    stopScan: (hash: string) => request<FileScan>(`/scans/${hash}/stop`, { method: 'POST' }),
 
     discardStagedDocument: (id: string) =>
         request<{ removed: boolean }>(`/documents/staged/${encodeURIComponent(id)}`, { method: 'DELETE' }),

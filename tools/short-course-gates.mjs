@@ -1199,26 +1199,8 @@ const shown = aiSource.match(/A SHORT COURSE FROM ONE SOURCE[^\n]*\n(\\`\\`\\`sh
 const shownBlock = shown ? splitWriteBlocks(shown) : null;
 ok('the assistant is told how to prepare one, and the client reads its example', shownBlock?.shorts.length === 1 && shownBlock.shorts[0].topics.length >= 3 && /file ATTACHMENT_ID|link/.test(shownBlock.shorts[0].from), shown);
 
-// ---- 11. the material list -----------------------------------------------------------------
-// Links are added in the New course window's material list now
-// (creation/SourceFiles.tsx). The list and the window are driven for real in
-// tools/new-course-gates.mjs.
-section('11. the material list: the link field, and a read whose row went');
-const listSource = readFileSync(join(ROOT, 'src/components/creation/SourceFiles.tsx'), 'utf8').replace(/\r\n/g, '\n');
-const windowSource = readFileSync(join(ROOT, 'src/components/NewProjectModal.tsx'), 'utf8').replace(/\r\n/g, '\n');
-// The empty box was once a bare input drawn as a heading inside a card:
-// strangers read it as a title, and a caret was all that showed focus.
-ok('the link field is the app\'s TextInput, its hint tied to it',
-    /<TextInput\b[\s\S]*?id="course-material-link"[\s\S]*?aria-describedby="course-material-hint"/.test(listSource)
-    && /<p id="course-material-hint"/.test(listSource) && !/<input\b[^>]*type="text"/.test(listSource));
-ok('Enter that confirms an input method\'s word does not read the half-typed link', /e\.key === 'Enter' && !e\.nativeEvent\.isComposing && e\.keyCode !== 229/.test(listSource));
-// A transcript read once had no controller: Cancel emptied the box, then the
-// late result appeared anyway. Every read in the window owns one per row.
-const readIntoBody = (windowSource.match(/const readInto = useCallback\([\s\S]*?\n {4}\}, \[t\]\);/) || [''])[0];
-ok('a read, a link\'s or a transcript\'s, is dropped once its row is removed or read again, and its source let go',
-    /readers\.current\.get\(key\)\?\.abort\(\)/.test(readIntoBody)
-    && /api\.readShortSource\(body, ac\.signal\)/.test(readIntoBody)
-    && /if \(ac\.signal\.aborted \|\| !mounted\.current\) \{\s*if \(r\.ok\) void api\.discardShortSource\(r\.stagedId\)/.test(readIntoBody));
+// ---- 11. the traffic check ----------------------------------------------------------------
+section('11. the traffic check names what a link reaches');
 // A page is fetched with no redirect allowlist, so a link that redirects
 // reaches the host it names, and each hop is a request: the steps for
 // checking the traffic must say so, or allowed traffic reads as a bug.
