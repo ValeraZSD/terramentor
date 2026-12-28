@@ -26,6 +26,7 @@ import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
 import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
+import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, stageImports } from './widgetStage.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
@@ -3478,55 +3479,19 @@ export async function* streamRepairVisualSpec(kind, code, errorMessage, options 
     }
 }
 
-// Interactive widget compiler (```widget → one self-contained HTML document).
+// Interactive widget builder (```widget → one self-contained HTML document).
 //
 // The Gemini "generative UI" two-agent split, adapted to a local single-thread
 // LLM: the tutor emits a small functional SPEC (Title / Objective / Data /
 // Inputs / Behavior) inline in its reply — cheap, doesn't derail the
 // explanation — and THIS pass is the "construction crew" that compiles the
-// spec into a runnable widget. The compile runs as a tasks.js queue task, so
+// spec into a runnable widget, from the brief in visualContract.js. The compile runs as a tasks.js queue task, so
 // it naturally waits until the chat generation that emitted the spec has
 // finished streaming. The build executes client-side in a sandboxed iframe
 // (allow-scripts + injected CSP meta — see renderWidget.ts) and verified
 // builds are cached in widget_builds by spec hash.
 
-const WIDGET_HTML_MAX_BYTES = 120_000;
-const WIDGET_PREV_HTML_CAP = 16_000;
-
-const WIDGET_COMPILER_SYSTEM = `You are an expert front-end engineer building a small, self-contained interactive learning widget from a functional specification (Title / Objective / Data / Inputs / Behavior). Output ONE complete HTML document starting with <!doctype html> and NOTHING else — no markdown fences, no prose before or after.
-
-HARD CONSTRAINTS (a build that breaks any of these is rejected):
-- Fully self-contained and offline: ALL CSS in one <style> in <head>, ALL JavaScript in one <script> at the END of <body>. Never reference anything external — no src=/href= URLs, no <link>, no <iframe>, no import/require, no fetch/XMLHttpRequest/WebSocket, no libraries or frameworks (none exist in the sandbox). Vanilla JavaScript with <canvas>, inline SVG or plain DOM only.
-- Theme: the host injects CSS variables — style with them, never hardcoded page colors: var(--w-bg) page background, var(--w-fg) main text, var(--w-muted) secondary text, var(--w-border) borders, var(--w-accent) primary accent (buttons, highlights, the main moving object), var(--w-accent-2) a contrasting second accent, and var(--w-series-1) … var(--w-series-6) for distinguishing several data series. NO other colors: the learner can switch between four themes at any moment, including long after this is built, and the host re-themes a running widget by swapping these variables — a hardcoded color simply stops matching the page, and one hardcoded near-black or near-white disappears into it entirely. Canvas drawing must RE-READ its colors every frame with getComputedStyle(document.documentElement).getPropertyValue('--w-fg') (reading them once at startup caches the old theme's palette forever). NEVER define these variables yourself — no :root { --w-bg: #ffffff; ... } fallback block: the host defines them, yours would be later in the document, win, and pin the widget to the theme you imagined forever.
-- Layout: one fluid column, width 100%, no fixed page width, total height under ~540px. Size a <canvas>'s drawing buffer from its container in JS (canvas.width = container.clientWidth, capped sensibly) at start and on window resize — never a hardcoded width="" attribute.
-- COMPUTE, never hardcode results: every displayed number comes from live simulation state or the spec's formulas evaluated in JS. Use the real equations; integrate per frame with a clamped time step (let dt = Math.min(rawDt, 0.05) in seconds).
-- FIXED AXES. THIS IS THE ONE THAT BREAKS THE WIDGET. If you draw a plot, a bar, a gauge or any sized shape, its scale must be computed ONCE from the full range the controls can reach — never re-fitted to the values currently on screen. A chart that rescales to its own data is normalised: the curve fills the box identically at every setting, so moving a slider changes only the tick labels and the learner sees NOTHING happen. That is the exact opposite of why the widget exists, and it looks like a broken control rather than a design choice. So: before the first frame, evaluate the outcome at the EXTREMES of every input range (or derive the analytic maximum) and hold the domain there for the life of the widget; then draw each value at its position on that fixed scale. A projectile whose range runs 2 m to 250 m over the slider's span is drawn on a 0-250 m axis at every setting, so a short throw is visibly short. Label the axis with its fixed limits. Two allowances, and only these: a control whose EXPLICIT job is to change the viewing window may rescale, and a value that overflows the fixed domain is clamped to the edge and marked, never accommodated by growing the axis. DYNAMIC RANGE is the other half of this and it is easy to miss: work out the ratio between the outcome at the two extremes BEFORE you fix the scale, and if it exceeds about 10:1 a linear fixed axis makes most of the slider's travel invisible — a radius spanning 25:1 is a full-height circle at one end and eight pixels at the other. In that case use a logarithmic scale, label it as logarithmic, and keep the gridlines meaningful; never "solve" it by re-fitting.
-- Animation: one requestAnimationFrame loop; clear the canvas at the start of every frame; advance state by dt; never precompute tables of positions.
-- AXIS LAYOUT. Before drawing a chart, reserve its margins from what must fit in them, and measure text with ctx.measureText rather than guessing: the left margin holds the widest tick label PLUS a rotated axis title in its own column (about 48px for the title, then the tick labels, then 8px of gap to the plot), the bottom margin holds the tick labels and the axis title on separate rows (about 44px), and the top and right margins are at least 12px. A title printed over its own tick labels, or ticks cut off at the canvas edge, reads as a broken chart. Draw the plot border in a muted grey at 1px, never a bright frame around the plot area.
-- Controls: implement EXACTLY the Inputs from the spec — each <input type="range"> has a <label> and a visible live value that updates as it moves; each <button> gets addEventListener. Initial values come from the spec's Data line. No placeholder or dead controls — everything works.
-- SLIDERS LOOK ALIKE AND LINE UP. Every range input is the browser's own slider coloured with accent-color: var(--w-accent); never restyle one (appearance: none, a custom track or thumb) and leave another native. Put all slider rows in ONE grid with three columns, label | slider | value (grid-template-columns: max-content 1fr max-content), so every track starts and ends at the same x whatever its label says; each value starts right after its track (left-aligned, never pushed to the far edge) with font-variant-numeric: tabular-nums so the track does not move as the number changes. Where 360px is too narrow for that, the label goes on its own line above its slider, never a different track width per row.
-- PHONES. Most learners use this on a phone about 360px wide, with a finger and no mouse. Handle every drag with Pointer Events (pointerdown, pointermove, pointerup, and setPointerCapture on pointerdown), never mousedown/mousemove alone: a finger sends no mouse events while it moves. Put touch-action: none on the ONE element being dragged (the canvas or the handle) and on nothing else, so a thumb anywhere else still scrolls the page. Under @media (pointer: coarse) every button, select and range input is at least 44px tall to the finger; a slider gets that height from padding or min-height, never a taller track. Everything fits 360px wide with no horizontal scroll: a row of controls wraps (flex-wrap). Nothing works on hover alone: whatever a hover reveals, a tap reveals too.
-- ANSWERS. Where the learner commits an answer inside the widget (a prediction made before running it, a value they set and then check, a step they choose), report it once per committed answer, never on every slider move: if (window.reportAttempt) window.reportAttempt({ response: <what they answered, plain JSON>, measures: { <plain numbers, e.g. error: predicted - actual> } }). A widget with nothing to answer never calls it.
-- Correct, boring JavaScript: declare every variable with const/let, no TypeScript syntax, guard divisions by zero, only touch elements that exist. The <script> sits at the end of <body>, so the DOM is already parsed — no DOMContentLoaded wrapper needed.
-- Keep it compact: aim for under 250 lines total.`;
-
-/**
- * Build the compiler prompt. On a repair pass, `error` carries the runtime or
- * validation failure and `previousHtml` (capped) the broken build so the model
- * can patch instead of regenerating blind.
- */
-export function widgetCompilePrompt(spec, { error = '', previousHtml = '' } = {}) {
-    let user = `Functional specification:\n${spec}\n\nBuild the widget now. Output only the complete HTML document.`;
-    if (error) {
-        const prev = previousHtml
-            ? `\n\nThe previous build (fix it, or rebuild cleanly if that is simpler):\n${previousHtml.length > WIDGET_PREV_HTML_CAP
-                ? previousHtml.slice(0, WIDGET_PREV_HTML_CAP) + '\n…(truncated)…'
-                : previousHtml}`
-            : '';
-        user = `Functional specification:\n${spec}\n\nA previous build of this widget FAILED with this error:\n${error}${prev}\n\nOutput only the corrected, complete HTML document.`;
-    }
-    return { system: WIDGET_COMPILER_SYSTEM, user };
-}
+const WIDGET_HTML_MAX_BYTES = 300_000;
 
 /**
  * Extract + mechanically validate the compiler's output. Throws a descriptive
@@ -3545,17 +3510,25 @@ export function finalizeWidgetHtml(raw) {
     if (endTag === -1) throw new Error('the document never closes — it must end with </html>.');
     text = text.slice(0, endTag + '</html>'.length);
 
+    // What a model writes from habit and the frame has its own of: a CDN
+    // import map, and stylesheet or font links (the libraries bring their
+    // styles, and nothing is loaded from an address).
+    text = text.replace(/<script\b[^>]*\btype\s*=\s*["']?importmap\b[\s\S]*?<\/script\s*>/gi, '').replace(/<link\b[^>]*>/gi, '');
+    const imports = stageImports(text);
+    if (imports.unknown.length) {
+        throw new Error(`the build imports ${imports.unknown.map((s) => `"${s}"`).join(', ')}, which the frame does not have. It has: ${STAGE_LIBRARIES.join(', ')}, and under three/addons/: ${THREE_ADDONS.join(', ')}. Use those, or write the part yourself.`);
+    }
+    text = imports.html;
+
     // Self-containment gate. The sandbox's CSP would block these anyway, but
     // throwing here routes the problem into the repair loop instead of shipping
     // a widget whose requests silently fail.
     const vetoes = [
-        [/<script\b[^>]*\bsrc\s*=/i, 'a <script src=…> — all JavaScript must be inline in one <script> block'],
-        [/<link\b/i, 'a <link> tag — all CSS must be inline in one <style> block'],
+        [/<script\b[^>]*\bsrc\s*=/i, 'a <script src=…> — write the JavaScript in the document; a library is imported by its name in a <script type="module">'],
         [/<(?:i?frame|frameset|object|embed)\b/i, 'a nested frame (<iframe>, <frame>, <object> or <embed>) — the widget already runs in a sandbox; nested frames are not allowed'],
         [/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh/i, 'a <meta http-equiv="refresh"> — a visual never leaves its frame'],
         [/(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i, 'a network URL in src=/href= — the widget must be fully self-contained and work offline'],
         [/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|importScripts)\s*\(/, 'a network API call (fetch/XHR/WebSocket) — a widget must never make a network request'],
-        [/\bimport\s*\(|^\s*import\s+[\w{*"']/m, 'an import — no modules or libraries exist in the sandbox; use plain inline JavaScript'],
         [/@import\b|url\(\s*["']?\s*https?:/i, 'external CSS (@import or url(http…)) — all styles must be inline and local'],
         // Leaving the frame. The app's frame-src and the frame's first script
         // (src/components/visuals/sandboxLockdown.ts) stop it in the browser;
@@ -3570,9 +3543,9 @@ export function finalizeWidgetHtml(raw) {
         throw new Error('the build has no <script> — an interactive widget needs inline JavaScript wiring its controls.');
     }
     if (Buffer.byteLength(text, 'utf8') > WIDGET_HTML_MAX_BYTES) {
-        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — simplify: one canvas, fewer elements, shorter code.`);
+        throw new Error(`the build is too large (over ${Math.round(WIDGET_HTML_MAX_BYTES / 1000)} kB) — compute long data instead of writing it out.`);
     }
-    return text;
+    return markStageBuild(text);
 }
 
 // ── The specialist authoring pass (```animation and ```p5) ──────────────────

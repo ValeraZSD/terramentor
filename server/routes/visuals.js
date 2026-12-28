@@ -8,7 +8,7 @@ import {
     clearVisualFeedback, readVisualFeedback, recordVisualFeedback, recordVisualOutcome,
     visualFeedbackPath, visualFeedbackSummary,
 } from '../visualFeedback.js';
-import { compileWidget, getCachedBuild, specHashOf } from '../widgets.js';
+import { compileWidget, getCachedBuild, keepBuild, specHashOf } from '../widgets.js';
 import { authorVisual, getCachedVisual, visualBriefHash, visualBriefLabel } from '../visualAuthor.js';
 import { autoBuildVerdict, buildFailure, claimUnaskedBuild, clearBuildFailure, recordBuildFailure } from '../visualBuilds.js';
 import { drawingAhead, followDrawing } from '../drawAhead.js';
@@ -31,6 +31,19 @@ const app = routeTable('visuals');
 async function runVisualRepair({ kindText, code, error, feedback, brief, feedbackId, themeText, lang, emit, signal }) {
     const revising = typeof feedback === 'string' && feedback.trim().length > 0;
     try {
+        // A widget: the note is about the page, so it goes to whoever built the
+        // page, with the page. The spec it was asked for with still stands.
+        const page = revising && kindText === 'widget' ? getCachedBuild(code)?.html : '';
+        if (page) {
+            const est = page.length;
+            const result = await compileWidget({
+                spec: code.trim(), previousHtml: page, improve: true, note: feedback, signal,
+                emit: ({ progress = 0, thinking = 0 }) => emit({ phase: 'draw', chars: progress, progress, thinking, est }),
+            });
+            if (result.cancelled) return { cancelled: true };
+            if (feedbackId) recordVisualOutcome(String(feedbackId), { revisedSpec: code, revisedDrawing: result.html, accepted: true });
+            return { code, redrawn: true };
+        }
         let full = '';
         // One bar covers up to two model calls, so every frame names its phase, running length,
         // reasoning length and expected length (`est`). A length scaled against the brief alone
@@ -343,13 +356,13 @@ async function trackedBuild({ hash, kind, signal }, build) {
 }
 
 app.post('/api/ai/widget/compile', (req, res) => {
-    const { spec, error, previousHtml } = req.body || {};
+    const { spec, error, previousHtml, improve, note, picture } = req.body || {};
     const specText = typeof spec === 'string' ? spec.trim() : '';
     if (!specText) return res.status(400).json(apiError('Missing required field: spec'));
     const specHash = specHashOf(specText);
     const dedupeKey = `widget:${specHash}`;
 
-    const cached = (!error && !req.body?.force) ? getCachedBuild(specHash) : null;
+    const cached = (!error && !req.body?.force) ? getCachedBuild(specText) : null;
     if (answerBuildRequest(req, res, {
         kind: 'widget', hash: specHash, dedupeKey, cached,
         cachedFrame: cached ? { html: cached.html, specHash } : null,
@@ -368,11 +381,36 @@ app.post('/api/ai/widget/compile', (req, res) => {
             specHash,
             error: error ? String(error) : '',
             previousHtml: typeof previousHtml === 'string' ? previousHtml : '',
+            improve: !!improve,
+            note: typeof note === 'string' ? note.trim().slice(0, 2000) : '',
+            picture: pictureOf(picture),
             emit,
             signal,
         })),
     });
     attachTaskStream(req, res, task.id);
+});
+
+/** A picture the page took of its own widget, as a model message carries one; null for anything else. */
+function pictureOf(dataUrl) {
+    const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(typeof dataUrl === 'string' ? dataUrl : '');
+    return m ? { mime: m[1], base64: m[2] } : null;
+}
+
+// Keep the build the page is showing: a newer one was stored when it finished,
+// then did not run, or the learner went back. The text passes the same checks a
+// model's reply does.
+app.put('/api/ai/widget/build', (req, res) => {
+    const { spec, html } = req.body || {};
+    const specText = typeof spec === 'string' ? spec.trim() : '';
+    if (!specText || typeof html !== 'string' || !html) return res.status(400).json(apiError('spec and html are required'));
+    try {
+        const kept = keepBuild(specText, html);
+        clearBuildFailure(specHashOf(specText));
+        res.json({ kept });
+    } catch (err) {
+        res.status(400).json(apiError(err.message));
+    }
 });
 
 // The client's half of the failure record. A widget build can come back from
