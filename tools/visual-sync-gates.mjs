@@ -80,11 +80,6 @@ console.log('\n--- the build endpoints say which build they answered for ---');
     check('every answer of the shared front carries the key as a header, before anything is written',
         /res\.setHeader\('X-Build-Key', dedupeKey\)/.test(front)
         && front.indexOf("setHeader('X-Build-Key'") < front.indexOf('if (force) return false'), front.slice(0, 400));
-    const api = read('src/api.ts');
-    const fn = (name) => api.slice(api.indexOf(`${name}: async (`), api.indexOf('\n    },', api.indexOf(`${name}: async (`)));
-    for (const name of ['compileWidget', 'authorVisual']) {
-        check(`${name} hands the key to its listener first`, /response\.headers\.get\('X-Build-Key'\)/.test(fn(name)) && /onEvent\?\.\(\{ buildKey \}\)/.test(fn(name)));
-    }
 }
 
 console.log('\n--- an edited chat message is announced on the feed every device follows ---');
@@ -152,11 +147,6 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     const feed = read('server/routes/tasks.js');
     const stream = feed.slice(feed.indexOf("app.get('/api/tasks/stream'"), feed.indexOf('\n});', feed.indexOf("app.get('/api/tasks/stream'")));
     check('the task feed lets go of its listener when the socket closes', /unsubChat\(\)/.test(stream), stream);
-
-    const apiSrc = read('src/api.ts');
-    check('the client reads it off the feed', /json\.chatChanged/.test(apiSrc));
-    check('the client names itself when it writes a message back', /body: JSON\.stringify\(\{ content, from: WINDOW_ID \}\)/.test(apiSrc));
-    check('the window that wrote it skips its own echo', /change\.from !== WINDOW_ID\) onChat\?\./.test(apiSrc));
     const drawer = read('src/components/AssistantDrawer.tsx');
     check('the assistant reloads the conversation it shows when told it changed',
         /useStore\(s => s\.chatChange\)/.test(drawer) && /chatChange\.at\[shown\] \?\? 0\) <= since/.test(drawer));

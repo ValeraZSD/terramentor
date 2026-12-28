@@ -529,14 +529,16 @@ if (!HEAD) {
 
     const mountStubs = {
         'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
-        store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast() {} };
-            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
+        store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, creationView: 'islands', setCreationView(v) { s.creationView = v; globalThis.__picked.push(v); }, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
+            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); } }; export const newAttemptId = () => "a"; export const withModel = (start) => { start(); };',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a"; export const withModel = (start) => { start(); };',
+        // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
+        CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
-            export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
+            export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = (accent) => ({ ink: 'rgb(' + accent.map(v => Math.round(v * 255)).join(', ') + ')', chip: '#fff', water: '#88f' });
             export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw Object.assign(new Error('no picture'), g.__throws); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
@@ -545,7 +547,7 @@ if (!HEAD) {
         bundle: true, format: 'cjs', platform: 'node', outfile: screenOut, jsx: 'automatic', packages: 'external', logLevel: 'silent',
         loader: { '.css': 'empty' }, define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
         plugins: [{ name: 'screen-stubs', setup(b) {
-            b.onResolve({ filter: /^react-i18next$|^\.\.?\/.*(store|i18n|api|useAppNavigate|useStudyClock|islandsScene\.js)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onResolve({ filter: /^react-i18next$|^\.\.?\/.*(store|i18n|api|useAppNavigate|useStudyClock|islandsScene\.js|CreationGlobe)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: mountStubs[a.path], loader: 'js', resolveDir: root }));
         } }],
     });
@@ -553,7 +555,7 @@ if (!HEAD) {
     const { createRoot } = require('react-dom/client');
     const screen = require(screenOut);
     const scene = globalThis.__scene;
-    globalThis.__opened = [];
+    Object.assign(globalThis, { __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
     const store = globalThis.__store;
     const act = React.act;
     /** Moves the clock, one frame at a time. */
@@ -622,6 +624,34 @@ if (!HEAD) {
         await elapse(400);
         check(`${label}: ${want.join(', ')}`, got.join() === want.join() && !dialog(), `${got.join(', ')}${dialog() ? ', and it did not close' : ''}`);
     }
+
+    section('the switch between the islands and the globe');
+    await show({});
+    const bare = !doc.querySelector('[role="radiogroup"]');
+    Object.assign(globalThis, { __maps: true, __refused: true });
+    await show({});
+    check('a computer that gives topics no places, or whose connection offers none, has no switch', bare && !doc.querySelector('[role="radiogroup"]'));
+    globalThis.__refused = false;
+    const word = (name) => [...doc.querySelectorAll('[role="radio"]')].find(b => b.textContent === name);
+    // The stub store tells nobody of a change: the run says something new, and the page draws again.
+    const choose = async (name) => { await click(word(name)); await patchRun({ phase: name }); await elapse(400); };
+    const sea = () => dialog().querySelector('canvas');
+    const globeSays = (told) => act(async () => { globalThis.__globe.onFrame({ landed: 2, said: false, begun: true, covers: true }); if (told) globalThis.__globe.onDrawn(); });
+    await show({});
+    await choose('Globe');
+    scene.landed = 1; await elapse(40);
+    await globeSays(false);
+    check('Globe brings this course on it, and the choice is kept', globalThis.__globe?.projectId === 7 && globalThis.__picked.join() === 'globe');
+    check('the islands stand, and are counted, until the globe is drawn', !!sea() && !sea().closest('.opacity-0') && has('Topics: 1 of about 6'), dialog().textContent);
+    await globeSays(true); await elapse(400);
+    check('...and then it stands alone, with its own count', !sea() && has('Topics: 2 of about 6'), dialog().textContent);
+    await choose('Islands');
+    check('Islands brings them back, and nothing that was counted is taken back', !!sea() && word('Islands').getAttribute('aria-checked') === 'true' && has('Topics: 2 of about 6'), dialog().textContent);
+    await choose('Globe'); word('Globe').focus();
+    await act(async () => globalThis.__globe.onNone(true));
+    await elapse(400);
+    check('a globe that is lost leaves the islands, a word about it, and the keyboard on the screen', !!sea() && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.' && doc.activeElement === dialog());
+    globalThis.__maps = false; store.creationView = 'islands';
 
     section('leaving to set the AI up loses nothing that was typed');
     const typed = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };

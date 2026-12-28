@@ -344,6 +344,7 @@ export function modelFetch(fetchImpl = fetch) {
 
 const guardedFetch = modelFetch(fetch);
 const anthropicFetch = createAnthropicFetch({ fetchImpl: guardedFetch });
+const anthropicFetchOneModel = createAnthropicFetch({ fetchImpl: guardedFetch, handover: false });
 
 /**
  * The fetch an OpenAI-shaped request to this settings object's endpoint goes
@@ -360,7 +361,10 @@ export function wireFetch(settings, options = {}) {
 function wireFetchOf(settings, { fetchImpl = fetch } = {}) {
     const send = fetchImpl === fetch ? guardedFetch : modelFetch(fetchImpl);
     switch (wireOf(settings)) {
-        case 'anthropic': return fetchImpl === fetch ? anthropicFetch : createAnthropicFetch({ fetchImpl: send });
+        // `oneModel` (ai.js sentOn): no other model may finish this call.
+        case 'anthropic':
+            if (fetchImpl !== fetch) return createAnthropicFetch({ fetchImpl: send, handover: !settings.oneModel });
+            return settings.oneModel ? anthropicFetchOneModel : anthropicFetch;
         case 'chatgpt': return createChatgptFetch({
             fetchImpl: send,
             apiBase: process.env.CHATGPT_API_BASE || 'https://api.openai.com/v1',

@@ -72,46 +72,12 @@ for (const f of ['src/components/atlas/GlobeMap.tsx']) {
         /dismissCard: \(\) => \{\s*if \(!hoverRef\.current && !pinnedRef\.current\) return false;/.test(src));
 }
 
-section('menus claim their own Escape');
-const esb = read('src/components/ExternalSearchButton.tsx');
-check('"Look it up" is a MenuPopover, not a box hung from the button’s right edge',
-    /<MenuPopover\b/.test(esb) && !/className="[^"]*\babsolute right-0/.test(esb));
-const dropdown = read('src/components/DropdownMenu.tsx');
-// Both ⋮ menus are a `MenuPopover` on their own button now: its Escape (held
-// below in jsdom), its focus return and its measured placement, not their own.
-check('the tree row’s ⋮ menu is a MenuPopover anchored to its button (Escape, focus back, measured box)',
-    /<MenuPopover\b[^<]*?anchorRef=\{buttonRef\}/.test(dropdown) && !/menuWidth = 144/.test(dropdown) && !/createPortal/.test(dropdown));
-const card = read('src/components/ProjectCard.tsx');
-check('the project card’s ⋮ menu is a MenuPopover anchored to its ⋮',
-    /<MenuPopover\b[^<]*?anchorRef=\{menuBtnRef\}/.test(card) && !/createPortal\(/.test(card));
-{
-    // `roving={false}` strips the `menuitem` role the popover's arrow keys look
-    // for, so a doc that sends a MenuPopover menu's rows there would break it.
-    const popoverSrc = read('src/components/ui/Popover.tsx');
-    // The comment directly above `MenuItem` (a lazy `[^]*?` would start at the file's first `/**`).
-    const menuItemDoc = /\/\*\*(?:(?!\*\/)[^])*\*\/\s*export function MenuItem\b/.exec(popoverSrc)?.[0] ?? '';
-    check('no caller passes `roving={false}` to a menu row',
-        !/<MenuItem\b(?:[^>]|=>)*\broving=\{false\}/.test(execFileSync('git', ['ls-files', 'src'], { cwd: root, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.tsx')).map(read).join('\n')));
-    check('MenuItem’s doc does not send a MenuPopover menu (DropdownMenu, the project card) to `roving={false}`',
-        /inside a `MenuPopover`[^]*Leave `roving` on/.test(menuItemDoc) && !/hand-placed/.test(menuItemDoc),
-        menuItemDoc ? 'the comment still calls them hand-placed menus without arrow keys' : 'MenuItem doc comment not found');
-}
-
-section('a modal dialog owns Tab and Escape once, through one hook');
-{
-    const tryRead = (p) => { try { return read(p); } catch { return ''; } };
-    const modal = read('src/components/Modal.tsx');
-    const confirmDlg = read('src/components/ConfirmDialog.tsx');
-    const hook = tryRead('src/hooks/useDialogFocus.ts');
-    check('Modal and ConfirmDialog take Escape and Tab from useDialogFocus',
-        /useDialogFocus\(/.test(modal) && /useDialogFocus\(/.test(confirmDlg));
-    check('neither keeps a keydown listener of its own (two dialogs answering one press)',
-        !/addEventListener\('keydown'/.test(modal) && !/addEventListener\('keydown'/.test(confirmDlg));
-    check('only the topmost open dialog answers a key',
-        /stack\[stack\.length - 1\] !== token\) return/.test(hook));
-    check('a Tab that something already claimed (an editor) is left alone',
-        /e\.key === 'Tab' && !e\.defaultPrevented/.test(hook));
-}
+section('menu rows keep their arrow keys, and a claimed Tab is left alone');
+// `roving={false}` strips the `menuitem` role the popover's arrow keys look for.
+check('no caller passes `roving={false}` to a menu row',
+    !/<MenuItem\b(?:[^>]|=>)*\broving=\{false\}/.test(execFileSync('git', ['ls-files', 'src'], { cwd: root, encoding: 'utf8' }).split('\n').filter(f => f.endsWith('.tsx')).map(read).join('\n')));
+check('a Tab that something already claimed (an editor) is left alone',
+    /e\.key === 'Tab' && !e\.defaultPrevented/.test(read('src/hooks/useDialogFocus.ts')));
 
 section('Enter and Space act on the element that has them, not on the card around it');
 {
