@@ -152,7 +152,8 @@ function page({ native = null, extension = null, kept = null, look = null, keeps
         const { status = 200, body: said = {}, headers = {} } = answer(String(url), init);
         // A page that keeps an answer asks what this server can date before it sends it.
         const body = /\/api\/build$/.test(url) && status === 200 && !Object.keys(said).length ? { buildId: 'own-build', answerTimes: 2 }
-            : /\/api\/projects$/.test(url) && status === 200 && !Object.keys(said).length ? [] : said;
+            : /\/api\/projects$/.test(url) && status === 200 && !Object.keys(said).length ? []
+            : /\/embeddings\/status/.test(url) && status === 200 ? { config: { enabled: false } } : said;
         // As server/answerTime.js: a taken answer that carries its name is said to be recorded.
         const word = status === 200 && new Headers(init.headers).has('X-Answer') ? { 'X-Answer-Outcome': 'recorded' } : {};
         const res = new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { ...word, ...headers } });
