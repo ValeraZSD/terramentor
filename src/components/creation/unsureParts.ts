@@ -17,7 +17,7 @@ export function splitUnsure(files: Files) {
             if (!top.unsure || out.has(top)) return;
             const end = file.parts.findIndex((x, j) => j > i && x.depth <= top.depth);
             const above = file.parts.slice(0, i).reverse().find(x => x.depth < top.depth);
-            const from = above?.title ?? (files.length > 1 ? file.title : '');
+            const from = above?.title ?? (files.length > 1 && file.parts.length > 1 ? file.title : '');
             for (const part of file.parts.slice(i, end < 0 ? undefined : end)) {
                 out.add(part);
                 const row = { ...part, depth: part.depth - top.depth, title: file.parts.length > 1 ? part.title : file.title };
@@ -26,12 +26,11 @@ export function splitUnsure(files: Files) {
             }
         });
         if (!out.size) return [file];
-        const taken = new Set([...out].flatMap(p => p.units));
-        // Parts that start on one page share a unit; such a part keeps its row.
-        const parts = file.parts.filter(p => !out.has(p)).map(p => {
-            const units = p.units.filter(u => !taken.has(u));
-            return units.length ? { ...p, units } : p;
-        });
+        // Parts that start on one page share a unit, which stays with those left here too.
+        const isLeaf = (p: CoursePart, i: number) => (file.parts[i + 1]?.depth ?? -1) <= p.depth;
+        const here = new Set(file.parts.filter((p, i) => !out.has(p) && isLeaf(p, i)).flatMap(p => p.units));
+        const taken = new Set([...out].flatMap(p => p.units).filter(u => !here.has(u)));
+        const parts = file.parts.filter(p => !out.has(p)).map(p => ({ ...p, units: p.units.filter(u => !taken.has(u)) })).filter(p => p.units.length);
         return parts.length ? [{ ...file, parts, rows: true }] : [];
     });
     return { unsure, rest, within };

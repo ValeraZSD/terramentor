@@ -769,6 +769,9 @@ if (mod) {
     const [a, b, all] = [units(unsure), units(rest[0].parts), units(nested[0].parts)];
     ok('the unsure parts stand apart, each box in one place, a chapter with the part it is from', a.size + b.size === all.size && [...a].every(u => !b.has(u))
         && unsure[0].title.startsWith('2.2') && unsure[0].depth === 0 && within.get(unsure[0]) === '2 Seeds' && rest[0].parts.some(p => p.title === 'Part II Sowing'), JSON.stringify([unsure, rest]));
+    const row = (title, depth, ...u) => ({ title, depth, units: u, unsure: title === '2' });
+    const [f] = mod.splitUnsure([{ documentId: 1, title: 'Book', parts: [row('1', 0, 'a', 'b'), row('1.1', 1, 'a'), row('1.2', 1, 'b'), row('2', 0, 'b')] }]).rest;
+    ok('...and a page two parts share stays with the chapter left behind', JSON.stringify(f.parts.map(p => p.units.join(''))) === '["ab","a","b"]', JSON.stringify(f));
 }
 let stopped = 0;
 ask = await askedFor((q, runId) => { stopped = Date.now(); return api('ai/cancel-creation', { runId }).then(() => null); });

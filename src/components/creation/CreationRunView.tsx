@@ -365,7 +365,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
     } else if (live && question) {
         now = t("Which parts should it teach?");
-        meta = t("Goes on by itself at {{time}}", { time: untilTime(question) });
+        meta = t("Goes on with the ticked parts at {{time}}", { time: untilTime(question) });
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
