@@ -1373,17 +1373,20 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `job`: 'files' for a page of a file, which has a list of its own.
+// `whole`: an answer cut at the model's length limit throws (`cutShort`)
+// instead of coming back as if it were the whole page.
 // `wanted`, when given, is asked right before each model's request leaves,
 // after its probes: once it answers no, nothing is sent and the call ends with
 // an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
-    const { signal, model, answered, seenOnly = false } = options;
+    const { signal, model, answered, seenOnly = false, away, job = 'vision' } = options;
     const { chainFor } = await aiJobs();
-    let chain = chainFor('vision', { model: model || null });
+    let chain = chainFor(job, { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
+    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal, away);
     const last = chain[chain.length - 1];
-    return withFallback('vision', chain, signal, answered, async (settings, onModel) => {
+    return withFallback(job, chain, signal, answered, async (settings, onModel) => {
         // Chosen for being known to see: no other model may finish it (sentOn).
         const text = await transcribeOnce(seenOnly ? { ...settings, oneModel: true } : settings, png, { ...options, onModel });
         // An empty reading is a model that could not read the picture, so the
@@ -1464,26 +1467,75 @@ function tellUsage(onUsage, usage, settings) {
  *  runs only in a photo run the learner started, also takes 'listed'
  *  (server/photoMarks.js), never 'maybe'. A part the learner asks to see
  *  marked takes 'maybe' too: they are waiting, and the look proves its sight.
+ *  A scanned page takes 'proved': many are sent, so a model of unknown sight
+ *  first reads a number from a small picture (`provesSight`).
+ *  `away`: one run's models that could not be tested, with why (`sightKey` ->
+ *  error); they are not waited for again while another one reads.
  *  None left throws an error marked `noSight`. */
-const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'] };
-async function seeingOnly(chain, accept = ['yes'], signal = null) {
+const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'], proved: ['yes', 'listed', 'proved'] };
+async function seeingOnly(chain, accept = ['yes'], signal = null, away = new Map()) {
     // Where a model of unknown sight may be asked, one whose probe failed is of
     // unknown sight: the call then fails in its own words, not as "cannot see".
-    const unknown = accept.includes('maybe') ? 'maybe' : 'no';
+    const unknown = accept.includes('maybe') || accept.includes('proved') ? 'maybe' : 'no';
     const places = [];
+    let unproved = null;
     for (let i = 0; i < chain.length; i++) {
         // A stopped run asks no further model what it sees.
         signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no'))) places.push(i);
+        if (!s.enabled || !s.model) continue;
+        if (away.has(sightKey(s))) { unproved ??= away.get(sightKey(s)); continue; }
+        let seen = await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no');
+        if (seen === 'maybe' && accept.includes('proved')) {
+            // One that cannot be reached is left out; the others may still read.
+            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; away.set(sightKey(s), err); }
+        }
+        if (accept.includes(seen)) places.push(i);
     }
     signal?.throwIfAborted();
+    if (!places.length) away.clear();
+    if (!places.length && unproved) throw unproved;
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
         Object.defineProperty(seeing, key, { value, enumerable: false });
     }
     return seeing;
+}
+
+const sightProofs = new Map(); // `base|model` -> Promise<boolean>
+const blind = new Set(); // the same keys, proved to see nothing
+const sightKey = (s) => `${s.provider === 'openai' ? normalizeOpenAIBaseUrl(s.baseUrl) : s.ollamaUrl}|${s.model}`;
+
+/** Whether this model was shown the test picture and could not read it. */
+export const provedBlind = (settings) => blind.has(sightKey(settings));
+
+/** Whether a model nothing is known about reads a number drawn in a picture. A
+ *  model that ignores pictures answers too, with invented text, and only this
+ *  tells it apart. A yes or a wrong number is kept for the process's life; a
+ *  failed request is thrown, and asked again next time. */
+function provesSight(settings, signal) {
+    const key = sightKey(settings);
+    if (!sightProofs.has(key)) {
+        const asked = (async () => {
+            const { sightTest } = await import('./sightTest.js');
+            const { png, number } = await sightTest();
+            const said = await transcribeOnce({ ...settings, oneModel: true }, png, { signal, timeout: 60000, prompt: 'Write the number shown in this picture. Answer with the digits only.' })
+                .catch(async (err) => {
+                    // A model without sight often refuses the picture itself; an
+                    // account out of credit answers 400 too, and is told so.
+                    const { failureOf } = await import('./aiConnections.js');
+                    if ([400, 415, 422].includes(Number(err?.httpStatus ?? err?.status_code)) && failureOf(err).reason === 'other') return '';
+                    throw err;
+                });
+            const sees = said.replace(/\D/g, '').includes(number);
+            if (!sees) blind.add(key);
+            return sees;
+        })();
+        sightProofs.set(key, asked);
+        asked.catch(() => sightProofs.delete(key));
+    }
+    return sightProofs.get(key);
 }
 
 /** Try `once(settings, onModel)` down the chain; the first answer wins, under the
@@ -1564,7 +1616,7 @@ function stillWanted(wanted) {
     }
 }
 
-async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout = 120000, prompt, mime = 'image/png', whole = false } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1612,6 +1664,7 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
             if (shape.finishReason === DECLINED) throw declinedReplyError(settings, shape, { endpoint: baseUrl });
             const tookOver = answeredBy(settings, json);
             if (tookOver) onModel?.(tookOver);
+            if (whole && shape.finishReason === 'length') throw cutShortError();
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
@@ -1650,11 +1703,14 @@ async function transcribeOnce(settings, png, { signal, wanted, onModel, timeout 
             }),
             stopped,
         ]);
+        if (whole && response.done_reason === 'length') throw cutShortError();
         return response.message?.content?.trim() || '';
     } finally {
         clearTimeout(timeoutId);
     }
 }
+
+const cutShortError = () => tagAIError(new Error('The reading was cut at the model\'s length limit'), { cutShort: true });
 
 // Health & Models
 
@@ -3241,20 +3297,26 @@ export function modelParamsB(model) {
  * had just asked for sat at "queued (#2)" behind the reply that asked for it.
  * `AI_CONCURRENCY` overrides both for a batch tool or an unusual endpoint.
  */
-export function aiConcurrency() {
+export function aiConcurrency(s = getAISettings()) {
     const forced = parseInt(process.env.AI_CONCURRENCY || '', 10);
     if (Number.isFinite(forced) && forced >= 1) return forced;
-    const s = getAISettings();
-    if (s.provider !== 'openai') return 1;
+    return s.provider !== 'openai' || nearbyAddress(s.baseUrl) ? 1 : 3;
+}
+
+/** Whether a model runs on this computer or network, so a call costs time, not
+ *  money. An Ollama model named "…cloud" is passed on to a paid service. */
+export const runsNearby = (s) => !/[:-]cloud$/i.test(s.model || '') && (s.provider !== 'openai' || nearbyAddress(s.baseUrl));
+
+/** A loopback, private or tailnet address, or none. */
+function nearbyAddress(baseUrl) {
     let host = '';
-    try { host = new URL(s.baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
-    const local = !host
+    try { host = new URL(baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
+    return !host
         || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
         || host === '::1' || host === '[::1]'
         || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
         || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.endsWith('.ts.net');
-    return local ? 1 : 3;
 }
 
 /**

@@ -218,6 +218,12 @@ other limits.
   (`@tesseract.js-data/eng`, pointed at by `server/pdfRecovery.js`) and there is deliberately no
   CDN fallback: a fallback would fire on the machine least able to want it. That is what lets
   the "OCR only" recovery mode call itself fully offline.
+- **A scanned page is sent only after you press.** Adding a PDF looks for pages that are
+  pictures, on this computer. When you start reading them, each page goes as one picture to
+  the model of the "Reading files" job (Settings → AI & Models; it follows "Reading pictures"
+  until it has its own). A model of unknown sight first reads a number from a test picture,
+  and gets no page if it cannot; "Prefer vision model" skips that test. With no model that reads
+  pictures, or in "OCR only", pages are read by the OCR in the app and go nowhere.
 - **The server binds `127.0.0.1` by default.** It is not reachable from your network unless you
   deliberately put something in front of it.
 - **Only pages served from a name you could plausibly be reaching the app by may call `/api`**

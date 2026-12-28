@@ -27,7 +27,7 @@
 //   - a repair of a source that has since changed lands nowhere;
 // and on the server half, that `tasks.resultUnusable` turns a finished visual
 // repair into a failed one, logs it as `unusable` (never a second error of
-// one run), and refuses anything else, a "Fix this" rebuild included.
+// one run), and refuses anything else, a "Fix" rebuild included.
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -313,7 +313,7 @@ console.log('\n--- tasks.resultUnusable ---');
     const other = await finished('widget:abc', 'feed', 'Writing a lesson');
     check('a task that is not a visual repair is refused', tasks.resultUnusable(other).ok === false && tasks.listTasks().find(t => t.id === other)?.status === 'done');
     const rebuild = await finished('visual-repair:f', 'visual', 'Rebuilding a visual');
-    check('a "Fix this" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
+    check('a "Fix" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
     tasks.setTaskObserver(null);
 
     const { task: running } = tasks.createTask({ kind: 'visual', label: 'Repairing plot', dedupeKey: 'visual-repair:run', run: () => new Promise(() => { }) });
