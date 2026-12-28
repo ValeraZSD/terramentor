@@ -18,7 +18,7 @@
 //    from the stripped copy, since a plain start does not reach the parsers.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -34,6 +34,9 @@ function check(name, ok, detail = '') {
     if (ok) { passed++; console.log(`  ok    ${name}`); }
     else { failed++; console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
 }
+
+/** A model of one step, written out by hand: c = a + b, one number each. */
+const ADD_MODEL = 'CAg6RgoOCgFhCgFiEgFjIgNBZGQSAWdaDwoBYRIKCggIARIECgIIAVoPCgFiEgoKCAgBEgQKAggBYg8KAWMSCgoICAESBAoCCAFCAhAN';
 
 const PARSERS = ['mammoth', 'exceljs', 'pdf-parse'];
 const loadedIn = (urls, pkg) => urls.some((u) => u.includes(`/node_modules/${pkg}/`));
@@ -120,6 +123,9 @@ console.log('\n[what the desktop package leaves out]');
         'better-sqlite3/deps/sqlite3/sqlite3.c',
         'better-sqlite3/deps/sqlite3.gyp',
         'better-sqlite3/src/better_sqlite3.cpp',
+        'onnxruntime-web/dist/ort.all.min.js',
+        'onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
+        'onnxruntime-web/lib/index.ts',
     ];
     const kept = [
         'better-sqlite3/build/Release/better_sqlite3.node',
@@ -140,6 +146,11 @@ console.log('\n[what the desktop package leaves out]');
         'pkg/index.mts',
         'pkg/maps.js',
         'pkg/sourcemap/index.js',
+        'onnxruntime-web/package.json',
+        'onnxruntime-web/dist/ort.node.min.mjs',
+        'onnxruntime-web/dist/ort-wasm-simd-threaded.mjs',
+        'onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
+        'onnxruntime-common/dist/esm/index.js',
     ];
     for (const p of out) check(`drops ${p}`, strippable(p) === true);
     for (const p of kept) check(`keeps ${p}`, strippable(p) === false);
@@ -181,6 +192,30 @@ console.log('\n[what the desktop package leaves out]');
         stripNodeModules(fake, 'win32-x64');
         check('a strip for a shipped platform keeps only its module',
             readdirSync(join(fake, 'better-sqlite3', 'prebuilds')).join() === 'win32-x64.node');
+
+        // The label finder's engine: what is left of it is what Node loads, and a
+        // release that names its files otherwise is not stripped to nothing.
+        // (Its largest browser files are not copied first: 110 MB to write and delete again.)
+        for (const name of ['onnxruntime-web', 'onnxruntime-common']) {
+            const from = join(root, 'node_modules', name);
+            cpSync(from, join(fake, 'node_modules', name), {
+                recursive: true,
+                filter: (p) => lstatSync(p).size < 1e6 || !strippable(`${name}${p.slice(from.length).replaceAll('\\', '/')}`),
+            });
+        }
+        stripNodeModules(join(fake, 'node_modules'), 'win32-x64', 'onnxruntime-web');
+        writeFileSync(join(fake, 'run.mjs'), `import * as ort from 'onnxruntime-web';
+            ort.env.wasm.numThreads = 1;
+            const model = Buffer.from('${ADD_MODEL}', 'base64');
+            const s = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] });
+            const t = (v) => new ort.Tensor('float32', Float32Array.of(v), [1]);
+            console.log((await s.run({ a: t(2), b: t(3) })).c.data[0]); process.exit(0);`);
+        const ran = spawnSync(process.execPath, [join(fake, 'run.mjs')], { encoding: 'utf8' });
+        check('the stripped label engine still runs a model', ran.stdout.trim() === '5', (ran.stdout + ran.stderr).slice(0, 300));
+        rmSync(join(fake, 'node_modules', 'onnxruntime-web', 'dist', 'ort.node.min.mjs'));
+        let whole = false;
+        try { stripNodeModules(join(fake, 'node_modules'), 'win32-x64', 'onnxruntime-web'); } catch { whole = true; }
+        check('...and one without a file Node loads is refused', whole);
     } finally {
         rmSync(fake, { recursive: true, force: true });
     }

@@ -203,6 +203,9 @@ console.log('--- changed on another device at the same time ---');
     keepVersion(c.db, { table: 'flashcards', key: card, group: 'schedule', reason: 'conflict', at: iso(), data: { review_count: 9, stability: 99 } });
     check('a kept schedule is not restored, and Restore is not offered', [c.list()[0].restore, c.list()[0].title, c.press(c.list()[0]).ok, val(c.db, 'SELECT review_count FROM flashcards')],
         ['no_text', 'What makes ATP?', false, 0]);
+    keepVersion(c.db, { table: 'flashcards', key: card, group: 'drawing', reason: 'conflict', at: iso(), data: { media: null, covers: JSON.stringify({ ask: 1, hide: 'all', w: 8, h: 6, shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.2, 0.2], name: 'Aorta' }] }), cover_set: '0d9f3a34-2f43-4d1c-8f0e-6a3f6b7a1c22' } });
+    const drawn = c.list().find(k => k.group === 'drawing');
+    check('…nor is a kept drawing of a covered picture, which goes by the card it was on', [drawn?.restore, drawn?.title, c.press(drawn).ok], ['no_text', 'What makes ATP?', false]);
 }
 
 {
@@ -345,6 +348,17 @@ console.log('--- an item is told the truth about what it waits for ---');
     const l = c.list();
     check('the topic 200 cards wait for is listed with them, and the section that one waits for', [l.length, l.filter(k => k.table === 'nodes').map(k => [k.title, k.restore])],
         [202, [['Big topic', 'topic_first'], ['Section', 'ready']]]);
+}
+{
+    // A picture for the question and a sound for the answer: no word on the card, and still a card.
+    const { c } = await pair();
+    ensureKept(c.db);
+    const topic = val(c.db, 'SELECT uuid FROM nodes'), key = '44444444-4444-4444-8444-444444444444';
+    const file = (kind, name) => [{ kind, name }], media = (sides) => JSON.stringify(sides);
+    keepVersion(c.db, { table: 'flashcards', key, group: 'row', reason: 'gone', at: iso(), data: { node_id: topic, front: '', back: '', media: media({ front: file('image', 'a.png'), back: file('audio', 'b.mp3') }) } });
+    keepVersion(c.db, { table: 'flashcards', key: key.replace(/4$/, '5'), group: 'row', reason: 'gone', at: iso(), data: { node_id: topic, front: '', back: '', media: media({ front: file('image', 'a.png') }) } });
+    const [half, whole] = [...c.list()].sort((x, y) => (x.restore === 'ready') - (y.restore === 'ready'));
+    check('a removed card of a picture and a sound comes back, one with an empty side does not', [whole.restore, half.restore, c.press(whole).ok, val(c.db, 'SELECT COUNT(*) FROM flashcards WHERE uuid = ?', key)], ['ready', 'no_text', true, 1]);
 }
 {
     // This computer keeps an older text of a card made again elsewhere, edited here, and removed once more.
