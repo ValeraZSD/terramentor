@@ -217,6 +217,10 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
     stage.style.width = `${available}px`;
     stage.style.maxWidth = '100%';
     stage.style.margin = '0 auto';
+    // Vega places every label from the left; in a right-to-left lesson `start`
+    // would turn to the other end and run the axis name off the plot.
+    stage.dir = 'ltr';
+    stage.classList.add('vb-chart');
     el.appendChild(stage);
 
     // Vega's built-in `dark` theme is a two-state switch against ITS idea of a

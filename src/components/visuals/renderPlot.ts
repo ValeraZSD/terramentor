@@ -170,7 +170,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         line.className = `vb-plot-axis-name is-${key[0]}`;
         line.style.width = `${width}px`;
         line.dir = 'ltr';
-        line.textContent = name;
+        // The words keep their own direction: "الزمن (ثانية)" ends in its bracket.
+        line.appendChild(document.createElement('bdi')).textContent = name;
         return line;
     };
     const xName = ctx.thumbnail ? null : axisName('xAxis'), yName = ctx.thumbnail ? null : axisName('yAxis');
