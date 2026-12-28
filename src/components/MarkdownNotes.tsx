@@ -424,6 +424,7 @@ export default function MarkdownNotes({ value, onChange, onSave, placeholder, la
                 onChange={handleChange}
                 readOnly={saving}
                 aria-busy={saving || undefined}
+                aria-label={label}
                 placeholder={placeholder || tr("Write here…")}
                 rows={8}
                 className="w-full px-4 py-3 bg-transparent text-sm text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 resize-none focus:outline-none min-h-[12.5rem]"
