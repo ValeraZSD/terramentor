@@ -1192,6 +1192,13 @@ html[data-larger-ui] [data-switch-spill] {
   animation: talk-hint 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.42s both;
 }
 
+/* The talk's control and its hint go under an open menu, list, model picker or
+   panel (z 110) but for the control's own: they would lie on a row, and moving
+   them away would close it. */
+body:has([role='menu'], [data-select-list], [data-model-list], [data-panel-popover]:not(#talk-float-panel)) .under-lists {
+  z-index: 109;
+}
+
 @keyframes toast-blip {
   0% { transform: scale(1); }
   35% { transform: scale(1.045); }

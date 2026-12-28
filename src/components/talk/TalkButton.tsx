@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AudioLines } from 'lucide-react';
 import { IconButton } from '../ui/Button';
 import type { ControlSize } from '../ui/vocabulary';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
 import { askTalkOnce, startTalk, useTalk, type TalkAbout } from './talk';
 
@@ -10,14 +11,15 @@ import { askTalkOnce, startTalk, useTalk, type TalkAbout } from './talk';
 export function useTalkOffered(): boolean {
     const on = useTalk(s => s.status?.on === true && !s.status.refused);
     useEffect(askTalkOnce, []);
-    return on;
+    // The phone app asks for no microphone.
+    return on && !phoneApp();
 }
 
 /**
  * The way into a talk: about a topic, going on with a conversation or starting
  * one. Drawn only while the Labs switch is on. Not a microphone: that mark
  * would promise dictation into the box beside it. Gone while a talk runs: the
- * assistant's button is then the way back to it.
+ * control that floats over the page is then the way back to it.
  */
 export default function TalkButton({ about, conversationId = null, size = 'sm', variant, disabled = false, iconClass = 'w-4 h-4' }: {
     about: TalkAbout;
@@ -31,7 +33,7 @@ export default function TalkButton({ about, conversationId = null, size = 'sm', 
     const offered = useTalkOffered();
     const openAssistant = useStore(s => s.openAssistant);
     const runs = useTalk(s => s.phase !== 'idle');
-    // One talk at a time: the assistant's button is the way to the one that runs.
+    // One talk at a time: the floating control is the way to the one that runs.
     if (!offered || runs) return null;
     return (
         <IconButton

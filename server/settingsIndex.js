@@ -220,10 +220,10 @@ export const SETTINGS_INDEX = [
         words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
     { id: 'labs-talk', page: 'ai', group: k("Labs"), label: k("Talk with the tutor"),
-        words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'],
+        words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'], notIn: 'phone',
         unlessRefused: ['labs_talk'] },
     { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one talk"), within: 'labs-talk',
-        words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'],
+        words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'], notIn: 'phone',
         unlessRefused: ['labs_talk'] },
 
     // ---- Account & sync -------------------------------------------------------

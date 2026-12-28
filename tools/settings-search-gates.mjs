@@ -411,6 +411,7 @@ console.log('\n4. search');
         && !searchSettings('share screen', { lang: 'en', phone: true }).some(r => r.id.startsWith('labs-'))
         && SETTINGS_INDEX.filter(e => e.id.startsWith('labs-')).every(e => e.notIn === 'phone')
         && /!phoneApp\(\) && <LabsPanel/.test(read('src/components/settings/AISettings.tsx')));
+    check('...and a talk switched on elsewhere is not offered there', /return on && !phoneApp\(\);/.test(read('src/components/talk/TalkButton.tsx')));
     check('the page says when it runs in the phone app', /if \(phoneApp\(\)\) params\.set\('app', 'phone'\)/.test(read('src/api.ts'))
         && /phone: client === 'phone'/.test(read('server/routes/search.js')));
     check('the assistant, which cannot tell, is not offered the phone app\'s rows',

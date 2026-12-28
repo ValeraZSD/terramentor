@@ -277,7 +277,7 @@ ok('guard passes the dev proxy (the browser judged the page it sees)', runGuard(
 const indexForOrder = fs.readFileSync(path.join(root, 'server/app.js'), 'utf8');
 const at = (s) => indexForOrder.indexOf(s);
 ok('origin guard and headers run before the body parsers and CORS',
-    at("app.use('/api', originGuard)") > 0 && at('Object.entries(PAGE_HEADERS)) res.setHeader(') > 0 && at('Object.entries(PAGE_HEADERS)) res.setHeader(') < at("app.use('/api', originGuard)")
+    at("app.use('/api', originGuard)") > 0 && at(': PAGE_HEADERS;') > 0 && at(': PAGE_HEADERS;') < at('Object.entries(headers)) res.setHeader(') && at('Object.entries(headers)) res.setHeader(') < at("app.use('/api', originGuard)")
     && at("app.use('/api', originGuard)") < at('app.use(PUBLIC_JSON_PATHS, publicJson)') && at("app.use('/api', originGuard)") < at('app.use(cors('));
 
 // --- 2b. the aggregate cap on a multipart upload ----------------------------
