@@ -246,7 +246,7 @@ section('3. the Gemini adapter: what it sends');
     engine.answer('call-1', 'ring', { shown: 'yes' }, 'SILENT');
     const fr = s.sent.at(-1)?.toolResponse?.functionResponses?.[0];
     ok('a tool answer carries its id and name', fr?.id === 'call-1' && fr?.name === 'ring');
-    ok('its scheduling rides inside the response', fr?.response?.scheduling === 'SILENT' && fr?.response?.shown === 'yes', JSON.stringify(fr));
+    ok('its scheduling rides beside the response, where Gemini reads it', fr?.scheduling === 'SILENT' && fr?.response?.shown === 'yes' && !('scheduling' in fr.response), JSON.stringify(fr));
     engine.instruct('Teach again, with notes.');
     const cu = s.sent.at(-1)?.contextUpdate;
     ok('new instructions go as a context update, not a new session', cu?.systemInstruction?.parts?.[0]?.text === 'Teach again, with notes.' && FakeSocket.all.length === 1);
