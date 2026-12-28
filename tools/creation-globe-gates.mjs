@@ -1,0 +1,68 @@
+// tools/creation-globe-gates.mjs — a course being written, on the learner's globe: which topics are lit and
+// where the planet looks (src/components/creation/globe), and the land traced beside the page (atlas/landBuild.ts).
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); } else { fail++; console.log(`  FAIL  ${label} — ${extra}`); }
+};
+const built = await createRequire(import.meta.url)('esbuild').build({
+    stdin: { contents: ['creation/globe/globeLights', 'creation/globe/globeAim', 'creation/globe/globeAsk', 'creation/globe/globeNames', 'atlas/landBuild', 'atlas/stageNames'].map(f => `export * from './src/components/${f}';`).join('\n')
+        + "export { buildTerrain } from './src/components/atlas/globeTerritories'; export { unit3 } from './src/components/atlas/globeProjection';", resolveDir: root, loader: 'ts' },
+    bundle: true, format: 'esm', write: false, define: { 'import.meta.url': '"file:///land/"' }, logLevel: 'silent',
+});
+const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].contents).toString('base64')}`);
+{
+    const place = (at) => ({ u: [0, 0, 1], from: [0, 0, 1], movedAt: -1, at }), lit = G.litFrom({ doneAt: 10 }, place(20));
+    check('a topic is lit when it is written and has a place, whichever comes last', G.litFrom({ doneAt: null }, place(2)) === Infinity && G.litFrom({ doneAt: 10 }, place(2)) === 10 && lit > 20 && lit < 21, lit);
+    const wanted = ['p0', 'p0s0t0'], has = (id) => id === 'p0', none = G.answered(wanted, has, 'done|9', 1);
+    check('a part that never gets a place is not asked about for ever, a new one is', G.askDue(wanted, has, '', G.NOT_ASKED) && !G.askDue(wanted, has, 'done|9', none) && G.askDue([...wanted, 'p1'], has, '', none) && !G.askDue(['p0', 'p1', 'p2'], has, '', G.answered(['p0', 'p1', 'p2'], has, '', 3, id => id !== 'p0')) && G.askDue(['p0', 'p1', 'p2'], has, '', G.answered(['p0', 'p1', 'p2'], has, '', 3, id => id === 'p1')));
+    const glows = (now, ...landed) => [0, 1, 2].map(p => G.glowOf(landed.map(([phase, land]) => ({ phase, land })), now, 2).get(p) ?? '').join(), back = [[0, 1], [1, 5], [0, 20], [2, 99]];
+    check('the phase whose lights land glows, one gone back to comes up again, and none in one step', glows(4, ...back) === '1,,' && glows(6, ...back) === '0.5,1,' && glows(9, ...back) === '0,1,' && glows(21, ...back) === '0.5,0.5,' && glows(30, ...back) === '1,0,', glows(21, ...back));
+    // A course that grows half round the planet, each topic a little beside the last. Degrees; a phone's room, in the planet's radius.
+    const rad = Math.PI / 180, room = { left: 1.09, right: 1.09, up: 1.42, down: 1.57 };
+    const on = (lon, lat) => [Math.sin(lon * rad) * Math.cos(lat * rad), Math.cos(lon * rad) * Math.cos(lat * rad), Math.sin(lat * rad)];
+    const inside = (u, look) => {
+        const lon = Math.atan2(look.middle[0], look.middle[1]), lat = Math.asin(look.middle[2]), x = u[0] * Math.cos(lon) - u[1] * Math.sin(lon), d = u[0] * Math.sin(lon) + u[1] * Math.cos(lon);
+        const y = (u[2] * Math.cos(lat) - d * Math.sin(lat)) * look.k;
+        return d * Math.cos(lat) + u[2] * Math.sin(lat) > 0.34 && Math.abs(x * look.k) < room.right && y < room.up && -y < room.down;
+    };
+    const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
+    const off = (a, u) => Math.hypot(...a.map((v, i) => v - u[i]));
+    let look = null, moves = 0, lost = 0; path.forEach((u, i) => {
+        const next = G.lookFor({ key: '', places: path.slice(0, i + 1).sort((a, b) => off(a, u) - off(b, u)), main: u }, room, look);
+        if (next) { look = next; moves++; }
+        if (!inside(u, look) || (i < 60 && !path.slice(0, i + 1).every(v => inside(v, look)))) lost++;
+    });
+    check('a growing course stays in view while it fits, the topic in work always, without a turn at every topic', lost === 0 && moves > 2 && moves < 30, `${lost} lost, ${moves} turns`);
+    const four = G.lookFor({ key: '', places: [on(2, 0), on(6, 3), on(9, -2), on(95, 0)], main: on(2, 0) }, room, null);
+    check('the first topics are what is looked at, without the one far from them', four.k > 1.5 && four.middle[1] > 0.98, `${four.k} ${four.middle}`);
+    const topics = (...ids) => [{ topics: ids.map(id => ({ id })) }], placed = new Map(['a', 'b', 'c'].map((id, i) => [id, place(i)])), held = (id, name, ...ids) => ({ projects: [{ id, name }], topics: ids.map(id => ({ id })) });
+    const named = (over, tree = [{ i: 0, title: 'A', sections: topics('a', 'b') }, { i: 1, title: 'B', sections: topics('b', 'c') }, { i: 2, title: 'C', sections: topics('c', 'x') }, { i: 3, title: 'D', sections: topics('y') }]) => G.namesOf(tree, over, placed, 7,
+        [held(7, 'Mine', 1), held(8, 'Small', 2), held(9, 'Large', 3, 4), held(9, 'Large', 5), held(5, '1\u00a0A', 6)], id => id === 4 ? null : on(id, 0)).map(p => [p.name, p.at.length, p.course, !!p.quiet]);
+    const parts = named(true), during = named(false), short = named(true, [{ i: 0, title: 'S', plain: true, sections: topics('a') }]);
+    const spots = [[100, 100], [130, 100], [115, 130], [400, 90]].map(([x, y]) => ({ x, y })), layouts = [{ lines: ['Name'], w: 60, h: 14 }], spot = (free, strange = () => 0) => G.stageSpot(spots, spots, layouts, free, strange);
+    const best = spot(() => true), above = spot((l, x, y) => y < 90), home = spot(() => true, (l, x) => +(x < 125));
+    check('the new land has the name of the course, at the end those of the phases on it, then come the other courses, the largest first and no name twice', JSON.stringify(parts) === '[["1\u00a0A",2,7,false],["2\u00a0B",2,7,false],["3\u00a0C",1,7,false],["Large",2,9,true],["Small",1,8,true]]' && JSON.stringify(during.slice(0, 2)) === '[["Mine",5,7,false],["Large",2,9,true]]' && !during.some(p => /^[A-D]$|^[2-4]/.test(p[0])) && short[0].join() === 'Mine,1,7,false', JSON.stringify([parts, during, short]));
+    check('a name stands beside its own topics, on no light, only on free ground and rather on its own; that of a finished phase never with more than 0.39 of it on another course\'s land', [true, false].every(stands => G.strays(0.4, stands, true) && !G.strays(0.38, stands, true)) && spots.every(p => Math.abs(p.x - best.x) > 30 || Math.abs(p.y - best.y) > 7) && Math.abs(best.x - 115) < 50 && above.y < 90 && home.x >= 125 && spot(() => false) === null, JSON.stringify([parts, best, above, home]));
+    const land = [[1, [1, 0.2, 0], 0.3], [2, [0.8, 0.6, 0.3], 0.25], [3, [-0.4, 0.1, 1], 0.4]].map(([id, u, cap]) => ({ id, u, cap })), seeds = land.map(r => ({ ...r, u: G.unit3(r.u) }));
+    let broken = true, left = 0;
+    globalThis.Worker = class {
+        constructor() { left++; } terminate() { left--; }
+        postMessage(s) {
+            const { ownerAt, ownerNear, ...lines } = G.buildTerrain(structuredClone(s));
+            setTimeout(() => (broken ? this.onerror(new Error('x')) : this.onmessage({ data: structuredClone({ land: lines }) })));
+        }
+    };
+    await G.prepareLand(land);
+    check('a land worker that fails is ended, and the map traces its land itself', G.tracedLand(seeds) === undefined && left === 0, left);
+    broken = false; await G.prepareLand(land);
+    const own = G.buildTerrain(seeds), given = G.buildTerrain(seeds, undefined, G.tracedLand(seeds)), lines = ({ territories, borders, coasts, waterlines }) => JSON.stringify([territories, borders, coasts, waterlines]);
+    const asks = Array.from({ length: 300 }, (_, i) => G.unit3([Math.sin(i), Math.cos(i * 1.7), Math.sin(i * 0.3 + 1)]));
+    check('land traced beside the page is the land the map would trace', !!G.tracedLand(seeds) && lines(given) === lines(own) && asks.every(u => given.ownerAt(u) === own.ownerAt(u)) && left === 0);
+}
+console.log(`\ncreation globe gates: ${pass} passed, ${fail} failed`);
+process.exitCode = fail ? 1 : 0;
