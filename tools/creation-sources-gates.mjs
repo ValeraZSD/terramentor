@@ -174,7 +174,7 @@ let leaves = null;
 let doubts = [];
 /** Once a plan leaves parts out, the later answers cite those too: Part II and what is in it. */
 let partTwo = [];
-let shortFails = false;
+let shortFails = false, planFails = false;
 const strays = () => (leaves ? partTwo : []);
 const stage = (system) =>
     system.includes('review the name and description') ? 'identity'
@@ -204,6 +204,7 @@ function answer(st, system, user) {
     if (st === 'thinking') return 'Plan: soil, then sowing, then harvest.';
     if (st === 'summary') return 'A course on growing vegetables in a small kitchen garden.';
     if (st === 'categories') {
+        if (planFails) return null;
         if (!sourced) return JSON.stringify({ categories: [{ title: 'Phase 1: Basics', description: 'First things' }] });
         // Part I and Part III claimed; Part II and the exam left out on purpose,
         // for the repair to place. The Preface is front matter: listed in
@@ -771,8 +772,13 @@ ok('one chapter of a part is taught from its own pages, and the rest is left out
     && ask.left === JSON.stringify(['2.2 Transplanting', FORGED_TITLE.replace(/\n/g, ' ')]), JSON.stringify([pagesIn, ask.left]));
 ask = await askedFor(null);
 ok('with no answer in time the run goes on with its own choice', !!r.done && ask.asks === 1 && ask.answered === false && ask.plans === 1 && ask.left === '["Part II Sowing"]', says(ask));
-ask = await askedFor((q, runId) => api('ai/cancel-creation', { runId }).then(() => null));
-ok('Stop ends a run that waits for the answer', !r.done && r.frames.some(f => f.phase === 'cancelled') && ask.answered === undefined, says(ask));
+ask = await askedFor((q) => { planFails = true; return [...q.picked, ...unitsOf(q, 'Part II ')]; });
+planFails = false;
+const resumed = await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: r.row.id }) })).text();
+ok('a run that failed after the answer is continued with it, not asked again', !r.done && !ask.sowing && !resumed.includes('"question":{') && sowing(r.row.id), says(ask));
+let stopped = 0;
+ask = await askedFor((q, runId) => { stopped = Date.now(); return api('ai/cancel-creation', { runId }).then(() => null); });
+ok('Stop ends a run that waits for the answer, at once', Date.now() - stopped < 1500 && !r.done && r.frames.some(f => f.phase === 'cancelled') && ask.answered === undefined, says(ask));
 ask = await askedFor((q) => [...q.picked, ...unitsOf(q, 'Part II ')], { size: 'short' });
 ok('a short course asks too, and is written again from what was picked', r.done?.shape === 'short' && ask.asks === 1 && ask.sowing && ask.left === null && r.bodies.filter(b => b.stage === 'short').length === 2, says(ask));
 ask = await askedFor((q) => { shortFails = true; return [...unitsOf(q, 'Part I '), ...unitsOf(q, 'Part II ')]; }, { size: 'short' });

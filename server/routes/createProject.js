@@ -23,7 +23,7 @@ import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
 import { hasPhaseSql, isWrittenInPhases, partsAddedSql } from '../creationState.js';
 import {
-    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, saveSize, textMark,
+    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, savePicked, saveSize, textMark,
 } from '../creationContext.js';
 import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
@@ -526,7 +526,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             cancelHandle.answer = null;
         }
     };
-    let ticked; // the learner's answer, asked for once a run
+    let ticked; // the learner's answer, asked for once a course
 
     const run = {
         send, finish, adopt, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
@@ -543,8 +543,11 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         async choose(src, taught, unsure) {
             const q = partsQuestion(src, taught, unsure);
             if (ticked === undefined && unsure.length) ticked = await askParts(q);
+            if (ticked && projectId) savePicked(projectId, ticked);
             return ticked && (ticked.length !== q.picked.length || ticked.some(u => !q.picked.includes(u))) ? q.leavesOf(ticked) : null;
         },
+        /** The answer given to the run this one continues. */
+        answeredBefore(units) { ticked = units; },
         go(body) {
             (async () => {
                 try {
@@ -1397,6 +1400,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 // With no goal the row's description was the summary's first words.
                 was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
             });
+        // For the same goal and files, the parts the learner chose stand.
+        if (asBefore && kept?.picked && kept.goal === goal && kept.name === project.name) run.answeredBefore(kept.picked);
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,

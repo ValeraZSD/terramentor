@@ -87,6 +87,11 @@ const TIME_MARK = /\[\d{1,2}:\d\d(?::\d\d)?\]\s*/g;
 const wordsOf = (text) => wordCount(withoutPageMarks(String(text || '')).replace(TIME_MARK, ' '));
 /** A source's words as a short course counts them: no page or time marks. */
 export const sourceWords = wordsOf;
+/** What a short course is built from: all it does not leave out, as a topic may cite fewer parts than it teaches. */
+const shortTaught = (src, leftOut) => {
+    const out = new Set(leftOut.flatMap(id => subtree(src, id)));
+    return src.sections.filter(s => subtree(src, s.id).length === 1 && !out.has(s.id)).map(s => s.id);
+};
 /** The words of the parts in `src`, each once: an outer part's text holds its own parts'. */
 export const partWords = (src) => src.docs.reduce((n, d) => {
     const outer = src.sections.filter(s => s.doc === d.n && s.depth === 0);
@@ -564,16 +569,13 @@ export async function writeShortCourseNow({ choose = null, name = '', goal = '',
     };
     let { parsed, items } = await write(src, words, !!asked);
     const chosen = withText && asked && items.length >= SHORT.minTopics
-        ? await choose?.(src, items.flatMap(t => t.sections), items.leftOut.length ? sectionRefs(parsed?.unsure, src) : []) : null;
+        ? await choose?.(src, shortTaught(src, items.leftOut), items.leftOut.length ? sectionRefs(parsed?.unsure, src) : []) : null;
     if (chosen) {
-        // What the first answer neither taught nor left out is front or back matter: no part to name.
-        const named = new Set([...items.flatMap(t => t.sections), ...items.leftOut].flatMap(id => subtree(src, id)));
-        const unnamed = src.sections.filter(s => subtree(src, s.id).length === 1 && !named.has(s.id)).map(s => s.id);
         // Written again from the learner's parts alone, cited by their numbers in the whole files.
         const only = onlyParts(src, chosen);
         ({ parsed, items } = await write(only, partWords(only), false));
         for (const t of items) t.sections = t.sections.map(id => only.byId.get(id).was);
-        items.leftOut = partsLeft(src, chosen, unnamed);
+        items.leftOut = partsLeft(src, chosen, []);
     }
     const leftOut = leftOutTitles(src, items.leftOut);
     // Under three topics is not a short course; the run builds it in phases.
