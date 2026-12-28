@@ -298,6 +298,7 @@ async function readPages(hash, run, reader, handle) {
     /** @type {any} */
     let lastError = null;
     let foreign = 0;
+    const away = new Map();
     // A cloud page on its way is paid for, so a stop waits for it and keeps it.
     // One that only computers nearby can get is dropped: nothing is lost but its time.
     const nearby = reader.kind === 'model' && runsNearby(reader.settings);
@@ -311,7 +312,7 @@ async function readPages(hash, run, reader, handle) {
             if (!wanted()) return;
             const page = /** @type {number} */ (waiting.shift());
             try {
-                const reading = await readPage(doc, page, reader, cut, wanted);
+                const reading = await readPage(doc, page, reader, cut, wanted, away);
                 // A page that is paid for is kept while a deleted course can come back.
                 if (!fileNamed(db, 'vault', hash)) return;
                 saveReading(hash, page, reading);
@@ -376,8 +377,8 @@ const PROMPT = 'You transcribe a scanned page. Write out everything on it as cle
     + '- Output only the transcription: no preamble, no comment, no code fence around it.';
 
 /** @param {any} doc @param {number} page @param {Reader} reader @param {AbortSignal | undefined} signal
- *  @param {() => boolean} wanted @returns {Promise<Reading>} */
-async function readPage(doc, page, reader, signal, wanted) {
+ *  @param {() => boolean} wanted @param {Map<string, any>} away @returns {Promise<Reading>} */
+async function readPage(doc, page, reader, signal, wanted, away) {
     if (reader.kind === 'ocr') {
         if (!hasInk(await drawPage(doc, page, () => 1))) return { state: 'blank' };
         const { text, confidence } = await ocrPage(await renderPageToPng(doc, page));
@@ -392,7 +393,7 @@ async function readPage(doc, page, reader, signal, wanted) {
     const answered = {};
     const said = await transcribeImageToText(canvas.toBuffer('image/jpeg', 85), {
         job: 'files', model: readingModel(), callId: 'vision.page', mime: 'image/jpeg', prompt: PROMPT, whole: true,
-        seenOnly: reader.trusted ? false : 'proved', signal, answered, wanted,
+        seenOnly: reader.trusted ? false : 'proved', signal, answered, wanted, away,
     }).catch((err) => {
         // Going round in circles until the length limit: the page beat the model.
         if (err.cutShort) return '';

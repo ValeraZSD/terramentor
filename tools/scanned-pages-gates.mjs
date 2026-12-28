@@ -37,6 +37,7 @@ const server = createServer(async (req, res) => {
     const reply = (content, finish_reason = 'stop') => json(200, { choices: [{ message: { content }, finish_reason }] });
     if (/number shown/.test(ask.text)) {
         sent.tests.push(model);
+        if (model === 'away') return json(503, { error: { message: 'switched off' } });
         if (model === 'no-money') return json(400, { error: { message: 'Your credit balance is too low' } });
         return reply(model === 'bluffer' ? '11868' : await readDigits(picture.image_url.url));
     }
@@ -197,13 +198,13 @@ try {
     answers = [{ meanwhile: () => staged.discardStaged(gone.id), status: 500 }];
     await read(gone);
     check('a file removed during the reading goes to no second model', sent.pages.at(-1) === 'sees-first', sent.pages);
-    const off = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', 'http://127.0.0.1:9/v1', 'away', '2026-01-01')").run().lastInsertRowid;
     for (const [where, first] of [['second', true], ['first', false]]) {
-        const list = [{ connectionId: conn, model: 'sees-files' }, { connectionId: off, model: 'away' }];
+        const list = [{ connectionId: conn, model: 'sees-files' }, { connectionId: conn, model: 'away' }];
         jobs.setJobRoute('files', first ? list : list.reverse());
-        answers = ['Een.'];
-        const got = await read(await stage([dutch]));
-        check(`a model that is switched off, ${where} in the list, does not stop the one that works`, got.read === 1, got);
+        answers = Array(6).fill('Een.');
+        sent.tests.length = 0;
+        const got = await read(await stage(Array(6).fill(dutch)));
+        check(`a model that is switched off, ${where} in the list, does not stop the one that works and is asked once a run`, got.read === 6 && sent.tests.length === 1, [got, sent.tests]);
     }
     jobs.clearJobRoutes();
     set('ai_openai_model', 'bluffer');

@@ -1357,11 +1357,11 @@ const VISION_TRANSCRIBE_PROMPT =
 // after its probes: once it answers no, nothing is sent and the call ends with
 // an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
-    const { signal, model, answered, seenOnly = false, job = 'vision' } = options;
+    const { signal, model, answered, seenOnly = false, away, job = 'vision' } = options;
     const { chainFor } = await aiJobs();
     let chain = chainFor(job, { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal);
+    if (seenOnly) chain = await seeingOnly(chain, SEEN_AS[seenOnly] ?? ['yes'], signal, away);
     const last = chain[chain.length - 1];
     return withFallback(job, chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1441,9 +1441,11 @@ function tellUsage(onUsage, usage, settings) {
  *  marked takes 'maybe' too: they are waiting, and the look proves its sight.
  *  A scanned page takes 'proved': many are sent, so a model of unknown sight
  *  first reads a number from a small picture (`provesSight`).
+ *  `away`: one run's models that could not be tested, with why (`sightKey` ->
+ *  error); they are not waited for again while another one reads.
  *  None left throws an error marked `noSight`. */
 const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'], proved: ['yes', 'listed', 'proved'] };
-async function seeingOnly(chain, accept = ['yes'], signal = null) {
+async function seeingOnly(chain, accept = ['yes'], signal = null, away = new Map()) {
     // Where a model of unknown sight may be asked, one whose probe failed is of
     // unknown sight: the call then fails in its own words, not as "cannot see".
     const unknown = accept.includes('maybe') || accept.includes('proved') ? 'maybe' : 'no';
@@ -1454,14 +1456,16 @@ async function seeingOnly(chain, accept = ['yes'], signal = null) {
         signal?.throwIfAborted();
         const s = chain[i];
         if (!s.enabled || !s.model) continue;
+        if (away.has(sightKey(s))) { unproved ??= away.get(sightKey(s)); continue; }
         let seen = await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no');
         if (seen === 'maybe' && accept.includes('proved')) {
             // One that cannot be reached is left out; the others may still read.
-            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; }
+            try { if (await provesSight(s, signal)) seen = 'proved'; } catch (err) { unproved ??= err; away.set(sightKey(s), err); }
         }
         if (accept.includes(seen)) places.push(i);
     }
     signal?.throwIfAborted();
+    if (!places.length) away.clear();
     if (!places.length && unproved) throw unproved;
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });
     const seeing = places.map(i => chain[i]);

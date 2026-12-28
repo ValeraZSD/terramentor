@@ -202,15 +202,21 @@ function ocrLangPath() {
     return dir;
 }
 
-async function getOcrWorker() {
-    if (_ocrWorker) return _ocrWorker;
-    makePrivateDir(OCR_DATA_DIR); // inside the vault, so owner-only like it
-    const { createWorker } = await import('tesseract.js');
-    _ocrWorker = await createWorker('eng', 1, {
-        langPath: ocrLangPath(),
-        cachePath: OCR_DATA_DIR,
-        logger: () => {},
-    });
+/** The one worker, as a promise: two readers starting together share it. */
+function getOcrWorker() {
+    if (!_ocrWorker) {
+        const starting = (async () => {
+            makePrivateDir(OCR_DATA_DIR); // inside the vault, so owner-only like it
+            const { createWorker } = await import('tesseract.js');
+            return createWorker('eng', 1, {
+                langPath: ocrLangPath(),
+                cachePath: OCR_DATA_DIR,
+                logger: () => {},
+            });
+        })();
+        _ocrWorker = starting;
+        starting.catch(() => { if (_ocrWorker === starting) _ocrWorker = null; });
+    }
     return _ocrWorker;
 }
 
@@ -218,7 +224,7 @@ function scheduleOcrTeardown() {
     _ocrIdleTimer = setTimeout(async () => {
         const w = _ocrWorker;
         _ocrWorker = null;
-        try { await w?.terminate(); } catch { /* ignore */ }
+        try { await (await w)?.terminate(); } catch { /* ignore */ }
     }, 60000);
 }
 
