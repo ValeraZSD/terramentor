@@ -11,6 +11,7 @@ import { refreshSyncState, takeSyncState, useSyncState } from '../../hooks/useSy
 import { uiLocale } from '../../utils/locale';
 import { settingTargetId } from '../../utils/settingTarget';
 import { goesToOf, hostOf, OUR_HOST, OUR_ORIGIN } from '../../utils/syncHost';
+import { isThisComputer } from '../../utils/thisComputer';
 import Modal from '../Modal';
 import QrCode from '../QrCode';
 import Switch from '../ui/Switch';
@@ -353,9 +354,7 @@ function PhoneCode({ url, signIn }: { url: string; signIn: boolean }) {
 
 /** A phone that scans an address on this machine opens itself: no code for those. */
 function phoneCanReach(url: string): boolean {
-    let name: string;
-    try { name = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return false; }
-    return !(name === 'localhost' || name.endsWith('.localhost') || /^127\./.test(name) || name === '::1' || name === '0.0.0.0');
+    try { return !isThisComputer(new URL(url).hostname); } catch { return false; }
 }
 
 /** The early-access label beside the switch's name. */

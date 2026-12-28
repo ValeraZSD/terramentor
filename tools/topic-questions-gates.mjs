@@ -129,6 +129,7 @@ export const isDarkTheme = (t) => t === 'dark';export const refreshCourse = asyn
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
 export const EVIDENCE_CHANGED = 'evidence-changed';
+export const setSignedOutHandler = () => {};
 export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');`,
                 loader: 'js',
             }));
