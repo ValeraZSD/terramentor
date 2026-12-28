@@ -1902,7 +1902,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
                         </p>
                     </div>
                 </div>
-                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about}</p>}
+                {proposal.about && <p dir="auto" className="text-help leading-6 text-normal break-words">{proposal.about.charAt(0).toUpperCase() + proposal.about.slice(1)}</p>}
                 {!deck && !declined && !ended && (!subject || subject.pictures || proposal.count >= most) && (
                     <p className="text-help text-muted">
                         {!subject ? t("Leaves out the words you already have.") : subject.pictures === 'front' ? t("Free photos from Wikimedia Commons, with their authors named. A card with no sure photo is left out.")
