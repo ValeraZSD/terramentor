@@ -551,14 +551,14 @@ console.log('\n--- a report is filed under the drawing\'s source ---');
         for (const c of `${kind}\u0000${code}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
         return `vis:${h.toString(16).padStart(8, '0')}-${code.length.toString(36)}`;
     };
-    const flagged = () => !!host.querySelector('button[aria-label="Report this drawing"]');
+    const flagged = async () => /Report this drawing/.test(await inMore());
     globalThis.__widths = { block: 900, row: 420 };
     const code = '{"data":[{"fn":"BROKEN(x)"}]}';
     globalThis.__refs = [];
     globalThis.__repair.answers = [{ code: '{"data":[{"fn":"x"}]}' }];
     const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code, live: false, surface: 'assistant', autoRepair: true });
     await settle(900);
-    check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && flagged(), text());
+    check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && await flagged(), text());
     check('...under the source it repairs, which the next visit finds again', globalThis.__refs.length > 0 && globalThis.__refs.every((r) => r === refOf('plot', code)), JSON.stringify([globalThis.__refs, refOf('plot', code)]));
     globalThis.__repair.answers = ['pending'];
     await click(button(/Fix this/));
@@ -569,7 +569,7 @@ console.log('\n--- a report is filed under the drawing\'s source ---');
     });
     await click(button(/^Save and rebuild$/));
     await settle(300);
-    check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && flagged(), text());
+    check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && await flagged(), text());
     m.unmount();
 
     // A question about a drawing cannot be answered without it, and it still counts.
@@ -577,7 +577,7 @@ console.log('\n--- a report is filed under the drawing\'s source ---');
     const reported = async (surface, fn) => {
         const block = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: `{"data":[{"fn":"${fn}"}]}`, live: false, surface, autoRepair: true });
         await settle(900);
-        const seen = { shown: !!host.querySelector('[data-drawn]') && !host.querySelector('[data-drawn]').closest('.hidden'), undo: [...host.querySelectorAll('button[aria-label="Undo report"]')].filter((b) => !b.closest('.hidden')).length, flag: flagged() };
+        const seen = { shown: !!host.querySelector('[data-drawn]') && !host.querySelector('[data-drawn]').closest('.hidden'), undo: [...host.querySelectorAll('button[aria-label="Undo report"]')].filter((b) => !b.closest('.hidden')).length, flag: surface === 'mastery_check' && await flagged() };
         block.unmount();
         return seen;
     };
