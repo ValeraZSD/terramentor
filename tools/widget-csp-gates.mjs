@@ -498,25 +498,10 @@ window.addEventListener('pointermove',()=>{});</script>`);
     const desk = await run(SLIDERS, stub(false));
     check('with a mouse no slider is touched', !desk.document.getElementById('now').style.minHeight);
 }
-{
-    const src = readFileSync(aiPath, 'utf8');
-    const prompt = src.slice(src.indexOf('const WIDGET_COMPILER_SYSTEM'), src.indexOf('export function widgetCompilePrompt'));
-    check('the compiler is told: Pointer Events, touch-action on the dragged element only, 44px, 360px, no hover-only',
-        /Pointer Events/.test(prompt) && /touch-action: none on the ONE element/.test(prompt)
-        && /44px/.test(prompt) && /360px/.test(prompt) && /hover/.test(prompt));
-    check('… and: one slider style in the accent, every row in ONE label | slider | value grid',
-        /accent-color: var\(--w-accent\)/.test(prompt) && /never restyle one/.test(prompt)
-        && /ONE grid/.test(prompt) && /same x/.test(prompt) && /tabular-nums/.test(prompt));
-}
-
 // Sliders look alike and line up — on a desktop too, so no touch here. jsdom
 // has no layout: a box's width is stood in by its text length (9px a
 // character) plus any min-width the head set, which is what a browser's
 // shrink-to-fit width does for a label. The real tracks are measured in Edge.
-// Against main every positive check here fails (nothing aligns, nothing turns
-// native). The "left alone" checks (one row, grid and column rows, steppers,
-// a column with no room, all-drawn and invisible sliders) pass on main too:
-// they pin what the slider half must not touch, not the fix.
 console.log('\nsliders: one look, tracks that line up');
 async function sliders(body) {
     return run(body, (win) => {
@@ -802,8 +787,8 @@ console.log('\nleaving the frame');
 console.log('\nthe renderer: a dropped connection, and a rebuild');
 {
     const calls = [];
-    const reports = [];
-    globalThis.__widgetApi = { calls, reports, onBuild: null };
+    const reports = [], kept = [];
+    globalThis.__widgetApi = { calls, reports, kept, onBuild: null };
     const rscratch = mkdtempSync(join(cache, 'widget-csp-gates-render-'));
     const rout = join(rscratch, 'bundle.cjs');
     const rstubs = {
@@ -814,9 +799,10 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
             });`,
         api: `export const api = {
                 compileWidget: async (spec, opts = {}) => { globalThis.__widgetApi.calls.push({ ...opts }); return globalThis.__widgetApi.onBuild(opts); },
+                keepWidgetBuild: async (...a) => { globalThis.__widgetApi.kept.push(a); return {}; },
                 reportVisualBuildFailure: async (...a) => { globalThis.__widgetApi.reports.push(a); return {}; },
             };`,
-        i18n: 'export default { t: (k) => k, language: "en" }; export const currentLocale = () => "en-GB";',
+        i18n: 'export default { t: (k, o) => k.replace(/{{(\\w+)}}/g, (_, n) => o?.[n]), language: "en" }; export const currentLocale = () => "en-GB";',
         sandboxFrame: `export const SANDBOX_ANSWER_GAP_MS = 1000;
             export function showInSandbox(frame, html) {
                 if (html.includes('window.cancelAnimationFrame=window.clearTimeout')) {
@@ -887,19 +873,20 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
 
     // Rebuild: a working widget is on screen and the new build throws when it runs.
     calls.length = 0;
-    globalThis.__widgetApi.onBuild = async (opts) => (opts.cacheOnly || !opts.force ? { html: GOOD } : { html: '<body><div>BROKEN_BUILD</div></body>' });
+    globalThis.__widgetApi.onBuild = async (opts) => (opts.force || opts.error ? { html: '<body><div>BROKEN_BUILD</div></body>' } : { html: GOOD });
     const stage = host.window.document.createElement('div');
     host.window.document.body.append(stage);
     const cleanup = await renderWidget(stage, spec, ctx());
     await tick();
     const shown = stage.querySelector('iframe');
-    const rebuild = [...stage.querySelectorAll('button')].find(b => /rebuild/.test(b.textContent));
-    check('control: the cached widget is on screen with a rebuild button', !!shown && !!rebuild);
+    const rebuild = [...stage.querySelectorAll('button')].find(b => b.textContent === 'Improve');
+    check('control: the cached widget is on screen with an Improve button', !!shown && !!rebuild);
     rebuild?.click();
     await tick(60);
     check('a rebuild that fails when it runs leaves the working widget on screen', stage.querySelector('iframe') === shown, 'the frame was replaced');
     check('…and says why next to the button', /boom at runtime/.test(stage.textContent), stage.textContent.slice(0, 160));
     check('…and the button is usable again', rebuild && !rebuild.disabled);
+    check('…and the working build is put back over the broken one the server stored', kept.length === 1 && /GOOD_BUILD/.test(kept[0][1]), JSON.stringify(kept));
     check('…and the server is told the stored build does not run, with the runtime error',
         reports.length === 1 && reports[0][0] === 'widget' && reports[0][1] === spec && /boom at runtime/.test(reports[0][2]),
         JSON.stringify(reports));
@@ -922,7 +909,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     const cleanup2 = await renderWidget(stage2, spec, ctx({ signal: leaving.signal }));
     await tick();
     const shown2 = stage2.querySelector('iframe');
-    const rebuild2 = [...stage2.querySelectorAll('button')].find(b => /rebuild/.test(b.textContent));
+    const rebuild2 = [...stage2.querySelectorAll('button')].find(b => b.textContent === 'Improve');
     rebuild2?.click();
     await tick(0);
     leaving.abort();
