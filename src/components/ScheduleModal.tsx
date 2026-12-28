@@ -13,6 +13,7 @@ import { isoDayShort } from '../utils/locale';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { CONTROL_BASE, CONTROL_VARIANT } from './ui/vocabulary';
 import type { PaceData, PaceOffer, PaceVerdict } from '../types';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton } from './ui/Button';
 import { TextInput } from './ui/Field';
 import { DIALOG_BODY, DIALOG_SHELL } from './ui/Dialog';
@@ -387,7 +388,7 @@ export default function ScheduleModal() {
                             {/* The date row and the chip on Today open this panel,
                                 and the date fields sit under the graphs. An
                                 exam date held in place has nothing to change. */}
-                            {!fixed && <Button size="sm" onClick={toDeadline}>{t("Change date")}</Button>}
+                            {!fixed && <ActionLine><Button size="sm" onClick={toDeadline}>{t("Change date")}</Button></ActionLine>}
                         </section>
                     )}
                     {!hasDate && (
@@ -469,9 +470,11 @@ export default function ScheduleModal() {
                             Save it was the loudest thing in the dialog. It asks
                             before it does anything. */}
                         {hasDate && !savedFixed && (
-                            <Button size="sm" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
-                                {t("Remove schedule")}
-                            </Button>
+                            <ActionLine>
+                                <Button size="sm" onClick={remove} disabled={busy !== null} busy={busy === 'remove'}>
+                                    {t("Remove schedule")}
+                                </Button>
+                            </ActionLine>
                         )}
                     </section>
 

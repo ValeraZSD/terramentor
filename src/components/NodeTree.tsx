@@ -15,6 +15,7 @@ import { useAICreationContext } from './aiCreationContext';
 import { useScrollToSelected } from '../hooks/useScrollToSelected';
 import { useDragA11y, useDragKeyboard, nodeTitle } from '../hooks/useDragA11y';
 import { useTranslation } from 'react-i18next';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { Field, TextInput } from './ui/Field';
 import { inlineDelta } from '../utils/direction';
@@ -317,59 +318,61 @@ export default function NodeTree() {
             {/* Over a list, the header's row is the list's column: centred at
                 the same width, with the same scrollbar gutter on both sides as
                 the scroller under it, so their edges line up at any width. */}
-            <div className={`px-6 py-4 border-b border-slate-200 dark:border-slate-700 shrink-0 ${listed ? 'overflow-hidden [scrollbar-gutter:stable_both-edges]' : ''}`}>
+            <div className={`px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 shrink-0 ${listed ? 'overflow-hidden [scrollbar-gutter:stable_both-edges]' : ''}`}>
             <div data-outline-header="" className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 ${listed ? 'max-w-2xl mx-auto' : ''}`}>
                 {/* Left section - the heading: Phases, Topics, or both */}
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex grow-[999] flex-wrap items-center justify-between gap-x-3 gap-y-2 min-w-0">
                     <div>
                         <h2 className="font-semibold text-slate-800 dark:text-white">{shape === 'mixed' ? t(MIXED_HEADING) : t(words.heading)}</h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{t("Drag to reorder")}</p>
                     </div>
-                </div>
 
-                {/* Middle - AI generation status. In the row's flow, between the
-                    title and the button: the row is not positioned, so an
-                    absolute centre was the page's, and it sat over the title
-                    or the button whenever the tree pane was not centred on the
-                    page. When the row is too narrow it wraps to a line of its
-                    own. */}
-                {generatingProject && (
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg">
-                        <Loader2 className="w-4 h-4 text-amber-500 animate-spin shrink-0" />
-                        <span className="text-sm text-amber-700 dark:text-amber-300 font-medium whitespace-nowrap">{t("In progress — AI generation")}</span>
-                        <div className="w-px h-4 bg-amber-300 dark:bg-amber-600 shrink-0" />
-                        <Button
-                            size="sm"
-                            variant="quiet"
-                            onClick={() => openGenerationModal(generatingProject.id)}
-                            title={t("View AI generation progress")}
-                            icon={<Eye className="w-4 h-4" aria-hidden="true" />}
-                            className="shrink-0"
-                        >
-                            {t("View")}
-                        </Button>
-                    </div>
-                )}
+                    {/* Middle - AI generation status. In the row's flow, between the
+                        title and the button: the row is not positioned, so an
+                        absolute centre was the page's, and it sat over the title
+                        or the button whenever the tree pane was not centred on the
+                        page. When the row is too narrow it wraps to a line of its
+                        own. */}
+                    {generatingProject && (
+                        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg">
+                            <Loader2 className="w-4 h-4 text-amber-500 animate-spin shrink-0" />
+                            <span className="text-sm text-amber-700 dark:text-amber-300 font-medium whitespace-nowrap">{t("In progress — AI generation")}</span>
+                            <div className="w-px h-4 bg-amber-300 dark:bg-amber-600 shrink-0" />
+                            <Button
+                                size="sm"
+                                variant="quiet"
+                                onClick={() => openGenerationModal(generatingProject.id)}
+                                title={t("View AI generation progress")}
+                                icon={<Eye className="w-4 h-4" aria-hidden="true" />}
+                                className="shrink-0"
+                            >
+                                {t("View")}
+                            </Button>
+                        </div>
+                    )}
+                </div>
 
                 {/* Right section - Add phase. The board's one primary on a
                     board of phases; over a list it is outlined, as the list's
                     own last row adds a topic and a Study button is the
                     primary. `whitespace-nowrap`: beside a narrow pane (detail
                     panel open) its label would wrap onto the heading; the row
-                    wraps instead. */}
-                <Button
-                    size="sm"
-                    variant={listed ? 'neutral' : 'primary'}
-                    onClick={() => setCreateWords(PHASE_WORDS)}
-                    icon={<Plus className="w-4 h-4" aria-hidden="true" />}
-                    className="shrink-0 whitespace-nowrap"
-                >
-                    {t(PHASE_WORDS.add)}
-                </Button>
+                    wraps instead, and the button fills its line. */}
+                <ActionLine end>
+                    <Button
+                        size="sm"
+                        variant={listed ? 'neutral' : 'primary'}
+                        onClick={() => setCreateWords(PHASE_WORDS)}
+                        icon={<Plus className="w-4 h-4" aria-hidden="true" />}
+                        className="shrink-0 whitespace-nowrap"
+                    >
+                        {t(PHASE_WORDS.add)}
+                    </Button>
+                </ActionLine>
             </div>
             </div>
 
-            <div ref={scrollRef} data-outline-scroll="" className={`flex-1 overflow-auto p-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
+            <div ref={scrollRef} data-outline-scroll="" className={`flex-1 overflow-auto px-4 sm:px-6 py-6 ${listed ? '[scrollbar-gutter:stable_both-edges]' : ''}`}>
                 <DndContext
                     sensors={sensors}
                     accessibility={dragA11y}
