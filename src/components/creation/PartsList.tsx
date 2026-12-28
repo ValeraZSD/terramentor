@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import Checkbox from '../Checkbox';
 import { IconButton } from '../ui/Button';
 import { num } from '../../utils/numberFormat';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import type { Files } from './unsureParts';
 import type { CoursePart } from '../../types';
 
@@ -49,8 +50,8 @@ function showRows(row: HTMLElement | null, depth: number) {
     requestAnimationFrame(() => {
         let end = row;
         while (end?.nextElementSibling instanceof HTMLElement && Number(end.nextElementSibling.dataset.depth) > depth) end = end.nextElementSibling;
-        end?.scrollIntoView({ block: 'nearest' });
-        row?.scrollIntoView({ block: 'nearest' });
+        const boundary = row?.closest<HTMLElement>('[role="dialog"]') ?? null;
+        for (const el of [end, row]) scrollIntoViewWithin(el, { boundary });
     });
 }
 
