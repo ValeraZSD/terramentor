@@ -807,8 +807,8 @@ export const SCENE3D_KIT_JS = String.raw`
     // round its box left a cell drawn at half its size in an empty stage.
     function isBall(g) {
         if (g.type !== 'SphereGeometry') return false;
-        var b = freshBox(g), r = (g.parameters || {}).radius;
-        return !!b && ['x', 'y', 'z'].every(function (k) {
+        var q = g.parameters || {}, b = freshBox(g), r = q.radius;
+        return !!b && !(q.phiLength < 6.28) && !(q.thetaLength < 3.14) && ['x', 'y', 'z'].every(function (k) {
             return b.max[k] > r * 0.9 && b.max[k] < r * 1.01 && b.min[k] < -r * 0.9 && b.min[k] > -r * 1.01;
         });
     }
