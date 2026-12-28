@@ -71,11 +71,13 @@ const KEYS = {
     search2: 'gate-search-two-V1xE',
 };
 // What an address may carry besides the origin: the gate looks for these too.
-// Such an address fails its connection test (fetch refuses credentials in a
-// URL), so that connection is saved through "save anyway", which a server on
-// the learner's own network is offered.
+// A user name or password is refused as the connection is saved, so those are
+// put into its row afterwards, as an older version may have saved them. The rest
+// fails its connection test, and is saved through "save anyway", which a server
+// on the learner's own network is offered.
 const ADDRESS_MARKS = ['gateuserMARK', 'gatepassMARK', 'gatequeryMARK'];
-const MARKED_BASE = `http://gateuserMARK:gatepassMARK@127.0.0.1:${STUB_PORT}/v1?token=gatequeryMARK`;
+const QUERY_BASE = `http://127.0.0.1:${STUB_PORT}/v1?token=gatequeryMARK`;
+const MARKED_BASE = QUERY_BASE.replace('//', '//gateuserMARK:gatepassMARK@');
 
 // "Connect OpenRouter" trades a code for a key at openrouter.ai. Answered here,
 // and nothing else leaves the machine: any other host is refused.
@@ -120,9 +122,10 @@ const okStatus = (label, r) => check(`${label} (HTTP ${r.status})`, r.status ===
 // ── a saved connection's key ───────────────────────────────────────────────
 console.log('\n--- a saved connection: add, change, clear, set again, remove ---');
 {
-    const added = await api('/api/ai/connections', 'POST', { kind: 'custom', baseUrl: MARKED_BASE, apiKey: KEYS.conn1, saveAnyway: true });
+    const added = await api('/api/ai/connections', 'POST', { kind: 'custom', baseUrl: QUERY_BASE, apiKey: KEYS.conn1, saveAnyway: true });
     const id = added.json?.id;
     check('the connection was saved', Number.isInteger(id), JSON.stringify(added.json));
+    db.prepare('UPDATE ai_connections SET base_url = ? WHERE id = ?').run(MARKED_BASE, id);
     expectRows('adding it with a key writes one key.added naming it', [`ai key.added connection=${id} kind=custom`]);
 
     okStatus('PATCH a new key', await api(`/api/ai/connections/${id}`, 'PATCH', { apiKey: KEYS.conn2 }));
