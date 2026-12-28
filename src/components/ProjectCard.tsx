@@ -16,8 +16,7 @@ import { Project } from '../types';
 import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
-import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
-import { MaterialPassPanel } from './ExternalAuthoring';
+import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import ProjectFormFields from './ProjectFormFields';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -62,7 +61,6 @@ export default function ProjectCard({ project }: { project: Project }) {
     const [showMenu, setShowMenu] = useState(false);
     const [showEdit, setShowEdit] = useState(false);
     const [showExport, setShowExport] = useState(false);
-    const [showMaterial, setShowMaterial] = useState(false);
     const [editName, setEditName] = useState(project.name);
     const [editDescription, setEditDescription] = useState(project.description);
     const [editColor, setEditColor] = useState(project.color);
@@ -127,12 +125,6 @@ export default function ProjectCard({ project }: { project: Project }) {
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
         setShowExport(true);
-        setShowMenu(false);
-    };
-
-    const handleAddMaterial = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setShowMaterial(true);
         setShowMenu(false);
     };
 
@@ -214,23 +206,17 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <MenuItem onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
                     {t("Edit")}
                 </MenuItem>
-                <MenuItem onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
-                    {t("Export")}
-                </MenuItem>
                 {/* Nothing to plan before its topics are written. */}
                 {!unwritten && (
                     <MenuItem onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
                         {hasWindow ? t("Open plan") : t("Set dates")}
                     </MenuItem>
                 )}
-                {/* A deck has no phases and no topics to write readings for:
-                    its material is its cards. Nor has a course whose topics
-                    are not written. */}
-                {!isDeck && !unwritten && (
-                    <MenuItem onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
-                        {t("Add material")}
-                    </MenuItem>
-                )}
+                {/* No "Add material": the menu manages the course, and its content
+                    is added inside it (the Dashboard's "Add teaching material"). */}
+                <MenuItem onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
+                    {t("Export")}
+                </MenuItem>
                 {/* The finished-project screen shows itself once, the moment
                     the last item is done. This is how it is reached afterwards. */}
                 {(progress >= 100 || status === 'completed') && (
@@ -393,15 +379,6 @@ export default function ProjectCard({ project }: { project: Project }) {
                         nameAutoFocus={true}
                     />
                 </div>
-            </Modal>
-
-            <Modal
-                isOpen={showMaterial}
-                onClose={() => setShowMaterial(false)}
-                title={t("Add material — {{name}}", { name: project.name })}
-                maxWidth="max-w-xl"
-            >
-                <MaterialPassPanel projectId={project.id} />
             </Modal>
 
             {/* Mounted per opening: a tick left on or off for one file must not decide the next. */}

@@ -443,7 +443,7 @@ section('writing and failed sit on the card itself');
     check('…and offers Try again instead of Study', !!again && !coral.querySelector('button[title="Study Coral reefs"]'), coral?.textContent ?? '');
     check('…a Try again that names its course, as Study does', again?.getAttribute('title') === 'Try again: Coral reefs', String(again?.getAttribute('title')));
     check('both states are read out as a status', ['Volcanoes', 'Coral reefs'].every(n => pg.card(n)?.querySelector('[data-row="state"]')?.getAttribute('role') === 'status'));
-    // The menu: nothing to complete or add material to before the topics exist.
+    // The menu: nothing to complete before the topics exist.
     const menuItems = async (name) => {
         const btn = pg.card(name)?.querySelector('button[aria-haspopup="menu"]');
         if (!btn) return [];
@@ -452,12 +452,12 @@ section('writing and failed sit on the card itself');
         await pg.press(btn);
         return items;
     };
-    const shut = ['Mark completed', 'Add material'];
     const volcanoMenu = await menuItems('Volcanoes'), coralMenu = await menuItems('Coral reefs'), breadMenu = await menuItems('Bread baking');
-    check('a course with no topics written offers no Mark completed and no Add material',
-        volcanoMenu.length > 0 && coralMenu.length > 0 && !shut.some(s => volcanoMenu.includes(s) || coralMenu.includes(s)),
+    check('a course with no topics written offers no Mark completed',
+        volcanoMenu.length > 0 && coralMenu.length > 0 && ![...volcanoMenu, ...coralMenu].includes('Mark completed'),
         `${volcanoMenu.join(', ')} | ${coralMenu.join(', ')}`);
-    check('…a course with its topics still offers both', shut.every(s => breadMenu.includes(s)), breadMenu.join(', '));
+    check('…a course with its topics lists what manages it, dates right after Edit',
+        /^(Open the source, )?Edit, (Set dates|Open plan), Export, (Summary, )?Mark completed, Archive, Delete$/.test(breadMenu.join(', ')), breadMenu.join(', '));
     // Dates live in the plan panel, reached from the menu: the card shows none.
     const plan = /^(Set dates|Open plan)$/;
     check('a written course\'s menu reaches its dates', breadMenu.some(s => plan.test(s)), breadMenu.join(', '));
