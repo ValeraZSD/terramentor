@@ -169,6 +169,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         const line = document.createElement('div');
         line.className = `vb-plot-axis-name is-${key[0]}`;
         line.style.width = `${width}px`;
+        line.dir = 'ltr';
         line.textContent = name;
         return line;
     };

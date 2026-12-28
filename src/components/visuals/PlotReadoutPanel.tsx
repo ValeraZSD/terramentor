@@ -112,7 +112,7 @@ function Swatch({ color }: { color: string }) {
 const PointLabel = ({ point }: { point: KeyPoints }) => (
     <li className="inline-flex min-w-0 items-center gap-2">
         <span aria-hidden="true" className="inline-flex w-4 shrink-0 justify-center"><span className="size-2 rounded-full" style={{ background: point.color }} /></span>
-        <MathText content={point.name} className="text-normal" />
+        <MathText content={point.name} className="text-balance text-normal" />
     </li>
 );
 

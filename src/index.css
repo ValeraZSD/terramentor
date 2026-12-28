@@ -2000,11 +2000,11 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .vb-plot-axis-name.is-x {
   margin-top: -2px;
-  text-align: right;
+  text-align: end;
 }
 .vb-plot-axis-name.is-y {
   margin-bottom: -10px;
-  text-align: left;
+  text-align: start;
 }
 /* The library draws a curve one pixel wide, as a row of short upright strokes:
    round ends thicken them evenly, on a slope and on the flat alike. */

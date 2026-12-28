@@ -51,8 +51,16 @@ const DIAGRAM_FONT =
 /** Room between and inside the boxes, on a wide card and where the diagram would run off a narrow one. */
 const ROOMY = { wrappingWidth: 200, minNodeWidth: 120, nodeSpacing: 44, rankSpacing: 48, padding: 14, diagramPadding: 8 };
 const COMPACT = { wrappingWidth: 84, minNodeWidth: 48, nodeSpacing: 6, rankSpacing: 32, padding: 4, diagramPadding: 4 };
-/** A diamond is as wide and as tall as twice its words; a hexagon still says "a question" in the room of a box. */
-const flatQuestions = (src: string) => src.replace(/(\w)\{("[^"]*")\}(?!\})/g, '$1{{$2}}');
+/**
+ * A diamond is as wide and as tall as twice its words; a hexagon still says "a
+ * question" in the room of a box. One shape per diagram: a single long question
+ * makes them all flat, on a narrow card every one is (`always`).
+ */
+function flatQuestions(src: string, always = false): string {
+    const question = /(\w)\{("[^"]*")\}(?!\})/g;
+    const long = [...src.matchAll(question)].some(q => q[2].length > 14);
+    return always || long ? src.replace(question, '$1{{$2}}') : src;
+}
 /** Words on an arrow stand on short lines: Mermaid gives them 200 units, wider than the boxes they join. */
 const narrowArrowWords = (src: string) => src.replace(/\|"([^"]{15,})"\|/g, (_, words: string) => {
     const lines = [''];
@@ -161,12 +169,12 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
                 document.getElementById(`d${id}`)?.remove();
             }
         };
-        let laid = await lay(safe);
+        let laid = await lay(flatQuestions(safe));
         // Wider than the card even at the smallest readable type: laid out again
         // with narrower boxes closer together, so a phone shows it whole or nearly.
         if (ctx.width > 0 && laid.width * MIN_LEGIBLE_SCALE > ctx.width) {
             configure(COMPACT);
-            const closer = await lay(narrowArrowWords(flatQuestions(safe)));
+            const closer = await lay(narrowArrowWords(flatQuestions(safe, true)));
             if (closer.width > 0 && closer.width < laid.width) laid = closer;
         }
         return laid.drawn;
