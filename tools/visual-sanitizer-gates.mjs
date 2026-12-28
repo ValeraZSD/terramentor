@@ -245,6 +245,8 @@ section('SVG animation — a stylesheet reference to the drawing\'s own #id surv
         const got = run(`<rect width="5" height="5" filter="${ref}"/><rect width="5" height="5" style="background-image: ${ref}"/><rect width="5" height="5"><set attributeName="fill" to="${ref}"/></rect>`);
         check(`${ref} names no address in an attribute, a style or an animation`, !/tracker\.example/.test(got), got);
     }
+    const kept = run('<style>:root { --u: \\75rl(https://tracker.example/p); --w: \\69mage-set("https://tracker.example/p" 1x); --c: red } rect { fill: var(--c); stroke: var(--none, \\75 rl(https://tracker.example/p)) }</style><rect width="5" height="5"/>');
+    check('a stylesheet value kept as written names no address either, and the rest of the sheet stays', !/tracker\.example/.test(kept) && kept.includes('var(--c)'), kept);
     const label = run('<rect width="5" height="5" aria-label="\\alpha to \\beta" style="fill: red"/>');
     check('control: a backslash that names no address is kept', label.includes('\\alpha to \\beta'), label);
 }

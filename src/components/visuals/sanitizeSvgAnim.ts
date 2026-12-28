@@ -231,6 +231,8 @@ const readCssEscapes = (css: string) => css.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n
     const code = parseInt(hex, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
 });
+/** Nobody draws with an address spelled in escapes: what holds one goes whole. */
+const hidesResource = (css: string) => css.includes('\\') && NAMES_RESOURCE.test(readCssEscapes(css));
 
 /** Attributes whose value a SMIL element may REWRITE: none that can navigate or run. */
 const isDangerousTarget = (attributeName: string | null) => {
@@ -308,8 +310,7 @@ function scrub(svg: SVGSVGElement): void {
             // `fill="url(https://…)"`, `filter=`, `mask=`, `marker-start=`, a
             // `style` attribute: every presentation attribute can name a
             // resource, and each one is a request when the scene is drawn.
-            // Nobody draws with an address spelled in escapes: it goes whole.
-            if (attr.value.includes('\\') && NAMES_RESOURCE.test(readCssEscapes(attr.value))) {
+            if (hidesResource(attr.value)) {
                 el.removeAttribute(attr.name);
                 continue;
             }
@@ -355,7 +356,7 @@ function splitSelectors(list: string): string[] {
  * Parsed by the browser's own CSS parser (a `<style>` in an inert HTML
  * document — no network, no rendering), because a hand tokenizer is exactly
  * what a CSS escape (`\75 rl(`) walks past; the parser has already resolved
- * those by the time a rule is read back. Then rebuilt from the rules it
+ * those by the time a rule is read back (all but `declarations` below). Then rebuilt from the rules it
  * understood:
  *   - each selector is prefixed by the drawing's own scope attribute (a
  *     selector naming `svg` or `:root` means the drawing itself);
@@ -412,6 +413,8 @@ function scopeStyles(svg: SVGSVGElement): void {
         for (let i = 0; i < style.length; i++) {
             const prop = style[i];
             let value = style.getPropertyValue(prop);
+            // `--x` and a value with var() come back as they were written.
+            if (hidesResource(value)) continue;
             if (prop === 'animation-name' || prop === 'animation') value = renameAnimations(value);
             const important = style.getPropertyPriority(prop) ? ' !important' : '';
             out.push(`${prop}: ${value}${important};`);
