@@ -171,12 +171,14 @@ const HELPER_PRELUDE = `
 function arrow(x1, y1, x2, y2) { line(x1, y1, x2, y2); var a = atan2(y2 - y1, x2 - x1); push(); translate(x2, y2); rotate(a); line(0, 0, -10, -4); line(0, 0, -10, 4); pop(); }
 function vec(x, y, dx, dy, len) { var m = Math.sqrt(dx * dx + dy * dy); if (m > 1e-9) arrow(x, y, x + (dx / m) * len, y + (dy / m) * len); }
 function legend(entries) {
+    // The strongest ink on the sketch's own backdrop: the theme maps it to the page's text colour.
+    var ink = __vtLum(__vtParse(__vtAssumed) || { r: 1, g: 1, b: 1 }) < 0.4 ? 255 : 0;
     push();
     textAlign(LEFT, CENTER); textSize(12);
     for (var i = 0; i < entries.length; i++) {
         var ly = 20 + i * 18;
         stroke(entries[i][1], entries[i][2], entries[i][3]); strokeWeight(3); line(14, ly, 34, ly);
-        noStroke(); fill(226, 232, 240); text(entries[i][0], 40, ly);
+        noStroke(); fill(ink, ink, ink); text(entries[i][0], 40, ly);
     }
     pop();
 }`;
