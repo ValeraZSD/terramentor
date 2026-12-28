@@ -418,12 +418,15 @@ function envKeyOrigin() {
  * knows, so it records it here and `tasks.js` copies whatever it finds onto the
  * failure record the dock's detail view reads. Non-enumerable so the fields
  * never end up serialised into a prompt or a JSON body by accident.
+ * An address is kept without what may hold a key (user name, password, query):
+ * the record is shown, and copied into bug reports.
  */
 export function tagAIError(err, fields = {}) {
     try {
         for (const [k, v] of Object.entries(fields)) {
             if (v === undefined) continue;
-            Object.defineProperty(err, k, { value: v, enumerable: false, configurable: true });
+            const value = k === 'endpoint' && typeof v === 'string' ? v.replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '') : v;
+            Object.defineProperty(err, k, { value, enumerable: false, configurable: true });
         }
     } catch { /* a frozen error is still an error */ }
     return err;

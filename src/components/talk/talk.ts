@@ -380,6 +380,9 @@ function nextSound(r: Run): { pcm: ArrayBuffer; epoch: number } {
     return { pcm: all.buffer, epoch };
 }
 
+/** The server has no such talk, or this page is signed out: either way the microphone closes now. */
+const isOver = (status?: number): boolean => status === 404 || status === 401;
+
 async function pump(r: Run): Promise<void> {
     if (r.sending || !r.id) return;
     r.sending = true;
@@ -390,7 +393,7 @@ async function pump(r: Run): Promise<void> {
         try {
             const res = await api.talkAudio(r.id, chunk.pcm, chunk.epoch, one.signal, playedMs(r));
             // Answered after the End the learner pressed: nothing went wrong.
-            if (res.status === 404) { if (r.held !== 'end') pageGone(r); break; }
+            if (isOver(res.status)) { if (r.held !== 'end') pageGone(r); break; }
         } catch {
             // A send that stalled: what queued behind it is old by now.
             r.queue.length = 0;
@@ -634,7 +637,7 @@ async function follow(r: Run): Promise<void> {
             }
         } catch (err) {
             if (run !== r) return;
-            if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
+            if (isOver((err as { status?: number } | null)?.status)) return pageGone(r);
         } finally {
             clearTimeout(limit);
             r.events.signal.removeEventListener('abort', stop);
