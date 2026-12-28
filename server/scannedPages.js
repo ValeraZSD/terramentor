@@ -395,8 +395,8 @@ async function readPage(doc, page, reader, signal, wanted, away) {
         job: 'files', model: readingModel(), callId: 'vision.page', mime: 'image/jpeg', prompt: PROMPT, whole: true,
         seenOnly: reader.trusted ? false : 'proved', signal, answered, wanted, away,
     }).catch((err) => {
-        // Going round in circles until the length limit: the page beat the model.
-        if (err.cutShort) return '';
+        // Going round in circles until the length limit, or declined: the page beat the model.
+        if (err.cutShort || err.finishReason === 'content_filter') return '';
         throw err;
     });
     const by = { method: 'model', model: answered.model ?? reader.model };

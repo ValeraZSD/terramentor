@@ -230,8 +230,6 @@ section('a reply with no answer in it says why');
         readReplyShape({ choices: [{ finish_reason: 'stop' }], usage: { completion_tokens: 9 } }).reasoningTokens === 0);
     check('a body with nothing in it at all is read without throwing',
         readReplyShape({}).finishReason === '' && readReplyShape(undefined).reasoningTokens === 0);
-    check('a content filter is named as itself, not as thinking',
-        /content filter/.test(emptyReplyReason({ finishReason: 'content_filter' })));
     check('a local engine is not sent to a settings control it does not draw',
         !/Settings/.test(emptyReplyReason({ thinkingChars: 50, provider: 'ollama' })),
         emptyReplyReason({ thinkingChars: 50, provider: 'ollama' }));

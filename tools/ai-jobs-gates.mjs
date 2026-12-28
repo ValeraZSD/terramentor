@@ -714,10 +714,11 @@ section('the settings screen reads and writes the lists through the API');
     jobs.noteFallback('courses', 1, Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
     jobs.noteFallback('vision', 0, Object.assign(new Error('x'), { emptyReply: true }));
     jobs.noteFallback('small', 0, null, 'line\nbreak');
+    jobs.noteFallback('conversation', 0, Object.assign(new Error('x'), { emptyReply: true, finishReason: 'content_filter' }));
     const noted = (await call('GET', '/api/ai/jobs')).json?.fallbacks || {};
-    check('GET carries each job\'s note; a refused host reads as unreachable, an empty reply as empty, and nothing at all as an error',
+    check('GET carries each job\'s note; a refused host reads as unreachable, an empty reply as empty, a declined one as declined, and nothing at all as an error',
         noted.checks?.status === 503 && noted.courses?.kind === 'unreachable' && noted.courses.place === 2
-        && noted.vision?.kind === 'empty' && noted.small?.kind === 'error', JSON.stringify(noted));
+        && noted.vision?.kind === 'empty' && noted.conversation?.kind === 'declined' && noted.small?.kind === 'error', JSON.stringify(noted));
     check('...and a model name a saved list could not hold is not stored', noted.small?.model === '' && noted.checks?.model === '',
         JSON.stringify(noted.small));
     const cleared = await call('PUT', '/api/ai/jobs/checks', { route: [] });

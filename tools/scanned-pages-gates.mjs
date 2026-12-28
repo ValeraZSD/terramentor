@@ -46,7 +46,7 @@ const server = createServer(async (req, res) => {
     a.meanwhile?.();
     if (a.status) return json(a.status, { error: { message: 'the model is down' } });
     if (a.meanwhile && !a.text) return;
-    return a.cut ? reply(a.cut, 'length') : reply(a.text ?? a);
+    return a.cut ? reply(a.cut, a.why ?? 'length') : reply(a.text ?? a);
 });
 /** The number in the sight test, read off its squares. */
 async function readDigits(url) {
@@ -127,6 +127,10 @@ try {
     check('pages read before a restart cut the run short reach the course at the next start', (courseText().match(/Nu wel/g) ?? []).length === 3, courseText());
 
     console.log('\n--- stopped, failed, continued ---');
+    const filtered = await stage([dutch, dutch, dutch]);
+    answers = [{ cut: 'Half', why: 'content_filter' }, { cut: 'Half', why: 'content_filter' }, 'Drie.'];
+    const declined = await read(filtered);
+    check('pages the model declines are unreadable, and the run goes on', declined.unreadable === 2 && declined.read === 1, declined);
     const long = await stage([dutch, dutch, dutch]);
     const before = sent.pages.length;
     answers = ['Een.', { meanwhile: () => stopReading(long.scan.hash) }];

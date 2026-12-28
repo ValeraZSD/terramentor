@@ -167,7 +167,8 @@ export function noteFallback(job, index, err, model = '', chainSet = null) {
         // 400 by provider); a 429 or 402 whose body says the balance is gone is
         // out of credit, not busy.
         const body = String(err?.responseBody ?? '').slice(0, 4000);
-        const kind = err?.emptyReply ? 'empty'
+        const kind = err?.finishReason === 'content_filter' ? 'declined'
+            : err?.emptyReply ? 'empty'
             : http && SPEND_LIMIT_RE.test(body) ? 'limit'
             : (http === 429 || http === 402) && NO_BALANCE_RE.test(body) ? 'credit'
             : http ? 'http'

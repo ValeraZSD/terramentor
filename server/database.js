@@ -1848,6 +1848,9 @@ addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
+// On a question: 1 when the model declined it. It stays in the log, to be asked
+// again, and no later request carries it (server/chatTurn.js).
+addColumnIfMissing('chat_messages', 'declined', 'INTEGER DEFAULT NULL');
 
 export { NOW_ISO, NOT_REPORTED };
 

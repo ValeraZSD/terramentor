@@ -138,6 +138,9 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
     }
+    if (f.finishReason === 'content_filter') {
+        return { messageKey: k('The AI model declined this request. Word it differently, or pick another model in Settings → AI & Models.') };
+    }
     if (f.emptyReply) {
         // The message already carries the numbers (emptyReplyReason in
         // server/ai.js); this says what kind of failure they add up to, which
@@ -273,6 +276,8 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (paid && !tooLong(f) && (f.httpStatus === 429 || (f.httpStatus ?? 0) >= 500)) return 'again';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
+    // The same words to the same model are declined again.
+    if (f.finishReason === 'content_filter') return 'settings';
     if (!f.stalled && !f.looped && onlyThought(f)) return 'settings';
     return 'again';
 }
@@ -297,6 +302,7 @@ export function lessonFailureFacts(write: LessonWrite): FailureFacts {
         attempts: write.attempts ?? null,
         looped: write.looped ?? null,
         emptyReply: write.emptyReply ?? null,
+        finishReason: write.finishReason ?? null,
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
         noModel: write.noModel ?? null,
