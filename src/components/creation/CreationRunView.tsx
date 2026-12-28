@@ -75,13 +75,13 @@ let answered = true;
 const shown = new Set<number>();
 const givesPlaces = (course: number | null) => setUp && (answered || (course !== null && shown.has(course)));
 let asking: Promise<void> | null = null;
-/** With `probe` the model itself is asked, by one request at a time. */
+const readSetUp = (): Promise<void> => api.getEmbeddingStatus({ probe: false }).then(s => { setUp = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
+/** With `probe` the model itself is asked, by one request at a time, and never while places are switched off. */
 const askForPlaces = (probe: boolean): Promise<void> => {
-    if (!probe) return api.getEmbeddingStatus({ probe }).then(s => { setUp = s.config.enabled && s.config.vecAvailable && !s.refused; }, () => { });
-    return asking ??= api.getEmbeddingStatus({ probe }).then(s => {
-        setUp = s.config.enabled && s.config.vecAvailable && !s.refused;
-        answered = s.probe?.ok !== false;
-    }, () => { answered = false; }).finally(() => { asking = null; });
+    if (!probe) return readSetUp();
+    return asking ??= readSetUp().then(() => {
+        if (setUp) return api.getEmbeddingStatus({ probe }).then(s => { answered = s.probe?.ok !== false; }, () => { answered = false; });
+    }).finally(() => { asking = null; });
 };
 /** Asked, and the globe's code fetched, while the form that opens this screen is on show. */
 export const prepareRunView = () => askForPlaces(false).then(() => {
@@ -183,6 +183,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [mapped, setMapped] = useState(() => givesPlaces(run.projectId));
     /** A globe is drawn, and not the list. */
     const onGlobe = useRef(false);
+    /** A part of this course has its place on it: a planet without one has not shown the course. */
+    const placed = useRef(false);
     /** The globe said there is no map after all. */
     const unmapped = useRef(false);
     // Asked once, as the screen opens.
@@ -192,7 +194,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         const course = run.projectId;
         void askForPlaces(course === null || !shown.has(course)).then(() => {
             const gives = givesPlaces(course) ?? false;
-            if (!gone && !unmapped.current && (gives || !onGlobe.current)) setMapped(gives);
+            if (!gone && !unmapped.current && (gives || !placed.current)) setMapped(gives);
         });
         return () => { gone = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,7 +237,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     useEffect(() => {
         if (pictured) return;
         listed.current = true;
-        onGlobe.current = false;
+        onGlobe.current = placed.current = false;
         setFrame({ landed: m.done, said: m.end === 'complete', begun: true });
     }, [pictured, m.done, m.end]);
     // Until the first picture is drawn the words say what the run says.
@@ -344,15 +346,16 @@ function RunScreen({ run }: { run: CreationRun }) {
     const stood = useRef(false);
     /** What was once shown as written stays written, and a course once ready is ready: the globe and the
      *  list count a topic at moments of their own. */
-    const follow = (now: SceneFrame) => {
+    const follow = (now: SceneFrame, stands: boolean) => {
         stood.current = onGlobe.current = true;
-        if (run.projectId !== null) shown.add(run.projectId);
+        placed.current = stands;
+        if (stands && run.projectId !== null) shown.add(run.projectId);
         const { done, end } = memory.current!;
         setFrame(was => ({ begun: true, landed: Math.max(now.landed, Math.min(was.landed, done)), said: now.said || (was.said && end === 'complete') }));
     };
     // The planet can stand before the course has its number.
     useEffect(() => {
-        if (run.projectId !== null && onGlobe.current) shown.add(run.projectId);
+        if (run.projectId !== null && placed.current) shown.add(run.projectId);
     }, [run.projectId]);
     const noGlobe = () => {
         unmapped.current = true;

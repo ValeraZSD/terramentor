@@ -114,7 +114,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     resumed: boolean;
     /** The course's page is being let through: the planet does not turn on by itself. */
     leaving: boolean;
-    onFrame: (frame: SceneFrame) => void;
+    /** `placed`: a part of the course has its place on the land. */
+    onFrame: (frame: SceneFrame, placed: boolean) => void;
     /** There is no globe to show. */
     onNone: () => void;
     onNoRoom: () => void;
@@ -474,8 +475,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
             else if (!moves && (!still.current || t - drawnAt > 50)) { drawnAt = t; painter.current(); }
             const said = { landed: landedAt(moment), said: moment.said, begun: true };
-            const key = Object.values(said).join();
-            if (key !== told.current) { told.current = key; live.current.onFrame(said); }
+            const placed = places.current.size > 0, key = [...Object.values(said), placed].join();
+            if (key !== told.current) { told.current = key; live.current.onFrame(said, placed); }
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);

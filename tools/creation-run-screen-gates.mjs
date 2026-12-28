@@ -492,7 +492,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async (opts = {}) => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: opts.probe === false ? null : globalThis.__probe ?? { ok: true } }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async (opts = {}) => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused, probe: opts.probe === false ? null : await (globalThis.__probes++, globalThis.__probe ?? { ok: true }) }) }; export const newAttemptId = () => "a";',
         // The globe draws on a canvas jsdom does not have: here it says back what a case tells it to, once a frame.
         CreationGlobe: `import { useEffect } from 'react';
             const g = globalThis;
@@ -506,8 +506,8 @@ if (!HEAD) {
                         if (g.__slow || !g.__scene.look) return;
                         if (first) { first = false; g.__scene.made++; if (!g.__globe.resumed) g.__globe.openedAt.current = performance.now(); }
                         const m = g.__globe.memory.current, t = (performance.now() - g.__globe.openedAt.current) / 1000;
-                        const says = { landed: g.__scene.landed, said: m.end === 'complete' && t >= m.readyAt && g.__scene.landed >= m.done, begun: true };
-                        if (Object.values(says).join() !== told) { told = Object.values(says).join(); g.__globe.onFrame(says); }
+                        const says = { landed: g.__scene.landed, said: m.end === 'complete' && t >= m.readyAt && g.__scene.landed >= m.done, begun: true }, now = [...Object.values(says), g.__bare].join();
+                        if (now !== told) { told = now; g.__globe.onFrame(says, !g.__bare); }
                     };
                     id = requestAnimationFrame(tick);
                     return () => { cancelAnimationFrame(id); g.__globe = null; };
@@ -534,7 +534,7 @@ if (!HEAD) {
     const { createRoot } = require('react-dom/client');
     const screen = require(screenOut);
     const scene = globalThis.__scene = { landed: 0, made: 0, laid: 0 };
-    Object.assign(globalThis, { __opened: [], __toasts: [], __maps: true, __refused: false, __globe: null });
+    Object.assign(globalThis, { __opened: [], __toasts: [], __maps: true, __refused: false, __globe: null, __bare: false, __probes: 0 });
     const store = globalThis.__store;
     const act = React.act;
     /** Moves the clock, one frame at a time. */
@@ -697,6 +697,25 @@ if (!HEAD) {
     const toasts = () => globalThis.__toasts.splice(0).join();
     await show({ tree: course(3) }, { maps: false });
     check('no places for topics: the list, the count of the run itself, and no word about a globe nobody saw', listed() && has('Topics: 3 of about 6') && !toasts(), dialog().textContent);
+    const askedModel = globalThis.__probes;
+    await show({ tree: course(3), projectId: 11 }, { maps: false });
+    check('...and with embeddings switched off the model behind them is not called', listed() && globalThis.__probes === askedModel, `${globalThis.__probes - askedModel} call(s)`);
+    // The planet can stand with nothing of the course on it, before the model has failed to answer.
+    globalThis.__bare = true;
+    const bare = [];
+    for (const projectId of [null, 9]) {
+        let answer; globalThis.__probe = null;
+        await show({ tree: course(3), projectId: 10 });
+        globalThis.__probe = new Promise(r => { answer = r; });
+        await show({ tree: course(3), projectId });
+        const stood = !listed();
+        await act(async () => answer({ ok: false }));
+        await elapse(400);
+        bare.push(stood && listed() && !toasts());
+    }
+    Object.assign(globalThis, { __bare: false, __probe: null });
+    await show({ tree: course(3), projectId: 10 });
+    check('a planet with no place of the course on it gives way to the list when the model does not answer', bare.join() === 'true,true', bare.join());
     globalThis.__refused = true;
     await show({ tree: course(3) });
     check('...and so for a connection that offers none', listed() && !toasts());
