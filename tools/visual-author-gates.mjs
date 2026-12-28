@@ -109,7 +109,6 @@ const rides = [{ x: 500, y: 100, w: 70, h: 14 }, { x: 560, y: 100, w: 70, h: 14 
 check('a label cut off where it stops still does', fit.fitViewBox(frame, fit.onStage(frame, rides))?.w === 636);
 const crosses = [...slides, { x: 300, y: 160, w: 32, h: 20 }, { x: 590, y: 160, w: 32, h: 20 }];
 check('…also one that came in from the other side', fit.fitViewBox(frame, fit.onStage(frame, crosses))?.w === 628);
-
 section('parseClockSeconds — the values SMIL accepts');
 check('"2s" → 2', fit.parseClockSeconds('2s') === 2);
 check('"500ms" → 0.5', fit.parseClockSeconds('500ms') === 0.5);
