@@ -1,0 +1,160 @@
+import { authorColour, HUE_WORDS, type VisualPalette } from './palette';
+import { chartUnits } from './sanitizeVega';
+
+/**
+ * What the app knows about a chart and its author cannot: which axis really
+ * counts, how wide the card is, and which page the colours land on. The author
+ * says what is drawn and what it means; these three are settled here.
+ */
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const inlineRows = (data: unknown): Obj[] =>
+    isObj(data) && Array.isArray(data.values) ? data.values.filter(isObj) : [];
+const markOf = (unit: Obj): string => String(isObj(unit.mark) ? unit.mark.type : unit.mark ?? '');
+
+/** The spec and every layer in it, as written (chartUnits gives them merged). */
+function parts(spec: Obj): Obj[] {
+    return [spec, ...(Array.isArray(spec.layer) ? spec.layer.filter(isObj).flatMap(parts) : [])];
+}
+
+const looksLikeYear = (v: number) => Number.isInteger(v) && v >= 1000 && v < 3000;
+
+/**
+ * A line or an area over numbers is drawn on a number axis. As categories,
+ * 1990, 2010 and 2025 stand equally far apart, so a slope that flattens looks
+ * steady; as dates, a bare 1990 is 1.99 seconds after 1 January 1970. A bar
+ * needs its categories and is left alone. Years lose their thousands comma, and
+ * the axis starts and stops where the data does.
+ */
+export function straightenNumberAxis(spec: Obj): void {
+    const units = chartUnits(spec);
+    if (!units.some(u => ['line', 'area', 'trail'].includes(markOf(u)))) return;
+    if (units.some(u => ['bar', 'rect', 'tick', 'boxplot'].includes(markOf(u)))) return;
+    const all = parts(spec);
+    const rows = all.flatMap(p => inlineRows(p.data));
+    const defs = all.map(p => (isObj(p.encoding) ? p.encoding.x : null)).filter(isObj).filter(d => typeof d.field === 'string');
+    const seen = new Set<number>();
+    // Years counted out by a sequence are on a number axis already.
+    for (const { data } of all) {
+        const run = isObj(data) && isObj(data.sequence) ? data.sequence : null;
+        if (!run || ![run.start, run.stop].every(v => typeof v === 'number' && looksLikeYear(v))) continue;
+        for (const def of defs) if (def.field === run.as && def.axis !== null) def.axis = { format: 'd', ...(isObj(def.axis) ? def.axis : {}) };
+    }
+    for (const def of defs) {
+        if (def.sort || def.bin || def.aggregate) return;
+        const values = rows.filter(r => (def.field as string) in r).map(r => r[def.field as string]);
+        if (!values.length) return;
+        for (const v of values) {
+            const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+            if (!Number.isFinite(n) || (def.type === 'temporal' && !(typeof v === 'number' && looksLikeYear(n)))) return;
+            seen.add(n);
+        }
+    }
+    if (!defs.length || seen.size < 3) return;
+    const years = [...seen].every(looksLikeYear);
+    // School months 9, 10, 11, 12, 1, 2 are an order, not a scale.
+    if (!years && [...seen].some((v, i, all) => i > 0 && v < all[i - 1])) return;
+    for (const def of defs) {
+        const field = def.field as string;
+        for (const row of rows) if (typeof row[field] === 'string') row[field] = Number(row[field]);
+        const axis = isObj(def.axis) ? { ...def.axis } : {};
+        if (def.type !== 'quantitative') {
+            // The points the author gave stay the ones that are named.
+            if (seen.size <= 12) axis.values ??= [...seen].sort((a, b) => a - b);
+            delete axis.labelAngle;
+            delete axis.format;
+            delete def.timeUnit;
+            def.type = 'quantitative';
+        }
+        if (years) axis.format = 'd';
+        if (def.axis !== null) def.axis = axis;
+        def.scale = { zero: false, nice: false, ...(isObj(def.scale) ? def.scale : {}) };
+        delete (def.scale as Obj).type;
+    }
+}
+
+/**
+ * A row written twice counts twice in a stacked area: the band bulges at that
+ * year and nothing says so. Where rows are counted or summed a repeat is a
+ * second case, so only a plain stacked area is cleaned.
+ */
+export function dropRepeatedRows(spec: Obj): void {
+    const units = chartUnits(spec);
+    if (!units.some(u => markOf(u) === 'area') || !units.every(u => ['line', 'area', 'rule', 'text'].includes(markOf(u)))) return;
+    const counts = units.some(u => Object.values(isObj(u.encoding) ? u.encoding : {}).some(d => isObj(d) && (d.aggregate || d.bin))
+        || (Array.isArray(u.transform) ? u.transform : []).some(t => !isObj(t) || !('calculate' in t || 'filter' in t)));
+    if (counts) return;
+    for (const part of parts(spec)) {
+        if (!isObj(part.data) || !Array.isArray(part.data.values)) continue;
+        const seen = new Set<string>();
+        part.data = {
+            ...part.data,
+            values: part.data.values.filter((row) => {
+                const key = JSON.stringify(row);
+                return !seen.has(key) && !!seen.add(key);
+            }),
+        };
+    }
+}
+
+const COLOUR_CHANNELS = ['color', 'fill', 'stroke'];
+/** Room for a legend beside the plot. */
+const LEGEND_BESIDE = 560;
+
+/** Where the key goes: beside the plot on a wide card, under it in whole columns on a narrow one. */
+export function legendLayout(spec: Obj, width: number): Obj {
+    const labels = new Set<string>();
+    for (const part of parts(spec)) {
+        if (!isObj(part.encoding)) continue;
+        for (const channel of COLOUR_CHANNELS) {
+            const def = part.encoding[channel];
+            if (!isObj(def)) continue;
+            // The author cannot see the card, so where the key goes is not theirs to know.
+            if (isObj(def.legend) && def.legend.orient !== 'none') {
+                const { orient: _o, columns: _c, direction: _d, offset: _f, ...rest } = def.legend;
+                def.legend = rest;
+            }
+            if (typeof def.field !== 'string' || def.type === 'quantitative') continue;
+            for (const row of chartUnits(spec).flatMap(u => inlineRows(u.data))) {
+                if (def.field in row) labels.add(String(row[def.field]));
+            }
+        }
+    }
+    if (width >= LEGEND_BESIDE) return { orient: 'right', offset: 16, labelLimit: Math.round(width * 0.3) };
+    const longest = Math.max(4, ...[...labels].map(l => l.length));
+    const columns = Math.max(1, Math.min(labels.size || 1, Math.floor(width / (longest * 7 + 34))));
+    return { orient: 'bottom', offset: 12, columns, labelLimit: width - 40 };
+}
+
+/** Every colour the author wrote, moved to the page it is read on. */
+export function themeChartColours(spec: Obj, palette: VisualPalette): void {
+    const themed = (raw: unknown, text: boolean): unknown => (typeof raw === 'string' ? authorColour(raw, palette, text) : raw);
+    for (const part of parts(spec)) {
+        const text = markOf(part) === 'text';
+        if (isObj(part.mark)) {
+            const mark = { ...part.mark };
+            for (const key of COLOUR_CHANNELS) if (key in mark) mark[key] = themed(mark[key], text);
+            part.mark = mark;
+        }
+        if (!isObj(part.encoding)) continue;
+        for (const channel of COLOUR_CHANNELS) {
+            const def = part.encoding[channel];
+            if (!isObj(def)) continue;
+            if ('value' in def) def.value = themed(def.value, text);
+            for (const c of [def.condition].flat()) if (isObj(c) && 'value' in c) c.value = themed(c.value, text);
+            if (!isObj(def.scale)) continue;
+            const scale: Obj = { ...def.scale };
+            // A ramp means something by its order, and moving one stop breaks it:
+            // only colours for categories are moved, or named hues.
+            const range = scale.range;
+            if (Array.isArray(range) && (def.type === 'nominal' || range.every(c => typeof c === 'string' && HUE_WORDS.includes(c.trim().toLowerCase())))) {
+                scale.range = range.map(c => themed(c, text));
+            }
+            // A named scheme for categories was made for white paper; the app's
+            // own ramp is stepped for this page.
+            if (def.type === 'nominal') delete scale.scheme;
+            def.scale = scale;
+        }
+    }
+}

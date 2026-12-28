@@ -1,5 +1,6 @@
 import { parseLooseJson, type VisualRenderer } from './registry';
-import { normalizeVegaLite, findEmptyEncodingChannel, findUnboundEncodingField } from './sanitizeVega';
+import { chartUnits, normalizeVegaLite, findEmptyEncodingChannel, findUnboundEncodingField } from './sanitizeVega';
+import { dropRepeatedRows, legendLayout, straightenNumberAxis, themeChartColours } from './vegaStyle';
 import { appendCaption, takeTitle } from './chartTitle';
 import { validateVegaView, type VegaViewLike } from './validateVega';
 import { planLogScales, applyLogScales } from './vegaScales';
@@ -36,8 +37,8 @@ function noFetchLoader(vega: VegaNamespace, refused: string[]) {
  */
 const MAX_CHART_WIDTH = 960;
 
-/** Approximate glyph width at Vega's default 10px axis label, plus padding. */
-const LABEL_PX_PER_CHAR = 6.2;
+/** Approximate glyph width of an axis label (12px), plus padding. */
+const LABEL_PX_PER_CHAR = 6.8;
 
 /** The scale type of a positional channel, when it is a band (bar/tick) axis. */
 function isDiscrete(def: unknown): def is Record<string, unknown> {
@@ -56,12 +57,12 @@ function isDiscrete(def: unknown): def is Record<string, unknown> {
  * numbers, which always fit.
  */
 function labelAngleForX(spec: Record<string, unknown>, plotWidth: number): number | null {
-    const enc = spec.encoding as Record<string, unknown> | undefined;
-    const x = enc?.x;
+    const unit = chartUnits(spec).find(u => isDiscrete((u.encoding as Record<string, unknown> | undefined)?.x));
+    const x = (unit?.encoding as Record<string, unknown> | undefined)?.x;
     if (!isDiscrete(x) || typeof x.field !== 'string') return null;
     const axis = x.axis as Record<string, unknown> | undefined;
     if (axis && typeof axis === 'object' && 'labelAngle' in axis) return null;   // the author chose
-    const data = spec.data as Record<string, unknown> | undefined;
+    const data = unit!.data as Record<string, unknown> | undefined;
     const values = Array.isArray(data?.values) ? data!.values as Record<string, unknown>[] : null;
     if (!values) return 0;
     const field = x.field;
@@ -158,6 +159,10 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
         );
     }
 
+    dropRepeatedRows(spec);
+    straightenNumberAxis(spec);
+    themeChartColours(spec, ctx.palette);
+
     // Always this one: the chart's own is dropped (see sanitizeVega.ts).
     spec.$schema = 'https://vega.github.io/schema/vega-lite/v6.json';
 
@@ -182,10 +187,14 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
     // Lite's default is 200px whatever the width, which at 960px is a strip.
     // Only a continuous y is sized this way — a discrete y (horizontal bars)
     // is one step per category, and is left to grow with its categories.
-    const continuousHeight = Math.max(200, Math.min(420, Math.round(available * 0.5)));
+    const continuousHeight = Math.max(230, Math.min(420, Math.round(available * 0.5)));
     // Upright category labels when they fit, angled when they do not — the
     // plot is the width minus a y axis of roughly 60px.
     const labelAngle = labelAngleForX(spec, available - 60);
+    const legend = legendLayout(spec, available);
+    // A cloud of points is read against both rulings; a line, an area or a bar
+    // only against the levels it reaches.
+    const scatter = chartUnits(spec).some(u => /^(?:point|circle|square)$/.test(String((u.mark as { type?: string } | undefined)?.type ?? u.mark)));
     // With `fit-x`, `width` means the TOTAL width including axes and labels, so
     // the chart shrinks to the viewport rather than pushing its y-axis out of
     // frame. Vega-Lite ignores (and warns about) autosize on multi-view specs,
@@ -241,7 +250,14 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
             axis: {
                 labelColor: p.muted, titleColor: p.fg,
                 domainColor: p.border, tickColor: p.border, gridColor: p.border,
-                labelFontSize: 11, titleFontSize: 12, titlePadding: 8,
+                gridOpacity: 0.55, labelFontSize: 12, titleFontSize: 13, titlePadding: 10,
+                titleFontWeight: 500, labelPadding: 6, titleLimit: available,
+            },
+            // The name of the vertical axis lies flat above it: read without
+            // tilting the head, and the plot gets the strip it stood in.
+            axisLeft: {
+                domain: false, ticks: false,
+                titleAngle: 0, titleAlign: 'left', titleBaseline: 'bottom', titleX: 0, titleY: -10,
             },
             // Numbers too small or too large for plain digits are written in
             // e-notation, decided per AXIS from its domain so every label on
@@ -251,17 +267,25 @@ const renderVega: VisualRenderer = async (el, code, ctx) => {
             // third of the width and read as a row of zeros.
             axisXQuantitative: { labelExpr: magnitudeLabel('x') },
             axisYQuantitative: { labelExpr: magnitudeLabel('y') },
-            ...(labelAngle !== null ? { axisX: { labelAngle } } : {}),
-            legend: { labelColor: p.muted, titleColor: p.fg },
-            view: { stroke: p.border, continuousHeight, discreteHeight: { step: 28 } },
+            axisX: { grid: scatter, tickSize: 4, labelSeparation: 14, ...(labelAngle !== null ? { labelAngle } : {}) },
+            legend: {
+                labelColor: p.muted, titleColor: p.fg, labelFontSize: 12.5, titleFontSize: 13,
+                titleFontWeight: 500, symbolSize: 110, rowPadding: 5, ...legend,
+            },
+            view: { stroke: null, continuousHeight, discreteHeight: { step: 28 } },
             // A single-series chart is the common case here, so its one mark
             // takes the learner's accent; a multi-series one takes the
             // categorical ramp, which is fixed and validated against this
             // theme's background rather than being tints of that accent.
             mark: { color: p.accent, tooltip: { content: 'encoding' } },
-            bar: { cornerRadiusEnd: 2 },
-            line: { strokeWidth: 2.5 },
-            point: { size: 60 },
+            bar: { cornerRadiusEnd: 3 },
+            line: { strokeWidth: 2.5, strokeCap: 'round', strokeJoin: 'round' },
+            // The grid shows through a band, and its own edge keeps it apart
+            // from the band it sits on.
+            area: { fillOpacity: 0.72, line: { strokeWidth: 1.75 } },
+            point: { size: 70, filled: true },
+            rule: { color: p.muted, strokeWidth: 1.5 },
+            text: { color: p.fg, fontSize: 13 },
             range: { category: p.series },
         },
     });
