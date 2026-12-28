@@ -3,6 +3,7 @@ import { answerIsKept, answerIso } from './answerTime.js';
 import { calculatePace, daysUntil } from './scheduling.js';
 import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 import { parseJsonText } from './jsonRepair.js';
+import { heldReading } from './paperReading.js';
 import { statementCache } from './statements.js';
 
 /** Capacity statuses that get no new work this week (server/capacity.js). */
@@ -1139,6 +1140,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         if (practiceRow) {
             const key = `fi-${practiceRow.id}`;
             const exercise = parseJsonText(practiceRow.content);
+            const reading = heldReading(practiceRow.meta);
             if (exercise && Array.isArray(exercise.rubric) && !excluded(key)) {
                 cards.push({
                     key, kind: 'practice', feedItemId: practiceRow.id, ...cardBase(f),
@@ -1151,6 +1153,8 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     // so a mark on it writes no evidence, and the card tells the learner
                     // before they start. A flag only: the stamp's reason is ours.
                     ...(exercise.unverified ? { unchecked: true } : {}),
+                    // What a photo of the work could not show (server/paperReading.js).
+                    ...(reading ? { unread: reading.open } : {}),
                 });
             }
         }
