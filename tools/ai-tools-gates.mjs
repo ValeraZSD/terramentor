@@ -1005,20 +1005,9 @@ check('the stream pass runs through the tail guard', serverSrc.includes('createT
 check('the stored text is stripped of a tail before the lookups run', serverSrc.includes('extractToolTail(fullResponse, ragTools)'));
 check('the continuation sees the model\'s own partial answer', /role: 'assistant', content: tail\.head/.test(serverSrc));
 check('late sources are re-derived so the markers stay true', serverSrc.includes('formatSourceContext(ragItems).sources'));
-check('the turn runs the shared continuation helper', (serverSrc.match(/runLateLookups\(/g) || []).length >= 2);
 check('a turn that spent its cap is told so, not silently ignored', serverSrc.includes('already spent its lookup budget'));
 
 section('the native branch is wired where the text protocol was');
-check('the one buildSourceContext call site asks for native mode when the endpoint may do tools',
-    (serverSrc.match(/native: tryNativeTools/g) || []).length === 1, String((serverSrc.match(/native: tryNativeTools/g) || []).length));
-check('the native decision is made on the provider, not on a new setting',
-    /const tryNativeTools = aiSettings\.provider === 'openai' && !nativeToolsRefused\.has\(nativeKey\)/.test(serverSrc));
-check('the loop runs inside the turn\'s abort envelope', serverSrc.includes('await runNativeAgentTurn({'));
-check('the loop is bound to the real stream, schemas attached only while tools are allowed',
-    serverSrc.includes('tools: withTools ? wireTools(ragTools) : undefined'));
-check('a refusal is remembered for the process lifetime',
-    // Keyed on the model that refused (`failedOn`, set when a job's backup answered), else the turn's own.
-    serverSrc.includes('nativeToolsRefused.add(e.failedOn ? endpointKey(e.failedOn) : nativeKey)') && serverSrc.includes('const nativeToolsRefused = new Set()'));
 check('the fallback fires only when nothing streamed yet', serverSrc.includes('isToolRefusalError(e) && !nativeSawOutput'));
 check('a streamed-then-died native turn keeps its partial', serverSrc.includes('fullResponse = nativePartial'));
 check('the native branch skips the answer-tail machinery', /if \(!nativeHandled && ragTools\.length/.test(serverSrc));

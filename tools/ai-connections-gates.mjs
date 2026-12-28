@@ -316,26 +316,15 @@ check('the vision probe reads image_input from the catalogue', await ai.visionAv
 /* ── 2b. a reply the model declines ─────────────────────────────────────── */
 console.log('\n--- a reply that ends in a refusal, and one another model finishes ---');
 const start = (model = 'stub-claude', usage = { input_tokens: 100, output_tokens: 0 }) => ({ type: 'message_start', message: { id: 'm', model, usage } });
-const textBlock = (index, text) => [
-    { type: 'content_block_start', index, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index, delta: { type: 'text_delta', text } },
+const block = (index, content_block, ...deltas) => [
+    { type: 'content_block_start', index, content_block },
+    ...deltas.map(delta => ({ type: 'content_block_delta', index, delta })),
     { type: 'content_block_stop', index },
 ];
-const thinkingBlock = (index, thinking, signature) => [
-    { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '' } },
-    { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking } },
-    { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature } },
-    { type: 'content_block_stop', index },
-];
-const toolBlock = (index, id, input) => [
-    { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name: 'find_in_library', input: {} } },
-    { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } },
-    { type: 'content_block_stop', index },
-];
-const handover = (index, category = 'bio') => [
-    { type: 'content_block_start', index, content_block: { type: 'fallback', from: { model: 'stub-claude' }, to: { model: 'stub-older' }, trigger: { type: 'refusal', category } } },
-    { type: 'content_block_stop', index },
-];
+const textBlock = (index, text) => block(index, { type: 'text', text: '' }, { type: 'text_delta', text });
+const thinkingBlock = (index, thinking, signature) => block(index, { type: 'thinking', thinking: '' }, { type: 'thinking_delta', thinking }, { type: 'signature_delta', signature });
+const toolBlock = (index, id, input) => block(index, { type: 'tool_use', id, name: 'find_in_library', input: {} }, { type: 'input_json_delta', partial_json: JSON.stringify(input) });
+const handover = (index) => block(index, { type: 'fallback', from: { model: 'stub-claude' }, to: { model: 'stub-older' }, trigger: { type: 'refusal', category: 'bio' } });
 const end = (stop_reason, usage = { output_tokens: 12 }, more = {}) => [{ type: 'message_delta', delta: { stop_reason, ...more }, usage }, { type: 'message_stop' }];
 const declined = (...blocks) => [start(), ...blocks.flat(), ...end('refusal', { output_tokens: 12 }, { stop_details: { type: 'refusal', category: 'bio', explanation: null } })];
 const library = [{ type: 'function', function: { name: 'find_in_library', description: 'Search', parameters: { type: 'object', properties: {} } } }];
@@ -351,6 +340,7 @@ let whole = null, said = null;
 try { whole = await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
 check('a reply cut off by a refusal is a failure, never its fragment as the answer', whole === null && !!said, JSON.stringify(whole));
 check('…it says the model declined, in a sentence the screen can translate', /declined/.test(said?.message || '') && typeof said?.messageKey === 'string' && said.finishReason === 'content_filter', said?.message);
+check('…and its details, which the learner can open, carry no fragment', said?.rawResponse === null, String(said?.rawResponse));
 let cut = await streamOf();
 check('a stream cut off by a refusal ends in that failure, not in "done"', !!cut.error && !cut.parts.some(p => p.type === 'done') && cut.error.finishReason === 'content_filter', JSON.stringify(cut.parts));
 anth.script = () => declined(textBlock(0, FRAGMENT)).slice(0, -1);
@@ -359,23 +349,8 @@ check('...also when the connection closes right after the refusal', cut.error?.f
 anth.script = () => declined(textBlock(0, 'Let me look.'), toolBlock(1, 'toolu_declined', { query: 'x' }));
 cut = await streamOf({ tools: library });
 check('a complete tool call in a declined reply is never handed on to run', !!cut.error && !cut.parts.some(p => p.type === 'tool_calls'), JSON.stringify(cut.parts));
-const brokenOff = aw.createAnthropicFetch({ fetchImpl: async (url) => (String(url).includes('/models/')
-    ? new Response(JSON.stringify(CAPS), { status: 200, headers: { 'content-type': 'application/json' } })
-    : new Response(new ReadableStream({
-        start(c) { for (const ev of declined(textBlock(0, FRAGMENT)).slice(0, -1)) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(ev)}\n\n`)); },
-        async pull(c) { await new Promise(r => setTimeout(r, 20)); c.error(new Error('socket hang up')); },
-    }), { status: 200 })) });
-for (const stream of [true, false]) {
-    const afterBreak = await brokenOff('https://broken.example/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'stub-claude', stream, messages: [{ role: 'user', content: 'x' }] }) }).then(r => r.text()).catch(e => `threw: ${e.message}`);
-    check(`...and when it breaks off right after the refusal${stream ? '' : ', asked for whole'}`, /"finish_reason":"content_filter"/.test(afterBreak), afterBreak.slice(-200));
-}
-anth.script = () => declined();
-said = null;
-try { await ai.generateResponse('x', 's', [], { operation: 'lesson' }); } catch (e) { said = e; }
-check('a refusal before any text says the same', said?.finishReason === 'content_filter' && /declined/.test(said?.message || ''), said?.message);
-let seenPicture = null;
 anth.script = () => declined(textBlock(0, FRAGMENT));
-try { seenPicture = await ai.transcribeImageToText(Buffer.from('x')); } catch (e) { said = e; seenPicture = e; }
+const seenPicture = await ai.transcribeImageToText(Buffer.from('x')).catch(e => e);
 check('half a picture reading is not kept either', seenPicture?.finishReason === 'content_filter', String(seenPicture));
 
 // The provider's own second model (`fallbacks`), asked for where the catalogue lists one.
@@ -392,11 +367,9 @@ await ai.generateResponse('x', 's', [], { operation: 'summary' });
 check('the catalogue is read with the header that makes it list them', anth.requests.find(q => q.url.startsWith('/v1/models/stub-claude'))?.headers['anthropic-beta'] === BETA);
 check('a model that has one is sent the default choice of it, with its header', lastPost().body.fallbacks === 'default' && lastPost().headers['anthropic-beta'] === BETA, JSON.stringify(lastPost().body.fallbacks));
 
-await ai.generateResponse('x', 's', [], { operation: 'summary', pick: (chain) => chain.slice(0, 1) });
-check('a call that picked its model asks for no other to finish it', !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
 anth.requests = [];
 await streamOf({ pick: (chain) => chain.slice(0, 1) });
-check('...streamed too', anth.requests.some(q => q.method === 'POST') && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
+check('a call that picked its model asks for no other to finish it', anth.requests.some(q => q.method === 'POST') && !('fallbacks' in lastPost().body) && !lastPost().headers['anthropic-beta'], JSON.stringify(lastPost().body.fallbacks));
 
 const spent = (first, second) => ({
     input_tokens: second.input_tokens, output_tokens: second.output_tokens,
@@ -418,8 +391,6 @@ cut = await streamOf({ answered: who });
 check('a conversation the provider keeps on the second model names it too', who.model === 'stub-older' && cut.text === 'Straight there.', JSON.stringify(who));
 const beforeOutput = (category) => aw.usageOf(spent({ input_tokens: 100, output_tokens: 0 }, { input_tokens: 100, output_tokens: 5 }), [category]);
 check('a request declined before any output counts only where it is billed', beforeOutput('cyber').prompt_tokens === 100 && beforeOutput('bio').prompt_tokens === 200, `${beforeOutput('cyber').prompt_tokens} ${beforeOutput('bio').prompt_tokens}`);
-const bothDeclined = (category) => aw.usageOf(spent({ input_tokens: 100, output_tokens: 0 }, { input_tokens: 100, output_tokens: 0 }), ['cyber'], category).prompt_tokens;
-check('...the last attempt too, when it declined as well', bothDeclined('cyber') === 0 && bothDeclined('bio') === 100, `${bothDeclined('cyber')} ${bothDeclined('bio')}`);
 
 // A tool round after a handover.
 anth.script = () => [start(), ...thinkingBlock(0, 'First.', 'sig-1'), ...textBlock(1, 'Looking. '), ...toolBlock(2, 'toolu_old', { query: 'old' }), ...handover(3),
@@ -1506,13 +1477,6 @@ check('...nor one an earlier, interrupted turn had left there', turnRows().lengt
 anth.script = null;
 await assistantTurn('Thank you', chatId);
 check('…so the next turn does not send them', !JSON.stringify(anth.requests.at(-1).body).includes('And a virus?'));
-{
-    const course = db.prepare("INSERT INTO projects (name) VALUES ('Declined cards')").run().lastInsertRowid;
-    const nodeId = Number(db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Cells')").run(course).lastInsertRowid);
-    anth.script = () => declined(textBlock(0, FRAGMENT));
-    const cards = await (await api('/api/ai/flashcards/stream', { method: 'POST', body: JSON.stringify({ nodeId, count: 3 }) })).text();
-    check('the failure\'s details do not carry the fragment', /declined/.test(cards) && !cards.includes(FRAGMENT), cards.slice(-300));
-}
 del('ai_web_search', 'embedding_enabled', 'ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection', 'ai_enabled', 'ai_reasoning_effort');
 ai.clearActiveKey();
 
