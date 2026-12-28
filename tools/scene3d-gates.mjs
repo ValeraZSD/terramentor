@@ -260,6 +260,10 @@ label(cylinder({r: 0.3, h: 5, at: [-0.7, 0, 0], color: 'green'}), 'adenine');
 label(cylinder({r: 0.3, h: 5, at: [0, 0, 0], color: '${second}'}), 'thymine');
 label(cylinder({r: 0.3, h: 5, at: [0.7, 0, 0], color: 'grey'}), 'sugar-phosphate backbone');
 views({'Side': [0, 0, 1]});`;
+// Six names, two parts sharing one, colours repeated: numbers on a phone.
+const NUMBERED = `title('Many parts');
+['nucleus', 'nucleolus', 'Golgi apparatus', 'smooth endoplasmic reticulum', 'lysosome', 'centriole', 'lysosome'].forEach((n, i) => label(sphere({r: 0.4, at: [i - 3, i % 2, 0], color: i % 2 ? 'green' : 'red'}), n));
+views({'Side': [0, 0, 1]});`;
 // Atoms named by their symbols, each in its own colour: short names stay on
 // their parts on a phone, as a molecule is drawn.
 const ATOMS = `title('Three atoms');
@@ -311,6 +315,19 @@ scene.add(w);
 const a = sphere({r: 0.5, at: [0, 0, 0], color: 'orange'});
 label(a, 'Behind a hand-built wall');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// Shapes of the drawing's own, in the kit's materials and by hand: all solid parts take the light and its shadow.
+const MADE = `title('A turned vase');
+const vase = solid(new THREE.LatheGeometry([[0, 0], [0.8, 0.1], [0.5, 1.4], [0.7, 2]].map((p) => new THREE.Vector2(p[0], p[1])), 48), {color: '#c8763c', finish: 'glossy'});
+const lamp = sphere({r: 0.3, at: [1.6, 1.6, 0], color: 'yellow', finish: 'glow'});
+const ghost = sphere({r: 0.5, at: [-1.6, 0.5, 0], finish: 'glass'});
+const hand = new THREE.Mesh(new THREE.BoxGeometry(3, 0.1, 3), new THREE.MeshStandardMaterial({color: 0x888888}));
+scene.add(hand);
+label(vase, 'Vase'); label(lamp, 'Lamp');
+onFrame((t) => {
+    lamp.position.y = 1.6 + Math.sin(t);
+    caption([vase.material.clearcoat === 1, lamp.material.emissive.r > 0, ghost.material.opacity < 0.5, vase.castShadow, hand.receiveShadow, !ghost.castShadow].join());
+});
+views({'Front': [0, 0.4, 1], 'Above': [0, 1, 0.01]});`;
 // A moon's unlit half and a part the drawer called black.
 const NIGHT = `title('The unlit half');
 sphere({r: 1, at: [-1.2, 0, 0], color: 'night'});
@@ -1141,11 +1158,21 @@ loop(4); onFrame((t) => { th.material.color.copy(a.material.color); th.position.
             check(`a part repainted by onFrame into another's colour brings the names back onto the model (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`a part repainted by onFrame on a 300px card draws (${r})`, false);
         await open();
+        r = await draw(NUMBERED, { width: 300, dark: true, still: true });
+        const nums = r === 'ok' ? await (await frame())("[...document.querySelectorAll('.s3-label span')].map((s) => s.textContent).join(',') + ' / ' + [...document.querySelectorAll('#s3-key span')].map((s) => s.textContent).join(',')") : r;
+        check(`many names on parts that share colours are numbers on the model and a list under it (${nums})`,
+            nums === '1,2,3,4,5,6,5 / 1nucleus,2nucleolus,3Golgi apparatus,4smooth endoplasmic reticulum,5lysosome,6centriole');
+        await open();
         r = await draw(ATOMS, { width: 300, dark: true, still: true });
         if (r === 'ok') {
             const k = await keyFacts(await frame());
             check(`atoms named by short symbols keep their names on them (${k.items.length} in a key; ${k.onModel} on the model)`, k.items.length === 0 && k.onModel === 3);
         } else check(`three named atoms on a 300px card draw (${r})`, false);
+        await open();
+        r = await draw(MADE, { width: 640, dark: false, still: true });
+        const made = r === 'ok' ? await (await frame())("document.getElementById('s3-caption').textContent") : r;
+        check(`a lathe, a glowing lamp, glass and a hand-made table take their material and the shadow (${made})`, made === 'true,true,true,true,true,true');
+        if (r === 'ok') keep('made-640', await shot((await boxes(await frame())).frame));
         // The unlit half of a moon is dark on every page: drawn in the
         // page's ink it turned white on a dark page and read as the lit half.
         await open();

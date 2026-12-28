@@ -124,7 +124,7 @@ function sceneCss(p: VisualPalette, rootPx: number): string {
         + `#s3-views{display:flex;gap:2px;padding:.25rem;border-radius:.5rem;background:${track}}`
         // Each button starts from its own name's width: equal thirds cut
         // "Three-quarter" short on a phone while "Side" had room to spare.
-        + `#s3-views button{flex:1 1 auto;min-width:0;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
+        + `#s3-views button{flex:1 1 auto;min-width:3.25rem;min-height:2.5rem;padding:0 .375rem;border:0;border-radius:.375rem;background:transparent;`
         + `font:inherit;font-size:max(12px,.875rem);font-weight:500;line-height:1.2;color:${p.muted};cursor:pointer;touch-action:manipulation;`
         + `overflow-wrap:break-word}`
         + `@media (hover:hover){#s3-views button:hover{color:${p.fg}}}`
