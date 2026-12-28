@@ -415,8 +415,8 @@ function scopeStyles(svg: SVGSVGElement): void {
             if (r.type === 7 /* KEYFRAMES_RULE */) {
                 const name = (r as CSSKeyframesRule).name;
                 // A quoted name may hold anything, a whole rule too.
-                const plain = /^[a-z_][\w-]*$/i.test(name) ? name : `kf${renamed.size}`;
-                if (!renamed.has(name)) renamed.set(name, `${plain}-${scope}`);
+                const own = /^[a-z_][\w-]*$/i.test(name) ? `${name}-${scope}` : `${scope}-${renamed.size}`;
+                if (!renamed.has(name)) renamed.set(name, own);
             }
         }
         return rules;
@@ -433,6 +433,8 @@ function scopeStyles(svg: SVGSVGElement): void {
             let value = style.getPropertyValue(prop);
             // `--x` and a value with var() come back as they were written.
             if (hidesResource(value)) continue;
+            // The whole value: cut out of the middle, a reference can take a quote with it.
+            if (stripExternalCss(value) !== value) value = 'none';
             if (prop === 'animation-name' || prop === 'animation') value = renameAnimations(value);
             const important = style.getPropertyPriority(prop) ? ' !important' : '';
             out.push(`${prop}: ${value}${important};`);
@@ -462,7 +464,8 @@ function scopeStyles(svg: SVGSVGElement): void {
 
     sheets.forEach((style, i) => {
         const css = emit(parsed[i]);
-        style.textContent = hidesResource(css) ? '' : stripExternalCss(css);
+        // Every value is clean by now: a reference left is in a selector or a condition.
+        style.textContent = hidesResource(css) || stripExternalCss(css) !== css ? '' : css;
     });
 
     if (renamed.size) {

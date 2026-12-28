@@ -250,6 +250,8 @@ section('SVG animation — a stylesheet reference to the drawing\'s own #id surv
     // A quoted keyframes name and an escaped variable name can hold a whole rule.
     const named = run('<style>@keyframes "a{}body{background-image:\\\\75rl(https://tracker.example/p)}@keyframes b" { from { opacity: 0 } } rect { --a\\}body\\{fill\\:\\\\75rl\\(https\\:tracker.example\\): 1; fill: red }</style><rect width="5" height="5"/>');
     check('…nor does a name that holds a rule', !/tracker\.example/.test(named) && named.includes('fill: red'), named);
+    const cut = run('<style>rect { --a: "url(x"; fill: red } rect:is(a) { --b: "} body { background: red } /*"; }</style><rect width="5" height="5"/>');
+    check('…and a reference inside quotes does not cut the sheet open', cut.includes('fill: red') && /--b: "\} body/.test(cut) && !cut.includes('url('), cut);
     const label = run('<rect width="5" height="5" aria-label="\\alpha to \\beta" style="fill: red"/>');
     check('control: a backslash that names no address is kept', label.includes('\\alpha to \\beta'), label);
 }
