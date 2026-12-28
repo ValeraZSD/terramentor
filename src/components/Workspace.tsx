@@ -103,11 +103,11 @@ export default function Workspace() {
     useDialogFocus(isMobile && !studyView && navDrawerOpen, drawerRef, { onEscape: () => setNavDrawerOpen(false) });
 
     const project = projects.find(p => p.id === currentProjectId);
-    // A deck being written is read again as its task moves; one that is gone by
+    // A deck being written is read again as its task moves; one that got no words by
     // then leaves for the list, rather than offering to study what is not there.
     const closeProject = useStore(s => s.closeProject);
     useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards')));
-    useLeaveGoneProject(currentProjectId, !!project, closeProject);
+    useLeaveGoneProject(currentProjectId, !!project, !!project?.list_waiting, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);
     // What this project HAS decides what it is shown — never where it came from.

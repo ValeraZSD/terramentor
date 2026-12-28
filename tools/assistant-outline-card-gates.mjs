@@ -513,13 +513,13 @@ console.log('--- 9. a project that is gone ---');
     const { useLeaveGoneProject, useReloadWithTasks } = require(out);
     let closed = 0, reads = 0, task = '';
     const close = () => { closed++; }; globalThis.__setState({ loadProjects: () => { reads++; } });
-    const Page = ({ id, listed }) => { useLeaveGoneProject(id, listed, close); useReloadWithTasks(task); return null; };
+    const Page = ({ id, listed, waiting }) => { useLeaveGoneProject(id, listed, waiting, close); useReloadWithTasks(task); return null; };
     const root = createRoot(document.createElement('div'));
-    const at = (id, listed) => act(() => root.render(h(Page, { id, listed })));
-    at(1, false); at(1, true); at(2, false); at(2, true); at(1, true);
-    check('a project not in the list yet stays open, and so does the one switched to', closed === 0 && reads === 0);
+    const at = (id, listed, waiting = listed) => act(() => root.render(h(Page, { id, listed, waiting })));
+    at(1, false); at(1, true); at(2, false); at(2, true); at(1, true); at(1, true, false); at(1, false); at(1, true);
+    check('a project not in the list yet stays open, and so do the one switched to and a course deleted elsewhere', closed === 0 && reads === 0);
     task = 't:running'; at(1, false); task = ''; at(1, false);
-    check('one that leaves the list closes its page, once; a task that is gone from the list has it read again', closed === 1 && reads === 2, `${closed} ${reads}`);
+    check('a waiting deck that leaves the list closes its page, once; a task that is gone from the list has it read again', closed === 1 && reads === 2, `${closed} ${reads}`);
     act(() => root.unmount());
 }
 
