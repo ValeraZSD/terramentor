@@ -1585,15 +1585,27 @@ async function realPhone(c, name, away) {
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
-        if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
+        const inCharge = (ms) => until(() => p.tab.run(() => !!navigator.serviceWorker.controller), ms);
+        // Did its registration fail as the page opened? The download asks for it again.
+        await inCharge(20_000);
         const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
         // Every row after it would be about a phone without the course.
         if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
+        if (!await inCharge(60_000)) throw new Error('no service worker is in charge of the page');
         return kept;
     };
     return p;
 }
 
+/** The page's text at `pct`, whatever the app writes meanwhile: it sets its own size again when it reads the settings anew. */
+const textAt = (tab, pct) => tab.run((pct) => {
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule(`html { font-size: ${16 * pct / 100}px !important }`);
+    document.adoptedStyleSheets = pct === 100 ? [] : [sheet];
+    document.documentElement.style.fontSize = pct === 100 ? '' : `${16 * pct / 100}px`;
+}, pct);
+/** Run this in the page with its text at `pct`. */
+const runAt = async (tab, pct, ...what) => { await textAt(tab, pct); const got = await tab.run(...what); await textAt(tab, 100); return got; };
 /** The cards of the list of courses, as they are looked at and pressed. Each runs in the page. */
 const onCard = {
     /** What its rows say, and which has the focus. */
@@ -1650,17 +1662,15 @@ const onCard = {
     /** Is this course on the list of those kept here? */
     here: (id) => JSON.parse(localStorage.getItem('terramentor.courses') ?? '[]').some((h) => h.id === id),
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
-    /** Where a message and its action are at this text size, and with other `words` in it. */
-    action: async (label, pct, words) => {
+    /** Where a message and its action are, and with other `words` in it. */
+    action: async (label, words) => {
         const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label), p = button?.closest('[role="status"]').querySelector('p');
         if (!p) return null;
         const text = p.firstChild, was = text.data, box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
         if (words) text.data = words;
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const at = { words: box(p), button: box(button) };
         text.data = was;
-        document.documentElement.style.fontSize = '';
         return at;
     },
 };
@@ -1858,13 +1868,10 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
     await p.press('Download', MENU);
     c.check('a tab on an iPhone: the Home Screen is said first', await saysThere(p, 'First, add it to the Home Screen') && await saysThere(p, 'Tap Share'), await dialogText(p));
     // With the largest text its two buttons are each on a line, and each on one.
-    const lines = await p.tab.run(async () => {
-        const root = document.documentElement, was = root.style.fontSize;
-        root.style.fontSize = '25.6px';
+    const lines = await runAt(p.tab, 160, async () => {
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const all = [...document.querySelectorAll('[role="dialog"] button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; });
         const open = [...document.querySelectorAll('[role="dialog"]')].map((d) => [d.getAttribute('aria-label') ?? d.querySelector('h1, h2, h3')?.innerText, d.parentElement.className.slice(0, 60), [...d.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText)]);
-        root.style.fontSize = was;
         return { all, open };
     });
     c.check('…and with the largest text each of its two buttons has its words on one line', same(lines.all, [1, 1]), lines);
@@ -2051,7 +2058,6 @@ const inSettings = {
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
     /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
     openerAt: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const row = document.querySelector('[data-opens="downloads"]');
         const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
@@ -2063,12 +2069,10 @@ const inSettings = {
         };
         return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
     },
-    /** Whether the rows' buttons are beside the names at this text size (null: some are), and how wide the narrowest name may be. */
-    places: async (pct) => {
-        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
+    /** Whether the rows' buttons are beside the names (null: some are), and how wide the narrowest name may be. */
+    places: async () => {
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const rows = [...document.querySelectorAll('[data-subpage="downloads"] li:has(button)')].map((li) => ({ name: li.querySelector('p').getBoundingClientRect(), button: li.querySelector('button').getBoundingClientRect() }));
-        document.documentElement.style.fontSize = '';
         const beside = rows.map(({ name, button }) => button.left >= name.right);
         return { beside: beside.every(Boolean) || (beside.some(Boolean) ? null : false), narrowest: Math.min(...rows.map((r) => r.name.width)), button: Math.round(rows[0].button.width) };
     },
@@ -2218,10 +2222,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     // The number beside what the row is, and under it where both would be columns of single words.
     for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
         await p.tab.size(390, 844);
-        // The settings, as they arrive, give the page the text size that is set there.
-        let at, times = 0;
-        do { at = await p.tab.run(inSettings.openerAt, scale); times++; } while (at.size !== 16 * scale / 100 && times < 20);
-        if (times > 1) console.log(`  (the text size was set ${times} times)`);
+        const at = await runAt(p.tab, scale, inSettings.openerAt, scale);
         c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
             at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
     }
@@ -2268,8 +2269,7 @@ const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = in
 scenario('the app, from a cold start with the computer off', async (c) => {
     const mine = await imported(), other = await imported();
     const p = await realPhone(c, 'cold');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     // Chromium writes localStorage up to a minute late. This one is killed at once.
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
@@ -2477,8 +2477,7 @@ scenario('started with the computer there, while answers wait for it', async (c)
 scenario('the app, from a cold start with a computer that is silent', async (c) => {
     const mine = await imported();
     const p = await realPhone(c, 'silent');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     let wake;
     const silence = new Promise((ok) => { wake = ok; });
     c.atEnd(() => wake());
@@ -2566,8 +2565,7 @@ scenario('a code question in the app, without the computer', async (c) => {
     await p.tab.go(`${p.g.url}/settings`);
     const mine = await imported();
     insert('feed_items', { node_id: mine.topic, kind: 'question', seq: 11, status: 'ready', content: JSON.stringify({ uuid: randomUUID(), question: 'Write a function that returns one.', type: 'code', language: 'python', correct_answer: 'def one():\n    return 1', explanation: 'It returns one.' }), meta: JSON.stringify({ partIndex: 1, partCount: 1, questionType: 'code' }) });
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     const editor = () => p.tab.run(async () => { for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/CodeEditor/.test(r.url)) return true; return false; });
@@ -2625,8 +2623,7 @@ async function answerAll(p, pick = () => RIGHT, but = 0) {
 scenario('a lesson, a review and a mastery check in the app, from a cold start with the computer off', async (c) => {
     const mine = await withCheck(some(8, closed));
     const p = await realPhone(c, 'check');
-    const kept = await p.keep(mine.id);
-    c.check('the course is kept by the built app', kept === mine.id, kept);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
     p.g.close();
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
@@ -2684,7 +2681,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score for good, or submit later: your answers are kept on this device.'), await dialogText(p));
     await footFits(c, p, 'Submit mastery check', 'Save for later');
     // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
+    await textAt(p.tab, 160);
     await p.press('Previous', DIALOG);
     // From the top, and pressed where it is: `press` would bring the button into view itself.
     await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
@@ -2706,7 +2703,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     await sleep(200);
     const stays = await p.tab.run(() => document.querySelector('[role="dialog"]').scrollTop);
     c.check('…once: with the computer back and gone again, the page stays where it is being read', came && went && stays === 0, [came, went, stays]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
     c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
@@ -2737,18 +2734,18 @@ const inReach = (p, words) => p.tab.run((words) => {
 }, words);
 /** On a phone, upright and on its side, with the usual text and the largest: the check's heading and these buttons are in reach, and its question has room. */
 async function footFits(c, p, ...buttons) {
-    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of [100, 160]) {
         await p.tab.size(...size);
-        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await textAt(p.tab, text);
         await sleep(200);
         const there = [];
         for (const it of [null, ...buttons]) there.push(await inReach(p, it));
-        c.check(`${name}, text at ${text}: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
+        c.check(`${name}, text at ${text}%: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
         const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
         c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
     await p.tab.size(390, 844);
-    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    await textAt(p.tab, 100);
 }
 scenario('the last answer of a mastery check is typed at the largest text, with the computer off', async (c) => {
     const mine = await withCheck(some(8, open), 0);
@@ -2764,7 +2761,8 @@ scenario('the last answer of a mastery check is typed at the largest text, with 
     p.g.close();
     const before8 = await answerAll(p, undefined, 1);
     c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
-    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
+    await textAt(p.tab, 160);
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
     const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
     const before = await at();
     await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
@@ -3337,12 +3335,12 @@ scenario('a course that is not to come by itself', async (c) => {
     const places = {};
     for (const [width, scale] of [[360, 100], [375, 100], [390, 100], [402, 100], [430, 100], [390, 160]]) {
         await p.tab.size(width, 844);
-        places[`${width} ${scale}%`] = await p.tab.run(inSettings.places, scale);
+        places[`${width} ${scale}%`] = await runAt(p.tab, scale, inSettings.places);
     }
     c.check('on a phone the buttons are beside the names, and at a larger text size under them', places['390 100%'].beside === true && places['390 160%'].beside === false, places);
     c.check('…all of them alike, and a name beside one has 10.75rem at least', Object.values(places).every((x) => x.beside === false || (x.beside === true && x.narrowest >= 10.7 * 16)), places);
     // The message is still there, with its Undo.
-    const undo = async (scale, words) => p.tab.run(onCard.action, 'Undo', scale, words);
+    const undo = async (scale, words) => runAt(p.tab, scale, onCard.action, 'Undo', words);
     const plain = await undo(100), large = await undo(160), short = await undo(100, 'Gone.');
     c.check('the message has its Undo beside it, a short one too', [plain, short].every((x) => x && x.button.left >= x.words.right && x.button.top < x.words.bottom), [plain, short]);
     c.check('…and under it at a larger text size, not one letter a line', !!large && large.button.top >= large.words.bottom && large.words.right - large.words.left >= 7 * 16 * 1.6 * 0.9, large);
