@@ -132,6 +132,8 @@ const SLOW_FRAME_MS = 40;
  */
 const probeJs = (probe: StageProbe) => `
     var notes=[],doing='',costs=[],contexts=[];
+    // A page that hangs falls silent; one that is only slow, on a busy computer, does not.
+    send('alive');setInterval(function(){send('alive');},1000);
     window.reportAttempt=function(){};
     // On a timer: a page in another tab gets no animation frames. What the GPU
     // does is only timed if something waits for it.
@@ -234,7 +236,7 @@ const probeJs = (probe: StageProbe) => `
         if(blank())return fail('the picture goes blank after its controls are used.');
         var c=costs.slice().sort(function(p,q){return p-q;}),mid=c[c.length>>1]||0;
         if(c.length>5&&mid>${SLOW_FRAME_MS})notes.push({kind:'slow',text:'One frame takes '+Math.round(mid)+' ms of work, so it stutters; it needs to stay under about 10 ms. Do less per frame (fewer or instanced objects, a smaller buffer, work done once), and keep the look.'});
-        send('narrow');await wait(600);
+        send('narrow');for(var n=0;n<50&&innerWidth>400;n++)await wait(100);await wait(500);
         var wide=document.documentElement.scrollWidth;
         if(innerWidth<=400&&wide>innerWidth+3){
             var worst=Array.from(document.querySelectorAll('body *')).filter(function(e){return e.getBoundingClientRect().right>innerWidth+3;}).pop();

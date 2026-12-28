@@ -60,8 +60,10 @@ const STAGE_MAX_HEIGHT = 1000;
 const MIN_HEIGHT = 160;
 const PROBE_TIMEOUT_MS = 8000;
 const PROBE_GRACE_MS = 700;
-/** The full look works every control, then the page at phone width. */
+/** A stage build says every second that it is alive: this long without a word is a hang. */
 const STAGE_PROBE_TIMEOUT_MS = 25_000;
+/** Its first word, and how long a page that is only slow may go on. */
+const STAGE_PROBE_MAX_MS = 60_000;
 
 /** The spec is plain labeled prose — reject empty/code-shaped blocks with a repairable message. */
 function validateSpec(spec: string): void {
@@ -229,13 +231,17 @@ export async function probeWidget(html: string, palette: VisualPalette, probeKin
             if (!e.data || e.data.__widget !== token || e.source !== probe.contentWindow) return;
             const { type, h, notes, picture, message } = e.data;
             if (type === 'narrow') probe.style.width = '360px';
+            else if (type === 'alive') { if (Date.now() - opened < STAGE_PROBE_MAX_MS) again(timeout); }
             else if (type === 'ok') finish(() => resolve({ h: h || 380, notes: notes ?? [], picture: picture ?? '' }));
             else if (type === 'error') finish(() => reject(new Error(message || 'the widget failed to run.')));
         };
         const giveUp = () => (stage && document.visibilityState === 'hidden'
-            ? pageShown().then(() => { timer = setTimeout(giveUp, timeout); })
+            ? pageShown().then(() => again(timeout))
             : finish(() => reject(new Error(`the widget did not finish initialising within ${timeout / 1000}s — avoid long or infinite loops outside requestAnimationFrame.`))));
-        let timer = setTimeout(giveUp, timeout);
+        const opened = Date.now();
+        // Until the frame's first word nothing of the build has run: a busy computer is not its fault.
+        let timer = setTimeout(giveUp, stage ? STAGE_PROBE_MAX_MS : timeout);
+        const again = (ms: number) => { clearTimeout(timer); timer = setTimeout(giveUp, ms); };
         window.addEventListener('message', onMessage);
         const stopShowing = showInSandbox(probe, doc);
         document.body.appendChild(probe);
@@ -379,6 +385,10 @@ function mountWidget(
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.title = title;
     frame.style.cssText = 'display:block;border:0;width:100%;';
+    // Where a later version goes: beside this one, wherever it is by then. The
+    // block draws into a loose element and moves the result onto the page, so
+    // `container` is off screen by the time anyone presses a button.
+    const place = () => frame.parentElement ?? container;
     const stage = isStageBuild(html);
     const fitted = (h: number) => `${Math.max(MIN_HEIGHT, Math.min(h, stage ? STAGE_MAX_HEIGHT : MAX_HEIGHT))}px`;
     frame.style.height = fitted(initialH);
@@ -447,7 +457,7 @@ function mountWidget(
         if (stage && needsReopenForTheme(html)) {
             live.off?.();
             live.off = null;
-            mountWidget(container, html, ctx, live, title, parseFloat(frame.style.height), spec, other);
+            mountWidget(place(), html, ctx, live, title, parseFloat(frame.style.height), spec, other);
             return;
         }
         frame.contentWindow?.postMessage(
@@ -523,7 +533,7 @@ function mountWidget(
     const remount = (nextHtml: string, h: number, before: OtherVersion) => {
         live.off?.();
         live.off = null;
-        mountWidget(container, nextHtml, ctx, live, title, h, spec, before);
+        mountWidget(place(), nextHtml, ctx, live, title, h, spec, before);
     };
     footer.append(status);
     if (other) {

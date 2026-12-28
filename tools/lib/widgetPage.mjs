@@ -57,7 +57,9 @@ export async function serveWidgetPage(scratch) {
             host.replaceChildren(); host.style.width = width + 'px'; w.__status = [];
             const ctx = { isDark: palette().dark, palette: palette(), width, signal: w.__left.signal, requested: true, autoBuild: true,
                 origin: { nodeId: 7 }, onProgress: (m: string) => w.__status.push(m), onResolved: () => {}, onBuildKey: () => {} };
-            try { w.__dispose = await render(host, spec, ctx as never); return 'ok'; }
+            // As VisualBlock does: drawn into a loose element, then moved onto the page.
+            const loose = document.createElement('div');
+            try { w.__dispose = await render(loose, spec, ctx as never); host.replaceChildren(...loose.childNodes); return 'ok'; }
             catch (e) { return 'ERR ' + (e as Error).message; }
         };
         w.__ready = true;`);
