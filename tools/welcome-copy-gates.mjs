@@ -123,7 +123,7 @@ function page(answer = (url) => { const b = reply(url); return b === null ? null
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
-    w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    w.IntersectionObserver = w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     w.scrollTo = () => { };
     w.fetch = (url, init) => {
         const a = answer(String(url), init);

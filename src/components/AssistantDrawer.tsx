@@ -11,7 +11,7 @@ import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
     CardProposals, CheckButtons, CompareCardAdd, CourseDraftProposals, ShortCourseProposals, LinkProposals, OutlineProposals, ProjectChangeProposals,
-    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WrongProposals,
+    RememberProposals, ReportProposals, SaveProposals, TopicChangeProposals, WordListProposals, WrongProposals,
 } from './AssistantProposals';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
 import { CompareFootContext } from './CompareCard';
@@ -43,7 +43,7 @@ import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction,
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
-import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
+import { canStartWordList, isAIUsable, isAINotConnected } from '../utils/aiStatus';
 import ConnectAIActions from './ConnectAIActions';
 import CopyButton from './CopyButton';
 import ChatTurnError from './ChatTurnError';
@@ -2391,6 +2391,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     /** The answer to keep in sight (null for the log's end): its box grows after it is drawn (a card says what its
      *  check found), so the button at its foot stays until the reader touches the log. */
     const [boxShown, setBoxShown] = useState<{ in: number; row: number | null } | null>(null);
+    /** One is to be brought up and the log has not moved yet: a frame drawn now shows where it was left, so nothing in it is seen. */
+    const movingRef = useRef(false);
     // Before the next frame, which looks at what is in view: at the log's old place that may be the newest.
     useLayoutEffect(() => {
         const away = (b: { in: number }) => conversationId !== null && b.in !== conversationId;
@@ -2413,7 +2415,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const missed = preparedHere.find(id => missedRef.current.has(id));
         const newest = preparedHere[preparedHere.length - 1];
         for (const id of preparedHere) missedRef.current.delete(id);
-        if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
+        if (missed !== undefined) { movingRef.current = true; setBoxShown({ in: conversationId!, row: missed }); }
         // Scrolled up in what was said, the reader is left where they are.
         else if (newest > followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
         // The newest left may be an older one, once the last was seen.
@@ -2421,6 +2423,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
     useEffect(() => {
         if (!boxShown) return;
+        movingRef.current = false;
         // Away from it, or on to the next question: it has been seen.
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`, () => setBoxShown(null));
@@ -2438,6 +2441,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const content = scroll.contentRef.current;
         if (!inSight || loadingHistory || !preparedHere.length || !log || !content) return;
         const look = () => {
+            if (movingRef.current) return;
             const view = log.getBoundingClientRect();
             preparedSeen(preparedHere.filter(id => {
                 const row = content.querySelector(`[data-message-id="${id}"]`);
@@ -2805,7 +2809,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     const prepared = choices.length + changesOf(m.actions).length + settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
+                        + writes.shorts.length + writes.wordLists.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
@@ -3004,6 +3008,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 attachments={conversationFiles}
                                                 turnKey={turnKey}
                                                 onOpen={() => { navigate('/projects'); if (!docked) onClose(); }}
+                                            />
+                                            {/* A list of words to learn: the press makes a
+                                                deck, and a task chooses its words. */}
+                                            <WordListProposals
+                                                lists={writes.wordLists}
+                                                turnKey={turnKey}
+                                                ready={canStartWordList(status)}
+                                                onOpen={(projectId) => { navigate(`/project/${projectId}`); if (!docked) onClose(); }}
                                             />
                                             {/* A sentence they wrote about themselves,
                                                 offered for About you: drawn only once

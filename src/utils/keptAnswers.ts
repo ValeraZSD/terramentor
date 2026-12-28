@@ -57,9 +57,22 @@ export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswe
             if (!owed(rated)) done[card.key] = true;
             return { ...card, card: rated };
         }
+        // The computer has its topic as not proven for as long as it lacks the check that was passed here.
+        if (card.kind === 'checkpoint' && !(card.nodeStatus === 'completed' && card.eligible) && answers.some(a => passedHere(a, card.nodeId))) done[card.key] = true;
         return card.kind === 'lesson' && card.preQuestions && asked.has(preQuestionsSubject(card.nodeId)) ? { ...card, preQuestions: undefined } : card;
     });
     return { cards: shown, done };
 }
+
+const toldOfCheck = ({ kind, body, shown }: WaitingAnswer, nodeId: number) => (kind === 'check' && body.nodeId === nodeId ? (shown ?? {}) as { passed?: boolean } : null);
+
+export const passedHere = (answer: WaitingAnswer, nodeId: number) => !!toldOfCheck(answer, nodeId)?.passed;
+
+/** Is a check of this topic on its way whose result only the computer can say? Live. */
+export const useResultToCome = (nodeId: number): boolean =>
+    useWaiting(waiting => waiting.some((a) => {
+        const told = a.refused === undefined ? toldOfCheck(a, nodeId) : null;
+        return told !== null && told.passed === undefined;
+    }));
 
 export const preQuestionsSubject = (nodeId: number) => `pre-questions:${nodeId}`;

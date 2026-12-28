@@ -44,6 +44,13 @@ Object.assign(process.env, { DB_PATH: join(scratch, 'test.db'), VAULT_ROOT: join
     const media = JSON.parse(full.card?.media ?? '{}');
     check('a picture can be the whole question, and nothing reads its name out', media.front?.[0]?.kind === 'image' && media.front[0].prompt === true, full.card?.media ?? JSON.stringify(full));
     check('...it stays beside the answer, and the card sent twice is still one', media.back?.some(m => m.hash === media.front[0].hash && !m.prompt) && (await sendFull()).existed === true, full.card?.media);
+    // The cards of a covered picture have an empty question too, over the same picture: they are not this card.
+    const covers = add('INSERT INTO flashcards (node_id, front, back, media, cover_set) VALUES (?, ?, ?, ?, ?)', topic, '', 'Wiel', full.card.media, 'one-picture');
+    db.prepare('UPDATE flashcards SET front = ? WHERE id = ?').run('A bike', full.card.id);
+    const beside = await sendFull();
+    check('...and a covered picture of the topic is not taken for it', beside.existed === false && !beside.same, JSON.stringify(beside));
+    db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(covers, beside.card?.id ?? 0);
+    db.prepare('UPDATE flashcards SET front = ? WHERE id = ?').run('', full.card.id);
     const { studyQueue } = await import('../server/decks.js');
     check('...and it is not in a review that shows only words', studyQueue(course, { photoCards: false }).fresh.length === 2 && studyQueue(course).fresh.length === 3);
     const served = await Promise.all([media.front[0].hash, media.back[0].hash].map(h => fetch(`${base}/media/${h}`)));

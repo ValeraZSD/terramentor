@@ -10,6 +10,7 @@ import { api } from '../../api';
 import type { AIStatus } from '../../types';
 import { useStore } from '../../store';
 import { useStartAtLogin } from '../../hooks/useStartAtLogin';
+import { useSyncState } from '../../hooks/useSyncState';
 import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
@@ -17,6 +18,9 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
+import StepBar, { useSaidInView } from './StepBar';
+import SignInStep from './SignInStep';
+import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
 
 /**
@@ -43,13 +47,14 @@ import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entry
 const STEP_KEY = 'terramentor-welcome-step';
 const ABOUT_STEP = 1;
 const MODEL_STEP = 2;
+const SIGN_IN_STEP = 3;      // beside the numbered steps, for someone with a library online
 const ARRIVE_MS = 500;       // the most the way out waits for the router; a render takes a few ms
 const STATUS_WAIT_MS = 3000; // from opening; how long About you may wait to learn whether the server sets the model
 
 function readStep(): number {
     try {
         const n = Number(sessionStorage.getItem(STEP_KEY));
-        return n === ABOUT_STEP || n === MODEL_STEP ? n : 0;
+        return n === ABOUT_STEP || n === MODEL_STEP || n === SIGN_IN_STEP ? n : 0;
     } catch { return 0; }
 }
 
@@ -102,6 +107,7 @@ export default function WelcomeFlow() {
     useLayoutEffect(() => { arrived.current?.(); }, [pathname]);
     // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
+    const fromAccount = useRef(false);
     // The lock screen can take the page while an answer is waited for: the
     // welcome is then not over, and is there again, on its step, once unlocked.
     const here = useRef(true);
@@ -121,7 +127,7 @@ export default function WelcomeFlow() {
         // locked now, or locked and opened again while the page was waited for
         if ((authEnabled && !authenticated) || !here.current) return;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
-        await finishWelcome(!!savedAbout.current);
+        await finishWelcome(fromAccount.current ? null : !!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
     };
@@ -142,6 +148,7 @@ export default function WelcomeFlow() {
     const aboutId = useId();
     const [about, setAbout] = useState('');
     const [aboutError, setAboutError] = useState('');
+    const aboutSaid = useSaidInView<HTMLParagraphElement>(aboutError);
     const savedAbout = useRef('');
     const typed = useRef(false);     // a read slower than the typing must not claim these words replaced it
     useEffect(() => {
@@ -205,8 +212,28 @@ export default function WelcomeFlow() {
     const [ready, setReady] = useState(false);
     const onAiStatus = useCallback((s: { ready: boolean }) => setReady(s.ready), []);
 
+    // Someone with a library online: only where this computer can sign in to it.
+    const sync = useSyncState(false);
+    // Not over courses made here already: signing in would ask which library to keep.
+    const hasCourses = useStore(s => s.projects.length > 0);
+    const canSignIn = !!sync?.available && sync.onComputer && sync.mayPress && !sync.isMaster && !hasCourses;
+    // Connected (the browser was faster than Back, or the app was restarted):
+    // the first card would say no account is needed over one that is signed in.
+    const signedInHere = !!sync?.connection;
+    useEffect(() => { if (signedInHere && step === 0) setStep(SIGN_IN_STEP); }, [signedInHere, step]);
+    // What the account brought ends the welcome: the language and About you came
+    // with it, and its lessons can be read at once. A model, which is this
+    // computer's own, is asked for on Today: asked here, right after the courses
+    // came, it read as if they had not.
+    const signedIn = (brought: boolean) => {
+        fromAccount.current = brought;
+        if (brought) void finish('/');
+        else setStep(ABOUT_STEP);
+    };
+
     const login = useStartAtLogin();
     const [loginError, setLoginError] = useState(false);
+    const loginSaid = useSaidInView<HTMLParagraphElement>(loginError);
     const setStartAtLogin = async (next: boolean) => {
         setLoginError(false);
         if (!await login.set(next)) setLoginError(true);
@@ -215,8 +242,10 @@ export default function WelcomeFlow() {
     return (
         <div className="min-h-screen bg-slate-100 dark:bg-slate-900 safe-px-4 safe-py-6 sm:safe-py-12 flex justify-center">
             <main className="w-full max-w-xl">
-                <header className="flex items-center justify-between gap-3 mb-4 sm:mb-6">
-                    <span className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
+                {/* Wraps: in large text the row is wider than a small phone, and a page
+                    wider than the window puts the buttons held to its bottom off screen. */}
+                <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
+                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
                         {/* The cut follows the app icon setting, as the assistant's
                             header does; the default is the detailed one. */}
                         <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
@@ -224,11 +253,11 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="flex items-center gap-3 min-h-8 touch:min-h-11">
+                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
-                        {asked && (
+                        {asked && step !== SIGN_IN_STEP && (
                             <span role="img" className="shrink-0 whitespace-nowrap text-sm tabular-nums text-muted" aria-label={t("Step {{n}} of {{total}}", { n: step + 1, total: fixed ? 2 : 3 })}>
                                 <span dir="ltr">{step + 1} / {fixed ? 2 : 3}</span>
                             </span>
@@ -281,15 +310,20 @@ export default function WelcomeFlow() {
                                             </span>
                                         </span>
                                     </label>
-                                    {loginError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
+                                    {loginError && <p ref={loginSaid} role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
                                 </div>
                             )}
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{t("Everything here can be changed later in Settings.")}</p>
-                            <StepActions>
-                                <Button variant="primary" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
-                            </StepActions>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
+                            <StepBar>
+                                {canSignIn
+                                    ? <Button variant="neutral" onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>
+                                    : <span />}
+                                <Button variant="primary" className="ms-auto" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
+                            </StepBar>
                         </div>
                     )}
+
+                    {step === SIGN_IN_STEP && <SignInStep title={title} onBack={() => setStep(0)} onDone={signedIn} onChoose={() => { fromAccount.current = true; void finish('/settings#sync'); }} />}
 
                     {step === ABOUT_STEP && (
                         <div className="space-y-5">
@@ -314,8 +348,8 @@ export default function WelcomeFlow() {
                             <p id={`${aboutId}-note`} className="text-sm text-muted">
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
-                            {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => { setAboutError(''); setStep(0); }} waiting={waiting}>
+                            {aboutError && <p ref={aboutSaid} role="alert" className="text-sm text-danger">{aboutError}</p>}
+                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
@@ -331,6 +365,14 @@ export default function WelcomeFlow() {
                                     {t("The model does the teaching: it writes your lessons, diagrams and questions, marks your answers and answers your questions. A better model teaches better, and a hosted one is the quickest way to a good one. Each lesson is written once and kept, so you pay for it once, not every time you read it.")}
                                 </p>
                             </div>
+                            {canSignIn && !ready && (sync?.connection?.host ?? hostOf(sync?.defaultMaster ?? '')) === OUR_HOST && (
+                                <p className="text-base text-secondary">
+                                    {sync?.connection?.host === OUR_HOST
+                                        ? t("Nothing to connect? Skip for now: the sample course needs no model. Your account also includes some AI every month when you study in your browser.")
+                                        : t("Nothing to connect? Skip for now: the sample course needs no model. Or study in your browser, where a free account includes some AI every month.")}{' '}
+                                    <a href={`https://${OUR_HOST}`} target="_blank" rel="noopener noreferrer" className="text-accent-fg underline">{OUR_HOST}</a>
+                                </p>
+                            )}
                             <ConnectModel onStatus={onAiStatus} />
                             {/* Skipping lands on Today, whose Start here card
                                 offers the sample course: it needs no model. */}
@@ -353,11 +395,11 @@ export default function WelcomeFlow() {
 function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+        <StepBar>
             {onBack
-                ? <Button variant="quiet" onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
+                ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
-        </div>
+        </StepBar>
     );
 }

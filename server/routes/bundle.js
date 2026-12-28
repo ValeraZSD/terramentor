@@ -316,7 +316,7 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
 
     // The cards' media: blobs go to disk before the transaction (bundleCourse.js).
     const mediaByName = await restoreCardMedia(zip, nodes, charge, warnings);
-    const cardCount = cardsNamed - dropBlankCards(nodes, mediaByName, warnings).length;
+    let cardCount = cardsNamed - dropBlankCards(nodes, mediaByName, warnings).length;
     for (const m of mediaByName.values()) if (m.fresh) written.media.push(m.hash);
 
     try {
@@ -348,12 +348,16 @@ async function writeBundle(zip, written, { spent = { bytes: 0 }, limit = BUNDLE_
             `);
             for (const m of mediaByName.values()) insertMedia.run(newProjectId, m.hash, m.filename, m.mime, m.kind, m.size);
 
-            insertImportedTree(newProjectId, nodes, (node, newNodeId, path) => {
+            const { withoutPicture } = insertImportedTree(newProjectId, nodes, (node, newNodeId, path) => {
                 const key = pathKey(path);
                 if (newNodeIdByPath.has(key)) ambiguousPaths.add(key);
                 newNodeIdByPath.set(key, newNodeId);
                 if (typeof node?.uuid === 'string' && node.uuid) newNodeIdByFileUuid.set(node.uuid, newNodeId);
             }, { mediaByName });
+            if (withoutPicture) {
+                cardCount -= withoutPicture;
+                warnings.push(`${withoutPicture} card(s) that ask for a covered part of a picture were left out: their picture is not in the file.`);
+            }
             applyImportedCardDial(newProjectId, project, cardCount);
             if (typeof project.teaches === 'boolean') setProjectTeaches(newProjectId, project.teaches);
             // What the file installed, so a newer edition can update this copy.

@@ -28,7 +28,7 @@ export interface HeldCourse {
     name: string;
     /** The server's name for this state of the course (`ETag`). */
     tag: string;
-    /** When the computer last said that this is still it, by this device's clock. */
+    /** When the computer was last asked, and said that this is still it, by this device's clock. */
     at: number;
     /** Length of its text. */
     size: number;
@@ -203,6 +203,8 @@ export function closeCourses(shut: boolean): void {
 
 /** Can a course be opened here now? */
 export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
+/** Can this course be studied without the computer? */
+export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().some(c => c.id === id);
 
 // ---- the app and the engine's files -----------------------------------------------
 
@@ -303,14 +305,15 @@ async function fetchCourse(id: number, had?: HeldCourse): Promise<HeldCourse> {
     // Before the request leaves: what is in the journal now is in the copy that comes.
     await readJournal();
     const known = [...journal.keys()];
+    const at = Date.now();
     const got = await api.getCourseCopy(id, had?.tag);
     let course: HeldCourse, text: string | null = null;
     if (got === null) {
-        course = { ...had!, at: Date.now() };
+        course = { ...had!, at };
     } else {
         const copy = JSON.parse(got.text) as { version: number; course: { id: number; uuid: string; name: string } };
         if (!(copy.version <= COPY_VERSION)) throw new NotKeptError('newer');
-        course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at: Date.now(), size: got.text.length };
+        course = { uuid: copy.course.uuid, id: copy.course.id, name: copy.course.name, tag: got.tag, at, size: got.text.length };
         // Another library was put in its place, and the number is another course's now.
         if (had && had.uuid !== course.uuid) throw new Gone();
         text = got.text;

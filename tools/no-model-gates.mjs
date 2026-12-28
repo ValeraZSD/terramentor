@@ -518,15 +518,15 @@ try {
             const { useConnection } = await import('../server/aiConnections.js');
             const [main, other] = ['m', 'other'].map(model => addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model }));
             useConnection(main);
-            const asked = async (connectionId) => { setJobRoute('courses', [{ connectionId, model: '', effort: '' }]); return (await api('/api/ai/status')).json(); };
+            const asked = async (connectionId) => { for (const job of ['courses', 'questions']) setJobRoute(job, [{ connectionId, model: '', effort: '' }]); return (await api('/api/ai/status')).json(); };
             const same = await asked(main), open = await asked(other);
             db.prepare("UPDATE ai_connections SET model = '' WHERE id = ?").run(other);
             const emptied = await (await api('/api/ai/status')).json();
             clearJobRoutes();
             db.prepare('DELETE FROM ai_connections').run();
             for (const k of ['ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection']) dropRow.run(k);
-            check('with the main model down, a course can start on another connection, even at the same address, and not on that one or on one with no model',
-                open.available === false && same.coursesNow === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([same, open, emptied].map(s => [s.available, s.coursesNow])));
+            check('with the main model down, a course or a word list can start on another connection, even at the same address, and not on that one or on one with no model',
+                open.available === false && same.coursesNow === false && open.coursesNow === true && emptied.coursesNow === false && [same, open, emptied].every(s => s.wordsNow === s.coursesNow), JSON.stringify([same, open, emptied].map(s => [s.available, s.coursesNow, s.wordsNow])));
         }
         // A list of a job's own is read as the call would read it, and nothing is
         // written for it: the address of another saved connection arrives a moment
