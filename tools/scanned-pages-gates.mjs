@@ -63,6 +63,7 @@ const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, 
 const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
 const tasks = await import('../server/tasks.js');
+const { runsNearby } = await import('../server/ai.js');
 
 /** A PDF of these pages: `{ text }` typed, `{ scan }` as a picture without text, `{}` empty. */
 function pdf(pages) {
@@ -184,6 +185,7 @@ try {
     check('an imported course brings its reading of a scanned page, and of no other', imported.startsWith(words) && /file itself/.test(imported) && !/Not this/.test(imported), imported);
 
     console.log('\n--- which model reads ---');
+    check('an Ollama cloud model costs money, so a stop waits for its page', runsNearby({ provider: 'ollama', model: 'qwen3-vl:8b' }) && !runsNearby({ provider: 'ollama', model: 'qwen3-vl:235b-cloud' }));
     const conn = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', ?, 'sees-main', '2026-01-01')").run(base).lastInsertRowid;
     const reader = async () => (await pageReader()).model;
     jobs.setJobRoute('vision', [{ connectionId: conn, model: 'sees-photos' }]);

@@ -90,10 +90,10 @@ function takeRead(hash) {
     const s = pageStates(hash);
     const open = s ? [...s.unread, ...s.unreadable] : [];
     if (!open.length || runs.has(hash)) return;
-    // A file the assistant described may have that description before its first page's mark.
-    const texts = /** @type {string[]} */ (db.prepare('SELECT content FROM live_documents documents WHERE file_hash = ? AND generated_by IS NULL').pluck().all(hash));
+    // A file the assistant described may have that description before its first page's mark: not a reading.
+    const texts = /** @type {{ content: string, described: number }[]} */ (db.prepare('SELECT content, generated_by IS NOT NULL AS described FROM live_documents documents WHERE file_hash = ?').all(hash));
     let taken = 0;
-    for (const text of texts) taken += adoptReadings(hash, text, open);
+    for (const { content, described } of texts) taken += adoptReadings(hash, content, described ? open.filter(p => p > 1) : open);
     // Every other copy of the file, one waiting in the New course window too.
     if (taken) applyReadings(hash);
 }
