@@ -63,7 +63,7 @@ export default function AccountCard() {
         try { await api.setSetting(DISMISS_KEY, String(dismissed)); } catch {
             focusOnReturn.current = dismissed;
             setShow(dismissed);
-            addToast('error', t("Could not save"));
+            addToast('error', t("That wasn't saved"));
             return;
         }
         if (dismissed) addToast('info', t("It stays in Settings → Account & sync."), undefined, { label: t("Undo"), run: () => put(false) });

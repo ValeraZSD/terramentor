@@ -5,6 +5,7 @@ import { Button } from './ui/Button';
 import { Field, PasswordInput } from './ui/Field';
 import { api, setReauthHandler, type ReauthAnswer } from '../api';
 import { uiLocale } from '../utils/locale';
+import { failureText } from '../utils/failureText';
 
 // With a password set, the server keeps a change to an AI key, to where the app
 // sends its requests, or to which library this one syncs with, behind the password typed again within the last few
@@ -103,7 +104,7 @@ export default function PasswordAgainDialog() {
                 setLockedUntil(until);
                 setError(t("Too many tries. Try again at {{time}}.", { time }));
             } else {
-                setError(err?.message || t("Password is incorrect"));
+                setError(failureText(err, t("That did not go through. Try again.")));
             }
             // A wrong answer is retyped, not edited: the field is emptied and focused.
             setPassword('');

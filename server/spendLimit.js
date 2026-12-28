@@ -14,3 +14,22 @@
  * Mirrored in src/utils/failureCause.ts.
  */
 export const SPEND_LIMIT_RE = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace API usage limits/i;
+
+/** The account has no credit left. Some providers say it with a 429 (OpenAI's
+ *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error),
+ *  Anthropic with a 400, OpenRouter with a 402 ("Insufficient credits", or
+ *  "requires more credits, or fewer max_tokens"). An answer too: it lifts when
+ *  the learner pays. Mirrored in src/utils/failureCause.ts (NO_CREDIT). */
+export const NO_BALANCE_RE = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|requires more credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
+
+/** A failure's message cut short, with the provider's mark of a spent limit or
+ *  an empty account behind it when that stands further down its reply: a
+ *  screen that gets the message without the reply reads the cause from it.
+ *  @param {unknown} message
+ *  @param {unknown} responseBody
+ *  @param {number} [max] */
+export function withAccountMark(message, responseBody, max = Infinity) {
+    const line = String(message).slice(0, max);
+    const mark = [SPEND_LIMIT_RE, NO_BALANCE_RE].map(re => re.exec(String(responseBody ?? ''))?.[0]).find(Boolean);
+    return mark && !line.includes(mark) ? `${line} … ${mark}` : line;
+}
