@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { StagedDocument } from '../../types';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, IconButton } from '../ui/Button';
 import { TextArea, TextInput } from '../ui/Field';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
@@ -552,13 +553,13 @@ function SourceRow({ file, onRemove, fixes, onChooseFile }: {
                         rows={4}
                         className="block resize-y leading-6"
                     />
-                    <div className="flex justify-end gap-2">
+                    <ActionLine end>
                         <Button size="sm" variant="quiet" onClick={() => { setPasting(false); setTranscript(''); }}>{t("Cancel")}</Button>
                         <Button size="sm" variant="neutral" disabled={!transcript.trim()}
                             onClick={() => { fixes.onTranscript(file.key, transcript.trim()); setPasting(false); setTranscript(''); }}>
                             {t("Add the transcript")}
                         </Button>
-                    </div>
+                    </ActionLine>
                 </div>
             )}
         </li>
