@@ -174,9 +174,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const pageTint = useStore(s => s.pageTint);
     /** Null while it is being asked. */
     const [mapped, setMapped] = useState(givesPlaces);
-    /** The first picture is drawn. */
+    /** A globe is drawn. */
     const begun = useRef(false);
-    begun.current = frame.begun;
     /** The globe said there is no map after all. */
     const unmapped = useRef(false);
     useEffect(() => {
@@ -186,6 +185,7 @@ function RunScreen({ run }: { run: CreationRun }) {
         return () => { gone = true; };
     }, []);
     const globe = picked === 'globe' && mapped !== false;
+    begun.current = globe && frame.begun;
     /** Pressed on this screen: a picture that then cannot come is not left without a word, nor is one that stood there. */
     const pressed = useRef(false);
 
