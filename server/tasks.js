@@ -862,6 +862,19 @@ function resultUnusable(id) {
     return { ok: true };
 }
 
+/**
+ * Take the failed tasks of this key off the list: the work was asked for again, and its new task says how it went.
+ * A record of a task the app stopped under has no key, so it is known by its kind and project.
+ */
+function forgetFailed(dedupeKey, { kind = null, projectId = null } = {}) {
+    if (!dedupeKey) return;
+    for (const t of [...tasksById.values()]) {
+        if (t.status !== 'error') continue;
+        const stopped = t.failure?.interrupted && kind && projectId && t.kind === kind && t.projectId === projectId && t.nodeId == null;
+        if (t.dedupeKey === dedupeKey || stopped) dismissTask(t.id);
+    }
+}
+
 function dismissTask(id) {
     const task = tasksById.get(id);
     if (!task) return { ok: true }; // already gone — dismissing is idempotent
@@ -896,5 +909,6 @@ export {
     onListChange,
     cancelTask,
     dismissTask,
+    forgetFailed,
     resultUnusable,
 };

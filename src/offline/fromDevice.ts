@@ -7,14 +7,16 @@
 
 /** Set on every reply this device made (`engineClient.ts`). */
 export const MARK = 'x-study-engine';
+/** Its value on a reply the computer has none of: asked again, it would come from here again. */
+export const ONLY_HERE = 'only';
 
 const here = new WeakSet<object>();
 
-/** True when it came from here. */
+/** Notes that it came from here. True when the computer has a word of its own on it. */
 export function noteSource(res: Response, body: unknown): boolean {
-    const device = res.headers.has(MARK);
-    if (device && body && typeof body === 'object') here.add(body);
-    return device;
+    const mark = res.headers.get(MARK);
+    if (mark && body && typeof body === 'object') here.add(body);
+    return mark !== null && mark !== ONLY_HERE;
 }
 /** `made` is what a page has made of `read`: it comes from where that came from. */
 export function sameSource<T extends object>(read: unknown, made: T): T {

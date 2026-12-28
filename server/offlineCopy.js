@@ -33,6 +33,7 @@ export const COPIED = Object.freeze({
     flashcards: `${OF_TOPIC} AND ${LIVE}`,
     quizzes: `${OF_TOPIC} AND ${LIVE}`,
     lessons: OF_TOPIC,
+    lesson_ratings: OF_TOPIC,
     feed_items: OF_TOPIC,
     topic_comparisons: OF_TOPIC,
     node_photos: OF_TOPIC,

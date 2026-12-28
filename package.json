@@ -85,6 +85,7 @@
     "mr-parser": "^0.2.2",
     "multer": "^2.4.0",
     "ollama": "^0.6.4",
+    "onnxruntime-web": "1.31.1",
     "p5": "^1.11.13",
     "pdf-parse": "^2.4.5",
     "pdfjs-dist": "5.4.296",

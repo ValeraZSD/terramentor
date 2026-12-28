@@ -74,6 +74,12 @@ export function canStartCourse(status: AIStatus | null): boolean {
     return !!status && status.enabled && (status.coursesNow ?? isAIUsable(status));
 }
 
+// The deck of a proposed word list can be made this minute, asked the same way.
+// Unknown is a yes: the offer came from a model that has just answered.
+export function canStartWordList(status: AIStatus | null): boolean {
+    return !status || (status.enabled && (status.wordsNow ?? isAIUsable(status)));
+}
+
 /**
  * Four states, four colours — the vocabulary of the status dot next to a model
  * name. Deliberately distinguishes "off" from "broken": a grey dot because the

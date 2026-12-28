@@ -94,6 +94,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `node_mastery`, `mastery_evidence` | BKT state and the evidence behind it, plus transfer provenance. |
 | `mastery_claims` | An outside agent's claim that the learner answered its question on a topic right or wrong (`source` `mcp`, `server/claims.js`). Kept apart from `mastery_evidence`, so nothing that reads evidence counts a claim: a right claim moves nothing, a wrong one may lower `mastery_score` once per `evidence_mark` (the newest `mastery_evidence` id on the topic when it arrived, so it lowers again only after the app records an answer of its own there, or after a rebuild from the app's own evidence has undone the lowering) and never below a seed that still stands; the gate keeps each lowering in its own estimate (§4.2) even after a rebuild. While nothing of the app's own has moved a lowered estimate, fading recall judges the topic on its score from before the claims (`server/fading.js`, §4.3). `mastery_before`/`mastery_after` say what it did. |
 | `feed_items` | The teaching cache: `plan` / `lesson` / `question` / `practice` rows per node. UNIQUE on `(node_id, kind, seq)`. |
+| `lesson_ratings` | Whether a lesson text was explained well (`server/lessonRatings.js`): `good`, `not_good`, or NULL once taken back, one row per text of `lessons`, with the model that wrote it and the time. A part written again starts with none; the old text's rating stays, its `lesson_id` NULL once that text is gone. No evidence, in no course file; synced between the learner's own copies. |
 | `pre_questions`, `explain_backs` | Answers that are never evidence (`server/lessonPrompts.js`): the one tap question a topic with an unspent head start asks before its first part (recorded once per topic: refs and whether each matched its key), and the learner's own account of a lesson part with the model's verdict and reason. A weak or unclear account may be questioned back up to three times: each marking is its own row, never rewritten, with the one `question` it asked and the `follow_ups` before it (`[{ question, answer, dont_know }]`, `answer` NULL when the learner said they did not know). Nothing that reads evidence reads them. |
 | `paper_attempts` | Worked-by-hand submissions and their grades. |
 | `widget_builds` | Compiled sandboxed widgets, cached by spec hash. |
@@ -193,7 +194,7 @@ request. The rules, per row and column group, against the newest change by
 another device since the line's base: the later edit wins by its time, a tie
 keeps the master's, and an edit dated past the master's clock counts as made now;
 the version that loses is kept in `sync_kept` on the side that gave it up (an
-edit time alone is not kept). A delete for good beats an edit; only a row put
+edit time alone is not kept, nor is a lesson rating). A delete for good beats an edit; only a row put
 back under its uuid after it stands. A delete for good of a row the master never
 held (a master back from a backup) is recorded all the same, so an older copy of
 the row sent later stays out. A setting that stays on its computer is neither
@@ -870,16 +871,23 @@ the gate.
   derived values are forbidden in a rubric point *and* the card keeps the rubric
   collapsed.
 - **Scanning is client-side** (`src/utils/scan/warp.ts`): corner ordering →
-  homography → per-mode finishing (adaptive threshold for documents; tone
-  preserved for drawings, because thresholding destroys what is being marked).
+  homography → per-mode finishing (ink on white paper for documents, in tones,
+  so a blurred line stays visible as a blur; only levels for drawings, where
+  tone is part of what is being marked).
 - **Grading is ONE pass**: the model that sees the page marks it. A
   vision→text→grade split loses exactly what a rubric marks (which working sits
   under which question, whether a diagram is labelled). A two-stage fallback
   survives for models that fumble the combined ask.
+- **Could not be read is not wrong** (`server/paperReading.js`): a rubric point
+  the photo does not show legibly is neither met nor missed, and nothing is
+  marked until every point has been read. The answer is
+  `status:'unreadable'` with the open points in `unread`; the card names the part,
+  the learner sends a clearer photo of it, and what was already read stands.
 - **The score is counted from rubric verdicts server-side**, never taken from the
   model.
-- An unreadable page returns `status:'unreadable'`, records nothing and does not
-  consume the card. A bad photo is not a wrong answer.
+- A page on which nothing can be read returns `status:'unreadable'` and marks
+  nothing; the card is not consumed, and points an earlier photo left open stay
+  in `unread`. A bad photo is not a wrong answer.
 - **An exercise whose reference solution no audit confirmed is practice, never
   proof.** It is still served, and a vision mark or a self-mark on it is kept in
   `paper_attempts`, but neither writes `paper` evidence (the response says
@@ -1392,8 +1400,8 @@ and a route an earlier one answers first.
 | Projects | `/projects`, `/projects/:id`, `/projects/reorder`, `/projects/:id/pace`, `/projects/:projectId/study-dashboard`, `/projects/:projectId/daily-plan` (no screen or gate requests it since the Dashboard's daily list was removed; the gates call `generateDailyPlan` directly), `/projects/:projectId/completion` (+ `/seen`), `/projects/:projectId/teaching` |
 | Nodes | `/projects/:projectId/nodes` (the outline: no topic's Overview or notes, a `has_text` flag instead; `?shape=titles` for id, parent, title, kind and position only), `/nodes/:id/text` (one topic's Overview and notes, read when it opens), `/nodes` (POST), `/nodes/:id` (PUT/DELETE), `/nodes/:id/move`, `/nodes/:id/wrap`, `/nodes/:id/undo-move`, `/nodes/:id/delete-effect`, `/nodes/:id/weight`, `/nodes/reorder`, `/nodes/labels`, `/nodes/:nodeId/resources`, `/resources`, `/resources/:id`, `/resources/reorder` |
 | Scheduling | `/projects/:id/schedule` (POST/DELETE), `/projects/:id/recalibrate`, `/schedule/overview` |
-| Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
-| Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/projects/:projectId/ghost-questions` |
+| Mock exams, look back | `/projects/:projectId/mock-exams` (+ `/draw`), `/projects/:projectId/exam`, `/mock-exams/papers/:paperId` (+ `/sittings`, `/n-term`), `/mock-sittings/:id` (+ `/answers`, `/scores`, `/pause`, `/resume`, `/stop`, `/finish`, `/away`), `/projects/:projectId/look-back` (GET offer, POST start, + `/skip`) |
+| Feed | `/feed` (`?projectId=` / `?nodeId=` scopes), `/feed/consume`, `/feed/items/:id`, `/feed/nodes/:id/pre-questions`, `/feed/lessons/:id/explain`, `/feed/lessons/:lessonId/rating`, `/projects/:projectId/ghost-questions` |
 | Mastery | `/nodes/:nodeId/mastery`, `/nodes/:nodeId/mastery/drill`, `/nodes/:nodeId/drill-scores`, `/nodes/:nodeId/mastery-check/draw`, `/projects/:projectId/mastery`, `/projects/:projectId/mastery/mastery-check`, `/mastery/model`, `/mastery/optimize`, `/mastery/params` (a card's evidence has no route; it is written on the rating path, `server/cardEvidence.js`) |
 | Placement | `/placement/:projectId` (GET/DELETE), `/placement/:projectId/start`, `/placement/probe/:probeId/answer`, `/placement/probe/:probeId/finish` |
 | Cards and decks | `/projects/:projectId/flashcards` (+ `/due`), `/flashcards/due`, `/ai/flashcards*`, `/projects/:projectId/deck` (+ `/queue`, `/settings`), `/srs/status`, `/srs/optimize`, `/srs/params` |

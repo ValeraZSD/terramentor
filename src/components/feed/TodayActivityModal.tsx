@@ -17,6 +17,9 @@ import SittingReviewView from './SittingReviewView';
 import { DayBars, DayStudyTime } from '../studyTime/StudyTime';
 import { flushStudyTime } from '../../hooks/useStudyClock';
 import OwnLine from '../ui/OwnLine';
+import { fromDevice } from '../../offline/fromDevice';
+import { sendWaiting } from '../../offline/answerSender';
+import { useReloadOnReturn } from '../LoadFailed';
 
 interface Props {
     date: string;
@@ -78,7 +81,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     const { t } = useTranslation();
     const openProjectNode = useStore(s => s.openProjectNode);
     const [data, setData] = useState<TodayActivity | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [failed, setFailed] = useState(false);
     const [projectFilter, setProjectFilter] = useState<number | null>(null);
     // A check or quiz row opened to its answers, in place of the ledger.
     const [reviewing, setReviewing] = useState<number | null>(null);
@@ -87,6 +90,10 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     // a strip that re-centred on every press would move the bar just pressed.
     const [day, setDay] = useState(date);
     const [week, setWeek] = useState<NonNullable<TodayActivity['time']>['week'] | null>(null);
+    // The request the screen shows the reply of, and the one it is waiting for.
+    const [reads, setReads] = useState(0);
+    const asked = `${day}#${reads}`;
+    const [settled, setSettled] = useState('');
     // The dialog stays until the new feed is in, so the press is seen to work.
     // With no cards on screen the feed's own loading page takes over at once.
     const loadFeed = useStore(s => s.loadFeed);
@@ -102,7 +109,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
 
     useEffect(() => {
         let cancelled = false;
-        setError(null);
+        setFailed(false);
         // What the study clock is still holding goes first, so today's time
         // includes the last minute rather than ending half a minute ago.
         flushStudyTime()
@@ -110,6 +117,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
             .then(d => {
                 if (cancelled) return;
                 setData(d);
+                setSettled(asked);
                 setWeek(w => w ?? d.time?.week ?? null);
                 // The chips are drawn only for two courses or more, so a
                 // filter on a day with one course, or none of its own, would
@@ -120,10 +128,15 @@ export default function TodayActivityModal({ date, onClose }: Props) {
                 if (cancelled) return;
                 // Not the previous day left under the new day's title.
                 setData(null);
-                setError(day === date ? t("Could not load today’s activity.") : t("Could not load this day."));
+                setSettled(asked);
+                setFailed(true);
             });
         return () => { cancelled = true; };
-    }, [day, date, t]);
+    }, [day, asked]);
+
+    // A list this device made is read again once the computer has what was done
+    // here: a check has another number there, and this device forgets its own.
+    useReloadOnReturn(failed || fromDevice(data), () => sendWaiting().finally(() => setReads(n => n + 1)), settled !== asked);
 
     const dateLabel = parseDate(day).toLocaleDateString(uiLocale(), {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
@@ -132,7 +145,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     const events = data
         ? (projectFilter == null ? data.events : data.events.filter(e => e.projectId === projectFilter))
         : [];
-    const loading = data != null && data.date !== day;
+    const loading = data != null && settled !== asked;
     // The counts are the whole day's; under a course filter they would sit
     // beside that course's minutes and read as its own.
     const done = data && projectFilter == null ? doneLine(data.summary, t) : null;
@@ -157,16 +170,18 @@ export default function TodayActivityModal({ date, onClose }: Props) {
                 <SittingReviewView evidenceId={reviewing} onBack={() => setReviewing(null)} onLeave={onClose} />
             )}
 
-            {reviewing == null && error && (
+            {reviewing == null && failed && (
                 <>
-                    <p className="py-8 text-center text-sm text-red-600 dark:text-red-400">{error}</p>
+                    <p className="py-8 text-center text-sm text-red-600 dark:text-red-400">
+                        {day === date ? t("Could not load today’s activity.") : t("Could not load this day.")}
+                    </p>
                     {/* The week stays, so another day can be tried without
                         closing the dialog. */}
                     {week && <DayBars days={week} selected={day} onPick={setDay} weekdays />}
                 </>
             )}
 
-            {reviewing == null && !data && !error && (
+            {reviewing == null && !data && !failed && (
                 <p className="py-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                     <Loader2 className="w-4 h-4 animate-spin" /> {t("Loading today’s activity…")}
                 </p>

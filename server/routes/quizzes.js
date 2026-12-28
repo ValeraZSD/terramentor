@@ -199,7 +199,7 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     const target = masteryCheckTarget(nodeId);
     if (target.refused) return res.status(target.httpStatus).json({ ...keyed(target.refused), code: target.code });
     const size = getGateConfig().checkSize;
-    const { bankSize, unverified, questions } = drawForCheck(nodeId, size);
+    const { bankSize, unverified, needsComputer, questions } = drawForCheck(nodeId, size);
     // `status` tells whether this is a retake (a completed topic stays
     // completed and is never offered Skip). `unverified` counts questions held
     // back for want of a verdict, so an empty draw from an existing bank is not
@@ -207,8 +207,10 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     // will judge (MIN_GATE_QUESTIONS). `writing`: a generation for this topic
     // is still going. Its row is saved before its questions are checked, so
     // they count as held back here while the dialog should rejoin the work.
+    // `needsComputer`: a downloaded course's own draw left so many out, which
+    // the device it is on cannot mark (src/offline/engine/marks.js).
     const writing = !!tasks.findByDedupeKey(`quiz:${nodeId}`);
-    res.json({ size, bankSize, unverified, writing, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
+    res.json({ size, bankSize, unverified, writing, ...(needsComputer ? { needsComputer } : {}), minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
 });
 
 /**
