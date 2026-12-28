@@ -1727,7 +1727,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         Object.values(directions).filter(d => d === 'rtl').length >= 3 && shipped.every(l => directions[l] === (appRtl.includes(l) ? 'rtl' : 'ltr')), JSON.stringify(directions));
     const rule = (file, name) => new RegExp(`const ${name} = (.*);`).exec(readFileSync(join(repoRoot, ...file), 'utf8'))?.[1];
     ok('the views tell words from markup as the app does', ['RTL_LETTER', 'NOT_WORDS', 'INLINE_TAG'].every(n => rule(['mcp', 'views', 'bridge.js'], n) && rule(['mcp', 'views', 'bridge.js'], n) === rule(['src', 'utils', 'direction.ts'], n)));
-    ok('no rule of the views names a left or a right side', !/text-align:\s*(left|right)|(margin|padding|border)-(left|right)|[\s;{](left|right):/.test(readFileSync(join(repoRoot, 'mcp', 'views', 'view.css'), 'utf8')));
+    ok('no rule of the views names a left or a right side', !/text-align:\s*(left|right)|(margin|padding|border)-(left|right)|[\s;{](left|right):|(margin|padding):\s*[^\s;]+ (?<side>[^\s;]+) [^\s;]+ (?!\k<side>;)[^\s;]+;/.test(readFileSync(join(repoRoot, 'mcp', 'views', 'view.css'), 'utf8')));
 
     const mixed = [
         { type: 'sequence', question: 'סדר את השלבים.', items: ['ראשון', 'שני'] },
