@@ -550,9 +550,10 @@ namespace Terramentor.LiveHelper {
             string kind = J.Str(m, "kind") ?? "";
             if (!Native.IsWindow(Target)) { Reply(q, id, false, "the window was closed", null, null); return; }
             if (Native.IsIconic(Target)) { Reply(q, id, false, "the window is minimised", null, null); return; }
-            if (cap.Forgotten(n)) { Reply(q, id, false, "the window changed too much since", null, null); return; }
+            bool forgotten;
+            FrameGeo geo = cap.GeoFor(n, out forgotten);
+            if (forgotten) { Reply(q, id, false, "the window changed too much since", null, null); return; }
             Native.RECT ext = Native.Ext(Target);
-            FrameGeo geo = cap.GeoFor(n);
             if (geo == null) geo = new FrameGeo { N = 0, OffX = 0, OffY = 0, W = ext.W, H = ext.H };
             Func<Dictionary<string, object>, PointF> at = (p) => new PointF(
                 (float)(geo.OffX + J.Num(p, "x", 0) / 1000.0 * geo.W),
@@ -1433,11 +1434,11 @@ namespace Terramentor.LiveHelper {
 
         bool Hidden() { return Native.IsIconic(target) || !Native.IsWindowVisible(target); }
 
-        /** Whether picture `num` is so old that where it lay is forgotten: a place on it can no longer be told. */
-        public bool Forgotten(int num) { lock (geoLock) return num > 0 && geos.Count > 0 && num < geos[0].N; }
-
-        public FrameGeo GeoFor(int num) {
+        /** Where picture `num` lay, or the newest one. `forgotten`: it is so old that a place on it can no longer be told. */
+        public FrameGeo GeoFor(int num, out bool forgotten) {
+            // Both answers under one lock: the capture thread may drop the oldest between two.
             lock (geoLock) {
+                forgotten = num > 0 && geos.Count > 0 && num < geos[0].N;
                 for (int i = geos.Count - 1; i >= 0; i--) if (geos[i].N == num) return geos[i];
                 return geos.Count > 0 ? geos[geos.Count - 1] : null;
             }
