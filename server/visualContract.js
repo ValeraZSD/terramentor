@@ -64,13 +64,14 @@ const previous = (html) => (html.length > PREVIOUS_HTML_CAP ? `${html.slice(0, P
 export function widgetCompilePrompt(spec, { error = '', previousHtml = '', improve = false, note = '', seen = false } = {}) {
     const last = previousHtml ? `\n\nYour page so far:\n\n${previous(previousHtml)}` : '';
     let user = `${request(spec)}\n\nBuild it now. Output only the complete HTML document.`;
-    if (error) {
+    if (error && !(improve && previousHtml)) {
         user = `${request(spec)}${last}\n\nWhen it ran, this went wrong:\n${error}\n\nPut that right and keep what works. Output only the complete, corrected HTML document.`;
     } else if (improve && previousHtml) {
         user = `${request(spec)}${last}\n\n${seen ? 'The picture is your page as it opens. ' : ''}`
             + (note ? `The learner looked at it and says: "${note}"\n\nThat comes first. Then l` : 'L')
             + 'ook at it as a demanding art director and a strict expert in the subject would: what is false, what a beginner would misread, what is small, empty, cramped, cut off or dull, and what is missing that would make the idea obvious. '
-            + 'Make the version you wish you had made the first time. Output only the complete HTML document.';
+            + 'Make the version you wish you had made the first time. '
+            + (error ? `Your last try at it could not be used:\n${error}\n\n` : '') + 'Output only the complete HTML document.';
     }
     return { system: WIDGET_BUILDER_SYSTEM, user };
 }

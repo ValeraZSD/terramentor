@@ -59,19 +59,20 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
+        if (page) /;import 'missing'/.test(page);
         const page = \`
             import math from "./math.js"\`;
-        </script><p>import tea from 'China'</p>`);
+        </script><p>import tea from 'China'</p><!-- <script>import 'missing'</script> -->`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
     check('an add-on is known by its usual path, old or new', modules.includes('three/addons/controls/OrbitControls.js') && modules.includes('three/addons/utils/BufferGeometryUtils.js'), modules.join(' '));
     check('… and one written without spaces is read', modules.includes('d3'));
-    check('words in a comment, a text or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
+    check('words in a comment, a text, a pattern or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
-    const plain = finalizeWidgetHtml(doc('<script>import * as d3 from "d3"; d3.select("body");</script>'));
+    const plain = finalizeWidgetHtml(doc('<script type="text/javascript">import * as d3 from "d3"; d3.select("body");</script>'));
     check('a script that imports is made a module', /<script type="module">import/.test(plain), plain.slice(0, 160));
-    const linked = finalizeWidgetHtml(doc('<script>1</script>', '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css"><script type="importmap">{"imports":{"three":"https://x.y/three.js"}}</script>'));
-    check('a stylesheet link and an import map of its own are dropped, not a reason to build again', !/<link|importmap/.test(linked), linked);
+    const linked = finalizeWidgetHtml(doc('<script>for(let i=0;i<link.length;i++){if(i>2)break;}</script>', '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css"><script type="importmap">{"imports":{"three":"https://x.y/three.js"}}</script>'));
+    check('a stylesheet link and an import map of its own are dropped, not a reason to build again, and a script is left whole', !/<link rel|importmap/.test(linked) && linked.includes('i<link.length;i++){if(i>2)break;}'), linked);
     const { system } = widgetCompilePrompt('Title: x');
     const missing = [...STAGE_LIBRARIES.map((l) => `from '${l}'`), ...THREE_ADDONS.map((a) => a.replace(/^.*\/|\.js$/g, ''))].filter((n) => !system.includes(n));
     check('the brief names every library and add-on there is, and each is bundled', !missing.length && STAGE_LIBRARIES.join() === STAGE_BUNDLES.join(), missing.join(' '));
@@ -134,6 +135,10 @@ async function inBrowser() {
     try {
         await send('Page.navigate', { url: site.url });
         for (let i = 0; ; i++) { await sleep(100); if (await evaluate('window.__ready === true').catch(() => false)) break; if (i > 100) throw new Error('the page did not load'); }
+        // First: a page that has drawn 3D once is not asked again whether it can.
+        await evaluate(`window.__stored = { [${JSON.stringify(SPEC)}]: ${JSON.stringify(markStageBuild(good("throw new Error('no webgl');")))} }; window.__ctx = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = () => null`);
+        check('where 3D cannot be drawn, a build that needs it is not sent back as broken', /NOWEBGL/.test(await evaluate(`window.__render(${JSON.stringify(SPEC)}, 700)`)) && (await evaluate('window.__calls')).every((c) => c[1].cacheOnly), JSON.stringify(await evaluate('window.__calls')).slice(0, 300));
+        await evaluate(`HTMLCanvasElement.prototype.getContext = window.__ctx; window.__stored = {}`);
 
         section('the stage a build stands on');
         const all = await run(doc(`<h1 id="t">x</h1><canvas id="c" style="width:700px;height:300px"></canvas><div id="k"></div><script type="module">
@@ -232,6 +237,11 @@ async function inBrowser() {
         const LEFT = `${SPEC} left`;
         await evaluate(`window.__stored[${JSON.stringify(LEFT)}] = window.__stored[${JSON.stringify(SPEC)}]; window.__builds[${JSON.stringify(LEFT)}] = window.__builds[${JSON.stringify(SPEC)}]; window.__before = ${JSON.stringify(markStageBuild(good()))}`);
         check('… and so does one that was left before its better version was tried', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok');
+        await evaluate(`window.__calls.length = 0; window.__look = true`);
+        check('… and a page that may only look stores nothing over it', await evaluate(`window.__render(${JSON.stringify(LEFT)}, 700)`) === 'ok' && (await calls()).every((c) => c[0] === 'compile' && c[1].cacheOnly), JSON.stringify(await calls()).slice(0, 300));
+        await evaluate(`window.__look = false; window.__before = ''`); await builds(good(), { fail: 'refused' }, good('', 'h1{color:teal}')); await render(); await press('Improve');
+        const again = await until(`/Previous version/.test(document.getElementById('host').textContent)`) && (await calls()).filter((c) => c[0] === 'compile').pop()[1];
+        check('an Improve whose first reply is refused asks again about the same page', again && again.improve && /A wave/.test(again.previousHtml) && again.error === 'refused', JSON.stringify(again).slice(0, 300));
 
         const crawl = good('(function burn(){const t=performance.now();while(performance.now()-t<70);requestAnimationFrame(burn);})();');
         await builds(crawl, good('', 'h1{color:teal}')); await render();

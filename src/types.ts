@@ -1948,6 +1948,8 @@ export type AtlasColorMode = 'mastery' | 'course';
  * prefers the globe should still get the globe tomorrow.
  */
 export type AtlasSurface = 'map' | 'globe';
+/** What a course being written is shown as: islands of its own, or lights on the library's globe. */
+export type CreationView = 'islands' | 'globe';
 
 export interface AtlasTopic {
     id: number;
@@ -2077,10 +2079,21 @@ export interface AtlasBridge {
     b: AtlasBridgeSide;
 }
 
+/** The map with the parts of a course being written that are saved so far. */
+export interface AtlasArrivals {
+    atlas: AtlasData;
+    /** The course's nodes by the creation screen's own names (`p0s1t2`). */
+    nodes: { id: number; path: string; waits?: boolean }[];
+    /** Every one of them has its vector; false when no embedding model answered. */
+    ready: boolean;
+}
+
 export interface AtlasData {
     /** false when the topic space can't be read — `reason` says why. */
     available: boolean;
     reason: string | null;
+    /** This computer makes no vectors, so the map will not fill by itself. */
+    off?: boolean;
     /** The library has no topics at all: nothing to map, whatever the model. */
     empty?: boolean;
     stats: {
@@ -2245,6 +2258,7 @@ export interface LessonWrite {
     attempts?: number | null;
     looped?: boolean | null;
     emptyReply?: boolean | null;
+    finishReason?: string | null;
     reasoningTokens?: number | null;
     thinkingChars?: number | null;
     final?: boolean | null;
@@ -2597,6 +2611,8 @@ export interface EmbeddingStatus {
         vectors: number;
     };
     probe: { ok: boolean; dim?: number | null; model?: string | null; reason?: string; error?: string; messageKey?: string; noModel?: boolean } | null;
+    /** The connection makes no embeddings at all (a chat-only one, or none). */
+    refused?: boolean;
 }
 
 // Per-file result returned by POST /api/documents/upload.
