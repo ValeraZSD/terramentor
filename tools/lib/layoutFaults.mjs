@@ -21,9 +21,12 @@ export const layoutFaults = (opts) => {
   const seen = new Set(), lines0 = new Set();
   const CTRL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=tab],[role=switch],[role=menuitem],[role=radio],[role=checkbox]';
   const BTN = 'button,[role=button],a[href],input[type=button],input[type=submit],summary';
+  const QUIET = 'button,[role=button]';   // a button with no frame (Cancel, Close) still stands in its row
   const words = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '')
     .trim().replace(/\s+/g, ' ').slice(0, 40) || `<${el.tagName.toLowerCase()}>`;
-  const alpha = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return c === 'transparent' ? 0 : 1;
+  const alpha = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c), q = /\/\s*([\d.]+)(%?)\s*\)$/.exec(c);
+    if (q) return parseFloat(q[1]) / (q[2] ? 100 : 1);          // color(srgb ... / 0), oklch(... / 0)
+    if (!m) return c === 'transparent' ? 0 : 1;
     const p = m[1].split(/[ ,/]+/).filter(Boolean); return p.length > 3 ? parseFloat(p[3]) : 1; };
   const shown = (el) => {
     if (el.checkVisibility && !el.checkVisibility({opacityProperty: true, visibilityProperty: true})) return false;
@@ -99,7 +102,7 @@ export const layoutFaults = (opts) => {
             say('ragged', `"${words(a.items[0].el)}" and "${words(b.items[0].el)}" broke into two lines with no shared edge: ` +
               `${Math.round(aEnd)}px empty after the first, ${Math.round(bStart)}px before the second`, [a, b]);
         }
-        const btns = items.filter(i => i.el.matches(BTN) && framed(i.el));
+        const btns = items.filter(i => i.el.matches(BTN) && (framed(i.el) || i.el.matches(QUIET)));
         if (btns.length === items.length && items.length <= 5) {
           const spread = (f) => Math.max(...lines.map(f)) - Math.min(...lines.map(f));
           if ((spread(L => L.r) > 8 || spread(L => L.l) > 8) && spread(L => L.l + L.r) > 6 && items.every(i => i.k.b - i.k.t >= 32))
@@ -149,7 +152,7 @@ export const layoutFaults = (opts) => {
       for (const r of g.getClientRects()) leaves.push({el, r});
     }
   }
-  for (const svg of document.body.querySelectorAll('svg')) if (shown(svg)) leaves.push({el: svg, r: svg.getBoundingClientRect()});
+  for (const svg of (modal || document.body).querySelectorAll('svg')) if (shown(svg) && !svg.closest('.katex,table,pre,code')) leaves.push({el: svg, r: svg.getBoundingClientRect()});
   const FIELD = 'button,[role=button],a[href],input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea';
   // the column the eye sees: what else is drawn in the same card or page, never past the card's own padding
   const lineBox = (el, r) => {
@@ -174,7 +177,7 @@ export const layoutFaults = (opts) => {
       if (q.el === el || el.contains(q.el) || q.el.contains(el) || !pane.el.contains(q.el)) continue;
       if (Math.min(q.r.bottom, r.bottom) - Math.max(q.r.top, r.top) < 4 || q.r.right < pane.l || q.r.left > pane.r) continue;
       const c = q.el.closest(FIELD);
-      if (!c || !framed(c)) { only = false; break; }
+      if (!c || !framed(c) && !(c.matches(QUIET) && (c.innerText || '').trim())) { only = false; break; }
       const k = c.getBoundingClientRect(); l = Math.min(l, k.left); right = Math.max(right, k.right);
     }
     const gl = l - pane.l, gr = pane.r - right;
@@ -184,7 +187,7 @@ export const layoutFaults = (opts) => {
         [{l: pane.l, t: r.top, r: pane.r, b: r.bottom}]);
   }
   // the page's content against the pane it stands in, on a wide screen
-  if (!opts.phone && innerWidth >= 1100) {
+  if (!opts.phone && innerWidth >= 1100 && !modal) {
     const main = document.querySelector('main,[role=main]') || document.body;
     const m = main.getBoundingClientRect();
     let l = Infinity, right = -Infinity;
@@ -197,9 +200,10 @@ export const layoutFaults = (opts) => {
       if (q.width < 2 || q.bottom < 0 || q.top > innerHeight || q.right > m.right + 2) continue;
       l = Math.min(l, q.left); right = Math.max(right, q.right);
     }
-    const gl = l - m.left, gr = m.right - right;
+    const rtl = getComputedStyle(main).direction === 'rtl';
+    const gl = rtl ? m.right - right : l - m.left, gr = rtl ? l - m.left : m.right - right;
     if (isFinite(l) && gr > 0.3 * m.width && gr > 3 * Math.max(gl, 24))
-      say('lopsided', `content hangs on the left: ${Math.round(gl)}px beside it on the left, ${Math.round(gr)}px empty on the right of a ${Math.round(m.width)}px pane`, [{l: m.left, t: m.top, r: m.right, b: Math.min(m.bottom, innerHeight)}]);
+      say('lopsided', `content hangs on one side: ${Math.round(gl)}px beside it there, ${Math.round(gr)}px empty on the other side of a ${Math.round(m.width)}px pane`, [{l: m.left, t: m.top, r: m.right, b: Math.min(m.bottom, innerHeight)}]);
   }
   // two things under each other whose left edges miss by a hair: 3 to 8 px reads as a slip, not as an indent
   for (const el of els) {
@@ -221,10 +225,11 @@ export const layoutFaults = (opts) => {
   if (!opts.phone && innerWidth >= 1100) for (const el of els) {
     const p = el.parentElement, r = el.getBoundingClientRect();
     if (p === null || !inFlow(el) || r.height < 200 || r.top > innerHeight) continue;
-    const i = inner(p), w = i.r - i.l, gr = i.r - r.right;
-    if (w < 0.5 * innerWidth || gr < 0.3 * w || gr < 3 * Math.max(r.left - i.l, 24)) continue;
-    if (leaves.some(q => q.r.left >= r.right && q.r.right <= i.r + 2 && q.r.top < Math.min(r.bottom, innerHeight) - 4 && q.r.bottom > r.top + 4)) continue;
-    say('lopsided', `"${words(el)}" hangs on the left: ${Math.round(r.width)}px of a ${Math.round(w)}px pane, ${Math.round(gr)}px empty on the right`, [{l: i.l, t: r.top, r: i.r, b: Math.min(r.bottom, innerHeight)}]);
+    const i = inner(p), w = i.r - i.l, rtl = getComputedStyle(p).direction === 'rtl';
+    const gl = rtl ? i.r - r.right : r.left - i.l, gr = rtl ? r.left - i.l : i.r - r.right;
+    if (w < 0.5 * innerWidth || gr < 0.3 * w || gr < 3 * Math.max(gl, 24)) continue;
+    if (leaves.some(q => (rtl ? q.r.right <= r.left && q.r.left >= i.l - 2 : q.r.left >= r.right && q.r.right <= i.r + 2) && q.r.top < Math.min(r.bottom, innerHeight) - 4 && q.r.bottom > r.top + 4)) continue;
+    say('lopsided', `"${words(el)}" hangs on one side: ${Math.round(r.width)}px of a ${Math.round(w)}px pane, ${Math.round(gr)}px empty beside it`, [{l: i.l, t: r.top, r: i.r, b: Math.min(r.bottom, innerHeight)}]);
   }
   return found;
 };

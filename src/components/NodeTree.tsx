@@ -321,36 +321,36 @@ export default function NodeTree() {
             <div className={`px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 shrink-0 ${listed ? 'overflow-hidden [scrollbar-gutter:stable_both-edges]' : ''}`}>
             <div data-outline-header="" className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 ${listed ? 'max-w-2xl mx-auto' : ''}`}>
                 {/* Left section - the heading: Phases, Topics, or both */}
-                <div className="flex grow-[999] items-center gap-3 min-w-0">
+                <div className="flex grow-[999] flex-wrap items-center justify-between gap-x-3 gap-y-2 min-w-0">
                     <div>
                         <h2 className="font-semibold text-slate-800 dark:text-white">{shape === 'mixed' ? t(MIXED_HEADING) : t(words.heading)}</h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">{t("Drag to reorder")}</p>
                     </div>
-                </div>
 
-                {/* Middle - AI generation status. In the row's flow, between the
-                    title and the button: the row is not positioned, so an
-                    absolute centre was the page's, and it sat over the title
-                    or the button whenever the tree pane was not centred on the
-                    page. When the row is too narrow it wraps to a line of its
-                    own. */}
-                {generatingProject && (
-                    <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg">
-                        <Loader2 className="w-4 h-4 text-amber-500 animate-spin shrink-0" />
-                        <span className="text-sm text-amber-700 dark:text-amber-300 font-medium whitespace-nowrap">{t("In progress — AI generation")}</span>
-                        <div className="w-px h-4 bg-amber-300 dark:bg-amber-600 shrink-0" />
-                        <Button
-                            size="sm"
-                            variant="quiet"
-                            onClick={() => openGenerationModal(generatingProject.id)}
-                            title={t("View AI generation progress")}
-                            icon={<Eye className="w-4 h-4" aria-hidden="true" />}
-                            className="shrink-0"
-                        >
-                            {t("View")}
-                        </Button>
-                    </div>
-                )}
+                    {/* Middle - AI generation status. In the row's flow, between the
+                        title and the button: the row is not positioned, so an
+                        absolute centre was the page's, and it sat over the title
+                        or the button whenever the tree pane was not centred on the
+                        page. When the row is too narrow it wraps to a line of its
+                        own. */}
+                    {generatingProject && (
+                        <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg">
+                            <Loader2 className="w-4 h-4 text-amber-500 animate-spin shrink-0" />
+                            <span className="text-sm text-amber-700 dark:text-amber-300 font-medium whitespace-nowrap">{t("In progress — AI generation")}</span>
+                            <div className="w-px h-4 bg-amber-300 dark:bg-amber-600 shrink-0" />
+                            <Button
+                                size="sm"
+                                variant="quiet"
+                                onClick={() => openGenerationModal(generatingProject.id)}
+                                title={t("View AI generation progress")}
+                                icon={<Eye className="w-4 h-4" aria-hidden="true" />}
+                                className="shrink-0"
+                            >
+                                {t("View")}
+                            </Button>
+                        </div>
+                    )}
+                </div>
 
                 {/* Right section - Add phase. The board's one primary on a
                     board of phases; over a list it is outlined, as the list's
