@@ -254,6 +254,15 @@ q += 60_000;
 tq.phase('thinking', q);
 q += 5000;
 check(`a minute in line is not a minute of work (${tq.snapshot(q).activeMs} ms active)`, tq.snapshot(q).activeMs === 5000);
+tq.pause(q);
+tq.phase('queued', q);
+q += 60_000;
+const waited = tq.snapshot(q);
+tq.resume(q);
+q += 1000;
+const after = tq.snapshot(q);
+check('nor is a minute the run waits for an answer, in its time or its stage', waited.paused && waited.activeMs === 5000 && !after.paused && after.activeMs === 6000
+    && after.stage === 'think' && q - after.stageTimes.think.start === 6000 && after.stageTimes.think.end === null, JSON.stringify([waited, after]));
 
 console.log('\n--- the slot gate ---');
 let limit = 1;

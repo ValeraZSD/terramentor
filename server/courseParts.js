@@ -27,6 +27,7 @@ import { dropCreationContext, saveCreationContext, saveParts, textMark } from '.
 import { structureCall } from './creationCalls.js';
 import { shortTopicsWithin } from './courseTime.js';
 import { learnerGoal } from './creationStages.js';
+import { onlyParts, partRows, unitsOf, wrappers } from './fileParts.js';
 import { hasPhaseSql, isWrittenInPhases } from './creationState.js';
 import { topicHasState, topicsWithState } from './courseUpdate.js';
 import { pdfStructure } from './extract.js';
@@ -34,7 +35,7 @@ import { getLanguage, withLearning } from './language.js';
 import { logActivity } from './activityLog.js';
 import { scheduleNodeSync } from './nodeEmbeddings.js';
 import { scheduleSearchWords } from './searchWords.js';
-import { partsOf, sourceWords, topicCountFor, topicsFrom } from './shortCourses.js';
+import { partsOf, partWords, sourceWords, topicCountFor, topicsFrom } from './shortCourses.js';
 import { BY_APP, restore, softDelete } from './softDelete.js';
 import { buildSourceMap } from './sourceMap.js';
 import { creationSources, hasText, shortBlock, sourceRanges, subtree, titledIds } from './sourceMaterial.js';
@@ -127,11 +128,7 @@ async function load(/** @type {number} */ projectId) {
     const docId = (/** @type {number} */ n) => Number(src.docs[n - 1].stagedId);
     const docN = new Map(src.docs.map(doc => [Number(doc.stagedId), doc.n]));
 
-    const leaves = src.sections.filter(s => subtree(src, s.id).length === 1);
-    const leafIds = new Set(leaves.map(s => s.id));
-    const unitOf = new Map(leaves.map(s => [s.id, s.from != null
-        ? `${docId(s.doc)}:p${s.from}` : `${docId(s.doc)}:s${src.docs[s.doc - 1].sectionIds.indexOf(s.id)}`]));
-    const under = (/** @type {number} */ id) => subtree(src, id).filter(x => leafIds.has(x));
+    const { leaves, units, unitOf, under } = unitsOf(src, docId);
 
     /** The leaf parts a node's ranges hold; with none of its own, its parent's. */
     const citedBy = (/** @type {CNode} */ n) => {
@@ -160,12 +157,6 @@ async function load(/** @type {number} */ projectId) {
     const claimed = new Set(live.flatMap(n => [...citedBy(n)]));
     // The topics that teach a part. A phase goes on citing the parts taken out of it.
     const taught = live.filter(n => !topicsOf(n).length && made(n));
-    /** @type {Map<string, number[]>} */
-    const units = new Map();
-    for (const s of leaves) {
-        const key = /** @type {string} */ (unitOf.get(s.id));
-        units.set(key, [...(units.get(key) ?? []), s.id]);
-    }
     const last = changesOf(projectId).at(-1)?.after;
     const known = last && last.leftOut === project.left_out && last.out.every(u => units.has(u));
     const left = new Set(known ? last.out.flatMap(u => /** @type {number[]} */ (units.get(u)))
@@ -194,15 +185,6 @@ export function hasCourseParts(/** @type {number} */ projectId) {
         SELECT 1 FROM node_sources s JOIN live_nodes n ON n.id = s.node_id WHERE n.project_id = p.id))`).get(projectId);
 }
 
-/** How many of a file's outer parts only hold all the rest (the book's own title over its chapters): no choice, so no row. */
-/** @param {Course['src']} src @param {number} doc */
-function wrappers(src, doc) {
-    const depths = src.sections.filter(s => s.doc === doc).map(s => s.depth);
-    let n = 0;
-    while (depths.filter(d => d === n).length === 1 && depths.some(d => d > n)) n++;
-    return n;
-}
-
 export async function courseParts(/** @type {number} */ projectId) {
     const c = await load(projectId);
     const last = changesOf(projectId).at(-1);
@@ -210,16 +192,7 @@ export async function courseParts(/** @type {number} */ projectId) {
     const stayed = c.taught.map(n => ({ title: n.title, cites: [...c.citedBy(n)] }))
         .filter(n => n.cites.length && !n.cites.some(x => c.on.has(c.unitOf.get(x) ?? '')));
     return {
-        files: c.src.docs.map(doc => {
-            const outer = wrappers(c.src, doc.n);
-            return {
-                documentId: Number(doc.stagedId),
-                title: doc.suggested,
-                parts: c.src.sections.filter(s => s.doc === doc.n && s.depth >= outer).map(s => (
-                    { title: s.title, depth: s.depth - outer, from: s.from, to: s.to, units: [...new Set(c.under(s.id).map(x => c.unitOf.get(x)))],
-                        kept: stayed.filter(n => c.under(s.id).some(x => n.cites.includes(x))).map(n => n.title) })),
-            };
-        }),
+        files: partRows(c.src, c, id => ({ kept: stayed.filter(n => c.under(id).some(x => n.cites.includes(x))).map(n => n.title) })),
         picked: [...c.on],
         missing: c.missing,
         locked: lockOf(c.project),
@@ -550,15 +523,8 @@ export async function applyParts(/** @type {number} */ projectId, /** @type {unk
 /** @param {Course} c @param {Set<number>} toWrite @param {number} editId */
 function writeTopics(c, toWrite, editId) {
     const projectId = c.project.id;
-    const rows = /** @type {Course['rows']} */ (c.src.docs.map((doc, i) => {
-        const all = /** @type {{ id: number, at: number }[]} */ (doc.sectionIds.map((/** @type {number} */ id, /** @type {number} */ at) => ({ id, at })));
-        const sections = all.filter(x => c.under(x.id).every(y => toWrite.has(y)) && c.under(x.id).length);
-        return sections.length ? { ...c.rows[i], map: { ...c.rows[i].map, sections: sections.map(x => c.rows[i].map.sections[x.at]) } } : null;
-    }).filter(Boolean));
-    const src = creationSources(rows);
-    for (const doc of src.docs) Object.assign(doc, { picked: true });
-    const words = src.docs.reduce((n, d) => n + src.sections.filter(s => s.doc === d.n)
-        .reduce((m, s) => m + (s.start != null ? sourceWords(d.text.slice(s.start, s.end ?? d.text.length)) : sourceWords(d.text)), 0), 0);
+    const src = onlyParts(c.src, toWrite);
+    const words = partWords(src);
     const lang = withLearning(getLanguage(c.project.content_language) || getLanguage('en'), getLanguage(c.project.learning_language));
     db.prepare('UPDATE projects SET ai_generating = 1 WHERE id = ?').run(projectId);
     let written = false;
@@ -599,11 +565,7 @@ function writeTopics(c, toWrite, editId) {
                     const after = JSON.parse(rec.after);
                     for (const item of items) {
                         // The call numbered only the parts it was shown: back to the course's numbers.
-                        const ids = /** @type {number[]} */ (item.sections.flatMap((/** @type {number} */ n) => {
-                            const s = src.byId.get(n);
-                            const same = s && c.src.sections.find(x => c.docId(x.doc) === Number(src.docs[s.doc - 1].stagedId) && x.start === s.start && x.from === s.from && x.title === s.title);
-                            return same ? [same.id] : [];
-                        }));
+                        const ids = /** @type {number[]} */ (item.sections.flatMap((/** @type {number} */ n) => src.byId.get(n)?.was ?? []));
                         const node = insertNode(fresh, {
                             parentId: null, siblings: roots, leaves: ids.flatMap(c.under),
                             title: item.title, description: item.description, provenance,

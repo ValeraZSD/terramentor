@@ -39,6 +39,7 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { getSetting } from '../settingsStore.js';
 import { photosWanted, startPhotos } from '../topicPhotos.js';
 import { activeGenerations } from '../creationRuns.js';
+import { partsQuestion } from '../fileParts.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
@@ -181,6 +182,9 @@ const RECENT_GENERATION_TTL_MS = 5 * 60 * 1000;
 // so; on a hosted API up to three run together.
 const creationSlots = createSlotGate(aiConcurrency);
 
+/** How long a run waits for the learner to say which parts to teach, before it goes on with its own choice. */
+const ANSWER_MS = Number(process.env.CREATION_ANSWER_MS) || 10 * 60_000;
+
 /** What earlier runs on this machine measured per kind of call — the seed of a live ETA. */
 function creationSeeds() {
     return Object.fromEntries(CREATION_OPS.map(kind => [kind, readAverageMs(avgSettingKey(kind))]));
@@ -297,6 +301,8 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             topicsWritten: null,
             // The parts of the files the goal leaves out, once planned.
             leftOut: null,
+            // The parts put to the learner, while the run waits for the answer.
+            question: null,
         },
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
@@ -319,7 +325,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         // carries land, so the snapshot never regresses to a default.
         const s = cancelHandle.status;
         if (data.projectId !== undefined && data.projectId !== null) cancelHandle.projectId = data.projectId;
-        if (typeof data.phase === 'string') s.phase = data.phase;
+        if (typeof data.phase === 'string') {
+            s.phase = data.phase;
+            s.question = data.question ?? null;
+        }
         if (typeof data.messageKey === 'string') s.messageKey = data.messageKey;
         s.params = data.params || null;
         if (typeof data.overallProgress === 'number') s.overallProgress = data.overallProgress;
@@ -473,6 +482,52 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     };
     if (knownProjectId != null) adopt(knownProjectId, name);
 
+    // Waits for a model slot. A queued run says its place in line, and a cancel
+    // while waiting rejects like any abort.
+    const takeSlot = async () => {
+        releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
+            phase: 'queued',
+            message: 'Waiting for another course to be written',
+            messageKey: 'Waiting for another course to be written',
+            queuePosition: position,
+        }));
+    };
+
+    /** Shows the parts and waits, with no model slot held: the units ticked, or null when no answer came in time. */
+    const askParts = async ({ files, picked }) => {
+        const id = randomUUID();
+        const signal = abortController.signal;
+        let timer, stopped;
+        try {
+            const answer = new Promise((resolve, reject) => {
+                cancelHandle.answer = (questionId, units) => questionId === id && (resolve(units), true);
+                timer = setTimeout(resolve, ANSWER_MS, null);
+                stopped = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+                signal.addEventListener('abort', stopped, { once: true });
+            });
+            tracker.pause(Date.now());
+            send({
+                phase: 'choosing_parts',
+                message: 'Which parts should it teach?',
+                messageKey: 'Which parts should it teach?',
+                question: { id, files, picked, until: Date.now() + ANSWER_MS },
+            });
+            releaseSlot?.();
+            releaseSlot = null;
+            const units = await answer;
+            cancelHandle.answer = null;
+            await takeSlot();
+            tracker.resume(Date.now());
+            send({ phase: 'parts_chosen', answered: units != null });
+            return units;
+        } finally {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', stopped);
+            cancelHandle.answer = null;
+        }
+    };
+    let ticked; // the learner's answer, asked for once a run
+
     const run = {
         send, finish, adopt, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
         signal: abortController.signal,
@@ -480,17 +535,20 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         // continuation of a project with nothing missing must not.
         leavesNotice: true,
         get projectId() { return projectId; },
+        /**
+         * The parts of the files the learner wants taught, or null when the plan's
+         * own choice (`taught`) stands. They are asked when it is `unsure` of some;
+         * a course planned a second time in the run follows the first answer.
+         */
+        async choose(src, taught, unsure) {
+            const q = partsQuestion(src, taught, unsure);
+            if (ticked === undefined && unsure.length) ticked = await askParts(q);
+            return ticked && (ticked.length !== q.picked.length || ticked.some(u => !q.picked.includes(u))) ? q.leavesOf(ticked) : null;
+        },
         go(body) {
             (async () => {
                 try {
-                    // Wait for a model slot. A queued run says its place in
-                    // line, and a cancel while waiting rejects like any abort.
-                    releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
-                        phase: 'queued',
-                        message: 'Waiting for another course to be written',
-                        messageKey: 'Waiting for another course to be written',
-                        queuePosition: position,
-                    }));
+                    await takeSlot();
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
                     releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });
                     await body(run);
@@ -923,6 +981,11 @@ app.post('/api/ai/create-project', (req, res) => {
                     time,
                     fill: shape.fill === true,
                     signal,
+                    choose: async (...args) => {
+                        const chosen = await run.choose(...args);
+                        if (chosen) send({ phase: 'writing_topics', message: 'Writing the topics', messageKey: 'Writing the topics' });
+                        return chosen;
+                    },
                 });
             } catch (err) {
                 // Its files gone to another course: in phases they are gone too.
@@ -1018,6 +1081,7 @@ app.post('/api/ai/create-project', (req, res) => {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
             pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, asked, projectSummary, lang: creationLang, src,
             recordSources: sourceRecorder(src, documentIdOf, projectId),
+            choose: run.choose,
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
             time,
@@ -1347,6 +1411,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 studyDays: readStudyDays(project.study_days),
             }),
             recordSources: sourceRecorder(src, documentIdOf, asBefore ? projectId : null),
+            choose: run.choose,
             // The links of topics whose phases already exist; a stage that
             // writes nodes stamps them with the model that wrote them.
             provenance: aiProvenance({ job: 'courses' }),
@@ -1551,6 +1616,18 @@ app.post('/api/ai/cancel-creation', (req, res) => {
     }
     for (const gen of activeGenerations.values()) gen.cancel();
     res.json({ success: true, projectId: null, message: 'All active generations cancelled' });
+});
+
+// The learner's answer to a run that asks which parts of the files to teach.
+app.post('/api/ai/creation-parts', (req, res) => {
+    const { runId, questionId, picked } = req.body || {};
+    const units = Array.isArray(picked) ? [...new Set(picked)] : [];
+    const run = [...activeGenerations.values()].find(h => h.runId === runId);
+    const known = new Set(run?.status.question?.files.flatMap(f => f.parts.flatMap(p => p.units)));
+    if (!known.size || run.status.question.id !== questionId) return res.status(409).json(keyed('The course is no longer waiting for this answer.'));
+    if (!units.some(u => known.has(u))) return res.status(400).json(keyed('Keep at least one part.'));
+    run.answer(questionId, units.filter(u => known.has(u)));
+    res.json({ success: true });
 });
 
 // Live snapshot of every in-flight creation, for a reload to reattach: phase,
