@@ -680,7 +680,7 @@ function Phases({ stands, words, shown, beside }: { stands: PhaseStand[]; words:
         : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
             : p.state === 'some' ? w.some(p.n, p.of)
                 : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
-    if (!stands.length) return shown && !beside ? <div className="mt-auto h-60 shrink" /> : null;
+    if (!stands.length) return shown && !beside ? <div className="mt-auto h-[16.5rem] shrink" /> : null;
     return (
         <ol
             aria-label={t("Phases")}
