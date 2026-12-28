@@ -85,6 +85,7 @@ export const SETTINGS_SUBPAGES = /** @type {const} */ ({
     jobs: { page: 'ai', label: k("Model jobs") },
     visuals: { page: 'ai', label: k("Visuals") },
     deleted: { page: 'library', label: k("Recently deleted") },
+    downloads: { page: 'library', label: k("Downloads") },
     records: { page: 'library', label: k("Records & diagnostics") },
 });
 
@@ -251,6 +252,10 @@ export const SETTINGS_INDEX = [
         words: k("deck import, flashcards from another app"), terms: ['Anki', '.apkg'] },
     { id: 'recently-deleted', page: 'library', sub: 'deleted', group: k("Recently deleted"), label: k("Recently deleted"),
         words: k("trash, bin, undelete, restore deleted"), },
+    { id: 'downloads', page: 'library', sub: 'downloads', group: k("Downloads"), label: k("Downloads"),
+        words: k("offline, without internet, no connection, on this phone, storage, free up space, remove a download") },
+    { id: 'automatic-downloads', page: 'library', sub: 'downloads', group: k("Downloads"), label: k("Automatic downloads"), within: 'downloads',
+        help: k("Downloads every active course, except those you stop or remove."), words: k("download by itself, all courses, mobile data, offline") },
     { id: 'your-data', page: 'library', group: k("This computer"), label: k("Your data"), only: 'desktop',
         help: k("Back this folder up and you have backed up everything."),
         words: k("library folder, data location, where my files are, path") },

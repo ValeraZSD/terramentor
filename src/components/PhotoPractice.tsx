@@ -6,6 +6,7 @@ import { useStore } from '../store';
 import { ExamFrame } from './mockExam/ExamFrame';
 import ChoiceInput from './answer/ChoiceInput';
 import ReportItem, { ReportLink, ReportScope } from './ui/ReportItem';
+import ActionLine from './ui/ActionLine';
 import { Button } from './ui/Button';
 import { PhotoOpener, creditedPicture } from './TopicPhoto';
 import { useStudyClock } from '../hooks/useStudyClock';
@@ -133,11 +134,11 @@ export default function PhotoPractice({ projectId }: { projectId: number }) {
     const itemReported = reported.has(at);
 
     const footer = showsNext ? (
-        <div className="mx-auto w-full max-w-3xl flex justify-end px-4 py-3 safe-pb-0">
+        <ActionLine end className="mx-auto w-full max-w-3xl px-4 py-3 safe-pb-0">
             <Button ref={nextRef} variant="primary" size="md" onClick={next} icon={<ArrowRight className="w-4 h-4" aria-hidden="true" />}>
                 {at + 1 >= total ? t("See how it went") : t("Next photo")}
             </Button>
-        </div>
+        </ActionLine>
     ) : undefined;
 
     let body;

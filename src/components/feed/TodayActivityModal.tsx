@@ -160,11 +160,13 @@ export default function TodayActivityModal({ date, onClose }: Props) {
     return (
         <Modal
             isOpen onClose={onClose} title={dateLabel} maxWidth="max-w-2xl"
-            footer={reviewing == null && (
+            footer={reviewing == null && (failed ? (
+                <Button block onClick={() => setReads(n => n + 1)}>{t("Try again")}</Button>
+            ) : (
                 <Button block onClick={rebuild} busy={rebuilding} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
                     {t("Rebuild the feed")}
                 </Button>
-            )}
+            ))}
         >
             {reviewing != null && (
                 <SittingReviewView evidenceId={reviewing} onBack={() => setReviewing(null)} onLeave={onClose} />
@@ -172,7 +174,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
 
             {reviewing == null && failed && (
                 <>
-                    <p className="py-8 text-center text-sm text-red-600 dark:text-red-400">
+                    <p role="status" className="py-8 text-center text-normal">
                         {day === date ? t("Could not load today’s activity.") : t("Could not load this day.")}
                     </p>
                     {/* The week stays, so another day can be tried without

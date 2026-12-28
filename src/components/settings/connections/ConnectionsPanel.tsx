@@ -180,7 +180,7 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
     // offers no connection, sign-in or key.
     if (data.modelFixed) {
         return (
-            <p className="px-1 text-help text-secondary">
+            <p className="text-help text-secondary">
                 {t("AI is already set up here, so there is nothing to connect.")}
             </p>
         );
@@ -192,7 +192,7 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
         <div className="space-y-3">
             {list.length === 0 ? (
                 <div className="space-y-4">
-                    <p className="px-1 text-help text-muted">
+                    <p className="text-help text-muted">
                         {t("Connect a model to write lessons and questions. Already have a key or a ChatGPT plan? Choose that one. Starting from nothing? OpenRouter is the easiest.")}
                     </p>
                     <ProviderPicker onChoose={kind => setDialog({ open: true, kind, editing: null })} />
@@ -214,7 +214,7 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
                             />
                         ))}
                     </ul>
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         {/* A floor on the sentence's width: in a narrow panel the
                             button wraps under it rather than squeezing it into a
                             column of one-word lines. */}

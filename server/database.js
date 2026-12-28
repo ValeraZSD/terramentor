@@ -1748,7 +1748,7 @@ try {
 
 // Clear stale ai_generating flags on restart. A flag still set means the last
 // process ended mid-creation, which no catch reported; routes/createProject.js
-// writes those courses their 'AI generation failed' notice from this list.
+// writes those courses their "not finished" notice from this list.
 export let interruptedCreations = [];
 try {
   interruptedCreations = db.prepare('SELECT id FROM projects WHERE ai_generating = 1').all().map(r => r.id);
@@ -2525,6 +2525,8 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// `asked`: what the learner typed themselves, `goal` with none of the app's words.
+addColumnIfMissing('creation_context', 'asked', 'TEXT');
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2642,6 +2644,10 @@ addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
 addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of the learner's files their goal did not ask for, so the course
+// does not teach them (creationStages.js planPhases): a JSON array of titles,
+// shown beside the goal. NULL: nothing was left out.
+addColumnIfMissing('projects', 'left_out', 'TEXT DEFAULT NULL');
 // The parts of a learner's message they did not type themselves (text pasted
 // or dropped into the composer, a screen's prefilled question, an answer
 // tapped under the assistant's question), as a JSON array of those texts. Read
