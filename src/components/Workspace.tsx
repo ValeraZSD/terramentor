@@ -4,8 +4,6 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
 import DetailPanel from './DetailPanel';
-import { TalkLineOverPage } from './talk/TalkLine';
-import { TalkEdgeOverPage } from './talk/TalkWay';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
@@ -589,9 +587,7 @@ export default function Workspace() {
                                 onMouseDown={handleMouseDown}
                             />
                         )}
-                        {isMobile && <TalkLineOverPage />}
                         <div className={isMobile ? 'min-h-0 flex-1' : 'contents'}><DetailPanel /></div>
-                        {isMobile && <TalkEdgeOverPage />}
                     </aside>
                 )}
             </div>

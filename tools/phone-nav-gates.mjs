@@ -123,13 +123,11 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
             import { useTalk } from './src/components/talk/talk';
-            ${BASE ? 'const TalkEdgeOverPage = () => null;' : "import { TalkEdgeOverPage } from './src/components/talk/TalkWay';"}
             ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
             const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
-            const mountEdge = (el) => { act(() => createRoot(el).render(createElement(TalkEdgeOverPage))); };
-            window.__gate = { useStore, useTalk, mount, mountEdge, act, touchBottomKeep };`,
+            window.__gate = { useStore, useTalk, mount, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -236,7 +234,7 @@ section('The places');
 
 section('The search in the top bar');
 check('on the places it is the field, one level down (a course, a section of Settings) its icon',
-    /\{phoneField \? <PhoneSearch atEnd=\{!typing\} \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
+    /\{phoneField \? <PhoneSearch \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
     && /const phoneField = isGlobalView \|\| \(view === 'settings' && !settingsSection\);/.test(layout));
 for (const wordsFit of [true, false]) {
     const p = page({ search: true, wordsFit, pointer: true });
@@ -275,70 +273,9 @@ section('The assistant');
 section('A talk going on with the assistant closed');
 {
     const p = page();
-    const a = () => p.assistant();
-    const orb = () => p.nav().querySelector('[data-talk-orb="way"]');
-    const word = () => a().querySelector('[data-talk-word] > span')?.textContent;
-    const set = (s) => p.act(async () => { p.useTalk.setState(s); await settle(); });
-    const classes = p.places().map(b => b.className).join('|');
-    check('no talk: the assistant\'s own icon, and nothing over the bar', !orb() && !p.nav().querySelector('[data-talk-edge]'));
-    const states = [
-        [{ phase: 'starting' }, 'Connecting', /Starting\. Open/], [{ phase: 'live' }, 'Listening', /Listening/], [{ speaking: true }, 'Answering', /The tutor is speaking/],
-        [{ speaking: false, thinking: true }, 'Thinking', /Thinking\. Open/], [{ looking: 'leaf' }, 'Searching', /Looking in your files\. Open/],
-        [{ thinking: false, looking: null, mic: false }, 'Mic off', /Your microphone is off/], [{ linkUp: false }, 'Connecting', /Reconnecting\. Open/],
-        [{ linkUp: true, mic: true, phase: 'paused' }, 'Paused', /Paused/],
-    ];
-    const wrong = [];
-    for (const [s, says, name] of states) {
-        await set(s);
-        if (!orb() || word() !== says || !name.test(a().getAttribute('aria-label') ?? '') || !/^Assistant, .*Open the talk$/.test(a().getAttribute('aria-label'))) wrong.push(`${word()} / ${a().getAttribute('aria-label')}`);
-    }
-    check('each state has its word under the orb, and its sentence in the button\'s name', wrong.length === 0, wrong.join(' | '));
-    check('...and no cell of the bar changes for it', p.places().map(b => b.className).join('|') === classes && a().querySelector('[data-place-mark] + span > .invisible')?.textContent === 'Assistant');
-    await p.act(async () => { a().click(); await settle(); });
-    check('a press leads back to the talk and never ends it', p.useStore.getState().assistantOpen === true && p.useTalk.getState().phase === 'paused');
-    check('...where the bar shows no second picture of it', !orb());
-}
-{
-    const p = page({ iconsOnly: true });
-    await p.act(async () => { p.useTalk.setState({ phase: 'live' }); await settle(); });
-    check('icons only: the orb alone, its state in the button\'s name', !!p.nav().querySelector('[data-talk-orb="way"]') && !p.nav().querySelector('[data-talk-word]') && /Listening/.test(p.assistant().getAttribute('aria-label')));
-}
-
-section('The wave over an open topic, which lies over the bar\'s own');
-{
-    const p = page();
-    // jsdom lays nothing out: the bar's top is at 780, the topic ends there or above a task row of 52.
-    let taskRow = 0, strokes = 0;
-    const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
-    p.w.HTMLElement.prototype.getBoundingClientRect = function () {
-        if (!this.isConnected) return box(0, 0, 0, 0);
-        if (this.matches('[data-phone-nav]')) return box(0, 780, 390, 64);
-        if (this.matches('[data-talk-orb]')) return box(330, 783, 36, 36);
-        return this.matches('[data-over] canvas') ? box(0, 761 - taskRow, 390, 20) : box(0, 0, 0, 0);
-    };
-    Object.defineProperty(p.w.HTMLCanvasElement.prototype, 'clientWidth', { configurable: true, get() { return this.closest('[data-over]') ? 390 : 0; } });
-    Object.defineProperty(p.w.HTMLCanvasElement.prototype, 'clientHeight', { configurable: true, get() { return 20; } });
-    const pen = new Proxy({}, { get: (_t, k) => k === 'stroke' ? () => { strokes++; } : k === 'getTransform' ? () => ({ a: 1 }) : () => ({ addColorStop() { } }), set: () => true });
-    p.w.HTMLCanvasElement.prototype.getContext = () => pen;
-    const over = p.w.document.createElement('div');
-    over.setAttribute('data-over', '');
-    p.w.document.body.append(over);
-    p.w.__gate.mountEdge(over);
-    const drawn = async () => {
-        await p.act(async () => { p.useTalk.setState({ speaking: !p.useTalk.getState().speaking }); await new Promise(r => setTimeout(r, 120)); });
-        strokes = 0;
-        await p.act(async () => { await new Promise(r => setTimeout(r, 120)); p.useTalk.setState({ speaking: !p.useTalk.getState().speaking }); await new Promise(r => setTimeout(r, 120)); });
-        return strokes;
-    };
-    check('no talk: no canvas over the topic', !over.querySelector('canvas'));
-    await p.act(async () => { p.useTalk.setState({ phase: 'live' }); await settle(); });
-    check('a talk with the assistant closed: it is drawn there', !!over.querySelector('canvas') && await drawn() > 0, strokes);
-    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
-    check('...not while the keyboard has the bar\'s place', p.nav() === null && await drawn() === 0, strokes);
-    await p.act(async () => { p.w.document.getElementById('plain').focus(); await settle(); await new Promise(r => setTimeout(r, 5)); await settle(); });
-    check('...and again on the bar that comes back after it', p.nav() !== null && await drawn() > 0, strokes);
-    taskRow = 52;
-    check('with a task row between them the bar\'s own wave is in sight, and no second one is drawn', await drawn() === 0, strokes);
+    const before = p.nav().outerHTML;
+    await p.act(async () => { p.useTalk.setState({ phase: 'live', speaking: true }); await settle(); });
+    check('the bar stays as it is: the talk has its own control over every screen', p.nav().outerHTML === before);
 }
 
 section('Names or icons alone (Settings → General)');
