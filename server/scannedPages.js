@@ -311,13 +311,17 @@ const whyStopped = (/** @type {any} */ err, /** @type {string | null | undefined
 const notEnglish = () => keyed('These pages are not in English, or not clear enough. Without a model that reads pictures, only clear English pages can be read.');
 const noSight = (/** @type {string | null | undefined} */ model) => keyed('{{model}} could not read a test picture, so no page was sent to it. Choose a model that reads pictures.', { model });
 
+/** Measured: a blurred page came back with 8 gaps in 150 words and wrong words between them;
+ *  a good scan with ink spots has 2 in 200. */
+const MANY_GAPS = 4, WORDS_PER_GAP = 30;
+
 const PROMPT = 'You transcribe a scanned page. Write out everything on it as clean GitHub-flavoured Markdown, in reading order.\n'
     + 'Rules:\n'
     + '- Write in the language and script of the page. Never translate, correct or complete it.\n'
     + '- Put every mathematical expression in LaTeX: inline as $...$, displayed as $$...$$. Write tables as Markdown tables, and worked steps one under another. No HTML.\n'
     + '- Where a word or a line cannot be read, write [illegible] in place of that word only, and go on with the rest of the line. Never guess what it might say.\n'
     + '- Note a figure only as a short italic line, like *(figure: a leaf cut in half)*.\n'
-    + '- If nothing on the page can be read, answer only [[unreadable]]. If the page is empty, answer only [[blank]].\n'
+    + '- If nothing on the page can be read, or it is so blurred that much of the text would be a guess, answer only [[unreadable]]. If the page is empty, answer only [[blank]].\n'
     + '- Output only the transcription: no preamble, no comment, no code fence around it.';
 
 /** @param {any} doc @param {number} page @param {Reader} reader @param {AbortSignal | undefined} signal
@@ -346,8 +350,11 @@ async function readPage(doc, page, reader, signal, wanted) {
     const by = { method: 'model', model: answered.model ?? reader.model };
     if (/^\W*\[\[blank\]\]\W*$/i.test(said)) return { state: 'blank', ...by };
     const text = cleanReading(said);
-    const words = text.replace(/\[illegible\]/gi, '').replace(/[^\p{L}\p{N}]/gu, '');
-    if (!words || /\[\[unreadable\]\]/i.test(said) || reasoningLoopDetected(said)) return { state: 'unreadable', ...by };
+    const gaps = text.match(/\[illegible\]/gi)?.length ?? 0;
+    const words = text.replace(/\[illegible\]/gi, '').match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+    // A page with gaps all over it was guessed at in between them.
+    const guessed = gaps >= MANY_GAPS && words < gaps * WORDS_PER_GAP;
+    if (!words || guessed || /\[\[unreadable\]\]/i.test(said) || reasoningLoopDetected(said)) return { state: 'unreadable', ...by };
     return { state: 'read', text, ...by };
 }
 

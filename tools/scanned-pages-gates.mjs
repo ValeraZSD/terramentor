@@ -111,9 +111,9 @@ try {
     const hard = await stage([dutch, dutch, dutch, dutch]);
     const projectId = db.prepare("INSERT INTO projects (name) VALUES ('Biology')").run().lastInsertRowid;
     const courseText = () => db.prepare('SELECT content FROM documents WHERE project_id = ?').get(projectId).content;
-    answers = ['[[unreadable]]', '[illegible] [illegible]', { cut: 'the the the' }, '[[blank]]'];
+    answers = ['[[unreadable]]', 'The [illegible] of a [illegible] is [illegible] for the [illegible] of its length.', { cut: 'the the the' }, '[[blank]]'];
     const bad = await read(hard);
-    check('a refusal, only gaps and a cut answer are unreadable, an empty page is blank, and none became text',
+    check('a refusal, a page mostly guessed around its gaps and a cut answer are unreadable, an empty page is blank, and none became text',
         bad.unreadable === 3 && bad.blank === 1 && staged.textChars(textOf(hard)) === 0, bad);
     staged.claimStaged([hard.id], projectId);
     answers = ['Nu wel.', 'Nu wel.', 'Nu wel.'];
