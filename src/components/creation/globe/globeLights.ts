@@ -33,6 +33,8 @@ const RISE_S = 0.7;
 const BLOOM_S = 1.1;
 /** Those that arrive together follow each other by this much, in seconds. */
 const STAGGER_S = 0.035;
+/** After so many of them the next ones start over, or the last would wait too long. */
+const CROWD = 24;
 /** Dots a spark leaves behind it. */
 const TAIL = 14;
 /** How far a light reaches over the ground round it, in pixels at rest. */
@@ -107,23 +109,23 @@ export interface Light {
 
 /** Every light of the course: one for each part of it that has a place, topic, section or phase. */
 export function lightsOf(tree: ScenePhase[], places: Map<string, Place>, still: boolean): Light[] {
-    const all: Light[] = [], air = still ? 0 : FLIGHT_S;
-    let crowd = 0;
-    /** Gives back when it has landed. A part without a place counts from when it was written. */
-    const put = (it: Pick<Light, 'id' | 'i' | 'n' | 'phase' | 'heading'>, doneAt: number | null, crowded = false): number => {
+    const all: Light[] = [], air = still ? 0 : FLIGHT_S, stagger = still ? 0 : STAGGER_S;
+    let crowd = 0, n = 0;
+    const put = (it: Pick<Light, 'id' | 'i' | 'n' | 'phase' | 'heading'>, doneAt: number | null, crowded = false) => {
         const place = places.get(it.id);
-        if (!place) return doneAt ?? Infinity;
-        const from = litFrom({ doneAt }, place), lit = from + (still ? 0 : (crowd++ % 24) * (crowded ? STAGGER_S : 0));
-        all.push({ ...it, place, from, lit });
-        return lit + air;
+        if (!place) return;
+        const from = litFrom({ doneAt }, place);
+        all.push({ ...it, place, from, lit: from + (it.heading ? 0 : crowd++ % CROWD) * (crowded ? stagger : 0) });
     };
-    /** With nothing under it there is nothing written in it. */
-    const last = (landed: number[]) => (landed.length ? Math.max(...landed) : Infinity);
-    let n = 0;
+    // A heading goes by when what is under it was written, not by its places: one that comes late, on
+    // land of another course's, would put out a heading that is lit. With nothing under it, it is not written.
+    const last = (done: (number | null)[]) => (done.length ? Math.max(...done.map(t => t ?? Infinity)) + air : null);
     for (const p of tree) {
         const sections = p.sections.map(s => {
-            const topics = s.topics.map(t => put({ id: t.id, i: t.i, n: n = t.n, phase: p.i, heading: false }, t.doneAt, t.doneDur < 1));
-            return p.plain ? Infinity : put({ id: s.id, i: s.i, n, phase: p.i, heading: true }, last(topics));
+            for (const t of s.topics) put({ id: t.id, i: t.i, n: n = t.n, phase: p.i, heading: false }, t.doneAt, t.doneDur < 1);
+            const done = last(s.topics.map(t => t.doneAt === null ? null : t.doneAt + (t.doneDur < 1 ? Math.min(t.i, CROWD - 1) * stagger : 0)));
+            if (!p.plain) put({ id: s.id, i: s.i, n, phase: p.i, heading: true }, done);
+            return done;
         });
         if (!p.plain) put({ id: p.id, i: 0, n, phase: p.i, heading: true }, last(sections));
     }
@@ -285,7 +287,10 @@ export function createLights(look: LightsLook): Lights {
         // The whole course glows when it is done, until it goes on.
         const whole = m.end === null ? 1 - clamp((now - m.resumedAt) / takes, 0, 1) : clamp((now - m.endedAt) / takes, 0, 1);
         for (const x of lights) x.glow = PAST + (1 - PAST) * ease(Math.max(whole, levels.get(x.t.phase) ?? 0));
-        const before = new Map(order.map((x, i) => [x.t.id, i ? order[i - 1] : null]));
+        // A spark comes from the topic written before it, a heading's too.
+        const before = new Map<string, typeof order[number] | null>();
+        let prior: typeof order[number] | null = null;
+        for (const x of order) { before.set(x.t.id, prior); if (!x.t.heading) prior = x; }
         const begin = m.tree.length ? places.get(m.tree[0].id) : null, start = begin ? at(begin) : null;
 
         // The ground round what is written is lit first, under every light: one lit land, not dots with edges.

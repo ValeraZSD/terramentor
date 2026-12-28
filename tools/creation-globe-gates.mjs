@@ -30,7 +30,8 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
         const tree = [2, 1].map((sections, p) => ({ id: `p${p}`, i: p, title: '', plain, sections: Array.from({ length: sections }, (_, s) => ({ id: `p${p}s${s}`, i: s, title: '', topics: [0, 1].map(t => ({ id: `p${p}s${s}t${t}`, i: t, n: n++, doneAt: done(n) ? n : null, doneDur: 2 })) })) }));
         const parts = tree.flatMap(p => [...(plain ? [] : [p.id]), ...p.sections.flatMap(s => [...(plain ? [] : [s.id]), ...s.topics.map(t => t.id)])]);
         const at = new Map(parts.map((id, i) => [id, { u: [i * 10, 5, 0], from: [i * 10, 5, 0], movedAt: -1, at: 0 }])), lit = new Set(), off = () => {};
-        const g = { createRadialGradient: () => ({ addColorStop: off }), beginPath: off, arc: off, fill: off, stroke: off, drawImage: (_, x, y, w) => { if (g.globalAlpha > 0.1) lit.add(Math.round((x + w / 2) / 10)); } };
+        // The point itself: a filled circle on a dark page (a ring's is filled with `ring`), one picture on a light one.
+        const g = { createRadialGradient: () => ({ addColorStop: off }), beginPath: off, stroke: off, arc: (x, y) => { g.last = y === 5 ? x / 10 : -1; }, fill: () => { if (g.last >= 0 && g.fillStyle !== '#fff' && dark) lit.add(g.last); }, drawImage: (it, x, y, w) => { if (it.width === 96) lit.add(Math.round((x + w / 2) / 10)); } };
         G.createLights({ w: 900, h: 700, dark, still: true, em: 1, accent: [0, 0, 1], hue: { h: 0.1, s: 0.8 }, ring: '#fff', bottom: 600 })
             .draw(g, { cx: 0, cy: 0, R: 1, k: 1, spot: u => ({ x: u[0], y: u[1], front: 1 }) }, { tree, active: null, end, now, said: false, done: 6, resumedAt: -9, endedAt: end ? 7 : -1, readyAt: Infinity }, at, []);
         return [lit.size, parts.length, parts.filter((_, i) => lit.has(i)).filter(id => !/t/.test(id)).join()].join('|');
@@ -38,6 +39,11 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const wholeRun = [true, false].map(dark => litAt(dark, 60, 'complete', () => true)).join(), stopped = litAt(true, 60, 'cancelled', n => n !== 4), midway = litAt(true, 2.6, null, () => true), one = litAt(true, 60, 'complete', () => true, true);
     if (page) globalThis.document = page; else delete globalThis.document;
     check('every part of a finished course is lit; a section and a phase once all of theirs is, also in a stopped run', wholeRun === '11|11|p0,p0s0,p0s1,p1,p1s0,11|11|p0,p0s0,p0s1,p1,p1s0' && stopped === '8|11|p0s0,p1,p1s0' && midway === '3|11|p0s0' && one === '6|6|', JSON.stringify([wholeRun, stopped, midway, one]));
+    // A motion of its own for each: the section after its last topic, the phase after that; a topic whose place comes late puts neither out.
+    const one2 = [{ id: 'p0', i: 0, sections: [{ id: 'p0s0', i: 0, topics: [0, 1].map(i => ({ id: `p0s0t${i}`, i, n: i, doneAt: 10 + i, doneDur: 2 })) }] }];
+    const litOf = (...late) => Object.fromEntries(G.lightsOf(one2, new Map(['p0', 'p0s0', 'p0s0t0', 'p0s0t1'].map(id => [id, place(late.includes(id) ? 40 : 1)])), false).map(l => [l.id, Math.round(l.lit * 100) / 100]));
+    const timed = litOf(), tardy = litOf('p0s0t1');
+    check('a section lights when its last topic has landed and a phase when that has; a place that comes late puts neither out', timed.p0s0t1 === 11 && timed.p0s0 === 11.85 && timed.p0 === 12.7 && tardy.p0s0t1 > 40 && tardy.p0s0 === timed.p0s0 && tardy.p0 === timed.p0, JSON.stringify([timed, tardy]));
     const lum = (c) => c.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
     const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => G.lightTones({ h, s }, false)));
     check('on a light page nothing of a light is near black, and its ring stands off the palest land three to one', tones.every(t => Object.values(t).every(c => lum(c) > 0.13) && (G.GLOBE_PALEST.light + 0.05) / (lum(t.line) + 0.05) >= 3), JSON.stringify(tones[0]));
