@@ -316,6 +316,16 @@ const copies = new Map();
     const mine = copies.get(studied.id);
     check('nothing of another course, no chat, no key, no half-typed question', !mine.text.includes(PRIVATE), mine.text.slice(Math.max(0, mine.text.indexOf(PRIVATE) - 160), mine.text.indexOf(PRIVATE) + 20));
     check('...and every row of a topic is of its own course', Object.values(mine.body.tables).every(({ columns, rows: held }) => !columns.includes('node_id') || held.every(r => mine.body.tables.nodes.rows.some(n => n[mine.body.tables.nodes.columns.indexOf('id')] === r[columns.indexOf('node_id')]))));
+    // Words that wait for a model stay on the computer; that they wait goes along (`list_waiting`).
+    const wordList = `word_list_pending_${db.prepare('SELECT uuid FROM projects WHERE id = ?').pluck().get(other.id)}`;
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(wordList, JSON.stringify({ items: [{ word: 'zqwaits' }] }));
+    const [listed, beside] = [await download(other.id), await download(studied.id)];
+    const waits = await phoneWith([listed.text, beside.text]);
+    const waiting = (await waits.ask('GET', '/api/projects')).body.map(p => [p.id, p.list_waiting]).sort((a, b) => a[0] - b[0]);
+    const shown = (await waits.ask('GET', '/api/settings')).body;
+    await waits.close();
+    db.prepare('DELETE FROM settings WHERE key = ?').run(wordList);
+    check('a word list that waits is known to wait, without its words', JSON.stringify(waiting) === JSON.stringify([[studied.id, 0], [other.id, 1]].sort((a, b) => a[0] - b[0])) && !listed.text.includes('zqwaits') && !beside.text.includes(wordList) && !(wordList in shown), JSON.stringify(waiting));
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
     check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
         && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));

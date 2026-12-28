@@ -789,7 +789,8 @@ const REASONS = {
     'components/AnkiImportModal.tsx': [1, 'the dialog closes; the cards it took out were in the library'],
     'components/PlacementModal.tsx': [1, 'the dialog closes; the head starts it took back are on the topics'],
     'components/WordListModal.tsx': [1, 'the deck opens; says what is still being written and which lines were left out'],
-    'components/VaultProjectView.tsx': [1, 'the deck went to the downloads folder: how much of it, and nothing left out'],
+    // An exported Anki deck's notice is made in utils/projectFiles.ts (`ankiDeckNotice`) for both export screens, out of
+    // this count: the deck went to the downloads folder, and it says how much of it and what was left out.
     'components/settings/RecentlyDeletedSection.tsx': [1, 'the row leaves this list and the thing is back in its course'],
     'components/settings/SyncKeptList.tsx': [2, 'restored into a course, and what it replaced is listed now; copied to the clipboard'],
     'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],

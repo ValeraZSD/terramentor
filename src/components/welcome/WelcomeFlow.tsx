@@ -18,6 +18,7 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
+import StepBar, { useSaidInView } from './StepBar';
 import SignInStep from './SignInStep';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
@@ -147,6 +148,7 @@ export default function WelcomeFlow() {
     const aboutId = useId();
     const [about, setAbout] = useState('');
     const [aboutError, setAboutError] = useState('');
+    const aboutSaid = useSaidInView<HTMLParagraphElement>(aboutError);
     const savedAbout = useRef('');
     const typed = useRef(false);     // a read slower than the typing must not claim these words replaced it
     useEffect(() => {
@@ -231,6 +233,7 @@ export default function WelcomeFlow() {
 
     const login = useStartAtLogin();
     const [loginError, setLoginError] = useState(false);
+    const loginSaid = useSaidInView<HTMLParagraphElement>(loginError);
     const setStartAtLogin = async (next: boolean) => {
         setLoginError(false);
         if (!await login.set(next)) setLoginError(true);
@@ -239,8 +242,10 @@ export default function WelcomeFlow() {
     return (
         <div className="min-h-screen bg-slate-100 dark:bg-slate-900 safe-px-4 safe-py-6 sm:safe-py-12 flex justify-center">
             <main className="w-full max-w-xl">
-                <header className="flex items-center justify-between gap-3 mb-4 sm:mb-6">
-                    <span className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
+                {/* Wraps: in large text the row is wider than a small phone, and a page
+                    wider than the window puts the buttons held to its bottom off screen. */}
+                <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
+                    <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
                         {/* The cut follows the app icon setting, as the assistant's
                             header does; the default is the detailed one. */}
                         <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
@@ -248,7 +253,7 @@ export default function WelcomeFlow() {
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
                         and pull the card up when it goes. */}
-                    <span className="flex items-center gap-3 min-h-8 touch:min-h-11">
+                    <span className="ms-auto flex items-center gap-3 min-h-8 touch:min-h-11 larger-ui:min-h-11">
                         {/* Two numerals and a slash: how far through, with
                             nothing for a translator to get wrong. Not drawn
                             before the server says whether there is a model step. */}
@@ -305,16 +310,16 @@ export default function WelcomeFlow() {
                                             </span>
                                         </span>
                                     </label>
-                                    {loginError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
+                                    {loginError && <p ref={loginSaid} role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{t("Could not change the setting")}</p>}
                                 </div>
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
-                            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                            <StepBar>
                                 {canSignIn
                                     ? <Button variant="neutral" onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>
                                     : <span />}
                                 <Button variant="primary" className="ms-auto" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
-                            </div>
+                            </StepBar>
                         </div>
                     )}
 
@@ -343,7 +348,7 @@ export default function WelcomeFlow() {
                             <p id={`${aboutId}-note`} className="text-sm text-muted">
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
-                            {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
+                            {aboutError && <p ref={aboutSaid} role="alert" className="text-sm text-danger">{aboutError}</p>}
                             <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
@@ -390,11 +395,11 @@ export default function WelcomeFlow() {
 function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
     const { t } = useTranslation();
     return (
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+        <StepBar>
             {onBack
                 ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
                 : <span />}
             <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
-        </div>
+        </StepBar>
     );
 }

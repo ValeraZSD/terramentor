@@ -22,7 +22,7 @@ import { READS } from './reads.js';
 const files = [projects, nodes, feed, flashcards, decks, mastery, quizzes, studyDashboard, studyTime, itemReports, paper, photos, schedule, today];
 
 /** The preferences that came along (server/offlineCopy.js). The computer's own reader sits beside its writers, sign-in and the network. */
-const settings = { method: 'GET', path: '/api/settings', handlers: [(_req, res) => res.json(Object.fromEntries(db.prepare('SELECT key, value FROM settings').raw().all()))] };
+const settings = { method: 'GET', path: '/api/settings', handlers: [(_req, res) => res.json(Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key NOT GLOB 'word_list_pending_*'").raw().all()))] };
 
 /** Every route of those files, in the order they are registered: `{ method, path, handlers }`. */
 export const table = [settings, ...files.flatMap(file => Object.values(file)).filter(block => Array.isArray(block?.calls))

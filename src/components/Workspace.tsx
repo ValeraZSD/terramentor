@@ -17,8 +17,11 @@ import MockExamView from './mockExam/MockExamView';
 import PhotoPractice from './PhotoPractice';
 import { LayoutGrid, CalendarDays, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { countsInCards, treeIsOneRow } from '../utils/projectShape';
+import { cardsOrWaiting, countsInCards, treeIsOneRow } from '../utils/projectShape';
 import { outlineShape } from '../utils/outlineShape';
+import { taskStateKey } from '../utils/taskList';
+import { useLeaveGoneProject } from '../hooks/useLeaveGoneProject';
+import { useReloadWithTasks } from '../hooks/useReloadWithTasks';
 import { isRtl, scrolledFromStart } from '../utils/direction';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -100,6 +103,11 @@ export default function Workspace() {
     useDialogFocus(isMobile && !studyView && navDrawerOpen, drawerRef, { onEscape: () => setNavDrawerOpen(false) });
 
     const project = projects.find(p => p.id === currentProjectId);
+    // A deck being written is read again as its task moves; one that got no words by
+    // then leaves for the list, rather than offering to study what is not there.
+    const closeProject = useStore(s => s.closeProject);
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards')));
+    useLeaveGoneProject(currentProjectId, project, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);
     // What this project HAS decides what it is shown — never where it came from.
@@ -111,7 +119,7 @@ export default function Workspace() {
     // topics with no tree, no plan and no way to ask for one.
     // The rule is the Projects grid card's (`countsInCards`), not a copy of it.
     const cardsOnly = !!project && countsInCards({
-        teaches: project.teaches, topics: project.topic_count, cards: project.card_count,
+        teaches: project.teaches, topics: project.topic_count, cards: cardsOrWaiting(project),
     });
     // A deck that is one part has nothing to navigate: its tree column would
     // list only the deck's own name. The column and the phone's menu button
