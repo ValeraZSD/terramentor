@@ -292,11 +292,12 @@ export default {
         return null;
     },
     serverControls: false,
-    modelChain(chain, job) {
+    modelChain(chain, job, operation) {
+        globalThis.__chainAsked?.push(job + ':' + operation);
         if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
-        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job) {
+        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job || globalThis.__chainFinal === 'all') {
             throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' } });
         }
         if (job === 'vision') throw Object.assign(new Error('no vision now'), { unavailable: true });
@@ -581,6 +582,18 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     try { passedOn = aiJobs.chainFor('courses'); } catch (e) { passedOn = e; }
     globalThis.__passThrough = false;
     ok('...a chain handed back as it came, with nothing connected, is refused as "no model"', passedOn?.noModel === true && passedOn?.final === true, String(passedOn?.message ?? JSON.stringify(passedOn)));
+    // One job holds a course's outline and its lessons: the operation tells them apart.
+    globalThis.__chainAsked = [];
+    globalThis.__finalMode = true;
+    const { generateResponse, streamResponse } = await import(B + 'ai.js');
+    for (const operation of ['structure', 'authoring']) await generateResponse('x', '', [], { operation }).catch(() => { });
+    try { for await (const _ of streamResponse('x', '', [], { job: 'courses', operation: 'instruments' })); } catch { /* the fetch hook refuses it */ }
+    try { for await (const _ of streamResponse('x', '', [], { job: 'courses' })); } catch { /* the same */ }
+    aiJobs.firstChoice('courses');
+    globalThis.__finalMode = false;
+    ok('...told the operation a call names, whole or streamed, and none where none is named',
+        globalThis.__chainAsked.join() === 'courses:structure,courses:authoring,courses:instruments,courses:undefined,courses:undefined', globalThis.__chainAsked.join());
+    globalThis.__chainAsked = undefined;
     let thrown = null;
     try { aiJobs.chainFor('vision'); } catch (e) { thrown = e; }
     ok('...it may refuse a job', thrown?.unavailable === true);
@@ -636,6 +649,16 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     globalThis.__finalMode = false;
     const sent = globalThis.__extensionSeen.length - before;
     ok('a final refusal from the module\'s fetch, through a real model call: sent once, never retried', sent === 1 && called?.final === true, `sent ${sent}, ${called?.message}`);
+
+    // Every model held back: the status is "paused" before a job is started.
+    globalThis.__chainFinal = 'all';
+    let heldStatus;
+    try { heldStatus = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('with every model held back the status is paused, in the refusal\'s own words', heldStatus?.paused === true && heldStatus.available === false && heldStatus.messageKey === 'Paused until {{when}}' && heldStatus.params?.when === 'June', JSON.stringify(heldStatus));
+    globalThis.__chainFinal = 'conversation';
+    let oneHeld;
+    try { oneHeld = (await call('/api/ai/status')).json; } finally { globalThis.__chainFinal = false; }
+    ok('...and not while one of them still goes out', !oneHeld?.paused, JSON.stringify(oneHeld));
 
     // A final refusal of the short course refuses the course: it is not
     // built in phases instead, which the same refusal would meet call by call.

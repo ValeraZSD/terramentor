@@ -22,6 +22,7 @@ import UncheckedKeyNote from '../UncheckedKeyNote';
 import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
+import { failureText } from '../../utils/failureText';
 
 interface Props {
     card: FeedPracticeCard;
@@ -141,7 +142,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             ]);
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(t("Could not read that image: {{message}}", { message: err.message }));
+            console.error(err);
+            setProblem(t("That photo couldn't be read. Take it again."));
         } finally {
             setBusy(false);
         }
@@ -259,7 +261,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
         } catch (err: any) {
             setProblem(isUnreached(err)
                 ? t("Couldn't reach your computer, so this answer wasn't checked. Your photo is still here. Check your connection, then send it again.")
-                : err.message);
+                : failureText(err, t("The photo wasn't marked. Try again.")));
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -275,7 +277,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setSolution(referenceSolution);
             setPhase('selfmark');
         } catch (err: any) {
-            setProblem(err.message);
+            setProblem(failureText(err, t("Couldn't open the solution. Try again.")));
         } finally {
             setBusy(false);
         }
@@ -297,7 +299,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setPhase('result');
             announce(t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next."));
         } catch (err: any) {
-            setProblem(err.message);
+            setProblem(failureText(err, t("That wasn't saved. Try again.")));
         } finally {
             setBusy(false);
         }
@@ -370,7 +372,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                             surface="paper"
                             inStream
                             onReported={() => onDone(card.key)}
-                            className="-my-1.5 -me-1.5"
+                            className="-my-1.5"
                         />
                     </div>
                 </div>

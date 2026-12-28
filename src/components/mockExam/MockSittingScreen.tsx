@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import ActionLine from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
 import Stepper from '../ui/Stepper';
 import ProgressBar from '../ui/ProgressBar';
@@ -17,6 +18,7 @@ import { ClockToggle, ExamFrame } from './ExamFrame';
 import { PractiseWeakest } from './PractiseWeakest';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { isCourseDetail, type CourseMockDetail, type MockDetail } from './mockExamTypes';
+import { failureText } from '../../utils/failureText';
 import { NTermDialog, useDutchExams } from './NTerm';
 import { NO_N_TERM, usesNoNTerm, wholeNTerm } from './nTermText';
 
@@ -27,7 +29,7 @@ export default function MockSittingScreen({ sittingId, onClose }: { sittingId: n
     const [detail, setDetail] = useState<MockDetail | CourseMockDetail | null>(null);
 
     const load = useCallback(() => {
-        api.getMock(sittingId).then(setDetail).catch(e => { addToast('error', e.message); onClose(); });
+        api.getMock(sittingId).then(setDetail).catch(e => { addToast('error', failureText(e, t("Couldn't open the mock exam. Try again."))); onClose(); });
     }, [sittingId, addToast, onClose]);
     useEffect(() => { load(); }, [load]);
     // A re-read when the page shows again: a failure (a phone waking with no
@@ -147,7 +149,7 @@ function ClockScreen({ detail, onChange, reload, onLeave }: { detail: MockDetail
         setBusy(true);
         api.mockAway(sitting.id, seconds)
             .then(r => { setAway(null); onChange({ ...detail, sitting: r.sitting }); })
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The clock didn't change. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -182,7 +184,7 @@ function ClockScreen({ detail, onChange, reload, onLeave }: { detail: MockDetail
         setBusy(true);
         api.mockClock(sitting.id, action)
             .then(r => onChange({ ...detail, sitting: r.sitting }))
-            .catch(e => addToast('error', e.message))
+            .catch(e => addToast('error', failureText(e, t("The clock didn't change. Try again."))))
             .finally(() => setBusy(false));
     };
 
@@ -339,7 +341,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
         return write
             .then(d => { if (mine === seq.current) { onChange(d); setDrafts({}); } })
             .catch(e => {
-                addToast('error', e.message);
+                addToast('error', failureText(e, t("That wasn't saved. Try again.")));
                 if (partSeq.current[partId] === mine) setDrafts(d => { const next = { ...d }; delete next[partId]; return next; });
             });
     };
@@ -353,7 +355,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
             await chain.current;
             held = await api.getMock(sitting.id) as MockDetail;
         } catch (e) {
-            addToast('error', (e as Error).message);
+            addToast('error', failureText(e, t("The mock exam didn't finish. Your answers are saved. Try again.")));
             setFinishing(false);
             return;
         }
@@ -381,7 +383,7 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
             // "Give them 0" and the finish are one write on the server.
             onChange(await api.finishMock(sitting.id, { fillUnmarked: ungraded > 0 }));
         } catch (e) {
-            addToast('error', (e as Error).message);
+            addToast('error', failureText(e, t("The mock exam didn't finish. Your answers are saved. Try again.")));
             setFinishing(false);
         }
     };
@@ -444,12 +446,12 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
                             {t("{{count}} parts have no points yet. They count as 0 in the grade.", { count: unmarked.length })}
                         </p>
                     )}
-                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                    <ActionLine end className="mt-4">
                         {index > 0 && <Button onClick={() => setIndex(i => i - 1)}>{t("Previous")}</Button>}
                         {last
                             ? <Button variant="primary" busy={finishing} onClick={finish}>{t("See my result")}</Button>
                             : <Button variant="primary" onClick={() => setIndex(i => i + 1)}>{t("Next question")}</Button>}
-                    </div>
+                    </ActionLine>
                 </Panel>
             </div>
         </div>
@@ -575,7 +577,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                         })} />
                 )}
             </Panel>
-            <div className="flex flex-wrap justify-end gap-2">
+            <ActionLine end>
                 {paper.solutionDocumentId != null && (
                     <ButtonLink href={api.documentOriginalUrl(paper.solutionDocumentId)} target="_blank" rel="noopener" >
                         {t("See the worked solution")}
@@ -583,7 +585,7 @@ function ResultScreen({ detail, reload, onDone }: { detail: MockDetail; reload: 
                 )}
                 {/* Practising the weakest topic is the way on when there is one; Done is then the quiet way out. */}
                 <Button variant={result.weakest ? 'neutral' : 'primary'} onClick={onDone}>{t("Done")}</Button>
-            </div>
+            </ActionLine>
         </div>
     );
 }
