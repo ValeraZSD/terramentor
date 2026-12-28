@@ -4275,6 +4275,7 @@
   "The app has stopped": "Ứng dụng đã dừng",
   "The app is {{pct}}% sure you know it": "Ứng dụng chắc chắn {{pct}}% rằng bạn đã nắm vững",
   "The app is not sure about this one": "Ứng dụng chưa chắc về phần này",
+  "The app is not sure about: {{parts}}": "Ứng dụng chưa chắc về: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Ứng dụng liên tục ước tính mức độ bạn nắm từng chủ đề dựa trên mọi câu trả lời của bạn. Khi đạt mức này, chủ đề được tính là đã kiểm chứng mà không cần bài kiểm tra thành thạo.",
   "The app never offers to move it. Untick it to change the date.": "Ứng dụng sẽ không bao giờ đề xuất dời ngày này. Bỏ chọn để thay đổi ngày.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Ứng dụng đã chọn mô hình này cho điểm cuối của bạn. Chọn mô hình khác trong danh sách để thay đổi.",

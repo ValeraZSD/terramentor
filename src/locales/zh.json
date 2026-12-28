@@ -4275,6 +4275,7 @@
   "The app has stopped": "应用已退出",
   "The app is {{pct}}% sure you know it": "应用有 {{pct}}% 的把握认为你掌握了",
   "The app is not sure about this one": "应用不确定是否需要这一部分",
+  "The app is not sure about: {{parts}}": "应用不确定的部分：{{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "应用会根据你的每一次作答，持续估计你对各个主题的掌握程度。估计值达到这里时，无需掌握检验，该主题即算已验证。",
   "The app never offers to move it. Untick it to change the date.": "应用不会建议更改它。取消勾选即可更改日期。",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "应用已为你的端点选择了这个模型。要更换，请从列表中选择另一个。",

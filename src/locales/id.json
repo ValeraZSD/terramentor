@@ -4275,6 +4275,7 @@
   "The app has stopped": "Aplikasi telah berhenti",
   "The app is {{pct}}% sure you know it": "Aplikasi yakin {{pct}}% Anda menguasainya",
   "The app is not sure about this one": "Aplikasi tidak yakin tentang bagian ini",
+  "The app is not sure about: {{parts}}": "Aplikasi belum yakin tentang: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Dari setiap jawaban Anda, aplikasi terus memperbarui perkiraan seberapa baik Anda menguasai tiap topik. Jika mencapai angka ini, topik terbukti tanpa uji penguasaan.",
   "The app never offers to move it. Untick it to change the date.": "Aplikasi tidak pernah menawarkan untuk menggesernya. Hapus centang untuk mengubah tanggal.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Aplikasi memilih model ini untuk titik akhir Anda. Pilih yang lain dari daftar untuk menggantinya.",

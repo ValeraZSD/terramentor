@@ -4275,6 +4275,7 @@
   "The app has stopped": "แอปหยุดทำงานแล้ว",
   "The app is {{pct}}% sure you know it": "แอปมั่นใจ {{pct}}% ว่ารู้เรื่องนี้แล้ว",
   "The app is not sure about this one": "แอปไม่แน่ใจเกี่ยวกับส่วนนี้",
+  "The app is not sure about: {{parts}}": "แอปไม่แน่ใจเกี่ยวกับ: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "แอปประเมินอย่างต่อเนื่องจากทุกคำตอบว่าคุณรู้แต่ละหัวข้อดีแค่ไหน เมื่อถึงระดับนี้ หัวข้อจะได้รับการยืนยันโดยไม่ต้องทำแบบวัดความชำนาญ",
   "The app never offers to move it. Untick it to change the date.": "แอปจะไม่เสนอย้ายรายการนี้ ยกเลิกการเลือกเพื่อเปลี่ยนวันที่",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "แอปเลือกรายการนี้ให้ปลายทางของคุณ เลือกรายการอื่นจากรายการเพื่อเปลี่ยน",

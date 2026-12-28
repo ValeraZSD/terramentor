@@ -581,7 +581,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             </div>
 
             {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
-            {question && choosing && open && covered && <PartsQuestion key={question.id} runKey={run.key} question={question} onClose={() => setChoosing(false)} />}
+            {question && <PartsQuestion key={question.id} runKey={run.key} question={question} isOpen={choosing && open && covered} onClose={() => setChoosing(false)} />}
         </div>
     ), document.body);
 }

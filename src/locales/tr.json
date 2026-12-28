@@ -4571,6 +4571,7 @@
   "The app has stopped": "Uygulama durdu",
   "The app is {{pct}}% sure you know it": "Uygulama bunu bildiğinizden %{{pct}} emin",
   "The app is not sure about this one": "Uygulama bu bölümden emin değil",
+  "The app is not sure about: {{parts}}": "Uygulamanın emin olmadığı bölümler: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "Uygulama, verdiğiniz her cevaba bakarak her konuyu ne kadar iyi bildiğinizi sürekli tahmin eder. Tahmin bu değere ulaşınca konu, ustalık kontrolü olmadan kanıtlanmış sayılır.",
   "The app never offers to move it. Untick it to change the date.": "Uygulama onu kaydırmayı hiç önermez. Tarihi değiştirmek için işareti kaldırın.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "Uygulama bunu uç noktanız için seçti. Değiştirmek için listeden başka birini seçin.",

@@ -4275,6 +4275,7 @@
   "The app has stopped": "앱이 중지되었어요",
   "The app is {{pct}}% sure you know it": "이 내용을 알고 있을 확률이 {{pct}}%예요",
   "The app is not sure about this one": "앱이 확신하지 못하는 부분이에요",
+  "The app is not sure about: {{parts}}": "앱이 확신하지 못하는 부분: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "앱은 답변할 때마다 각 주제를 얼마나 잘 아는지 계속 추정해요. 추정치가 이 값에 도달하면 숙달 점검 없이도 주제가 검증돼요.",
   "The app never offers to move it. Untick it to change the date.": "앱은 이 날짜를 옮기자고 제안하지 않아요. 날짜를 바꾸려면 체크를 해제해 주세요.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "앱이 엔드포인트에 맞춰 이것을 골랐어요. 바꾸려면 목록에서 다른 항목을 선택해 주세요.",

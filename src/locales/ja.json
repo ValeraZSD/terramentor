@@ -4275,6 +4275,7 @@
   "The app has stopped": "アプリを終了しました",
   "The app is {{pct}}% sure you know it": "あなたが理解しているとアプリは {{pct}}% 確信しています",
   "The app is not sure about this one": "アプリが迷っている部分です",
+  "The app is not sure about: {{parts}}": "アプリが迷っている部分：{{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "アプリは、あなたの解答のたびに、各トピックの理解度の推定値を更新しています。推定値がここに達すると、習熟チェックを受けなくてもトピックが証明されます。",
   "The app never offers to move it. Untick it to change the date.": "アプリがこの期日の変更を提案することはありません。変更するにはチェックを外してください。",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "アプリがこのエンドポイント用にこのモデルを選びました。変更するには一覧から別のモデルを選んでください。",

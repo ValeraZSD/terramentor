@@ -4571,6 +4571,7 @@
   "The app has stopped": "The app has stopped",
   "The app is {{pct}}% sure you know it": "The app is {{pct}}% sure you know it",
   "The app is not sure about this one": "The app is not sure about this one",
+  "The app is not sure about: {{parts}}": "The app is not sure about: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.",
   "The app never offers to move it. Untick it to change the date.": "The app never offers to move it. Untick it to change the date.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "The app picked this one for your endpoint. Choose another from the list to change it.",

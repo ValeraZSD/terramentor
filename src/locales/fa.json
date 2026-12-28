@@ -4571,6 +4571,7 @@
   "The app has stopped": "برنامه متوقف شده است",
   "The app is {{pct}}% sure you know it": "برنامه {{pct}}% مطمئن است که این را می‌دانید",
   "The app is not sure about this one": "برنامه دربارهٔ این بخش مطمئن نیست",
+  "The app is not sure about: {{parts}}": "برنامه درباره این‌ها مطمئن نیست: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "برنامه از روی هر پاسخی که می‌دهید، برآوردی جاری از میزان تسلط شما بر هر مبحث نگه می‌دارد. با رسیدن به این مقدار، مبحث بدون سنجش تسلط تأیید می‌شود.",
   "The app never offers to move it. Untick it to change the date.": "برنامه هرگز پیشنهاد جابه‌جایی آن را نمی‌دهد. برای تغییر تاریخ، علامت آن را بردارید.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "برنامه این مورد را برای نقطه پایانی شما برگزید. برای تغییر آن، مورد دیگری از فهرست انتخاب کنید.",

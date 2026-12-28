@@ -4867,6 +4867,7 @@
   "The app has stopped": "L'application est arrêtée",
   "The app is {{pct}}% sure you know it": "L'app est sûre à {{pct}} % que vous le savez",
   "The app is not sure about this one": "L'application hésite pour cette partie",
+  "The app is not sure about: {{parts}}": "L'application hésite pour : {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "À partir de chacune de vos réponses, l’application met à jour son estimation de votre maîtrise de chaque sujet. Atteindre ce niveau prouve la maîtrise du sujet sans passer de contrôle de maîtrise.",
   "The app never offers to move it. Untick it to change the date.": "L'application ne propose jamais de la déplacer. Décochez la case pour changer la date.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "L'application a choisi celui-ci pour votre point d'accès. Choisissez-en un autre dans la liste pour le changer.",

@@ -5755,6 +5755,7 @@
   "The app has stopped": "توقف التطبيق",
   "The app is {{pct}}% sure you know it": "ثقة التطبيق بمعرفتك له: {{pct}}%",
   "The app is not sure about this one": "التطبيق غير متأكد من هذا الجزء",
+  "The app is not sure about: {{parts}}": "التطبيق غير متأكد من: {{parts}}",
   "The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.": "يحتفظ التطبيق بتقدير متجدد لمدى معرفتك بكل موضوع من كل إجابة. وبلوغ هذه النسبة يثبت الموضوع دون اختبار إتقان.",
   "The app never offers to move it. Untick it to change the date.": "لا يقترح التطبيق نقله أبدا. لتغيير التاريخ، يرجى إلغاء تحديده.",
   "The app picked this one for your endpoint. Choose another from the list to change it.": "اختار التطبيق هذا لنقطة الاتصال. يمكن اختيار غيره من القائمة لتغييره.",
