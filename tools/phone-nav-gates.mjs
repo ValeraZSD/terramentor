@@ -236,7 +236,7 @@ section('The places');
 
 section('The search in the top bar');
 check('on the places it is the field, one level down (a course, a section of Settings) its icon',
-    /\{phoneField \? <PhoneSearch \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
+    /\{phoneField \? <PhoneSearch atEnd=\{!typing\} \/> : <SearchBar iconOnly bare \/>\}/.test(layout)
     && /const phoneField = isGlobalView \|\| \(view === 'settings' && !settingsSection\);/.test(layout));
 for (const wordsFit of [true, false]) {
     const p = page({ search: true, wordsFit, pointer: true });
