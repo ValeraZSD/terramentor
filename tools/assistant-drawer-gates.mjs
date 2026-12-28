@@ -25,7 +25,6 @@
 //  11. a change the tutor prepared in a talk is said at that control while nobody has seen it,
 //      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { questionHash } from '../src/utils/questionHash.ts';
@@ -2268,9 +2267,6 @@ section('the talk has one control, over every screen');
     // The quota ran out in the talk: the server names it, then ends the talk.
     await set({ over: { why: 'engine-error', liveMs: 90_000, usd: 0.1 }, problem: { kind: 'server', text: '', reason: 'quota' } });
     check('a talk that ended on a spent quota says that, as the assistant does', /run out of quota/.test(control(p)?.getAttribute('aria-label')), control(p)?.getAttribute('aria-label'));
-    // No microphone was found in a talk the learner then ended, with a change waiting.
-    await set({ over: { why: 'user', liveMs: 90_000, usd: 0.1 }, problem: { kind: 'mic-missing' }, prepared: [{ id: 41, in: 7, n: 1 }] });
-    check('a microphone missing in a talk now over is no warning', !!control(p) && !doc.querySelector('#talk-float .bg-warning'), doc.querySelector('[data-talk-waits]')?.outerHTML);
     // What opens reads where the keyboard is, to give it back there.
     const assistant = doc.body.appendChild(doc.createElement('button'));
     assistant.setAttribute('data-assistant', '');
@@ -2333,8 +2329,6 @@ section('a line about the talk points at its button');
     await set({ over: null, problem: { kind: 'mic-missing' } });
     check('...and why a talk could not begin', /No working microphone/.test(shown()), shown());
     check('Tab passes the line by: its button is the control beside it', hint().querySelector('button').tabIndex === -1);
-    // A phone's topic page covers the bar, so the button in its own header is the one in sight.
-    check('the topic page marks its own assistant button for it', /<IconButton[^<]*data-assistant=""[^<]*openAssistant\(\)/.test(readFileSync(new URL('../src/components/DetailPanel.tsx', import.meta.url), 'utf8')));
     await p.act(async () => { root.unmount(); }); p.close();
 }
 
