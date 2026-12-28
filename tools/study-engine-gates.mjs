@@ -307,8 +307,8 @@ const copies = new Map();
 {
     const there = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all());
     const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
-    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
-    const before = everything();
+    // But the line that the indexing of topics writes when it ends: the imports above asked for it, and it may end at any moment.
+    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"${t === 'activity_log' ? " WHERE detail IS NOT 'embed · from index_topics'" : ''}`).all())), before = everything();
     for (const id of [sampleId, studied.id, other.id, shelved.id]) copies.set(id, await download(id));
     check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
     check('a download changes no row', everything() === before);
