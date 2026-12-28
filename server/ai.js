@@ -3520,7 +3520,11 @@ export function finalizeWidgetHtml(raw) {
     // What a model writes from habit and the frame has its own of: a CDN
     // import map, and stylesheet or font links (the libraries bring their
     // styles, and nothing is loaded from an address).
-    text = text.replace(/<script\b[^>]*\btype\s*=\s*["']?importmap\b[\s\S]*?<\/script\s*>/gi, '').replace(/<link\b[^>]*>/gi, '');
+    // Until nothing changes: a cut can join two halves into another such tag.
+    for (let before = ''; before !== text;) {
+        before = text;
+        text = text.replace(/<script\b[^>]*\btype\s*=\s*["']?importmap\b[\s\S]*?<\/script\b[^>]*>/gi, '').replace(/<link\b[^>]*>/gi, '');
+    }
     const imports = stageImports(text);
     if (imports.unknown.length) {
         throw new Error(`the build imports ${imports.unknown.map((s) => `"${s}"`).join(', ')}, which the frame does not have. It has: ${STAGE_LIBRARIES.join(', ')}, and under three/addons/: ${THREE_ADDONS.join(', ')}. Use those, or write the part yourself.`);

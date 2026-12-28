@@ -80,7 +80,7 @@ export function stageModuleName(specifier) {
  * @param {(code: string) => string} edit
  */
 function inScripts(html, edit) {
-    return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (/** @type {string} */ _all, /** @type {string} */ open, /** @type {string} */ body, /** @type {string} */ close) => {
+    return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\b[^>]*>)/gi, (/** @type {string} */ _all, /** @type {string} */ open, /** @type {string} */ body, /** @type {string} */ close) => {
         // A shader or data kept in a script tag is not code of the page's.
         const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(open)?.[1] ?? '';
         if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) return _all;
