@@ -778,6 +778,26 @@ const compost = db.prepare("SELECT id FROM live_nodes nodes WHERE project_id = ?
 ok('a topic nobody studied is deleted by an outline change, its page record or not',
     (await api('assistant/outline/preview', { projectId: course, ops: [{ op: 'remove', node: compost }] })).steps?.[0]?.op === 'remove');
 
+// Two chapters of a left-out part, the one between them still out. Another device has no record of the change.
+leaves = ['Part II '];
+const chapters = [['Seeds', 6], ['Cuttings', 7], ['Grafting', 8]].map(([title, page]) => ({ title, page }));
+await made('Only the soil and the harvest, nothing else.', 'Garden', makePdf({ title: 'Three', pages: BOOK_PAGES, outline: BOOK_OUTLINE.map(p => (p.title.startsWith('Part II ') ? { ...p, children: chapters } : p)) }));
+leaves = null;
+const third = r.row.id;
+got = await api(`projects/${third}/parts`);
+const pick = async (picked) => api(`projects/${third}/parts/apply`, { picked, stamp: (await api(`projects/${third}/parts/preview`, { picked })).stamp });
+await pick([...got.picked, ...unitsOf(got, 'Seeds'), ...unitsOf(got, 'Grafting')]);
+db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'My own phase', 9)").run(third);
+db.exec("DELETE FROM assistant_edits WHERE kind = 'parts'");
+await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: third }) })).text();
+const sizeOf = (title) => db.prepare('SELECT (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id) FROM live_nodes n WHERE n.project_id = ? AND n.title = ?').pluck().get(third, title);
+ok('two chapters of a left-out part are both written, under a phase named after it', sizeOf('Part II Sowing') === 2 && sizeOf('Seeds') > 0 && sizeOf('Grafting') > 0, JSON.stringify(['Part II Sowing', 'Seeds', 'Grafting'].map(sizeOf)));
+ok('...and a phase the learner made stays empty, on a device with no record of the change too', sizeOf('My own phase') === 0);
+got = await api(`projects/${third}/parts`);
+await pick(got.picked.filter(u => !unitsOf(got, 'Seeds').includes(u)));
+got = await api(`projects/${third}/parts`);
+ok('...and one of the two is taken out alone', sizeOf('Seeds') === undefined && sizeOf('Part II Sowing') === 1 && !holds(got, 'Seeds') && holds(got, 'Grafting'), JSON.stringify(got.picked));
+
 // A course written in one call has no phases: its topics come from one call too.
 const short = await import(`${B}shortCourses.js`);
 s = await dropFiles([['kitchen-garden.pdf', BOOK, 'application/pdf']]);

@@ -425,8 +425,6 @@ function addOutline(c, write) {
     const parts = new Map(); // node id → the § numbers the continuation writes it from
     const roots = c.live.filter(n => n.parent_id == null).sort((a, b) => a.position - b.position);
     const taught = [...roots]; // before this change
-    /** @type {Map<number, CNode>} */
-    const phaseOf = new Map(); // a part of a file → the phase that teaches it
     // The outermost part around this one that is no wrapper and that no two phases share.
     const topOf = (/** @type {NonNullable<ReturnType<typeof c.src.byId.get>>} */ part) => {
         const outer = wrappers(c.src, part.doc);
@@ -437,11 +435,19 @@ function addOutline(c, write) {
         };
         return around.find(s => !shared(s.id)) ?? part;
     };
+    const partOf = (/** @type {number} */ id) => /** @type {NonNullable<ReturnType<typeof c.src.byId.get>>} */ (c.src.byId.get(id));
     for (const id of write) {
         const leaves = c.under(id);
-        const part = /** @type {NonNullable<ReturnType<typeof c.src.byId.get>>} */ (c.src.byId.get(id));
+        const part = partOf(id);
         const top = topOf(part);
-        let phase = phaseOf.get(top.id) ?? roots.find(p => c.under(top.id).some(x => c.citedBy(p).has(x)));
+        let phase = roots.find(p => c.under(top.id).some(x => c.citedBy(p).has(x)));
+        // Chapters of one part no phase teaches share a phase named after it, a section each.
+        const together = phase ? [] : write.filter(w => topOf(partOf(w)).id === top.id);
+        if (together.length > 1) {
+            phase = insertNode(c, { parentId: null, siblings: roots, leaves: together.flatMap(c.under), title: unnumbered(top.title), provenance });
+            addSources(c, phase.id, together);
+            created.push(phase.id);
+        }
         if (!phase) {
             phase = insertNode(c, { parentId: null, siblings: roots, leaves, title: unnumbered(part.title), provenance });
             addSources(c, phase.id, [id]);
@@ -458,7 +464,6 @@ function addOutline(c, write) {
             parts.set(phase.id, [...phase.cites]);
             created.push(section.id);
         }
-        phaseOf.set(top.id, phase);
     }
     return { created, parts };
 }

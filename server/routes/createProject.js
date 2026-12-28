@@ -1164,8 +1164,12 @@ function readOutline(projectId) {
     const added = new Set(db.prepare(partsAddedSql).pluck().all(projectId));
     const parentOf = new Map(rows.map(r => [r.id, r.parent_id]));
     const isAdded = (id) => { for (let at = id; at != null; at = parentOf.get(at)) if (added.has(at)) return true; return false; };
+    // What the learner made carries no `generated_by`. A course from before
+    // `creation_finished` may hold levels a run wrote without one.
+    const marked = db.prepare('SELECT creation_finished FROM live_projects projects WHERE id = ?').pluck().get(projectId) != null;
+    const own = new Set(rows.filter(r => marked && r.generated_by == null).map(r => r.id));
     /** A phase or section still to be filled. */
-    const unwritten = (r) => !kids(r.id).length && (!added.size || isAdded(r.id));
+    const unwritten = (r) => !kids(r.id).length && !own.has(r.id) && (!added.size || isAdded(r.id));
     return { kids, phases, topics, unwritten };
 }
 
