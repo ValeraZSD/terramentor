@@ -155,57 +155,37 @@ ok('the html lang attribute follows the language', /documentElement\.lang = /.te
     const appCodes = [...i18nSrc.matchAll(/\{ code: '([a-zA-Z-]+)', name:/g)].map((m) => m[1]);
     check('the language boot knows the same languages as LANGUAGES', bootCodes, appCodes);
     ok('the language boot reads the cache the app writes', boot.includes(`'${(i18nSrc.match(/LANGUAGE_STORAGE_KEY = '([^']+)'/) || [])[1]}'`));
-    // Run it the way a browser does, against a fake page, for the cases that
-    // decide the lang. Each answer is the one `detectLanguage` gives for the
-    // same cache and navigator (`navigator.languages || [navigator.language]`).
+    // Run it the way a browser does, against a fake page. Each answer is the one `detectLanguage`
+    // gives for the same cache and navigator (`navigator.languages || [navigator.language]`).
     const run = (navigator, cached = null) => {
         const documentElement = { lang: 'en' };
-        const store = cached === 'throws'
-            ? { getItem: () => { throw new Error('private mode'); } }
-            : { getItem: (k) => (k === 'terramentor-lang' ? cached : null) };
-        new Function('document', 'navigator', 'localStorage', boot)({ documentElement }, navigator, store);
-        return documentElement.lang;
-    };
-    check('a Russian browser with nothing cached states ru', run({ languages: ['ru-RU', 'en-US'] }), 'ru');
-    check('a language the app lacks is skipped for the next one', run({ languages: ['sw', 'pt_BR'] }), 'pt');
-    check('tags are read case-blind', run({ languages: ['DE-AT'] }), 'de');
-    check('none it has is English', run({ languages: ['sw', 'km'] }), 'en');
-    const runDir = (navigator) => {
-        const documentElement = { lang: 'en' };
-        new Function('document', 'navigator', 'localStorage', boot)({ documentElement }, navigator, { getItem: () => null });
+        const getItem = (k) => { if (cached === 'throws') throw new Error('private mode'); return k === 'terramentor-lang' ? cached : null; };
+        new Function('document', 'navigator', 'localStorage', boot)({ documentElement }, navigator, { getItem });
         return `${documentElement.lang} ${documentElement.dir}`;
     };
-    check('a Persian browser states fa, right to left', runDir({ languages: ['fa-IR'] }), 'fa rtl');
-    check('...an Arabic one ar, right to left', runDir({ languages: ['ar-EG'] }), 'ar rtl');
-    check('...a Thai one th, left to right', runDir({ languages: ['th-TH'] }), 'th ltr');
-    check('...a Hebrew one he, right to left', runDir({ languages: ['he-IL'] }), 'he rtl');
-    check('...and the old Hebrew code iw reads he', runDir({ languages: ['iw'] }), 'he rtl');
-    // Chinese has a file per script: the script in a tag decides, else the
-    // region (Taiwan, Hong Kong and Macau write Traditional characters).
-    check('Taiwan reads Traditional Chinese', run({ languages: ['zh-TW', 'en'] }), 'zh-Hant');
-    check('...and Hong Kong', run({ languages: ['zh-HK'] }), 'zh-Hant');
-    check('...and a tag naming the script, whatever the region', run({ languages: ['zh-Hant-CN'] }), 'zh-Hant');
-    check('a Simplified script tag in Taiwan reads Simplified', run({ languages: ['zh-Hans-TW'] }), 'zh');
-    check('a private part of a tag names no script and no region', [run({ languages: ['zh-Hans-x-hant'] }), run({ languages: ['zh-CN-x-tw'] })].join(','), 'zh,zh');
-    check('mainland and plain Chinese read Simplified', [run({ languages: ['zh-CN'] }), run({ languages: ['zh'] })].join(','), 'zh,zh');
-    check('a cached zh-Hant is kept', run({ languages: ['en'] }, 'zh-Hant'), 'zh-Hant');
-    {
-        // The boot repeats server/interfaceCode.js (it runs before any module): the same file for every tag.
-        const { interfaceCodeOf } = await import('../server/interfaceCode.js');
-        const tags = ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-CN', 'zh-Hans-TW', 'zh-CN', 'zh-SG', 'zh', 'zh-Hans-x-hant', 'zh-CN-x-tw', 'zh-TW-u-co-stroke', 'iw-IL', 'he', 'pt_BR', 'DE-AT'];
-        const differ = tags.filter((t) => { const want = interfaceCodeOf(t); return run({ languages: [t] }) !== (bootCodes.includes(want) ? want : 'en'); });
-        check('the boot maps a browser tag to a file as server/interfaceCode.js does', differ.join(', '), '');
-    }
+    // The boot repeats server/interfaceCode.js (it runs before any module), so both must give the file named here.
+    // Chinese has a file per script: the script in a tag decides, else the region; a private part (-x-) names neither.
+    const { interfaceCodeOf } = await import('../server/interfaceCode.js');
+    const TAGS = {
+        'ru-RU': 'ru ltr', 'DE-AT': 'de ltr', pt_BR: 'pt ltr', 'th-TH': 'th ltr', 'fa-IR': 'fa rtl', 'ar-EG': 'ar rtl', 'he-IL': 'he rtl', 'iw-IL': 'he rtl', iw: 'he rtl',
+        'zh-TW': 'zh-Hant ltr', 'zh-HK': 'zh-Hant ltr', 'zh-MO': 'zh-Hant ltr', 'zh-Hant': 'zh-Hant ltr', 'zh-Hant-CN': 'zh-Hant ltr', 'zh-TW-u-co-stroke': 'zh-Hant ltr',
+        zh: 'zh ltr', 'zh-CN': 'zh ltr', 'zh-SG': 'zh ltr', 'zh-Hans-TW': 'zh ltr', 'zh-Hans-x-hant': 'zh ltr', 'zh-CN-x-tw': 'zh ltr',
+    };
+    check('a browser tag gives its language file and direction, in the boot as in server/interfaceCode.js',
+        Object.entries(TAGS).filter(([tag, want]) => run({ languages: [tag] }) !== want || interfaceCodeOf(tag) !== want.split(' ')[0]).map(([tag]) => tag), []);
+    check('a language the app lacks is skipped for the next one', run({ languages: ['sw', 'pt_BR'] }), 'pt ltr');
+    check('none it has is English', run({ languages: ['sw', 'km'] }), 'en ltr');
+    check('a cached zh-Hant is kept', run({ languages: ['en'] }, 'zh-Hant'), 'zh-Hant ltr');
     const RTL_SET = (i18nSrc.match(/const RTL = new Set\((\[[^\]]*\])\)/) || [, '[]'])[1];
     const bootRtl = (boot.match(/var RTL = (\[[^\]]*\])/) || [, '[]'])[1];
     const shippedRtl = (list) => JSON.parse(list.replace(/'/g, '"')).filter((c) => appCodes.includes(c)).sort().join(',');
     check('the boot lays out right to left the same shipped languages as the app', shippedRtl(bootRtl), shippedRtl(RTL_SET));
-    check('the language this device showed last wins over the browser', run({ languages: ['ru'] }, 'nl'), 'nl');
-    check('a cached auto follows the browser', run({ languages: ['fr'] }, 'auto'), 'fr');
-    check('a cached code the app does not have is ignored', run({ languages: ['de'] }, 'xx'), 'de');
-    check('storage that throws falls back to the browser', run({ languages: ['it'] }, 'throws'), 'it');
-    check('navigator.language when there is no languages list', run({ language: 'uk-UA' }), 'uk');
-    check('an empty languages list is English, as in the app', run({ languages: [], language: 'uk-UA' }), 'en');
+    check('the language this device showed last wins over the browser', run({ languages: ['ru'] }, 'nl'), 'nl ltr');
+    check('a cached auto follows the browser', run({ languages: ['fr'] }, 'auto'), 'fr ltr');
+    check('a cached code the app does not have is ignored', run({ languages: ['de'] }, 'xx'), 'de ltr');
+    check('storage that throws falls back to the browser', run({ languages: ['it'] }, 'throws'), 'it ltr');
+    check('navigator.language when there is no languages list', run({ language: 'uk-UA' }), 'uk ltr');
+    check('an empty languages list is English, as in the app', run({ languages: [], language: 'uk-UA' }), 'en ltr');
 }
 // `import.meta.glob` is replaced at build time only where it is CALLED; a
 // `typeof import.meta.glob` guard survives into the bundle and is false there,

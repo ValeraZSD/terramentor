@@ -227,13 +227,9 @@ const SAME_SINCE_PLURAL_SWEEP = {
 };
 for (const [loc, list] of Object.entries(SAME_SINCE_PLURAL_SWEEP)) SAME_BY_DESIGN[loc] = [...(SAME_BY_DESIGN[loc] || []), ...list];
 
-/** Words that are the same after 1 and after 3 in that language, so a flat
- *  pair whose translation counts one of them is the language, not a lapse. Only
- *  right after the number: "listade dokument {{count}} gång" counts "gång".
- *  Swedish neuters ending in a consonant take no plural ending (ett kort, tre
- *  kort); Czech "sekce", "konverzace" and the -ní neuters (opakování, hlášení,
- *  vydání) read the same in the singular and the plural, as do "starší", the
- *  multiplier "×" and the adverb "-krát" ("3krát"). */
+/** Words that are the same after 1 and after 3 in that language: Swedish neuters ending in a consonant (ett kort,
+ *  tre kort); Czech "sekce", "konverzace", the -ní neuters, "starší", "×" and "-krát" ("3krát"). Only right after
+ *  the number: "listade dokument {{count}} gång" counts "gång". */
 const SAME_WORD = {
     sv: /\}\}\s(kort|flashkort|ord|svar|poäng|avsnitt|dokument|tecken|år|objekt|försök|kapitel|resultat)(?!\p{L})/u,
     cs: /\}\}\s(sekce|konverzace|opakování|hlášení|vydání|starší)(?!\p{L})|\}\}(krát|×)/u,
