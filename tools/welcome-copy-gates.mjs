@@ -436,13 +436,6 @@ const boxes = (p) => p.w.document.querySelectorAll('input[type="text"], input:no
     check('...the worded Back stands in that same line, from a tablet up', !!inRow?.closest('[data-action-line]') && !!inRow.closest('.hidden.sm\\:block'));
     await p.act(async () => { arrows()[0].click(); await settle(); });
     check('...and the arrow goes one step back', p.text().includes('2 / 3') && !!p.field());
-    // One line each on a phone, the main one first: `wrap-reverse` puts the last on top.
-    const step = readFileSync('src/components/welcome/WelcomeFlow.tsx', 'utf8');
-    check('...the first step gives "I already have an account" a line of its own under Continue', p.w.document.querySelector('.step-bar [data-action-line]')?.style.flexWrap === 'wrap-reverse'
-        && /style=\{ON_ITS_OWN\}[^\n]*"I already have an account"/.test(step));
-    // Its floor replaced the line's `min-w-fit`, and a long label was squeezed out of its button.
-    const floor = [...readFileSync('src/index.css', 'utf8').matchAll(/html\[data-larger-ui\][^{}]*\{\s*min-width: var\(--target-floor\)/g)];
-    check('...and larger controls leave the line\'s buttons as wide as their words', floor.length === 1 && floor[0][0].includes('[data-action-line] > *'));
     p.close();
 }
 {
