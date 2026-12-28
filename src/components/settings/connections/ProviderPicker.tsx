@@ -30,8 +30,8 @@ function Group({ group, providers, wide, onChoose }: { group: ProviderGroup; pro
     return (
         <section className={place && cx('grid grid-rows-subgrid', place.place)}>
             <div className={cx('mb-1.5', place?.head)}>
-                <h3 id={titleId} className={cx('px-1 text-sm font-medium text-secondary', group.hint && 'mb-0.5')}>{t(group.title)}</h3>
-                {group.hint && <p className="px-1 text-sm text-muted">{t(group.hint)}</p>}
+                <h3 id={titleId} className={cx('text-sm font-medium text-secondary', group.hint && 'mb-0.5')}>{t(group.title)}</h3>
+                {group.hint && <p className="text-sm text-muted">{t(group.hint)}</p>}
             </div>
             {/* role="list": Safari drops a styled list's semantics without it. */}
             <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-hairline overflow-hidden rounded-xl border border-line bg-surface', place?.list)}>

@@ -600,7 +600,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         {/* Where the server sets the model there is nothing to
                             head: the panel's one line stands alone. */}
                         {!modelFixed && (
-                            <div className="mb-stack px-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <div className="mb-stack flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                                 <h2 className="text-help font-semibold text-secondary">{tr("Connections")}</h2>
                                 <span id="ai-connection-state" role="status">{connectionState}</span>
                             </div>

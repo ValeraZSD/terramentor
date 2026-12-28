@@ -532,7 +532,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                             {/* No update button here (a mark on Settings), but
                                 its progress, spoken note and after-update note. */}
                             <UpdateControl noButton />
-                            {phoneField ? <PhoneSearch /> : <SearchBar iconOnly bare />}
+                            {phoneField ? <PhoneSearch atEnd={!typing} /> : <SearchBar iconOnly bare />}
                             {/* The bar with the assistant's place makes room for the keyboard. */}
                             {typing && <TalkWay />}
                         </div>

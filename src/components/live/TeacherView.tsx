@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppWindow, CircleStop, Loader2, LockKeyhole, Mic, MicOff, Pause, Play, RefreshCw, ScreenShare, Settings as SettingsIcon } from 'lucide-react';
+import ActionLine from '../ui/ActionLine';
 import { Button, IconButton } from '../ui/Button';
 import Radio from '../ui/Radio';
 import { SegmentedControl } from '../ui/SegmentedControl';
@@ -206,7 +207,7 @@ function StartPanel({ live }: { live: Live }) {
                 {problem && (
                     <p role="alert" className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">{problem}</p>
                 )}
-                {actions && <div className="mt-6 flex flex-wrap justify-end gap-2">{actions}</div>}
+                {actions && <ActionLine end className="mt-6">{actions}</ActionLine>}
                 {(live.phase === 'ready' || live.phase === 'starting') && (
                     <div className="mt-6 space-y-2 text-sm text-slate-600 dark:text-slate-400">
                         <p>
@@ -453,9 +454,9 @@ function WindowStage({ live }: { live: Live }) {
                         <p className="mt-1 mb-4 text-sm text-slate-700 dark:text-slate-300">{t("The session is paused. Pick another window to go on.")}</p>
                         <WindowPicker live={live} />
                         {problem && <p role="alert" className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">{problem}</p>}
-                        <div className="mt-4 flex justify-end">
+                        <ActionLine end className="mt-4">
                             <Button variant="primary" icon={<Play className="w-4 h-4 fill-current" aria-hidden="true" />} disabled={!live.chosen} busy={live.switching} onClick={() => void live.chooseWindow()}>{t("Go on with this window")}</Button>
-                        </div>
+                        </ActionLine>
                     </div>
                 ) : (
                     <div className="flex items-start gap-3 p-4">

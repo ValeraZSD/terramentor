@@ -103,7 +103,7 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
     const shown = items ? (all ? items : items.slice(0, FIRST)) : [];
     return (
         <section id={settingTargetId('recently-deleted')}>
-            <div className="mb-2 px-1">
+            <div className="mb-2">
                 <SettingNote>
                     {tr("What you delete stays here, with everything in it, until you empty this list.")}
                 </SettingNote>

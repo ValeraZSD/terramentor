@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { api } from '../api';
 import { X, Compass, Check, ChevronRight, AlertTriangle, Info, Loader2 } from 'lucide-react';
+import ActionLine from './ui/ActionLine';
 import { Button, IconButton } from './ui/Button';
 import { TextArea } from './ui/Field';
 import ProgressBar from './ui/ProgressBar';
@@ -464,11 +465,11 @@ export default function PlacementModal({ isOpen, onClose, projectId, projectName
                                         </p>
                                     )}
                                     {!verdict && !questionReport && (
-                                        <div className="flex justify-end">
+                                        <ActionLine end>
                                             <Button variant="primary" onClick={() => submit(draft)} disabled={!draft.trim()} busy={busy}>
                                                 {busy ? t("Checking…") : unmarked ? t("Try again") : t("Answer")}
                                             </Button>
-                                        </div>
+                                        </ActionLine>
                                     )}
                                 </div>
                             )}
