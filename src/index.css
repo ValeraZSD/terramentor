@@ -1969,6 +1969,31 @@ body > div[id^="dvisual-mermaid-"] {
      on: read, never competing with a curve. */
   opacity: 0.55;
 }
+/* An axis's name, outside the plot (renderPlot.ts). */
+.vb-plot-axis-name {
+  max-width: 100%;
+  margin: 0 auto;
+  padding-inline: var(--vb-plot-left, 40px) 20px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--vb-muted);
+}
+.vb-plot-axis-name.is-x {
+  margin-top: -2px;
+  text-align: right;
+}
+.vb-plot-axis-name.is-y {
+  margin-bottom: -10px;
+  text-align: left;
+}
+/* The library draws a curve one pixel wide, as a row of short upright strokes:
+   round ends thicken them evenly, on a slope and on the flat alike. */
+.visual-block-stage .function-plot .graph path.line {
+  stroke-width: 2.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .visual-block-stage .function-plot .origin {
   stroke: var(--vb-muted);
   opacity: 0.6;

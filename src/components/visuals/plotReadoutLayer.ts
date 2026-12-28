@@ -21,7 +21,7 @@ import type { VisualPalette } from './palette';
 import type { PlotEvaluator } from './plotDomain';
 import type { KeyPointChart } from './plotKeyPointLayer';
 import PlotReadoutPanel, { NO_MARKS, type ReadoutController, type ReadoutField, type ReadoutMarks } from './PlotReadoutPanel';
-import { keyCurves } from './plotReadouts';
+import { keyCurves, keyPoints } from './plotReadouts';
 import { dragValue } from './plotReadoutSteps';
 import { plotMoved, resetPlotView, type GestureChart } from './plotGestures';
 import { SCREEN_ONLY_ATTR } from './svgFrames';
@@ -488,7 +488,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     footer.style.margin = '0 auto';
     el.appendChild(footer);
     const root = createRoot(footer);
-    flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, evaluate, controller })));
+    flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, points: keyPoints(data), evaluate, controller })));
 
     // A redraw is made off the page, where a word has no width to place it by.
     const wordsFrame = requestAnimationFrame(() => { if (grips.isConnected) drawMarks(); });

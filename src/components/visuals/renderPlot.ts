@@ -4,6 +4,7 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
+import { authorColour } from './palette';
 import { labelledTicks, tickGaps, tickText } from './axisLabels';
 import { num } from '../../utils/numberFormat';
 import { BASE_ROOT_PX, readRootFontSize } from '../../hooks/useRootFontSize';
@@ -29,8 +30,10 @@ const MIN_TICK_GAP_Y_PX = 15;
 const MIN_TICK_GAP_X_PX = 26;
 /** Room for a label left of the y axis: function-plot's margin of 40, less its 3 to the axis and one to the edge. */
 const Y_LABEL_PX = 36;
-/** The type d3 writes tick labels in, at the interface's own text size. */
+/** The type d3 writes tick labels in; every measure here is for it. */
 const TICK_FONT_PX = 10;
+/** …and how much larger the app writes them: 12px, the smallest type read with ease on a phone. */
+const TICK_SCALE = 1.2;
 /** Room added right of the plot for each step of larger text: the last number stands centred on the edge. */
 const RIGHT_PX = 20;
 /** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
@@ -133,8 +136,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // Curve colours. function-plot falls back to a d3 categorical scheme picked
     // for white paper; the app's own series ramp is validated against whichever
-    // theme is live (palette.ts), and a colour the spec set explicitly is left
-    // alone — a model that named a colour was making a point with it. ONE curve
+    // theme is live (palette.ts), and a colour the spec names keeps its hue, in
+    // this theme's step of it: it was making a point. ONE curve
     // is the learner's accent, exactly as a single-series chart is (renderVega):
     // a lone function has nothing to be told apart from, and a fixed blue on an
     // accent-coloured page reads as a colour the app forgot to theme. Two or
@@ -145,6 +148,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         const entry = data[i] as Record<string, unknown>;
         if (entry && typeof entry === 'object' && !entry.color) {
             entry.color = single ? ctx.palette.accent : ctx.palette.series[i % ctx.palette.series.length];
+        } else if (entry && typeof entry === 'object' && typeof entry.color === 'string') {
+            entry.color = authorColour(entry.color, ctx.palette);
         }
         // function-plot draws a scatter point with a radius of ONE pixel — four
         // measured points were four specks nobody could find on the grid.
@@ -153,7 +158,24 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         }
     }
 
+    // function-plot writes an axis name inside the plot, the vertical one on its
+    // side along the axis, where the curves run through it. They stand outside
+    // instead, flat: y above its axis, x under the right end of its own.
+    const axisName = (key: 'xAxis' | 'yAxis') => {
+        const axis = options[key] as Record<string, unknown> | undefined;
+        const name = axis && typeof axis === 'object' && typeof axis.label === 'string' ? axis.label.trim() : '';
+        if (!name) return null;
+        options[key] = { ...axis, label: undefined };
+        const line = document.createElement('div');
+        line.className = `vb-plot-axis-name is-${key[0]}`;
+        line.style.width = `${width}px`;
+        line.textContent = name;
+        return line;
+    };
+    const xName = ctx.thumbnail ? null : axisName('xAxis'), yName = ctx.thumbnail ? null : axisName('yAxis');
+
     appendCaption(el, title);
+    if (yName) el.appendChild(yName);
     const stage = document.createElement('div');
     stage.style.width = `${width}px`;
     stage.style.maxWidth = '100%';
@@ -162,6 +184,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // stage is a left-to-right island and its arrow keys follow the axis.
     stage.dir = 'ltr';
     el.appendChild(stage);
+    if (xName) el.appendChild(xName);
 
     // A y range the spec did not give is fitted to the curves (plotDomain.ts):
     // function-plot's own default is x's span about zero, which drew 1 ± x on
@@ -171,9 +194,9 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // Larger interface text writes larger numbers on the axes, never smaller
     // than d3's own, and the margins that hold them grow by as much.
     // A polar graph has no axis numbers and no margins.
-    const larger = options.coordinateSystem === 'polar' ? 1 : Math.max(1, readRootFontSize() / BASE_ROOT_PX);
+    const larger = options.coordinateSystem === 'polar' ? 1 : TICK_SCALE * Math.max(1, readRootFontSize() / BASE_ROOT_PX);
     const addLeft = Math.round(Y_LABEL_PX * (larger - 1)), addRight = Math.round(RIGHT_PX * (larger - 1));
-    stage.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
+    for (const part of [stage, xName, yName]) part?.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
     const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
     const fitted = fitYDomain(options, (d, prop, vars) => EvalBuiltIn(d, prop, vars), aspect);
     if (fitted) {
@@ -185,6 +208,12 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // Which curves were left to function-plot's default graph type. It fills
     // those in on the datum during the first draw, so this is read before.
     const defaulted = data.map(d => !!d && typeof d === 'object' && !('graphType' in (d as object)));
+
+    // Its two samples a pixel leave small steps on a steep curve drawn thick.
+    data.forEach((d, i) => {
+        const e = d as Record<string, unknown>;
+        if (defaulted[i] && typeof e.fn === 'string' && !e.nSamples) e.nSamples = 4 * (width - 60 - addLeft - addRight);
+    });
 
     // function-plot throws synchronously on unparseable expressions — exactly
     // what we want; the shell catches it and shows the source.
@@ -283,6 +312,9 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         const edge = width - addLeft - 40 - 1;
         const past = xLabels.map(({ at, text }) => Math.max(0, at + wide(text?.textContent ?? '') / 2 - edge) || 0);
         const pushed = Math.max(0, ...past);
+        // function-plot leaves 20px under the plot: the largest text stands closer to its axis there.
+        const drop = Math.min(3, 20 - TICK_FONT_PX * larger * 0.97);
+        xLabels.forEach(({ text }) => text?.setAttribute('y', String(drop)));
         xLabels.forEach(({ text }, i) => { if (past[i]) text?.setAttribute('dx', String(-past[i])); else text?.removeAttribute('dx'); });
         thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
         thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger, wide, pushed && pushed + 4);
@@ -313,6 +345,19 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
         return e && typeof e.fn === 'string' && (e.fnType === undefined || e.fnType === 'linear')
             ? [{ index, label: e.fn }] : [];
     }));
+
+    // function-plot marks each stretch of a curve that is outside the window with
+    // a dot just above the top edge, and a thick round line shows those as a
+    // flat line along it: a demand curve that "levels off" at the ceiling.
+    const dropOutside = () => {
+        for (const path of stage.querySelectorAll('path.line')) {
+            const d = path.getAttribute('d') ?? '';
+            const inside = d.replace(/ M \S+ -([\d.]+) v \1(?= M|$)/g, '');
+            if (inside !== d) path.setAttribute('d', inside);
+        }
+    };
+    dropOutside();
+    chart.on('after:draw', dropOutside);
 
     // Where the curves meet, cross an axis or turn, named on hover, tap or
     // the arrow keys (plotKeyPointLayer.ts), and under the graph its key with

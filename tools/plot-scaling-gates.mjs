@@ -43,7 +43,7 @@ const { planLogScales, applyLogScales } = await load('vegaScales');
 const { functionPlotParts } = await load('functionPlotModule');
 const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
-const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, shortValue, tooLarge } = await load('plotReadouts');
+const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, keyPoints, shortOf, shortValue, tooLarge } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
 const { labelledTicks, tickGaps, tickText } = await load('axisLabels');
 const { isQuestionSurface } = await load('registry');
@@ -162,6 +162,8 @@ section('plot sanitizer — the words function-plot does not know');
     check('nested arguments with their own commas', rewritePow('0.002*pow(max(x,1), 0.5)') === '0.002*((max(x,1))^(0.5))', rewritePow('0.002*pow(max(x,1), 0.5)'));
     check('two in one expression', rewritePow('pow(x,2)+pow(x,3)') === '((x)^(2))+((x)^(3))');
     check('an unclosed pow is left for the repair loop', rewritePow('pow(x,2') === 'pow(x,2');
+    const timed = normalizePlotOptions({ data: [{ fn: 'exp(-t)*sin(2*t)' }, { fnType: 'parametric', x: 'cos(t)', y: 'sin(t)' }] }).data;
+    check('a curve written in t is drawn over x, and a parametric one keeps its t', timed[0].fn === 'exp(-x)*sin(2*x)' && timed[1].x === 'cos(t)');
     const o = normalizePlotOptions({ data: [{ fn: 'x', min: 0, max: 0.2 }], xAxis: { domain: [0, 1], title: 'Strain' } });
     check('an axis "title" becomes the "label" function-plot draws', o.xAxis.label === 'Strain' && !('title' in o.xAxis));
     check('a piece\'s min/max becomes its "range"', JSON.stringify(o.data[0].range) === '[0,0.2]' && !('min' in o.data[0]));
@@ -429,6 +431,8 @@ section('plot — the key writes each curve as a textbook prints it');
     check('…with the name the spec gave (legend, label), trimmed, and none for an empty one',
         keyed[0].name === 'Quadratic' && keyed[1].name === 'Line' && keyed[2].name === null);
     check('…in the colour the curve is drawn in', keyed[0].color === '#111');
+    const marked = keyPoints([{ fn: 'x', name: 'Line' }, { points: [[1, 2]], fnType: 'points', name: ' Peak ', color: '#222' }, { points: [[1, 2]], fnType: 'points' }, null]);
+    check('a marked point the spec named is in the key, an unnamed one is not', JSON.stringify(marked) === '[{"index":1,"color":"#222","name":"Peak"}]', JSON.stringify(marked));
 }
 
 section('plot — a typed number is answered on every curve');
