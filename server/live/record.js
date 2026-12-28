@@ -15,7 +15,7 @@
 // file is (`secretsFileFor` in ../paths.js): a library moved with its folder keeps its records.
 // Each entry has `t`, milliseconds since the session started, and a `kind`:
 // `you` / `teacher` (words; the engine's transcript pieces joined into lines),
-// `picture` (`n`), `mark` (`mark`), `clear` (`id`), `note` (`text`), `look`
+// `picture` (`n`), `mark` (`mark`, whose place is on the picture before it), `clear` (`id`), `note` (`text`), `look`
 // (`box`), `missed` (`what`: a thing the teacher wanted to mark that was not found), `cut` (the
 // learner spoke over the reply before it), `usage` (`usage`, the engine's token counts of one turn),
 // `state` (`state`, `why`, `level`).
@@ -65,6 +65,14 @@ export function createRecorder() {
             const last = entries.findLast(x => x.kind !== 'usage');
             if ((e.kind === 'you' || e.kind === 'teacher') && last?.kind === e.kind) {
                 last.text = String(last.text) + String(e.text ?? '');
+                return;
+            }
+            if (e.kind === 'mark') {
+                // The window may have changed since the reply began: the picture the mark was placed on goes before it.
+                const { jpeg, ...mark } = e;
+                const prev = pictures.at(-1);
+                if (jpeg && !(prev && (prev === jpeg || prev.equals(jpeg)))) this.add({ t: e.t, kind: 'picture', jpeg });
+                if (entries.length < MAX_ENTRIES) entries.push(mark);
                 return;
             }
             if (e.kind === 'turn') { entries.push({ t: e.t, kind: 'turn' }); return; }

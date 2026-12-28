@@ -326,8 +326,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // Told to the model, never shown to the learner, so English.
         const refuse = (/** @type {string} */ why) => answer({ error: why }, 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
-        /** Draws a mark where the learner sees it and tells the teacher what landed. `on`: the number of the picture its place is on. */
-        const drawMark = async (/** @type {import('./tools.js').Mark} */ m, { on = sentNum, guessed = false, found = false } = {}) => {
+        /** Draws a mark where the learner sees it and tells the teacher what landed. `picture`, `on`: the one its place is on, and its number. */
+        const drawMark = async (/** @type {import('./tools.js').Mark} */ m, { on = sentNum, picture = lastSent, guessed = false, found = false } = {}) => {
             // Nor one with a place of its own, which nothing was looked for.
             if (held) return refuse(HELD_WHY);
             const mark = { ...m, id: `m${++markCount}` };
@@ -342,7 +342,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
                 send({ type: 'mark', mark });
             }
-            record({ kind: 'mark', mark });
+            record({ kind: 'mark', mark, jpeg: picture });
             help.marks++;
             // A mark goes with words already being said; a sketch took its time, so the teacher may speak of it now.
             answer({ shown: describeMark(mark, { on: surface ? 'window' : 'copy', element: drawn.element, guessed }), id: mark.id }, m.kind === 'sketch' ? 'WHEN_IDLE' : 'SILENT');
@@ -356,12 +356,13 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (call.kind === 'mark') {
             /** @type {import('./tools.js').Mark | null} */
             let placed = null;
-            let guessed = false, on = sentNum;
+            let guessed = false, on = sentNum, picture = lastSent;
             if (call.find.length && finder) {
                 if (lastFrame) {
-                    const picture = lastFrame, things = call.find;
+                    const seen = lastFrame, things = call.find;
+                    picture = seen;
                     on = lastFrameNum;
-                    const got = await seek(callId, refuse, (f, signal) => f.find(picture, things, signal));
+                    const got = await seek(callId, refuse, (f, signal) => f.find(seen, things, signal));
                     if (!got) return;
                     if (got.done) {
                         const missing = things.filter((_, i) => !got.done.boxes[i]).map(t => t.what);
@@ -375,7 +376,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             }
             if (!placed) { placed = call.mark; guessed = call.find.length > 0; }
             if (!hasPlace(placed)) return refuse('not shown: it could not be looked for just now. Say in words where it is, or try once more');
-            return drawMark(placed, { on, guessed, found: !guessed && call.find.length > 0 });
+            return drawMark(placed, { on, picture, guessed, found: !guessed && call.find.length > 0 });
         }
         if (call.kind === 'sketch') {
             if (!finder) return refuse('not drawn: sketching is not available in this session');
@@ -384,7 +385,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             const got = await seek(callId, refuse, (f, signal) => f.draw(picture, call.what, call.where, signal));
             if (!got) return;
             if (!got.done?.strokes.length) return refuse('not drawn: the sketch did not work out. Say so, or try once more with a simpler one');
-            return drawMark({ kind: 'sketch', strokes: got.done.strokes, why: call.what, seconds: call.seconds }, { on });
+            return drawMark({ kind: 'sketch', strokes: got.done.strokes, why: call.what, seconds: call.seconds }, { on, picture });
         }
         if (call.kind === 'clear') {
             if (surface) { try { surface.clear(call.id); } catch { } } else send({ type: 'clear', id: call.id });

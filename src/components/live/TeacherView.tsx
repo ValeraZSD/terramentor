@@ -151,13 +151,15 @@ function StartPanel({ live }: { live: Live }) {
         );
         // Two ways on, at most: Done leaves for where the learner came from (Today when this tab
         // opened here), as the header's arrow does. A refused key puts the way to Settings in its
-        // place, which leaves the page too.
+        // place, which leaves the page too. After a goodbye, Done is the way on.
+        const saidBye = s.why === 'teacher' && !s.error;
         actions = (
             <>
                 {s.error === 'key'
                     ? <Button variant="neutral" onClick={() => navigate('/settings#ai')}>{t("Check the key in Settings")}</Button>
-                    : <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
-                <Button variant="primary" onClick={live.again}>{t("Start another")}</Button>
+                    : !saidBye && <Button variant="quiet" onClick={leave}>{t("Done")}</Button>}
+                <Button variant={saidBye ? 'quiet' : 'primary'} onClick={live.again}>{t("Start another")}</Button>
+                {saidBye && <Button variant="primary" onClick={leave}>{t("Done")}</Button>}
             </>
         );
     } else if (desktop) {

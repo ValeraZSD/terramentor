@@ -1527,6 +1527,18 @@ try {
     routeEngine.emit({ type: 'audio', data: 'AA' });
     routeEngine.emit({ type: 'said', text: 'Press it.' });
     routeEngine.emit({ type: 'turn' });
+    { // The recorder alone: a mark on a window that changed since the reply began.
+        const { createRecorder, readRecord, deleteRecord } = await import('../server/live/record.js');
+        const rec = createRecorder(), ring = (id) => ({ kind: 'mark', mark: { id, kind: 'ring' } });
+        rec.add({ t: 1, kind: 'picture', jpeg: jpegHeader(320, 200) });
+        rec.add({ t: 2, ...ring('m1'), jpeg: jpegHeader(320, 200) });
+        rec.add({ t: 3, ...ring('m2'), jpeg: jpegHeader(640, 400) });
+        rec.add({ t: 4, ...ring('m3') });
+        rec.save(900001);
+        const order = readRecord(900001)?.entries.map(e => (e.kind === 'picture' ? e.n : e.mark.id));
+        ok('a mark is kept after the picture it was placed on, a new one only when the window changed', JSON.stringify(order) === '[1,"m1",2,"m2","m3"]' && !readRecord(900001).entries.some(e => e.jpeg), JSON.stringify(order));
+        deleteRecord(900001);
+    }
     await settle();
     await call('POST', `/api/live/sessions/${rid}/end`, {});
     rctrl.abort();

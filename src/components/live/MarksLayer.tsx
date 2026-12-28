@@ -19,7 +19,14 @@ export interface MarkRoom { left: number; top: number; right: number; bottom: nu
 
 const NO_ROOM: MarkRoom = { left: 0, top: 0, right: 0, bottom: 0 };
 
-export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { marks: LiveMark[]; width: number; height: number; room?: MarkRoom }) {
+export default function MarksLayer({ marks, width, height, room = NO_ROOM, still = false }: {
+    marks: LiveMark[];
+    width: number;
+    height: number;
+    room?: MarkRoom;
+    /** In a kept record: a dot does not pulse. */
+    still?: boolean;
+}) {
     if (!width || !height || !marks.length) return null;
     const px = (p: LivePoint) => ({ x: (p.x / 1000) * width, y: (p.y / 1000) * height });
     // A mark at the picture's edge overhangs into the room around it and stays on its target;
@@ -96,7 +103,7 @@ export default function MarksLayer({ marks, width, height, room = NO_ROOM }: { m
                         return (
                             <g key={m.id}>
                                 {/* Hollow, so the thing pointed at stays visible inside it. */}
-                                <circle cx={c.x} cy={c.y} r={22} fill="none" stroke={INK} strokeWidth={3} className="origin-center motion-on:animate-ping [transform-box:fill-box]" />
+                                {!still && <circle cx={c.x} cy={c.y} r={22} fill="none" stroke={INK} strokeWidth={3} className="origin-center motion-on:animate-ping [transform-box:fill-box]" />}
                                 <circle cx={c.x} cy={c.y} r={15} fill="none" stroke={RIM} strokeWidth={7} />
                                 <circle cx={c.x} cy={c.y} r={15} fill="none" stroke={INK} strokeWidth={4} />
                             </g>

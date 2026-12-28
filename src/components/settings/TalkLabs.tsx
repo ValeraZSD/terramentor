@@ -93,7 +93,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                     {/* First: a phone shows only the top of this text above the button. */}
                     <div>
                         <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
-                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit.limit)) })}</p>
+                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount in Settings, under Labs.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit.limit)) })}</p>
                         <p>{t("The last answer can go a little over it.")}</p>
                     </div>
                     <div>

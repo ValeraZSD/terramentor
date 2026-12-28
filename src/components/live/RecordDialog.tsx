@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { api } from '../../api';
 import Modal from '../Modal';
 import { Button } from '../ui/Button';
+import { useElementWidth } from '../../hooks/useElementWidth';
 import { useStore } from '../../store';
-import type { LiveHelpLevel, LiveRecordEntry } from './liveTypes';
+import MarksLayer from './MarksLayer';
+import type { LiveHelpLevel, LiveMark, LiveRecordEntry } from './liveTypes';
 
 /** "1:05" from the session's start. */
 function at(ms: number): string {
@@ -30,6 +32,35 @@ function readable(e: unknown): e is LiveRecordEntry {
         case 'clear': case 'look': case 'state': case 'cut': return true;
         default: return false;
     }
+}
+
+/** The marks drawn on the picture at `i`: those made before the record's next picture. */
+function marksOn(entries: LiveRecordEntry[], i: number): LiveMark[] {
+    const marks: LiveMark[] = [];
+    for (let k = i + 1; k < entries.length; k++) {
+        const e = entries[k];
+        if (e.kind === 'picture') break;
+        if (e.kind === 'mark') marks.push(e.mark);
+    }
+    return marks;
+}
+
+/** The window as the teacher saw it, with the marks it made there. */
+function RecordPicture({ src, marks }: { src: string; marks: LiveMark[] }) {
+    const { t } = useTranslation();
+    const box = useRef<HTMLDivElement>(null);
+    const width = useElementWidth(box);
+    // Height over width, known once the picture has loaded.
+    const [shape, setShape] = useState(0);
+    return (
+        <div className="overflow-hidden rounded-lg border border-line">
+            <div ref={box} className="relative">
+                <img src={src} alt={t("The window as the teacher saw it")} loading="lazy" decoding="async" className="block w-full"
+                    onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth) setShape(i.naturalHeight / i.naturalWidth); }} />
+                {shape > 0 && <MarksLayer marks={marks} width={width} height={width * shape} still />}
+            </div>
+        </div>
+    );
 }
 
 /**
@@ -81,14 +112,11 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
         catch { setDeleteFailed(true); setDeleting(false); }
     };
 
-    const line = (e: LiveRecordEntry): React.ReactNode => {
+    const line = (e: LiveRecordEntry, i: number, all: LiveRecordEntry[]): React.ReactNode => {
         switch (e.kind) {
             case 'you': return <p className="text-secondary"><span className="font-semibold">{t("You")}: </span>{e.text}</p>;
             case 'teacher': return <p className="text-strong"><span className="font-semibold">{t("Teacher")}: </span>{e.text}</p>;
-            case 'picture': return (
-                <img src={api.liveRecordPicture(id, e.n)} alt={t("The window as the teacher saw it")} loading="lazy" decoding="async"
-                    className="w-full rounded-lg border border-line" />
-            );
+            case 'picture': return <RecordPicture src={api.liveRecordPicture(id, e.n)} marks={marksOn(all, i)} />;
             case 'missed': return <p className="text-muted">{t("Did not find: {{what}}", { what: e.what })}</p>;
             case 'cut': return <p className="text-muted">{t("Interrupted")}</p>;
             case 'mark': return <p className="text-normal">{e.mark.kind === 'sketch' ? t("Sketched: {{what}}", { what: e.mark.why || markName('sketch') }) : t("Marked: {{what}}", { what: e.mark.why || e.mark.text || markName(e.mark.kind) })}</p>;
@@ -133,7 +161,7 @@ export default function RecordDialog({ id, title, onClose, onDeleted }: {
             ) : (
                 <ol className="space-y-3 text-sm">
                     {entries.map((e, i) => {
-                        const content = line(e);
+                        const content = line(e, i, entries);
                         return content ? (
                             <li key={i} className="flex gap-3">
                                 <span className="w-10 shrink-0 pt-px text-end tabular-nums text-muted">{at(e.t)}</span>
