@@ -4,7 +4,6 @@ import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { screenOf } from '../../hooks/useShownLocation';
 import { moveAtOnce } from '../../utils/screenSwap';
-import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import type { AIStatus } from '../../types';
@@ -15,10 +14,11 @@ import { PROFILE_MAX, saveAboutYou } from '../../utils/aboutYou';
 import { BrandMark } from '../BrandMark';
 import Checkbox from '../Checkbox';
 import { Button } from '../ui/Button';
+import { ON_ITS_OWN } from '../ui/ActionLine';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
-import StepBar, { useSaidInView } from './StepBar';
+import StepBar, { BACK_CORNER, useSaidInView } from './StepBar';
 import SignInStep from './SignInStep';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
@@ -246,9 +246,13 @@ export default function WelcomeFlow() {
                     wider than the window puts the buttons held to its bottom off screen. */}
                 <header className="flex flex-wrap items-center justify-between gap-x-3 mb-4 sm:mb-6">
                     <span className="flex items-center gap-2 min-h-8 touch:min-h-11 larger-ui:min-h-11 text-base font-semibold text-slate-900 dark:text-white">
+                        <span id={BACK_CORNER} className="-ms-4 empty:hidden sm:hidden" />
                         {/* The cut follows the app icon setting, as the assistant's
                             header does; the default is the detailed one. */}
-                        <BrandMark grid={iconDetailed} className="w-6 h-6" /> Terramentor
+                        <BrandMark grid={iconDetailed} className="w-6 h-6" />
+                        {/* A phone in large text has no room for the name and the counter
+                            in one row; the first step's title says the name. */}
+                        <span className="hidden sm:inline">Terramentor</span>
                     </span>
                     {/* min-h: the later steps have no "Set up later" (their own
                         "Skip for now" is that), and the row must not shrink
@@ -263,7 +267,7 @@ export default function WelcomeFlow() {
                             </span>
                         )}
                         {step === 0 && (
-                            <Button size="sm" variant="quiet" onClick={() => void setUpLater()} busy={waiting}>
+                            <Button size="sm" variant="quiet" className="-me-2.5" onClick={() => void setUpLater()} busy={waiting}>
                                 {t("Set up later")}
                             </Button>
                         )}
@@ -315,10 +319,8 @@ export default function WelcomeFlow() {
                             )}
                             <p className="text-sm text-slate-500 dark:text-slate-400">{canSignIn ? t("New here? You need no account: your courses are kept on this computer. Everything here can be changed later in Settings.") : t("Everything here can be changed later in Settings.")}</p>
                             <StepBar>
-                                {canSignIn
-                                    ? <Button variant="neutral" onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>
-                                    : <span />}
-                                <Button variant="primary" className="ms-auto" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
+                                {canSignIn && <Button variant="neutral" className="me-auto" style={ON_ITS_OWN} onClick={() => setStep(SIGN_IN_STEP)} disabled={waiting}>{t("I already have an account")}</Button>}
+                                <Button variant="primary" onClick={() => setStep(ABOUT_STEP)} disabled={waiting}>{t("Continue")}</Button>
                             </StepBar>
                         </div>
                     )}
@@ -349,11 +351,11 @@ export default function WelcomeFlow() {
                                 {t("Sent to the AI model with your lesson, question and chat requests. Change or delete it in Settings → Learning.")}
                             </p>
                             {aboutError && <p ref={aboutSaid} role="alert" className="text-sm text-danger">{aboutError}</p>}
-                            <StepActions onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} waiting={waiting}>
+                            <StepBar onBack={() => { setAboutError(''); setStep(signedInHere ? SIGN_IN_STEP : 0); }} backDisabled={waiting}>
                                 <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
-                            </StepActions>
+                            </StepBar>
                         </div>
                     )}
 
@@ -376,30 +378,15 @@ export default function WelcomeFlow() {
                             <ConnectModel onStatus={onAiStatus} />
                             {/* Skipping lands on Today, whose Start here card
                                 offers the sample course: it needs no model. */}
-                            <StepActions onBack={() => setStep(ABOUT_STEP)}>
+                            <StepBar onBack={() => setStep(ABOUT_STEP)}>
                                 {ready
                                     ? <Button variant="primary" onClick={(e) => createCourse(e.currentTarget)}>{t("Create your first course")}</Button>
                                     : <Button variant="neutral" onClick={() => void finish('/')}>{t("Skip for now")}</Button>}
-                            </StepActions>
+                            </StepBar>
                         </div>
                     )}
                 </section>
             </main>
         </div>
-    );
-}
-
-/** Back on the left, the step's own buttons on the right. Every button keeps
- *  its own width at every size — on a narrow screen the group WRAPS, still
- *  right-aligned, rather than stretching into full-width bars. */
-function StepActions({ onBack, waiting = false, children }: { onBack?: () => void; waiting?: boolean; children: React.ReactNode }) {
-    const { t } = useTranslation();
-    return (
-        <StepBar>
-            {onBack
-                ? <Button variant="quiet" edge onClick={onBack} disabled={waiting} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>{t("Back")}</Button>
-                : <span />}
-            <div className="ms-auto flex flex-wrap justify-end gap-2">{children}</div>
-        </StepBar>
     );
 }
