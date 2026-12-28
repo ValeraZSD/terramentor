@@ -2,7 +2,7 @@
 // papers sat by hand and marked by the learner, and mocks drawn from the
 // course's own questions and answered on screen (server/mockExams.js).
 import {
-    MockExamError, listForProject, createPaper, deletePaper, startSitting, sittingDetail,
+    MockExamError, listForProject, createPaper, setNTerm, deletePaper, startSitting, sittingDetail,
     pauseSitting, resumeSitting, takeAwayTimeOff, stopWriting, discardSitting, setPartScore, finishSitting,
     setExam, drawCourseMock, saveAnswer,
 } from '../mockExams.js';
@@ -32,6 +32,8 @@ const handle = (fn) => (req, res) => {
 app.get('/api/projects/:projectId/mock-exams', handle(req => listForProject(idOf(req.params.projectId))));
 
 app.post('/api/projects/:projectId/mock-exams', handle(req => ({ paper: createPaper(idOf(req.params.projectId), req.body || {}) })));
+
+app.put('/api/mock-exams/papers/:paperId/n-term', handle(req => ({ paper: setNTerm(idOf(req.params.paperId), req.body?.nTerm) })));
 
 app.delete('/api/mock-exams/papers/:paperId', handle(req => { deletePaper(idOf(req.params.paperId)); return { ok: true }; }));
 
