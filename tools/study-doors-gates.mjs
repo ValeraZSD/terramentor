@@ -134,9 +134,13 @@ section('the course Dashboard has one way into today\'s work');
     check('no weakest topics, no button for them', !w.document.querySelector('[data-weakest]'));
     await act(async () => { useStore.setState({ dashboardData: { ...dashboard, weakest: { section: 2, title: 'Rules', topics: [{ nodeId: 7, title: 'Product rule' }, { nodeId: 8, title: 'Quotient rule' }] } } }); });
     const weakest = w.document.querySelector('[data-weakest]');
-    check('the weakest topics are named beside one button', /Rules/.test(weakest?.textContent) && /Product rule and Quotient rule/.test(weakest?.textContent) && weakest.querySelectorAll('button').length === 1, weakest?.textContent);
+    const named = weakest?.textContent.replace(/[\u2066-\u2069]/g, '') ?? '';
+    check('the weakest topics are named beside one button', /Rules/.test(named) && /Product rule and Quotient rule/.test(named) && weakest.querySelectorAll('button').length === 1, weakest?.textContent);
     await act(async () => { weakest?.querySelector('button').click(); });
     check('…which opens practice of that section', went.at(-1) === '/project/1/practice/2', JSON.stringify(went));
+    useStore.setState({ feedScope: { kind: 'project', id: 1 }, feedCards: [{ key: 'lesson-1', kind: 'lesson', nodeId: 3 }] });
+    void useStore.getState().loadFeed({ kind: 'practice', id: 1, section: 2 });
+    check('a practice load does not keep the lessons it was opened from, so its failure can be said', useStore.getState().feedCards.length === 0);
     check('there is no "Today\'s Plan" list', !text.includes("Today's Plan"));
     check('the other topics due today are not listed as rows of their own',
         !text.includes('Continuity') && !text.includes('Derivatives'));

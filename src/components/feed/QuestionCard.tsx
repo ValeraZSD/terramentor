@@ -63,7 +63,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // it is sent (`offline/answerStore.ts`).
     const kept = useKeptFeedAnswer(card.key, card.question.uuid);
     const savedLate = useSavedLate(card.key, card.question.uuid);
-    const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept));
+    const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept)
+        // A practice round is left and opened again with its answers on it.
+        ?? (card.kind === 'question' && card.mixed && useStore.getState().feedAnswers[card.key] || null));
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());

@@ -180,11 +180,11 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const studyProjectFeed = useStore(s => s.studyProject);
     const weakest = useStore(s => s.feedWeakest);
     const practiseMore = useStore(s => s.practiseMore);
-    const feedMarks = useStore(s => s.feedMarks);
-    // What the learner answered on this page of practice; a reported question counts neither way.
+    const feedAnswers = useStore(s => s.feedAnswers);
+    // What the learner answered on this page of practice; a question reported or not marked counts neither way.
     const asked = practising ? feedCards.filter(c => c.kind === 'question'
         && reportsByRef[feedRowRef(c.feedItemId) ?? questionRef(c.question) ?? ''] == null) : [];
-    const marked = asked.filter(c => feedDone[c.key] && feedMarks[c.key] != null);
+    const marked = asked.filter(c => feedDone[c.key] && feedAnswers[c.key] && !feedAnswers[c.key].unsure);
     const roundOver = asked.every(c => feedDone[c.key]);
 
     // The background lesson generator's state, if it is working right now.
@@ -487,9 +487,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // whole course, which is the scope above this one. Details (the topic's
     // own page, notes and tutor) is a different destination, so the two
     // buttons never lead to the same place.
-    const studyHeader = practising ? (
-        <PracticeHeader section={weakest?.title} />
-    ) : studying ? (
+    const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
         <div className="max-w-2xl mx-auto px-4">
@@ -528,7 +526,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                 </Button>
             </div>
         </div>
-    ) : null;
+    ) : practising ? <PracticeHeader section={weakest?.title} /> : null;
 
     if (lookBack) {
         return (
@@ -624,7 +622,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                         <Dumbbell className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
                         <h1 className="text-balance text-lg font-medium text-strong">{tr("Nothing here needs practice right now")}</h1>
                         <p className="text-body text-secondary mt-1 mb-4">{tr("Topics you find hard show up here as you answer their questions.")}</p>
-                        <Button variant="primary" onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
+                        <Button variant="primary" onClick={() => openProject(studyProjectId ?? 0)}>{tr("Back to the course")}</Button>
                     </div>
                 </div>
             </div>
@@ -883,11 +881,11 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     // where its parts land; nothing more is appended below.
                     practising ? roundOver && (
                         <div className="text-center py-6 space-y-3">
-                            {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedMarks[c.key]).length, total: marked.length })}</p>}
+                            {marked.length > 0 && <p className="text-heading font-semibold text-strong">{tr("{{score}} of {{total}} right", { score: marked.filter(c => feedAnswers[c.key].correct).length, total: marked.length })}</p>}
                             {!weakest?.left && <p className="text-body text-secondary">{tr("No more practice for now")}</p>}
                             <ActionLine className="justify-center">
                                 {!!weakest?.left && <Button variant="primary" busy={feedLoading} onClick={practiseMore}>{tr("More practice")}</Button>}
-                                <Button variant={weakest?.left ? 'neutral' : 'primary'} onClick={() => setWorkspaceView('dashboard')}>{tr("Back to the course")}</Button>
+                                <Button variant={weakest?.left ? 'neutral' : 'primary'} onClick={() => openProject(studyProjectId ?? 0)}>{tr("Back to the course")}</Button>
                             </ActionLine>
                         </div>
                     ) : generating && !revisitWriting ? (

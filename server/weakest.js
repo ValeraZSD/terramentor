@@ -11,8 +11,9 @@
 // studied yet is not weak, only new; one that passed and has faded is the
 // recall round's (server/fading.js).
 //
-// A group is a course section, so it needs no model and no map. Sections with
-// one weak topic each are read a level higher, up to the whole course.
+// A group is a course section, so it needs no model and no map. A topic alone
+// in its section is read with the nearest section it shares with another weak
+// one; the whole course is the group only when no section has two.
 
 import db from './database.js';
 import { statementCache } from './statements.js';
@@ -107,23 +108,20 @@ function sectionsAbove(projectId) {
 export function weakestGroup(projectId, gate = getGateConfig()) {
     const weak = weakTopics(projectId, gate, 2);
     if (weak.length < 2) return null;
-    const above = sectionsAbove(projectId);
-    const sections = weak.map(above);
-    const deepest = Math.max(...sections.map(p => p.length));
-    for (let level = 0; level <= deepest; level++) {
-        /** @type {Map<number | null, WeakTopic[]>} */
-        const groups = new Map();
-        weak.forEach((topic, i) => {
-            const section = sections[i][level] ?? null;
-            groups.set(section, [...(groups.get(section) ?? []), topic]);
-        });
-        const average = (/** @type {WeakTopic[]} */ topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
-        const [found] = [...groups].filter(([, topics]) => topics.length > 1).sort(([, a], [, b]) => average(a) - average(b));
-        // Named as the round asks them: with the weak topics of sections inside this one.
-        const section = found?.[0] ?? null;
-        if (found) return { section, title: titleOf(section), topics: named(section == null ? weak : weak.filter((_, i) => sections[i].includes(section))) };
-    }
-    return null;
+    const sections = weak.map(sectionsAbove(projectId));
+    const under = (/** @type {number} */ section) => weak.filter((_, i) => sections[i].includes(section));
+    // Each topic goes to the nearest section it shares with another weak one.
+    /** @type {Map<number, WeakTopic[]>} */
+    const groups = new Map();
+    weak.forEach((topic, i) => {
+        const section = sections[i].find(s => under(s).length > 1);
+        if (section !== undefined) groups.set(section, [...(groups.get(section) ?? []), topic]);
+    });
+    const average = (/** @type {WeakTopic[]} */ topics) => topics.reduce((sum, t) => sum + t.score, 0) / topics.length;
+    const [found] = [...groups].filter(([, topics]) => topics.length > 1).sort(([, a], [, b]) => average(a) - average(b));
+    if (!found) return { section: null, title: null, topics: named(weak) };
+    // Named as the round asks them: with the weak topics of sections inside this one.
+    return { section: found[0], title: titleOf(found[0]), topics: named(under(found[0])) };
 }
 
 const titleOf = (/** @type {number | null} */ section) => (section == null ? null : stmt('SELECT title FROM live_nodes WHERE id = ?').get(section)?.title ?? null);

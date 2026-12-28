@@ -353,6 +353,14 @@ console.log('\n--- practising the weakest topics of a course ---');
     check('a named section names the weak topic in its subsection too, as its round asks it',
         [weakestGroup(nested)?.title, weakestGroup(nested)?.topics.map(t => t.title).sort(), [...new Set(feed({ projectId: nested, weakest: { section: outer, rounds: 1 } }).items.map(i => i.nodeTitle))].sort()],
         ['Outer', ['Deep', 'Near', 'Nearer'], ['Deep', 'Near', 'Nearer']]);
+    const uneven = project('Uneven');
+    const shared = topic(uneven, 'Shared'), low = under(uneven, shared, 'Low');
+    for (const [t, parent] of [['High up', shared], ['Lower down', low], ['Elsewhere', topic(uneven, 'Other')]]) {
+        const id = under(uneven, parent, t);
+        bank(id, many(t, 3)); answered(id, 0, 5);
+    }
+    check('two weak topics at different depths are the group of the section they share, not the whole course',
+        [weakestGroup(uneven)?.title, weakestGroup(uneven)?.topics.map(t => t.title).sort()], ['Shared', ['High up', 'Lower down']]);
     db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(nested);
     check('the assistant reads the group of a finished course, which its page offers', /Weakest topics \(in Outer\)/.test(projectStateText(nested)), true);
 }

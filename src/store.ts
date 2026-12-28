@@ -32,6 +32,7 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
+import type { GradedAnswer } from './utils/grading';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, sendNow, sendWaiting } from './offline/answerSender';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
@@ -1325,8 +1326,8 @@ interface AppState {
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
-    /** Saved answers to questions by card, right or not; one the grader could not mark is left out. */
-    feedMarks: Record<string, boolean>;
+    /** What this page's answered questions showed, by card: a round's score, and the verdict when its page is opened again. */
+    feedAnswers: Record<string, GradedAnswer>;
     /** Whether each end-of-topic card last drew a filled button, by card key. */
     endCardFilled: Record<string, boolean>;
     setEndCardFilled: (key: string, filled: boolean) => void;
@@ -1912,7 +1913,7 @@ export const useStore = create<AppState>((set, get) => ({
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
-    feedMarks: {},
+    feedAnswers: {},
     endCardFilled: {},
     setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
         : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
@@ -2931,9 +2932,12 @@ export const useStore = create<AppState>((set, get) => ({
         // lands, the new topic's header sat over it and its Try again asked
         // for the topic the learner had left.
         const sameScope = scopeKey(get().feedScope) === scopeKey(scope);
+        // Practice and lessons never stand in for each other: a load that failed
+        // would leave the one under the other's name.
+        if (!sameScope && [scope?.kind, get().feedScope?.kind].includes('practice')) set({ feedCards: [], feedWeakest: null });
         set(sameScope
             ? { feedLoading: true, feedLoadError: null, feedScope: scope }
-            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedWeakest: null, feedReplacedKeys: [] });
+            : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedReplacedKeys: [] });
         feedPractice = null;
         moreAsked = false;
         const before = heldNow();
@@ -2963,6 +2967,7 @@ export const useStore = create<AppState>((set, get) => ({
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
                 feedDone: here.done,
+                feedAnswers: here.answers,
                 feedFocusItemId: null,
                 feedLoading: false,
             });
@@ -3012,6 +3017,7 @@ export const useStore = create<AppState>((set, get) => ({
                 return {
                     ...mergeFeedPage(state, fresh, writes),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     // Merged, not replaced: a later page carries head starts only
                     // for the topics IT holds, and dropping the earlier ones would
@@ -3082,6 +3088,7 @@ export const useStore = create<AppState>((set, get) => ({
                     ...page,
                     feedCards: page.feedCards.flatMap(c => (isAway(c) ? said.get(c.key) ?? [] : awayCard(c) ? [] : [c])),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
@@ -3150,6 +3157,7 @@ export const useStore = create<AppState>((set, get) => ({
                 return {
                     ...mergeFeedPage(state, fresh, writes),
                     feedDone: { ...state.feedDone, ...here.done },
+                    feedAnswers: { ...state.feedAnswers, ...here.answers },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
@@ -3330,11 +3338,7 @@ export const useStore = create<AppState>((set, get) => ({
                 kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,
                 body: { key, ...payload, attemptId }, node: topicName(payload.nodeId) ?? undefined, shown,
             });
-            const { result } = payload;
-            if (result) set(state => {
-                const { [key]: _earlier, ...marks } = state.feedMarks;
-                return { feedMarks: result.unsure ? marks : { ...marks, [key]: result.correct === true } };
-            });
+            if (payload.kind === 'question' && shown) set(state => ({ feedAnswers: { ...state.feedAnswers, [key]: shown as GradedAnswer } }));
             return true;
         } catch (e: unknown) {
             // The server refused it: the card opens again, so the learner can

@@ -86,7 +86,8 @@ const tidy = (s: string) => s.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n'
 const CHECK_RE = /\[\[\s*check\s*:\s*([^\]:]*?)\s*:\s*([^\]:]*?)\s*\]\]/gi;
 /** `[[practise:3:41]]`: practice of a course's weakest topics, under one section or (`[[practise:3]]`) anywhere in it. */
 const PRACTICE_RE = /\[\[\s*practi[sc]e\s*:\s*([^\]:]*?)\s*(?::\s*([^\]:]*?)\s*)?\]\]/gi;
-const PARTIAL_MARKER_RE = /\[\[[a-z0-9:-]*\]?$/i;
+/** Still being typed at the end of a stream, with the spaces the two above allow. */
+const PARTIAL_MARKER_RE = /\[\[\s*[a-z0-9-]*\s*(?::[^\]\n]*)?\]?$/i;
 
 export function splitChecks(content: string, streaming = false): { body: string; checks: CheckTarget[]; practice: PracticeTarget | null } {
     if (!content.includes('[[')) return { body: content, checks: [], practice: null };
@@ -101,7 +102,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
         return '';
     }).replace(PRACTICE_RE, (_m, pid: string, section?: string) => {
         const projectId = asId(pid);
-        if (projectId !== null) practice ??= { projectId, section: section ? asId(section) : null };
+        const within = section ? asId(section) : null;
+        // A section that is no id is not the whole course.
+        if (projectId !== null && (within !== null || !section)) practice ??= { projectId, section: within };
         return '';
     });
     if (streaming) body = body.replace(PARTIAL_MARKER_RE, '');
