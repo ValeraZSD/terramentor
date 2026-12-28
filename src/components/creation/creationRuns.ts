@@ -507,6 +507,8 @@ export async function redrawFinishedRuns(projectId: number) {
     const { runs } = useCreationRuns.getState();
     const keys = Object.keys(runs).filter(k => runs[k].projectId === projectId && runs[k].status === 'complete');
     if (!keys.length) return;
+    // What the run said it left out no longer holds: the course's own list does.
+    for (const key of keys) patch(key, () => ({ leftOut: null }));
     try {
         const tree = resumeTreeFromDB(await api.getNodeTitles(projectId));
         for (const key of keys) patch(key, () => ({ tree }));
@@ -872,7 +874,7 @@ export async function reattachCreationRuns() {
         const input: CreationInput = { name: g.name, description: '', color: '', icon: '', language: '', documents: [] };
         useCreationRuns.setState(s => ({
             runs: { ...s.runs, [key]: newRun(key, input, {
-                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false, outlineRead: false,
+                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false, outlineRead: false, changes: g.changes,
                 startedAt: g.startedAt || Date.now(),
             }) },
             order: [...s.order, key],

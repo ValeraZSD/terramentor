@@ -47,6 +47,16 @@ function mixedRows(data: Parts) {
     return new Set(data.files.flatMap(f => f.parts.map((p, i) => (p.units.some(u => on.has(u)) && p.units.some(u => !on.has(u)) ? `${f.documentId}:${i}` : ''))).filter(Boolean));
 }
 
+/** The rows an opened part just showed come into view, with the part itself above them. */
+function showRows(row: HTMLElement | null, depth: number) {
+    requestAnimationFrame(() => {
+        let end = row;
+        while (end?.nextElementSibling instanceof HTMLElement && Number(end.nextElementSibling.dataset.depth) > depth) end = end.nextElementSibling;
+        end?.scrollIntoView({ block: 'nearest' });
+        row?.scrollIntoView({ block: 'nearest' });
+    });
+}
+
 function TitleList({ heading, titles, note }: { heading: string; titles: string[]; note?: string }) {
     if (!titles.length) return null;
     return (
@@ -113,15 +123,19 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
         return next;
     });
 
+    /** False when it could not be undone. */
     const undo = async (id: number) => {
+        let ok = true;
         try {
             const r = await api.undoAssistantEdit(id);
             if (r.kept?.length) addToast('info', t("Kept as they are now: {{titles}}. The rest is back as it was.", { titles: r.kept.join(', ') }));
             else addToast('success', t("Undone"));
         } catch (e) {
             addToast('error', t("Couldn't undo that"), failureText(e, '') || undefined);
+            ok = false;
         }
         await reread(course.id);
+        return ok;
     };
 
     const apply = async (plan: CoursePartsPlan) => {
@@ -130,7 +144,7 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
             const done = await api.applyCourseParts(course.id, [...picked], plan.stamp);
             // Undo has to wait until the new parts are written: it is in this dialog then.
             if (done.writes && !useCreationRuns.getState().viewing) addToast('info', t("Writing the topics…"));
-            else if (!done.writes) addToast('success', t("Course changed"), undefined, { label: t("Undo"), run: () => undo(done.id) });
+            else if (!done.writes) addToast('success', t("Course changed"), undefined, { label: t("Undo"), run: async () => { await undo(done.id); } });
             await reread(course.id);
             onClose();
             if (done.writes === 'outline') continueCreationForProject(course.id, course.name, course.color, true);
@@ -191,6 +205,10 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
             ) : (
                 <div className="space-y-4">
                     {locked && <p className="text-body text-secondary">{locked === 'writing' ? t("This course is being written. Its parts can be changed when that is done.") : t("This course is not finished yet. Its parts can be changed once it is.")}</p>}
+                    {/* Above the parts: under a long book nobody would find it. */}
+                    {data.undo != null && locked !== 'writing' && (
+                        <ActionLine><Button size="sm" disabled={changed || busy} onClick={() => { const id = data.undo!; setData(null); void undo(id).then(ok => (ok ? onClose() : read())); }}>{t("Undo the last change")}</Button></ActionLine>
+                    )}
                     {!data.files.length && !locked && <p className="py-6 text-center text-body text-muted">{t("This course has no files to choose parts from.")}</p>}
                     {data.files.map(file => (
                         <section key={file.documentId}>
@@ -198,11 +216,14 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                             <ul className="mt-1 border-t border-line pt-1">
                                 {file.parts.length > 1 && shown(file.parts, file.documentId, open).map(({ part, key, folds }) => {
                                     return (
-                                        <li key={key} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
+                                        <li key={key} data-depth={part.depth} aria-level={part.depth + 1} className="flex items-start gap-1" style={{ paddingInlineStart: `${part.depth * 1.5}rem` }}>
                                             <PartRow part={part} picked={picked} disabled={!!locked || busy} onTick={tick} pages={pages(part)} />
                                             {folds && <IconButton size="sm" label={t("Parts of {{name}}", { name: part.title })} aria-expanded={open.has(key)}
                                                 tooltip={false} className="mt-px touch:mt-0" icon={open.has(key) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                                                onClick={() => setOpen(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; })} />}
+                                                onClick={e => {
+                                                    if (!open.has(key)) showRows(e.currentTarget.closest('li'), part.depth);
+                                                    setOpen(prev => { const next = new Set(prev); if (!next.delete(key)) next.add(key); return next; });
+                                                }} />}
                                         </li>
                                     );
                                 })}
@@ -211,9 +232,6 @@ export default function CourseParts({ course, onClose }: { course: CourseRef; on
                     ))}
                     {data.missing.length > 0 && (
                         <p className="break-words text-help text-muted">{t("From a file no longer in the course: {{titles}}", { titles: data.missing.join(', ') })}</p>
-                    )}
-                    {data.undo != null && !locked && !changed && (
-                        <ActionLine><Button size="sm" onClick={() => { const id = data.undo!; setData(null); void undo(id).then(read); }}>{t("Undo the last change")}</Button></ActionLine>
                     )}
                 </div>
             )}

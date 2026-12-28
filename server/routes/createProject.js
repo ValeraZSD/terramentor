@@ -21,7 +21,7 @@ import {
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
 import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
-import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { hasPhaseSql, isWrittenInPhases, partsAddedSql } from '../creationState.js';
 import {
     dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, saveSize, textMark,
 } from '../creationContext.js';
@@ -1159,12 +1159,19 @@ function readOutline(projectId) {
     const kids = (id) => childrenOf.get(id) || [];
     const phases = kids(0);
     const topics = phases.flatMap(p => kids(p.id).flatMap(s => kids(s.id)));
-    return { kids, phases, topics };
+    // Parts added to a finished course: the run writes those. Any other item
+    // with nothing under it is the learner's own topic, and complete.
+    const added = new Set(db.prepare(partsAddedSql).pluck().all(projectId));
+    const parentOf = new Map(rows.map(r => [r.id, r.parent_id]));
+    const isAdded = (id) => { for (let at = id; at != null; at = parentOf.get(at)) if (added.has(at)) return true; return false; };
+    /** A phase or section still to be filled. */
+    const unwritten = (r) => !kids(r.id).length && (!added.size || isAdded(r.id));
+    return { kids, phases, topics, unwritten };
 }
 
-function outlineHasWork({ kids, phases, topics }, pending) {
+function outlineHasWork({ kids, phases, topics, unwritten }, pending) {
     return !phases.length
-        || phases.some(p => !kids(p.id).length || kids(p.id).some(s => !kids(s.id).length))
+        || phases.some(p => unwritten(p) || kids(p.id).some(unwritten))
         || topics.some(t => pending.has(t.id));
 }
 
@@ -1281,7 +1288,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // Read again once the slot is ours: the learner may have edited the
         // outline while the run waited. A deleted topic leaves the record.
         const outline = readOutline(projectId);
-        const { kids, topics } = outline;
+        const { kids, topics, unwritten } = outline;
         const topicIds = new Set(topics.map(t => t.id));
         for (const id of run.pendingLinks) if (!topicIds.has(id)) run.pendingLinks.delete(id);
         const needsLinks = (t) => run.pendingLinks.has(t.id);
@@ -1372,11 +1379,11 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         for (const p of phases) {
             total += WORK.CAT; done += WORK.CAT;
             const sections = kids(p.id);
-            if (!sections.length) { total += EST_EL * (WORK.EL + perSection); continue; }
+            if (!sections.length) { if (unwritten(p)) total += EST_EL * (WORK.EL + perSection); continue; }
             for (const s of sections) {
                 total += WORK.EL; done += WORK.EL;
                 const ts = kids(s.id);
-                if (!ts.length) { total += perSection; continue; }
+                if (!ts.length) { if (unwritten(s)) total += perSection; continue; }
                 total += ts.length * WORK.SE; done += ts.length * WORK.SE;
                 total += ts.filter(needsLinks).length * EST_RES * WORK.RES;
             }
@@ -1446,11 +1453,12 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             if (run.isCancelled()) throw new Error('Cancelled');
             const category = phases[catIdx];
             const existing = kids(category.id);
+            if (!existing.length && outline.phases.length && !unwritten(category)) continue;
             tracker.phaseStarted(catIdx);
 
             const sections = existing.length ? existing.map(asItem) : await writeSections(ctx, catIdx, category);
             const topicsOf = sections.map(s => (existing.length ? kids(s.id).map(asTopic) : []));
-            const empty = sections.filter((_, i) => !topicsOf[i].length);
+            const empty = sections.filter((s, i) => !topicsOf[i].length && (!existing.length || unwritten(s)));
 
             const filled = sections.map((s, i) => ({ title: s.title, topics: topicsOf[i].map(t => t.title) })).filter(s => s.topics.length);
             const batched = empty.length ? await batchTopics(ctx, catIdx, category, empty, filled) : null;
@@ -1468,6 +1476,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 const element = sections[elIdx];
                 const at = { catIdx, elIdx, category, element };
                 if (!topicsOf[elIdx].length) {
+                    if (!empty.includes(element)) continue;
                     const written = await writeTopics(ctx, catIdx, elIdx, category, element, sections, batchFor.get(elIdx) || []);
                     const plan = { topics: written, queries: undefined };
                     for (let seIdx = 0; seIdx < written.length; seIdx++) {
@@ -1551,6 +1560,8 @@ app.get('/api/ai/creation-status', (req, res) => {
         WHERE n.project_id = ?
         GROUP BY r.node_id
     `);
+    // Only a finished course can have its parts changed: a run on one that has is that change being written.
+    const partsChanged = db.prepare("SELECT 1 FROM assistant_edits WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL LIMIT 1");
     const generations = [];
     const now = Date.now();
     for (const handle of [...activeGenerations.values(), ...recentGenerations.values()]) {
@@ -1568,6 +1579,7 @@ app.get('/api/ai/creation-status', (req, res) => {
         }
         generations.push({
             projectId: handle.projectId,
+            changes: !!partsChanged.get(handle.projectId ?? 0),
             name: handle.name,
             startedAt: handle.startedAt,
             resourceCounts,

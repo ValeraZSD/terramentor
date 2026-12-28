@@ -734,6 +734,7 @@ ok('the file\'s parts come back from its PDF bookmarks, without the book\'s own 
     && holds(got, 'Part I ') && holds(got, 'Part III') && !holds(got, 'Part II ') && !holds(got, 'Preface') && !got.locked, JSON.stringify(got));
 const original = got.picked;
 const widened = [...original, ...unitsOf(got, 'Part II ')];
+const mine = db.prepare("INSERT INTO nodes (project_id, parent_id, title, position) SELECT project_id, id, 'My own topic', 9 FROM live_nodes nodes WHERE project_id = ? AND title = 'Soil'").run(course).lastInsertRowid;
 let seen = await api(`projects/${course}/parts/preview`, { picked: widened });
 ok('putting a part back previews what gets written and takes nothing', JSON.stringify(seen.write) === '["Part II Sowing"]' && !seen.remove?.length && !seen.skip?.length, JSON.stringify(seen));
 ok('a preview that no longer holds is refused with the new one', (await api(`projects/${course}/parts/apply`, { picked: widened, stamp: 'old' })).preview?.stamp === seen.stamp);
@@ -743,6 +744,7 @@ await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers
 const phases = db.prepare('SELECT title FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0 ORDER BY position').all(course).map(p => p.title);
 ok('its phase is written in its place in the reading order', done.writes === 'outline' && JSON.stringify(phases) === '["Soil","Part II Sowing","Harvest"]'
     && sowing(course) && storedLeft() === '[]' && !!statusOf('Germination') && !!statusOf('Transplanting'), JSON.stringify([done, phases, nodesNow().map(n => n.title)]));
+ok('...and nothing is written under a topic the learner added', !nodesNow().some(n => n.parent_id === mine));
 
 db.prepare("UPDATE nodes SET status = 'in_progress' WHERE project_id = ? AND title = 'Germination'").run(course);
 seen = await api(`projects/${course}/parts/preview`, { picked: original });
@@ -754,6 +756,24 @@ seen = await api(`projects/${course}/parts/preview`, { picked: widened });
 ok('putting it back restores those topics, writing nothing', !seen.write.length && seen.back.includes('Transplanting') && seen.back.includes('Germination'), JSON.stringify(seen));
 ok('Undo brings back what the change took', !!(await api(`assistant/edits/${done.id}/undo`, {})).restored?.length
     && statusOf('Germination') === 'in_progress' && statusOf('Transplanting') === 'not_started' && storedLeft() === '[]', JSON.stringify([nodesNow(), storedLeft()]));
+// Several changes over one phase, then as many undos.
+const change1 = async (picked) => {
+    const plan = await api(`projects/${course}/parts/preview`, { picked });
+    return { plan, id: (await api(`projects/${course}/parts/apply`, { picked, stamp: plan.stamp })).id };
+};
+const except = (...titles) => widened.filter(u => !titles.some(t => unitsOf(got, t).includes(u)));
+db.prepare("UPDATE nodes SET status = 'not_started' WHERE project_id = ? AND title = 'Germination'").run(course);
+const whole = JSON.stringify(nodesNow());
+const steps = [];
+for (const picked of [except('2.1'), except('2.1', '2.2'), except('2.2'), except('2.1')]) steps.push({ ...await change1(picked), has: [!!statusOf('Germination'), !!statusOf('Transplanting')] });
+ok('a phase that went part by part comes back part by part, its topics never written twice', JSON.stringify(steps.map(x => x.has)) === '[[false,true],[false,false],[true,false],[false,true]]'
+    && steps.every(x => !x.plan.write.length), JSON.stringify(steps));
+ok('an older change is not undone under a later one', (await api(`assistant/edits/${steps[0].id}/undo`, {})).http === 409);
+for (const x of steps.reverse()) await api(`assistant/edits/${x.id}/undo`, {});
+ok('undoing them all gives the course as it was', JSON.stringify(nodesNow()) === whole && storedLeft() === '[]', JSON.stringify(nodesNow()));
+db.prepare("UPDATE nodes SET status = 'completed' WHERE project_id = ? AND title = 'Germination'").run(course);
+await change1(except('2.1'));
+ok('a part whose studied topic stayed is put back without writing it again', !(await change1(widened)).plan.write.length && statusOf('Germination') === 'completed');
 const compost = db.prepare("SELECT id FROM live_nodes nodes WHERE project_id = ? AND title = 'Compost'").get(course).id;
 ok('a topic nobody studied is deleted by an outline change, its page record or not',
     (await api('assistant/outline/preview', { projectId: course, ops: [{ op: 'remove', node: compost }] })).steps?.[0]?.op === 'remove');

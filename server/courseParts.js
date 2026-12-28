@@ -8,10 +8,13 @@
  *    share a `unit`: the ranges cannot tell them apart, so they go together.
  *  - Taking a part out deletes what was built from it alone (Recently deleted
  *    holds it). Anything of the learner's is kept and set to Skipped instead.
- *  - Putting it back restores what taking it out removed. A part never written
- *    gets an empty phase or section that the continuation writes; a course
- *    with no phases gets its topics from one call.
- *  - Each change is one `assistant_edits` row (kind `parts`), so Undo works.
+ *  - Putting it back restores what taking it out removed, topic by topic: a
+ *    phase comes back with the parts wanted now and without the others. A part
+ *    no topic teaches gets an empty phase or section that the continuation
+ *    writes; a course with no phases gets its topics from one call.
+ *  - Each change is one `assistant_edits` row (kind `parts`), so Undo works,
+ *    newest first. The row holds the parts it left out as units, which
+ *    `left_out`'s titles cannot tell apart where a book repeats one.
  */
 import { createHash } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
@@ -43,14 +46,14 @@ const prep = statementCache();
 
 /** @typedef {{ id: number, title: string, content: string, file_type: string, original_filename: string | null, page_count: number | null, file_hash: string | null }} DocRow */
 /** @typedef {{ document_id: number, page_from: number | null, page_to: number | null, char_from: number | null, char_to: number | null }} Range */
-/** @typedef {{ id: number, parent_id: number | null, title: string, status: string, notes: string | null, completed_at: string | null,
+/** @typedef {{ id: number, uuid: string, parent_id: number | null, title: string, status: string, notes: string | null, completed_at: string | null,
  *     is_note: number, position: number, generated_by: string | null, deleted_at: unknown, deleted_by: unknown,
  *     ranges: Range[], children: CNode[], cites?: Set<number> }} CNode */
 /** @typedef {{ id: number, name: string, description: string | null, summary: string | null, color: string | null, kind: string | null,
  *     left_out: string | null, ai_generating: number, creation_finished: number | null, generated_by: string | null,
  *     content_language: string | null, learning_language: string | null }} ProjectRow */
-/** @typedef {{ removed: number[], deletedAt: Record<string, string>, skipped: number[], restored: number[], reopened: number[],
- *     created: number[], leftOut: string }} After */
+/** @typedef {{ removed: number[], deletedAt: Record<string, string>, skipped: number[], restored: number[], reopened: Record<string, string>,
+ *     created: number[], leftOut: string, out: string[] }} After */
 /** @typedef {Awaited<ReturnType<typeof load>>} Course */
 const MAPS_KEPT = 40;
 /** @type {Map<number, { mark: string, map: any }>} */
@@ -91,7 +94,7 @@ const leftTitles = (project) => {
 
 /** The course's nodes, deleted ones too, each with its ranges. @param {number} projectId */
 function readNodes(projectId) {
-    const rows = /** @type {CNode[]} */ (prep(`SELECT id, parent_id, title, status, notes, completed_at, is_note, position, generated_by, deleted_at, deleted_by
+    const rows = /** @type {CNode[]} */ (prep(`SELECT id, uuid, parent_id, title, status, notes, completed_at, is_note, position, generated_by, deleted_at, deleted_by
         FROM nodes /* with deleted */ WHERE project_id = ? ORDER BY position, id`).all(projectId));
     const nodes = new Map(rows.map(n => [n.id, /** @type {CNode} */ ({ ...n, ranges: [], children: [] })]));
     for (const n of nodes.values()) nodes.get(n.parent_id ?? 0)?.children.push(n);
@@ -155,18 +158,22 @@ async function load(/** @type {number} */ projectId) {
 
     const live = [...nodes.values()].filter(n => !n.deleted_at && !n.is_note);
     const claimed = new Set(live.flatMap(n => [...citedBy(n)]));
-    const claims = live.map(n => [...citedBy(n)]);
-    const left = new Set(titledIds(src, claims, titles).flatMap(under));
+    // The topics that teach a part. A phase goes on citing the parts taken out of it.
+    const taught = live.filter(n => !topicsOf(n).length && made(n));
     /** @type {Map<string, number[]>} */
     const units = new Map();
     for (const s of leaves) {
         const key = /** @type {string} */ (unitOf.get(s.id));
         units.set(key, [...(units.get(key) ?? []), s.id]);
     }
+    const last = changesOf(projectId).at(-1)?.after;
+    const known = last && last.leftOut === project.left_out && last.out.every(u => units.has(u));
+    const left = new Set(known ? last.out.flatMap(u => /** @type {number[]} */ (units.get(u)))
+        : titledIds(src, taught.map(n => [...citedBy(n)]), titles).flatMap(under));
     const on = new Set([...units].filter(([, ids]) => !ids.some(x => left.has(x)) && ids.some(x => claimed.has(x))).map(([key]) => key));
     const matched = new Set(src.sections.map(s => s.title.slice(0, 200)));
     return {
-        project, flat, nodes, live, src, rows, docs: used.map(x => x.d), docId, leaves, under, unitOf, units, on, left, citedBy,
+        project, flat, nodes, live, taught, src, rows, docs: used.map(x => x.d), docId, leaves, under, unitOf, units, on, left, citedBy,
         missing: titles.filter(t => !matched.has(t)),
     };
 }
@@ -174,8 +181,12 @@ async function load(/** @type {number} */ projectId) {
 /** Why the parts cannot be changed now, or null. */
 const lockOf = (/** @type {ProjectRow} */ project) => (project.ai_generating ? 'writing' : project.creation_finished === 0 ? 'unfinished' : null);
 
-const lastEdit = (/** @type {number} */ projectId) => /** @type {number | undefined} */ (prep(`SELECT id FROM assistant_edits WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL
-    ORDER BY id DESC LIMIT 1`).pluck().get(projectId)) ?? null;
+/** The course's changes of parts that stand, oldest first. */
+/** @param {number} projectId
+ * @returns {{ id: number, before: { leftOut: string | null, skipped: Record<string, { status: string, completed_at: string | null }> }, after: After }[]} */
+const changesOf = (projectId) => /** @type {{ id: number, before: string, after: string }[]} */ (prep(`SELECT id, before, after FROM assistant_edits
+    WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL ORDER BY id`).all(projectId))
+    .map(r => ({ id: r.id, before: JSON.parse(r.before), after: JSON.parse(r.after) }));
 
 /** Whether a course cites parts of files, or leaves some out. No file is read. */
 export function hasCourseParts(/** @type {number} */ projectId) {
@@ -208,7 +219,7 @@ export async function courseParts(/** @type {number} */ projectId) {
         missing: c.missing,
         locked: lockOf(c.project),
         ai: aiConfigured(),
-        undo: lastEdit(projectId),
+        undo: changesOf(projectId).at(-1)?.id ?? null,
     };
 }
 
@@ -223,24 +234,60 @@ function learnerHolds(/** @type {number} */ projectId) {
     return (/** @type {CNode} */ n) => !!n.is_note || topicHasState(n, withState);
 }
 
+/** Whether the app made it, from the files or not: never a topic the learner added. */
+const made = (/** @type {CNode} */ n) => n.generated_by != null || n.ranges.length > 0;
 const liveKids = (/** @type {CNode} */ n) => n.children.filter(x => !x.deleted_at);
 /** @returns {CNode[]} */
 const treeOf = (/** @type {CNode} */ n) => [n, ...liveKids(n).flatMap(treeOf)];
 const topicsOf = (/** @type {CNode} */ n) => n.children.filter(x => !x.deleted_at && !x.is_note);
 const openLeaves = (/** @type {CNode} */ n) => treeOf(n).filter(x => !x.is_note && !topicsOf(x).length && !['completed', 'skipped'].includes(x.status));
 
-/** The nodes ids the last parts changes removed or skipped, with what each was. */
+/** What the changes that stand took out and no later one put back: when each was removed, and what each skipped topic was. */
 function takenOut(/** @type {number} */ projectId) {
-    /** @type {Set<number>} */
-    const removed = new Set();
-    /** @type {Map<number, { status: string, completed_at: string | null } | undefined>} */
+    /** @type {Map<number, string>} */
+    const removed = new Map();
+    /** @type {Map<number, { status: string, completed_at: string | null }>} */
     const skipped = new Map();
-    for (const rec of /** @type {{ before: string, after: string }[]} */ (prep(`SELECT before, after FROM assistant_edits WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL ORDER BY id`).all(projectId))) {
-        const before = JSON.parse(rec.before), after = JSON.parse(rec.after);
-        for (const id of after.removed) removed.add(id);
+    for (const { before, after } of changesOf(projectId)) {
+        for (const id of after.restored) removed.delete(id);
+        for (const id of Object.keys(after.reopened)) skipped.delete(Number(id));
+        for (const id of after.removed) removed.set(id, after.deletedAt[id]);
         for (const id of after.skipped) skipped.set(id, before.skipped[id]);
     }
     return { removed, skipped };
+}
+
+/** What comes back when `fits` says which topics are wanted: a phase or section around one comes too. */
+/** @param {Course} c @param {Map<number, string>} removed @param {(n: CNode) => boolean} fits */
+function comingBack(c, removed, fits) {
+    // Deleted by a change of parts, itself or with what it stood in. A delete of the learner's stays.
+    /** @returns {boolean} */
+    const byUs = (/** @type {CNode} */ n) => {
+        if (!n.deleted_at) return false;
+        const parent = c.nodes.get(n.parent_id ?? 0);
+        const own = n.deleted_by == null ? removed.get(n.id) === n.deleted_at
+            : !!parent?.deleted_at && (n.deleted_by === parent.deleted_by || n.deleted_by === `nodes:${parent.uuid}`);
+        return own && (!parent?.deleted_at || byUs(parent));
+    };
+    /** @type {Set<CNode>} */
+    const back = new Set();
+    /** @type {CNode[]} */
+    const topics = [];
+    /** @returns {boolean} */
+    const wants = (/** @type {CNode} */ n) => {
+        const kids = n.children.filter(x => !x.is_note && byUs(x));
+        const yes = kids.length ? kids.map(wants).some(Boolean) : fits(n);
+        if (yes) back.add(n);
+        if (yes && !kids.length) topics.push(n);
+        return yes;
+    };
+    for (const n of c.nodes.values()) if (!n.is_note && !c.nodes.get(n.parent_id ?? 0)?.deleted_at && byUs(n)) wants(n);
+    return {
+        topics, all: back,
+        roots: [...back].filter(n => n.deleted_by == null),
+        // Deleted with one that comes back, and not wanted now.
+        again: [...back].flatMap(n => n.children.filter(x => !x.is_note && x.deleted_by != null && !back.has(x) && byUs(x))),
+    };
 }
 
 /** The outermost sections whose every leaf is in `set`; with `rows`, never one that only wraps a whole file. */
@@ -270,14 +317,20 @@ function judge(c, picked) {
     const holds = learnerHolds(c.project.id);
     const any = (/** @type {Set<number>} */ cites, /** @type {Set<number>} */ set) => [...cites].some(x => set.has(x));
 
+    // What an earlier change took out and the parts put back now.
+    const earlier = takenOut(c.project.id);
+    const fits = (/** @type {CNode} */ n) => any(c.citedBy(n), addedLeaves) && [...c.citedBy(n)].every(x => kept.has(x));
+    const back = comingBack(c, earlier.removed, fits);
+    const reopened = /** @type {{ n: CNode, was: { status: string, completed_at: string | null } }[]} */ ([...earlier.skipped].map(([id, was]) => ({ n: c.nodes.get(id), was }))
+        .filter(({ n }) => n && !n.deleted_at && n.status === 'skipped' && fits(n)));
+
     // What is built from the removed parts alone.
     /** @type {Map<number, boolean>} */
     const gone = new Map();
     const isGone = (/** @type {CNode} */ n) => {
         if (!gone.has(n.id)) {
             const kids = topicsOf(n);
-            const ours = n.generated_by != null || n.ranges.length > 0;
-            gone.set(n.id, ours && (kids.length
+            gone.set(n.id, made(n) && !n.children.some(x => back.all.has(x)) && (kids.length
                 ? kids.every(isGone)
                 : any(c.citedBy(n), removedLeaves) && !any(c.citedBy(n), kept)));
         }
@@ -302,13 +355,11 @@ function judge(c, picked) {
         if (isGone(n) && !(parent && isGone(parent))) take(n);
     }
 
-    // What an earlier change took out and the parts put back now.
-    const earlier = takenOut(c.project.id);
-    const fits = (/** @type {CNode} */ n) => any(c.citedBy(n), addedLeaves) && [...c.citedBy(n)].every(x => kept.has(x));
-    const restored = /** @type {CNode[]} */ ([...earlier.removed].map(id => c.nodes.get(id)).filter(n => n && n.deleted_at && n.deleted_by == null && fits(n)));
-    const reopened = /** @type {{ n: CNode, was: { status: string, completed_at: string | null } | undefined }[]} */ ([...earlier.skipped].map(([id, was]) => ({ n: c.nodes.get(id), was }))
-        .filter(({ n }) => n && !n.deleted_at && n.status === 'skipped' && fits(n)));
-    const covered = new Set([...restored, ...reopened.map(r => r.n)].flatMap(n => [...c.citedBy(n)]));
+    // A part some topic teaches is not written again: one that comes back, or one
+    // that stayed (it was studied, or teaches a part that was kept).
+    const removedNodes = remove.flatMap(treeOf);
+    const stays = c.taught.filter(n => !removedNodes.includes(n) && !(n.status === 'skipped' && earlier.skipped.has(n.id)));
+    const covered = new Set([...back.topics, ...reopened.map(r => r.n), ...stays].flatMap(n => [...c.citedBy(n)]));
     const toWrite = new Set([...addedLeaves].filter(x => !covered.has(x)));
     const write = outermost(c, toWrite, { rows: true });
 
@@ -317,20 +368,19 @@ function judge(c, picked) {
 
     const count = (/** @type {number[]} */ list) => list.length ? prep(`SELECT COUNT(*) FROM live_flashcards flashcards WHERE node_id IN (${list.map(() => '?').join(',')})`)
         .pluck().get(...list) : 0;
-    const removedIds = remove.flatMap(n => treeOf(n).map(x => x.id));
     const summary = {
         add: outermost(c, addedLeaves, { rows: true }).map(id => c.src.byId.get(id)?.title ?? ''),
         write: write.map(id => c.src.byId.get(id)?.title ?? ''),
-        back: [...restored, ...reopened.map(r => r.n)].map(n => n.title),
+        back: [...back.topics, ...reopened.map(r => r.n)].map(n => n.title),
         remove: remove.map(n => n.title),
-        cards: count(removedIds),
+        cards: count(removedNodes.map(n => n.id)),
         keep: keep.map(n => n.title),
         skip: skip.map(n => n.title),
     };
     const stamp = createHash('sha256').update(JSON.stringify([
         summary, [...after].sort(), c.project.left_out, c.live.map(n => [n.id, n.parent_id, n.position, n.status]),
     ])).digest('hex').slice(0, 32);
-    return { summary, stamp, remove, skip, restored, reopened, write, toWrite, leftOut };
+    return { summary, stamp, remove, skip, back, reopened, write, toWrite, leftOut, out: [...new Set([...out].map(x => /** @type {string} */ (c.unitOf.get(x))))] };
 }
 
 export async function planParts(/** @type {number} */ projectId, /** @type {unknown} */ picked) {
@@ -403,13 +453,9 @@ function addOutline(c, write) {
             const own = c.citedBy(phase);
             const section = insertNode(c, { parentId: phase.id, siblings: sections, leaves, title: unnumbered(part.title), provenance });
             addSources(c, section.id, [id]);
-            const holds = new Set([...own, ...leaves]);
-            if (holds.size > own.size) {
-                addSources(c, phase.id, [id]);
-                phase.cites = holds;
-            }
+            phase.cites = new Set([...own, ...leaves]);
             parts.set(section.id, [id]);
-            parts.set(phase.id, [...holds]);
+            parts.set(phase.id, [...phase.cites]);
             created.push(section.id);
         }
         phaseOf.set(top.id, phase);
@@ -429,16 +475,18 @@ export async function applyParts(/** @type {number} */ projectId, /** @type {unk
     /** @type {{ leftOut: string | null, skipped: Record<string, { status: string, completed_at: string | null }> }} */
     const before = { leftOut: c.project.left_out, skipped: {} };
     /** @type {After} */
-    const after = { leftOut: JSON.stringify(plan.leftOut), removed: [], deletedAt: {}, skipped: [], restored: [], reopened: [], created: [] };
+    const after = { leftOut: JSON.stringify(plan.leftOut), out: plan.out, removed: [], deletedAt: {}, skipped: [], restored: [], reopened: {}, created: [] };
     const deletedAt = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
     const setStatus = prep(`UPDATE nodes SET status = ?, completed_at = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
     let editId = 0;
     db.transaction(() => {
-        for (const n of plan.remove) {
+        const remove = (/** @type {CNode} */ n) => {
+            for (const x of treeOf(n)) x.deleted_at = true;
             softDelete('nodes', n.id);
             after.removed.push(n.id);
             after.deletedAt[n.id] = /** @type {string} */ (deletedAt.get(n.id));
-        }
+        };
+        plan.remove.forEach(remove);
         for (const n of plan.skip) {
             before.skipped[n.id] = { status: n.status, completed_at: n.completed_at ?? null };
             setStatus.run('skipped', null, n.id);
@@ -450,16 +498,18 @@ export async function applyParts(/** @type {number} */ projectId, /** @type {unk
             const parent = c.nodes.get(n.parent_id ?? 0);
             return parent ? 1 + depth(parent) : 0;
         };
-        for (const n of [...plan.restored].sort((a, b) => depth(a) - depth(b))) {
-            if (restore('nodes', n.id).restored) { after.restored.push(n.id); n.deleted_at = null; }
+        for (const n of plan.back.roots.sort((a, b) => depth(a) - depth(b))) {
+            if (restore('nodes', n.id).restored) after.restored.push(n.id);
         }
+        for (const n of plan.back.all) n.deleted_at = null;
+        plan.back.again.forEach(remove);
         for (const { n, was } of plan.reopened) {
-            setStatus.run(was?.status || 'not_started', was?.completed_at ?? null, n.id);
-            after.reopened.push(n.id);
+            setStatus.run(was.status || 'not_started', was.completed_at ?? null, n.id);
+            after.reopened[n.id] = was.status || 'not_started';
         }
         prep(`UPDATE projects SET left_out = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(after.leftOut, projectId);
         if (plan.write.length && !c.flat) {
-            c.live = [...c.nodes.values()].filter(n => !n.deleted_at && !n.is_note && !plan.remove.includes(n));
+            c.live = [...c.nodes.values()].filter(n => !n.deleted_at && !n.is_note);
             const added = addOutline(c, plan.write);
             after.created = added.created;
             if (added.created.length) {
@@ -575,41 +625,56 @@ export function undoParts(rec) {
     const project = projectRow(projectId);
     if (!project) return { gone: true };
     if (project.ai_generating) throw new EditError(409, k('It is being written now.'));
-    /** @type {string[]} */
-    const kept = [];
+    const changes = changesOf(projectId);
+    if (changes.at(-1)?.id !== rec.id) throw new EditError(409, k('Undo the later change first.'));
+    const earlier = changes.slice(0, -1);
+    /** @type {Set<string>} */
+    const kept = new Set();
     let restored = 0;
     db.transaction(() => {
+        const deletedAt = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
+        // First, while what they stand in is live. One restored and deleted again since: that delete is the learner's, and stays.
+        for (const id of [...after.removed].reverse()) {
+            if (deletedAt.get(id) === after.deletedAt[id] && restore('nodes', id).restored) restored++;
+        }
         const nodes = readNodes(projectId);
         const holds = learnerHolds(projectId);
         const liveNode = (/** @type {number} */ id) => { const n = nodes.get(id); return n && !n.deleted_at ? n : null; };
-        const drop = (/** @type {number} */ id, /** @type {string} */ by = '') => {
-            const n = liveNode(id);
-            if (!n) return;
-            if (treeOf(n).some(holds)) { kept.push(n.title); return; }
-            softDelete('nodes', id, /** @type {any} */ (by ? { by } : {}));
+        // An earlier change that removed `root` knows its own deletes by their time: `n` is deleted again for it.
+        const forEarlier = (/** @type {CNode} */ n, /** @type {CNode} */ root) => {
+            for (const e of earlier) {
+                if (!(n.id in e.after.deletedAt) && !(root.id in e.after.deletedAt)) continue;
+                if (!e.after.removed.includes(n.id)) e.after.removed.push(n.id);
+                e.after.deletedAt[n.id] = /** @type {string} */ (deletedAt.get(n.id));
+                prep('UPDATE assistant_edits SET after = ? WHERE id = ?').run(JSON.stringify(e.after), e.id);
+            }
+        };
+        const drop = (/** @type {CNode} */ n, /** @type {CNode} */ root, /** @type {string} */ by = '') => {
+            if (treeOf(n).some(x => holds(x) || !made(x))) {
+                const kids = topicsOf(n);
+                for (const x of kids) drop(x, root, by);
+                if (!kids.length) kept.add(n.title);
+                return;
+            }
+            softDelete('nodes', n.id, /** @type {any} */ (by ? { by } : {}));
             for (const x of treeOf(n)) x.deleted_at = true;
             restored++;
+            if (!by) forEarlier(n, root);
         };
-        for (const id of [...after.created].reverse()) drop(id, BY_APP);
-        for (const id of [...after.restored].reverse()) drop(id);
+        for (const id of [...after.created].reverse()) { const n = liveNode(id); if (n) drop(n, n, BY_APP); }
+        for (const id of [...after.restored].reverse()) { const n = liveNode(id); if (n) drop(n, n); }
         const status = prep(`UPDATE nodes SET status = ?, completed_at = ?, updated_at = ${NOW_ISO} WHERE id = ?`);
-        for (const id of after.reopened) {
-            const n = liveNode(id);
-            if (n && n.status === 'not_started') { status.run('skipped', null, id); restored++; }
+        for (const [id, was] of Object.entries(after.reopened)) {
+            const n = liveNode(Number(id));
+            if (n?.status === was) { status.run('skipped', null, n.id); restored++; }
+            else if (n) kept.add(n.title);
         }
         for (const id of after.skipped) {
             const n = liveNode(id);
             if (!n) continue;
-            if (n.status !== 'skipped') { kept.push(n.title); continue; }
+            if (n.status !== 'skipped') { kept.add(n.title); continue; }
             status.run(before.skipped[id].status || 'not_started', before.skipped[id].completed_at, id);
             restored++;
-        }
-        const deletedAt = prep('SELECT deleted_at FROM nodes /* with deleted */ WHERE id = ?').pluck();
-        for (const id of [...after.removed].reverse()) {
-            // Restored and deleted again since: that delete is the learner's, and stays.
-            const now = deletedAt.get(id);
-            if (now != null && now !== after.deletedAt[id]) continue;
-            if (restore('nodes', id).restored) restored++;
         }
         if (project.left_out === after.leftOut) {
             prep(`UPDATE projects SET left_out = ?, updated_at = ${NOW_ISO} WHERE id = ?`).run(before.leftOut, projectId);
@@ -623,5 +688,5 @@ export function undoParts(rec) {
     })();
     scheduleNodeSync();
     scheduleSearchWords();
-    return { restored: restored ? ['parts'] : [], kept };
+    return { restored: restored ? ['parts'] : [], kept: [...kept] };
 }

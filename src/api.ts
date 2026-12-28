@@ -1025,6 +1025,8 @@ export const api = {
     getCreationStatus: () => request<{
         generations: Array<{
             projectId: number | null;
+            /** The run writes parts added to a finished course, not a new one. */
+            changes: boolean;
             name: string;
             startedAt: number;
             resourceCounts: Record<string, number>;
