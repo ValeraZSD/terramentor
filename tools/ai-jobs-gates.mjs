@@ -698,7 +698,7 @@ section('the settings screen reads and writes the lists through the API');
         return { status: res.status, json: await res.json().catch(() => null) };
     };
     const got = await call('GET', '/api/ai/jobs');
-    check('GET lists the six jobs, the backups and an empty list for each', got.status === 200 && got.json?.jobs?.length === 6
+    check('GET lists the seven jobs, the backups and an empty list for each', got.status === 200 && got.json?.jobs?.length === 7
         && got.json.backups === 'backups' && Object.values(got.json.routes || {}).every(l => l.length === 0), JSON.stringify(got.json));
     const put = await call('PUT', '/api/ai/jobs/checks', { route: [{ connectionId: idA, model: 'model-a', effort: 'low' }] });
     check('PUT saves a job\'s list and answers with every list', put.status === 200
@@ -1138,7 +1138,7 @@ section('every model call names its job');
     check('every generateResponse call names a job, or an operation that maps to one', naked.generate.length === 0, naked.generate.join(', '));
     check('every provenance stamp names its job', naked.stamp.length === 0, naked.stamp.join(', '));
     check('every reachability check names the job it checks for', naked.probe.length === 0, naked.probe.join(', '));
-    check('...and every job named is one of the six', naked.unknown.length === 0, naked.unknown.join(', '));
+    check('...and every job named is one of the seven', naked.unknown.length === 0, naked.unknown.join(', '));
 
     // Two things the job map cannot see. The lookup decision reads the whole
     // conversation, so it goes where the conversation may go, not where small
