@@ -46,7 +46,7 @@ const RUN_ON = 40;
 const CELL_MAX = 200;
 /** A row this wide is a stray cell at a sheet's far edge. */
 const COLUMNS_MAX = 100;
-const FENCE = /^\s*(`{3,}|~{3,})/;
+const FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})/;
 
 interface Cell { text: string; at: number }
 interface Row { cells: Cell[]; from: number; to: number; rule: boolean; closed: boolean }
@@ -235,7 +235,7 @@ export function layOutPassage(content: string, start: number, end: number, first
     /** Paragraphs of a stretch; `printed` for a PDF's, whose lines are the page's. */
     const paragraphs = (text: string, at: number, printed: boolean) => {
         let from = 0;
-        for (const m of [...text.matchAll(/\n[ \t]*\n\s*/g), null]) {
+        for (const m of [...text.matchAll(/\n[ \t\r]*\n\s*/g), null]) {
             const to = m ? m.index : text.length;
             const para = text.slice(from, to);
             if (printed) add('text', para, at + from, reflow(para));
