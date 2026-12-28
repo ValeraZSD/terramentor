@@ -13,7 +13,7 @@
 import db from './database.js';
 import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
-import { aiConcurrency, provedBlind, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
+import { aiConcurrency, provedBlind, runsNearby, reasoningLoopDetected, transcribeImageToText, visionAvailability } from './ai.js';
 import { chainFor } from './aiJobs.js';
 import { endpointBody, errorBody, keyed } from './clientError.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
@@ -33,6 +33,9 @@ const FOREIGN_IN_A_ROW = 3;
  *  models that see scale a larger picture down anyway. */
 const PAGE_SIDE = 2000;
 const PAGE_PARALLEL = 3;
+/** How long a page for a model nearby waits for other work on it, and the work that itself gives way. */
+const GIVE_WAY_MS = 60_000;
+const GIVES_WAY = ['scan', 'recover', 'bulk', 'feed', 'find_photos'];
 /** The English reader's own certainty, below which its text is not kept: on
  *  scanned book pages it was 84 for prose, and 71 and 62 with formulas it got wrong. */
 const OCR_SURE = 75;
@@ -57,6 +60,9 @@ function hasInk(canvas) {
     const ink = light.filter(v => Math.abs(v - sheet) > 60).length;
     return ink / light.length > 0.0002;
 }
+
+/** Whether a course that is not deleted, or the New course window, holds the file. @param {string} hash */
+const inUse = (hash) => !!db.prepare('SELECT 1 FROM live_documents documents WHERE file_hash = ? UNION ALL SELECT 1 FROM staged_documents WHERE file_hash = ?').get(hash, hash);
 
 /** hash -> the look at it, so two callers share one. @type {Map<string, Promise<void>>} */
 const looks = new Map();
@@ -182,7 +188,7 @@ export async function scanStatus(hash) {
     let reader;
     try {
         const r = await pageReader();
-        reader = { kind: r.kind, model: r.model ?? null };
+        reader = { kind: r.kind, model: r.model ?? null, appOnly: readingMode() === 'never' };
     } catch (err) {
         reader = { kind: 'none', model: null, ...errorBody(err) };
     }
@@ -228,7 +234,7 @@ async function readInTurn(hash, run, reader, handle) {
     try {
         const ending = await readPages(hash, run, reader, handle);
         applyReadings(hash);
-        if (run.stop.signal.aborted) handle.cancelled();
+        if (run.stop.signal.aborted || !inUse(hash)) handle.cancelled();
         else if (ending) handle.fail(ending.error, ending.cause);
         else handle.finish();
         if (ending) endings.set(hash, { error: ending.error, messageKey: ending.messageKey, params: ending.params });
@@ -256,24 +262,30 @@ export const readingSettled = () => queue;
  *  @param {string} hash @param {Run} run @param {Reader} reader @param {any} handle @returns {Promise<Ending | null>} */
 async function readPages(hash, run, reader, handle) {
     const { signal } = run.stop;
-    if (signal.aborted || !blobHeld(hash)) return null;
+    if (signal.aborted || !inUse(hash)) return null;
     const doc = await openPdf(vaultStorage.readBuffer(hash));
     const waiting = [...run.pages];
     /** @type {Ending | null} */
     let ending = null;
     let failed = 0;
+    /** @type {any} */
+    let lastError = null;
     let foreign = 0;
     // A cloud page on its way is paid for, so a stop waits for it and keeps it.
-    // One on this computer is dropped: nothing is lost but its time.
+    // One on a computer nearby is dropped: nothing is lost but its time.
+    const nearby = reader.kind === 'model' && runsNearby(reader.settings);
     const parallel = reader.kind === 'model' ? Math.min(PAGE_PARALLEL, aiConcurrency(reader.settings)) : 1;
-    const cut = parallel > 1 ? undefined : signal;
-    // Nothing more leaves after a stop or once the file is gone, a second model's try included.
-    const wanted = () => !signal.aborted && blobHeld(hash);
+    const cut = nearby || reader.kind === 'ocr' ? signal : undefined;
+    // Nothing more leaves after a stop or once the file or its course is deleted, a second model's try included.
+    const wanted = () => !signal.aborted && inUse(hash);
     const worker = async () => {
         while (waiting.length && !ending && wanted()) {
+            if (nearby) await othersFirst(wanted);
+            if (!wanted()) return;
             const page = /** @type {number} */ (waiting.shift());
             try {
                 const reading = await readPage(doc, page, reader, cut, wanted);
+                // A page that is paid for is kept while a deleted course can come back.
                 if (!blobHeld(hash)) return;
                 saveReading(hash, page, reading);
                 failed = 0;
@@ -282,6 +294,7 @@ async function readPages(hash, run, reader, handle) {
             } catch (err) {
                 if (!wanted()) return;
                 failed += 1;
+                lastError = err;
                 console.warn(`[scans] page ${page} was not read: ${err.message}`);
                 if (err.noSight) ending ??= noSight(reader.model);
                 else if (err.final || failed >= FAILURES_IN_A_ROW) ending ??= { ...whyStopped(err, reader.model), cause: err };
@@ -299,7 +312,16 @@ async function readPages(hash, run, reader, handle) {
         await doc.destroy();
         scheduleOcrTeardown();
     }
+    // Pages that failed still wait, so the run did not end as asked.
+    if (lastError && !ending && wanted()) ending = { ...whyStopped(lastError, reader.model), cause: lastError };
     return ending;
+}
+
+/** A model nearby answers one call at a time: a reply or a check the learner waits for goes first.
+ *  @param {() => boolean} wanted */
+async function othersFirst(wanted) {
+    const until = Date.now() + GIVE_WAY_MS;
+    while (tasks.interactiveActive(GIVES_WAY) && wanted() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 500));
 }
 
 /** The model's own refusal in words, or that nothing answered at its address. */
@@ -313,7 +335,9 @@ const noSight = (/** @type {string | null | undefined} */ model) => keyed('{{mod
 
 /** Measured: a blurred page came back with 8 gaps in 150 words and wrong words between them;
  *  a good scan with ink spots has 2 in 200. */
-const MANY_GAPS = 4, WORDS_PER_GAP = 30;
+const MANY_GAPS = 4, WORDS_PER_GAP = 20;
+/** Finds words in scripts without spaces too. */
+const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 
 const PROMPT = 'You transcribe a scanned page. Write out everything on it as clean GitHub-flavoured Markdown, in reading order.\n'
     + 'Rules:\n'
@@ -351,7 +375,7 @@ async function readPage(doc, page, reader, signal, wanted) {
     if (/^\W*\[\[blank\]\]\W*$/i.test(said)) return { state: 'blank', ...by };
     const text = cleanReading(said);
     const gaps = text.match(/\[illegible\]/gi)?.length ?? 0;
-    const words = text.replace(/\[illegible\]/gi, '').match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+    const words = [...WORDS.segment(text.replace(/\[illegible\]/gi, ' '))].filter(s => s.isWordLike).length;
     // A page with gaps all over it was guessed at in between them.
     const guessed = gaps >= MANY_GAPS && words < gaps * WORDS_PER_GAP;
     if (!words || guessed || /\[\[unreadable\]\]/i.test(said) || reasoningLoopDetected(said)) return { state: 'unreadable', ...by };

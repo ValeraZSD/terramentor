@@ -3202,16 +3202,23 @@ export function modelParamsB(model) {
 export function aiConcurrency(s = getAISettings()) {
     const forced = parseInt(process.env.AI_CONCURRENCY || '', 10);
     if (Number.isFinite(forced) && forced >= 1) return forced;
-    if (s.provider !== 'openai') return 1;
+    return s.provider !== 'openai' || nearbyAddress(s.baseUrl) ? 1 : 3;
+}
+
+/** Whether a model runs on this computer or network, so a call costs time, not
+ *  money. An Ollama model named "…cloud" is passed on to a paid service. */
+export const runsNearby = (s) => !/[:-]cloud$/i.test(s.model || '') && (s.provider !== 'openai' || nearbyAddress(s.baseUrl));
+
+/** A loopback, private or tailnet address, or none. */
+function nearbyAddress(baseUrl) {
     let host = '';
-    try { host = new URL(s.baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
-    const local = !host
+    try { host = new URL(baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
+    return !host
         || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
         || host === '::1' || host === '[::1]'
         || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
         || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.endsWith('.ts.net');
-    return local ? 1 : 3;
 }
 
 /**

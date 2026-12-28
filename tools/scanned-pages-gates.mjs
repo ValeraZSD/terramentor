@@ -24,7 +24,7 @@ const { DIGITS } = await import('../server/sightTest.js');
 
 /** The model of every page the stub was sent, and of every sight test. */
 const sent = { pages: [], tests: [] };
-/** The answers to the next pages: a string, `{ status }`, `{ cut }`, or `{ meanwhile }` with or without a status. */
+/** The answers to the next pages: a string, `{ status }`, `{ cut }`, or `{ meanwhile }` with or without a status or a text. */
 let answers = [];
 const server = createServer(async (req, res) => {
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -44,8 +44,8 @@ const server = createServer(async (req, res) => {
     const a = answers.shift() ?? 'Nothing planned';
     a.meanwhile?.();
     if (a.status) return json(a.status, { error: { message: 'the model is down' } });
-    if (a.meanwhile) return;
-    return a.cut ? reply(a.cut, 'length') : reply(a);
+    if (a.meanwhile && !a.text) return;
+    return a.cut ? reply(a.cut, 'length') : reply(a.text ?? a);
 });
 /** The number in the sight test, read off its squares. */
 async function readDigits(url) {
@@ -59,9 +59,11 @@ async function readDigits(url) {
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 
 const db = (await import('../server/database.js')).default;
-const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, scanSummary, stopReading } = await import('../server/scannedPages.js');
+const { cleanReading, lookThroughLibrary, pageReader, readScan, readingSettled, scanStatus, scanSummary, stopReading } = await import('../server/scannedPages.js');
 const staged = await import('../server/stagedDocuments.js');
 const jobs = await import('../server/aiJobs.js');
+const tasks = await import('../server/tasks.js');
+const { runsNearby } = await import('../server/ai.js');
 
 /** A PDF of these pages: `{ text }` typed, `{ scan }` as a picture without text, `{}` empty. */
 function pdf(pages) {
@@ -145,6 +147,31 @@ try {
     const gaveUp = await read(down);
     check('a model that is down ends the run after two pages and says why; every page still waits', gaveUp.unread === 3 && !!gaveUp.ending?.error && answers.length === 1, gaveUp);
 
+    const single = await stage([dutch]);
+    answers = [{ status: 500 }];
+    const last = await read(single);
+    check('a page that fails as the last one is not a finished run', last.unread === 1 && !!last.ending?.error, last);
+    answers = ['細胞は生命の基本単位である。'.repeat(14) + '[illegible] '.repeat(4)];
+    check('a Japanese page with four gaps is a page of many words', (await read(single)).read === 1, scanSummary(single.scan.hash));
+    const shared = await stage([dutch, dutch]);
+    const course = db.prepare("INSERT INTO projects (name) VALUES ('Deleted')").run().lastInsertRowid;
+    staged.claimStaged([shared.id], course);
+    answers = [{ text: 'Een.', meanwhile: () => db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ?').run('2026-01-01T00:00:00.000Z', course) }, 'never'];
+    const deleted = await read(shared);
+    check('deleting the course stops the sending, keeps the paid page, and is no finished run',
+        deleted.read === 1 && deleted.unread === 1 && answers.length === 1 && tasks.listTasks().at(-1).status === 'cancelled', [deleted, tasks.listTasks().at(-1)]);
+    const reply = tasks.registerExternal({ kind: 'chat', label: 'A reply', cancel() {} });
+    const quiet = sent.pages.length;
+    const polite = await stage([dutch]);
+    answers = ['Een.'];
+    await readScan(polite.scan.hash);
+    await new Promise(ok => setTimeout(ok, 700));
+    const held = sent.pages.length === quiet;
+    reply.finish();
+    await readingSettled();
+    check('a reply the learner waits for goes first on a model nearby', held && scanSummary(polite.scan.hash).read === 1, held);
+    check('an Ollama cloud model is not nearby', runsNearby({ provider: 'ollama', model: 'qwen3-vl:8b' }) && !runsNearby({ provider: 'ollama', model: 'qwen3-vl:235b-cloud' }));
+
     console.log('\n--- which model reads ---');
     const conn = db.prepare("INSERT INTO ai_connections (kind, base_url, model, created_at) VALUES ('custom', ?, 'sees-main', '2026-01-01')").run(base).lastInsertRowid;
     const reader = async () => (await pageReader()).model;
@@ -171,6 +198,9 @@ try {
     check('one that sees it is tested once and reads', (await read(down)).read === 3 && sent.tests.filter(m => m === 'quiet-eye').length === 1, sent.tests);
 
     console.log('\n--- no model: the English reader only ---');
+    set('pdf_recovery_vision', 'never');
+    check('"OCR only" is named as what keeps the model out', (await scanStatus(down.scan.hash)).reader.appOnly === true);
+    set('pdf_recovery_vision', 'auto');
     set('ai_enabled', 'false');
     const plain = await stage([english]);
     check('a clear English page is read inside the app', (await read(plain)).read === 1 && /pump that pushes blood/.test(textOf(plain)), textOf(plain));

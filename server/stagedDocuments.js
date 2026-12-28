@@ -223,14 +223,17 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
         throw err;
     }
     const { hash, size } = kept;
-    if (kind === 'pdf') await lookForScans(buffer, hash, text);
     const id = randomUUID();
     db.prepare(`INSERT INTO staged_documents
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, title, originalname, kind, text, hash, size, meta?.pageCount ?? null, JSON.stringify(map), new Date(now).toISOString());
-    // A file some course holds already: its pages were paid for once.
-    if (kind === 'pdf') applyReadings(hash);
+    // After its row: deleting a course with the same file meanwhile would take the bytes along.
+    if (kind === 'pdf') {
+        await lookForScans(buffer, hash, text);
+        // A file some course holds already: its pages were paid for once.
+        applyReadings(hash);
+    }
     return stagedSummary(db.prepare('SELECT * FROM staged_documents WHERE id = ?').get(id), { hint });
 }
 
