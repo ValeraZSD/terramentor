@@ -1219,7 +1219,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 <span className={cx('shrink-0', name && 'ms-1.5')} style={{ width: 16 }} />
                 {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
                 {/* "…", less the end margin the row takes back. */}
-                <span className="-ms-2.5 w-8 touch:min-w-11 shrink-0" />
+                <span className="-ms-2.5 w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
             </div>
         </div>
     );
