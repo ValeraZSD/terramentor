@@ -310,7 +310,7 @@ for (const t of UUID_TRAVELLING) {
             ? [keyOf(db, fk.table, fk.to, makeRow(fk.table))]
             : /INT/i.test(c.type) ? [Number(current ?? 0) + 1, 0, 1]
                 : /REAL|FLOA|DOUB|NUM/i.test(c.type) ? [Number(current ?? 0) + 0.25, 0.5]
-                    : [`changed-${++serial}`, '[]', '{}', '2026-12-02T10:00:00.000Z', 'in_progress', 'done', 'assistant', 'skipped', 'session', 'found', 'none'];
+                    : [`changed-${++serial}`, '[]', '{}', '2026-12-02T10:00:00.000Z', 'in_progress', 'done', 'assistant', 'skipped', 'session', 'found', 'none', 'good'];
         if (!c.notnull) candidates.push(null);
         let changed = false;
         clear();
@@ -342,7 +342,7 @@ console.log('--- base and time ---');
     db.prepare('UPDATE flashcards SET front = ? WHERE id = ?').run('first edit', id);
     const first = db.prepare("SELECT base, changed_at FROM sync_changes WHERE tbl = 'flashcards' AND row_key = ?").get(uuid);
     db.prepare("UPDATE sync_rows SET rev = 9 WHERE tbl = 'flashcards' AND row_key = ?").run(uuid);
-    const t0 = Date.now(); while (Date.now() - t0 < 5) { /* the next millisecond */ }
+    const t0 = Date.now(); while (Date.now() - t0 < 40) { /* past one step of a coarse system clock */ }
     db.prepare('UPDATE flashcards SET back = ? WHERE id = ?').run('second edit', id);
     const after = db.prepare("SELECT base, changed_at FROM sync_changes WHERE tbl = 'flashcards' AND row_key = ?").all(uuid);
     check('a line carries the master number the row had when the edit began', first.base, 7);
