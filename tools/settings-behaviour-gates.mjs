@@ -789,6 +789,9 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         // The assistant changes a setting while a number is being typed: the page reads
         // its settings again, and the field in hand keeps what is in it.
         const again = (values) => rerender(() => h(LearningSettings, { active: true, snapshot: { ok: true, values } }));
+        await again({ mastery_threshold: '0.6', decay_days: '20' });
+        check('settings read again: a number whose save was refused stays, the others arrive', threshold.value === '150' && decay.value === '20', `${threshold.value} ${decay.value}`);
+        await type(threshold, '150');
         await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
         await again({ mastery_threshold: '0.7', decay_days: '30' });
         check('settings read again: a field only stood in takes the new number', threshold.value === '70' && decay.value === '30', `${threshold.value} ${decay.value}`);
