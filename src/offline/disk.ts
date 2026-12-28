@@ -11,6 +11,13 @@
 export const REST_MS = 60_000;
 class Silent extends Error { }
 
+export const isFull = (e: unknown) => (e as { name?: string } | null)?.name === 'QuotaExceededError';
+let makeRoom: (() => Promise<void>) | null = null;
+/** What gives way on a full device: something kept only to be quicker. */
+export const setMakeRoom = (clear: () => Promise<void>): void => { makeRoom = clear; };
+/** What goes in the same write makes no room for it, so where there is none that goes first, and the write is made once more. */
+export const withRoom = <T>(write: () => Promise<T>): Promise<T> => write().catch(async (e) => { if (!makeRoom || !isFull(e)) throw e; await makeRoom(); return write(); });
+
 /** Runs `act` in one transaction over `stores` and resolves with what it returned once that is on the disk. */
 export type Disk = <T>(mode: IDBTransactionMode, stores: string[], act: (store: (name: string) => IDBObjectStore) => IDBRequest<T>) => Promise<T>;
 

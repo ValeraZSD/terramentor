@@ -19,7 +19,7 @@ import { engineFiles, keepApp } from '../sw-register';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { sendWaiting, setJournal } from './answerSender';
 import { answersRead, type WaitingAnswer } from './answerStore';
-import { diskOf } from './disk';
+import { diskOf, isFull, setMakeRoom, withRoom } from './disk';
 
 export interface HeldCourse {
     uuid: string;
@@ -76,7 +76,7 @@ const SHUT_ROW = 'shut', NAMES_ROW = 'names';
  */
 const FILLED_ROW = 'filled', FILLED_FROM = 'filledFrom';
 export interface Filled { bytes: Uint8Array; about: string }
-interface FilledFrom { name: string; of: string }
+interface FilledFrom { name: string; of: string; /** In bytes. */ size?: number }
 /** By the copies' own names: a window with an older build of the app changes them and knows nothing of this. */
 const madeOf = (engine: string, courses: readonly HeldCourse[]) => [engine, ...courses.map(c => `${c.uuid} ${c.tag}`).sort()].join('\n');
 
@@ -205,8 +205,10 @@ const unfill = (s: Stores) => { s('state').delete(FILLED_ROW); return s('state')
 const copiesOf = (s: Stores) => { unfill(s); return s('copies'); };
 /** The next start fills its database anew. */
 export const dropFilled = async (): Promise<void> => { await disk?.('readwrite', ['state'], unfill); };
-/** What goes in the same write makes no room for it, so where there is none the filled database goes first: a course, an answer and the engine's own files come before a quick start. */
-const withRoom = <T>(write: () => Promise<T>): Promise<T> => write().catch(async (e) => { if (!full(e)) throw e; await dropFilled(); return write(); });
+// A course, an answer and the engine's own files come before a quick start.
+setMakeRoom(dropFilled);
+/** The room it would make. */
+export const filledSize = async (): Promise<number> => (await disk?.('readonly', ['state'], s => s('state').get(FILLED_FROM) as IDBRequest<FilledFrom | undefined>))?.size ?? 0;
 /** A window with an older build of the app takes the courses off, and leaves it. */
 export async function dropLeftFilled(): Promise<void> {
     try { if (heldCourses().length || !window.localStorage.getItem(FILLED)) return; } catch { return; }
@@ -426,7 +428,6 @@ const hasThem = (uuid: string, ids?: readonly string[]): Promise<void> => writin
 
 // ---- fetching ---------------------------------------------------------------------
 
-const full = (e: unknown) => (e as { name?: string } | null)?.name === 'QuotaExceededError';
 
 /** Ask the computer for a course; with `had`, only if it is no longer as it is here. */
 async function fetchCourse(id: number, had?: HeldCourse, following: Following = {}): Promise<HeldCourse> {
@@ -489,7 +490,7 @@ export function downloadCourse(id: number, { signal, onShare, quiet }: Following
             return course;
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });
-            throw full(e) ? new NotKeptError('room') : e;
+            throw isFull(e) ? new NotKeptError('room') : e;
         }
     }, signal);
 }
@@ -592,9 +593,9 @@ export async function keepFilled(filled: Filled | undefined, of: string): Promis
         if (of !== madeOf(engine, all)) return;
         // Without room for this one, one of another engine may still be there.
         if (row) s('state').put({ name: FILLED_ROW, ...row }); else s('state').delete(FILLED_ROW);
-        s('state').put({ name: FILLED_FROM, of } satisfies FilledFrom);
+        s('state').put({ name: FILLED_FROM, of, size: row?.bytes.length } satisfies FilledFrom);
     }));
-    await write(filled).catch((e) => { if (!full(e)) throw e; return write(); })
+    await write(filled).catch((e) => { if (!isFull(e)) throw e; return write(); })
         .catch((e) => { console.error('[courses] the filled database was not kept:', e); });
 }
 async function dropLost(): Promise<void> {

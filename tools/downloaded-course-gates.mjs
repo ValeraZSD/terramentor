@@ -141,7 +141,7 @@ function phone() {
         IDBObjectStore.prototype.delete = function (key) { made ||= key === 'filled' && this.transaction.objectStoreNames.length === 1; return drop.call(this, key); };
         IDBObjectStore.prototype.put = function (...a) {
             const full = new DOMException('no room', 'QuotaExceededError');
-            if ((this.name === 'copies' && room === 'none') || (['copies', 'journal'].includes(this.name) && isTight())) throw full;
+            if ((this.name === 'copies' && room === 'none') || ((globalThis.isTight === 'answers' ? ['answers'] : ['copies', 'journal']).includes(this.name) && isTight())) throw full;
             if (room === 'little' && a[0].name === 'filled') { globalThis.tries = (globalThis.tries ?? 0) + 1; giveUp(this.transaction, full); }
             return put.apply(this, a);
         };
@@ -1569,6 +1569,15 @@ scenario('a phone with little room for a filled database', async (c) => {
     await updated.run(inPage.refresh);
     const files = await updated.run(async () => (await (await caches.open('terramentor-offline')).keys()).map((r) => new URL(r.url).pathname));
     c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated), await updated.run(() => t.serverDown())]);
+
+    const waits = await c.open(g, 'room=tight');
+    await c.off(g, waits);
+    await waits.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: and once more', await until(async () => (await filledWith(waits)).size > 0), await filledWith(waits));
+    await waits.run(() => { globalThis.isTight = 'answers'; });
+    c.expect((await waits.run(inPage.rate, mine.node, mine.cards[1], 'good')).name);
+    c.check('…and so has an answer that waits for the computer', await until(async () => (await filledWith(waits)).size === 0), await filledWith(waits));
+    await c.back(g, waits);
 });
 
 scenario('a phone without the memory for a second database beside the engine', async (c) => {
@@ -3794,7 +3803,8 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.set('tight');
     await p.go('/projects', true);
     c.check('little room, as the browser counts it: none is asked for, and that is said', p.asked() === 0 && await line() === NOT_ALL, [p.asked(), await line()]);
-    await p.set('tight', false);
+    // A filled database is there: it goes when an answer needs the room, so it counts as room.
+    await p.tab.run(inPage.setDisk, 'state', { name: 'filledFrom', of: '', size: 2 * 1024 * 1024 }, true);
     await p.tab.run(() => localStorage.removeItem('terramentor.keepAll'));
     await p.set('full');
     await p.go('/projects');
@@ -3802,6 +3812,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await until(() => p.asked() > 0);
     await sleep(IN_VAIN_MS);
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
+    await p.set('tight', false);
     const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
     c.check('…in a place that was there before, empty and without height, as a live region has to be', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
     const beside = [];
