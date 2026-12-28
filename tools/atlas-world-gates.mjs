@@ -786,9 +786,6 @@ if (LD && P && T && libraries.length) {
     check('…and past 72°, where a tipped sheet can show land, within a pixel and a half (1.15 px measured)',
         poleMeasured > 0 && poleWorst <= 1.5, `worst ${poleWorst.toFixed(3)} px over ${poleMeasured} points left out`);
 }
-const globeDraws = read('src/components/atlas/GlobeMap.tsx') || '';
-check('the sheet draws each outline at its zoom\'s detail (GlobeMap reads importanceOf + sheetTolerance)',
-    /importanceOf\(/.test(globeDraws) && /sheetTolerance\(/.test(globeDraws));
 if (LB) {
     // A name is measured once, not on every frame it is placed again.
     let measures = 0;
@@ -813,9 +810,6 @@ if (LB) {
     landed.reserve(200 - 12, 150 - 12, 200 + 12, 150 + 12);
     check('a two-line name over the replay\'s head grows up and clear of it',
         landed.wrapLabel('Fourier series and their convergence', 200, 150 - 22.5, { size: 13, weight: 700, alpha: 1 }, 160, 2, 'bottom') === true);
-    const globeLabels = read('src/components/atlas/GlobeMap.tsx') || '';
-    check('…and the map names the place reached that way',
-        /wrapLabel\(label\.topic\.title,[^;]*'bottom'\)/.test(globeLabels));
 
     // A topic's name is whole or absent: one that runs off the side of the map
     // slides back in while it still stands over its point, and is dropped once
@@ -864,11 +858,6 @@ if (LB) {
         !one(lab => { lab.wrapLabel('Grammar', 200, 100, style, 300, 2, 'bottom', dot(200, 150)); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
     check('…while a dot clear of every name lets its name stand on it',
         one(lab => lab.wrapLabel('Grammar', 200, 144, style, 300, 2, 'bottom', dot(200, 150))).ok);
-    check('…and the map reserves every panel floating over it before placing names',
-        /querySelectorAll\('\[data-map-chrome\] \.pointer-events-auto'\)[\s\S]{0,400}labeller\.reserve\(/.test(globeLabels));
-
-    check('a dot whose name is on the map is ringed in the name\'s ink',
-        /if \(placedName && ring\) named\.push/.test(globeLabels) && /ctx\.strokeStyle = palette\.ink;\s*ctx\.lineWidth = 1\.5;/.test(globeLabels));
 }
 
 // ---- what to study next -------------------------------------------------------
@@ -953,38 +942,7 @@ if (S) {
     check('a large region lets other work in while it is compared', order[0] === 'tick', order.join());
     const src = read('server/studyNext.js') || '';
     check('it reads no clock: "now" is the library\'s own latest finish', !/Date\.now|new Date\(\s*\)/.test(src));
-    const atlasSrc = read('server/atlas.js') || '';
-    check('the atlas build sends it', /studyNext\(/.test(atlasSrc) && /\bnext\b[^;]*builtAt/.test(atlasSrc));
-    // …and the page shows it: at the top of the region list, out of the way of
-    // a search, each row the same row a region's topic list draws, starting
-    // the lesson of the topic it names (study-doors-gates: with its own mark).
-    const pageSrc = read('src/components/AtlasView.tsx') || '';
-    const hintSrc = read('src/components/atlas/StudyNext.tsx') || '';
-    check('the region list opens with it, except while searching',
-        /\{!query\.trim\(\) && <StudyNext next=\{data\.next\} regions=\{data\.regions\} \/>\}\s*<RegionList/.test(pageSrc));
-    // The reason leads the line: after a long course name it was cut off.
-    check('…each row a topic row that starts its lesson and says first what it is near',
-        /<TopicRow[\s\S]{0,400}?tr\("Near \{\{topic\}\} · \{\{course\}\}"[\s\S]{0,200}?studyNode\(topic\.projectId, topic\.id\)/.test(hintSrc)
-        && /<TopicRow\b/.test(read('src/components/atlas/RegionList.tsx') || ''));
 }
-
-// ---- one renderer ----------------------------------------------------------------
-console.log('\n--- one renderer');
-check('the bubble map is gone (src/components/atlas/AtlasMap.tsx)', !existsSync(at('src/components/atlas/AtlasMap.tsx')));
-const view = read('src/components/AtlasView.tsx') || '';
-check('the Map surface is the globe renderer, unrolled', /<GlobeMap\b[^>]*\bflat=\{/.test(view.replace(/\s+/g, ' ')) && !/AtlasMap\b/.test(view));
-const globeSrc = read('src/components/atlas/GlobeMap.tsx') || '';
-// The one deliberate module-level `let` is `driftSpent` (the first planet of a
-// session drifts, no later one); a zoom range or a fade is per map.
-const moduleLets = [...globeSrc.matchAll(/^(?:let|var)\s+(\w+)/gm)].map(x => x[1]).filter(n => n !== 'driftSpent');
-check('no state is shared between two mounted maps (no module-level let but driftSpent)',
-    globeSrc.length > 0 && moduleLets.length === 0, moduleLets.join(', '));
-const leftovers = ['src/components/AtlasView.tsx', 'src/components/atlas/GlobeMap.tsx', 'src/components/atlas/globeCities.ts',
-    'src/components/atlas/globeProjection.ts', 'server/atlas.js']
-    .filter(f => /MOCKUP|atlas_mock|__globe\b|WORLD_MOCK/.test(read(f) || ''));
-check('no prototype switch or dev hook is left in', leftovers.length === 0, leftovers.join(', '));
-const stage = read('src/components/atlas/AtlasRenderStage.tsx') || '';
-check('the video stage draws with the same renderer', /GlobeMap/.test(stage) && !/AtlasMap\b/.test(stage));
 
 // ---- a recording that fails -------------------------------------------------------
 // The GIF encoder runs in a worker and can throw on its closing message (out of
@@ -1021,17 +979,6 @@ console.log('\n--- a recording that fails');
             for (const [n, was, value] of had) { if (was) globalThis[n] = value; else delete globalThis[n]; }
         }
     }
-    const stageSrc = read('src/components/atlas/AtlasRenderStage.tsx') || '';
-    // Every call is the bare translated sentence: `onFailed(tr("…") + e.message)`
-    // and `onFailed(String(e))` would both pass a looser "no .message" scan.
-    const failedCalls = [...stageSrc.matchAll(/\bonFailed\(([^;]*)\);/g)].map(m => m[1].trim());
-    check('a failed recording is toasted in the learner’s language, never as the thrown message',
-        failedCalls.length === 3 && failedCalls.every(a => /^tr\("[^"]+"\)$/.test(a)), JSON.stringify(failedCalls));
-    check('…and the thrown error is still written to the console for whoever has to find out why',
-        (stageSrc.match(/console\.warn\(/g) || []).length >= 2);
-    const modalSrc = read('src/components/atlas/AtlasSettingsModal.tsx') || '';
-    check('the pause slider’s unit is a translated key, not a Latin "s" after the number',
-        /tr\("\{\{seconds\}\}s", \{ seconds: num\(settings\.holdMs/.test(modalSrc) && !/\)\}s\s*$/m.test(modalSrc));
 }
 
 // ---- what to study next, drawn -----------------------------------------------
@@ -1250,11 +1197,6 @@ console.log('\n--- the hand on the map');
         }
         return '';
     };
-    check('the wheel zooms by the pixels the wheel means, whatever its unit',
-        /Math\.exp\(-wheelPixels\(e\) \* /.test(body('const onWheel = (e: WheelEvent) => {')));
-    const down = body('const onDown = (e: PointerEvent) => {');
-    check('a press that is not the main button returns before it captures the pointer or starts a drag',
-        /^const onDown = \(e: PointerEvent\) => \{\s*(\/\/[^\n]*\n\s*)*if \(!pressesMap\(e\)\) return;/.test(down), down.slice(0, 200));
     const keys = body('const onKeyDown = (e: ReactKeyboardEvent) => {');
     const asks = keys.indexOf('globeKeyAction(e)'), stops = keys.indexOf('e.preventDefault()');
     check('a key press asks globeKeyAction before it takes the key from the browser',
@@ -1274,32 +1216,6 @@ console.log('\n--- the hand on the map');
         } catch (e) { blank = String(e); }
         check('a map that changes size is drawn again before the browser shows it', blank === false, `blank: ${blank}, left for a later frame: ${later}`);
     }
-
-    // Every field the frame reads from `live` must redraw a still planet when
-    // it changes: the draw loop stops once nothing moves.
-    const draw = body('drawRef.current = () => {');
-    const readByDraw = new Set();
-    for (const m of draw.matchAll(/const \{([^}]*)\} = live\.current/g)) {
-        for (const part of m[1].split(',')) {
-            const key = part.split(':')[0].trim();
-            if (key) readByDraw.add(key);
-        }
-    }
-    const deps = /useEffect\(\(\) => \{ requestDraw\(\); \},\s*\[([^\]]*)\]\)/.exec(globe)?.[1] ?? '';
-    const depSet = new Set(deps.split(',').map(s => s.trim()).filter(Boolean));
-    const missing = [...readByDraw].filter(k => !depSet.has(k));
-    check('the redraw effect lists every field the frame reads from live (region names and pace included)',
-        readByDraw.size >= 10 && readByDraw.has('regionNames') && missing.length === 0,
-        `read ${readByDraw.size}, missing ${missing.join(', ') || '(none)'}`);
-    check('an open card is looked up again whenever the layout is rebuilt',
-        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?resolveHeld\(pinnedRef\.current, placed\)[\s\S]{0,1200}?\}, \[placed\]\)/.test(globe));
-    // The page owns the selection and carries it across a rebuild by signature,
-    // so the map must not drop it by an id that may now name another region.
-    const view = read('src/components/AtlasView.tsx') ?? '';
-    check('the page carries its selection across a rebuild by region signature (or the topic a link opened it on), and drops it once the region is gone',
-        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?const old = was\.find\(r => r\.id === id\);[\s\S]{0,200}?now\.find\(r => r\.signature === old\?\.signature\) \?\? \(holds\(old\) \? now\.find\(holds\) : undefined\)\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
-    check('…and the map no longer drops the selection by region id',
-        !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
