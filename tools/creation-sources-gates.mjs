@@ -583,9 +583,10 @@ const two = material.creationSources([{ id: 't', title: 'T.md', file_type: 'text
 const inTwo = (claims, out) => { const f = material.coverTopLevel(two, claims, [], out); return JSON.stringify([f.claims, f.leftOut]); };
 ok('a chapter left out of a claimed part: the phase keeps the rest of it', inTwo([[1], [4]], [3]) === '[[[2],[4]],[3]]', inTwo([[1], [4]], [3]));
 ok('a chapter claimed out of a part left out is taught, and its sibling named', ['[1,4,6]', '[1,4]'].every(o => inTwo([[5]], JSON.parse(o)) === '[[[5]],[1,6]]'), inTwo([[5]], [1, 4]));
+ok('the rest of a part no phase claimed is taught when a chapter of it is left out', inTwo([[4]], [2]) === '[[[3,4]],[2]]' && inTwo([[], []], [2, 5]) === '[[[3,6],[3,6]],[2,5]]', inTwo([[], []], [2, 5]));
 ok('a claimed part with every chapter left out is taught whole', inTwo([[1], [4]], [2, 3]) === '[[[1],[4]],[]]', inTwo([[1], [4]], [2, 3]));
-const short = topicsFrom({ topics: [{ title: 'A', sections: [1] }, { title: 'B', sections: [] }], left_out: [3, 4] }, { src: two, proposed: [], narrowed: true });
-ok('a short course teaches no chapter it names as left out', JSON.stringify([short.map(t => t.sections), short.leftOut]) === '[[[2],[2]],[3,4]]', JSON.stringify([short, short.leftOut]));
+const inShort = (...sections) => { const t = topicsFrom({ topics: sections.map((s, i) => ({ title: `T${i}`, sections: s })), left_out: [3, 4] }, { src: two, proposed: [], narrowed: true }); return JSON.stringify([t.map(x => x.sections), t.leftOut]); };
+ok('a short course teaches no chapter it names as left out, wherever the topic that cites nothing stands', inShort([1], []) === '[[[2],[2]],[3,4]]' && inShort([], [1]) === inShort([1], []), inShort([], [1]));
 ok('a part and a chapter in it, both left out, are named once', inTwo([[4]], [1, 2]) === '[[[4]],[1]]', inTwo([[4]], [1, 2]));
 ok('a part with every chapter left out is named by its own title', inTwo([[4]], [2, 3]) === '[[[4]],[1]]', inTwo([[4]], [2, 3]));
 ok('the plan is told how a goal narrows the files only when there is a goal',

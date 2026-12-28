@@ -183,6 +183,10 @@ console.log('\n--- a rewrite keeps the learner\'s words ---');
 {
     const rewrite = 'A beginner course on guitar chords and strumming.';
     const typed = 'i wanna play 3 songs at my brothers wedding';
+    const edited = (goal, was, asked) => P.wordsAfterEdit({ goal, name: 'Garden', was, asked });
+    const AI = 'Learn only the soil. Then harvest.';
+    check('after an edit, what the app wrote is still not the learner\'s words', edited(`${AI} Exam in May.`, AI, '') === 'Exam in May.' && edited(`${AI}\n\nno sowing\nexam in May`, `${AI}\n\nno sowing`, 'no sowing') === 'no sowing\nexam in May');
+    check('...and words of theirs they took out are gone', edited('Only the soil', `${AI}\n\nno sowing`, 'no sowing') === 'Only the soil');
     const both = (o) => P.withLearnerWords({ rewrite, typed, name: 'Guitar', typedName: 'Guitar', ...o });
     check('the rewrite, then the words as typed', both({}) === `${rewrite}\n\n${typed}`, both({}));
     check('words the rewrite holds are not repeated, whatever their case and marks', both({ typed: 'Guitar chords, and STRUMMING!' }) === rewrite, both({ typed: 'Guitar chords, and STRUMMING!' }));

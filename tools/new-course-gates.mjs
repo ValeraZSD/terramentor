@@ -376,14 +376,16 @@ shapeReply = 'short';
     ok('a name filled in from the file is not kept as the learner\'s', filled.done?.shape === 'short' && filledName === 'Index funds in a few days', [filled.done?.shape, filledName]);
     // A goal that asks for only part of the file: the rest is named, not taught.
     shortLeaves = [3];
-    const part = async (description) => {
+    const part = async (description, name = 'Fees') => {
         const file = await stage('Index funds.txt', SMALL);
-        const r = await create({ name: 'Fees', description, documentIds: [file?.id] });
+        const r = await create({ name, description, documentIds: [file?.id] });
         return { said: /left_out/.test(r.calls.find(c => c.kind === 'short')?.system), frame: r.frames.find(f => f.phase === 'topics_written')?.leftOut,
             stored: db.prepare('SELECT left_out FROM projects WHERE id = ?').get(r.done?.projectId ?? -1)?.left_out };
     };
     const narrow = await part('Only fees and what an index holds.');
     ok('a short course names the parts its goal leaves out, in the row and on the screen', narrow.said && narrow.stored === '["Rebalancing once a year"]' && JSON.stringify(narrow.frame) === narrow.stored, narrow);
+    const wished = await part('', 'I want only fees and index holdings');
+    ok('...and so does a wish typed as its name', wished.said && wished.stored === narrow.stored, wished);
     const whole = await part('');
     ok('...and with no goal it leaves out nothing, whatever the model says', !whole.said && whole.stored === null && !whole.frame?.length, whole);
     shortLeaves = null;

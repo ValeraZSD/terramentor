@@ -31,7 +31,7 @@ import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
 import { findLearningLanguage } from '../learningLanguage.js';
 import {
-    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords,
+    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords, wordsAfterEdit,
 } from '../projectIdentity.js';
 import * as tasks from '../tasks.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
@@ -879,6 +879,9 @@ app.post('/api/ai/create-project', (req, res) => {
             name: learnerName, goal: learnerDescription, src, words, signal,
         });
         const shape = shapeByDate(sizeChoice, judged, time);
+        // Only the learner's own words can ask for part of the files: the
+        // description may be one the identity step wrote.
+        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
         send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
@@ -890,6 +893,7 @@ app.post('/api/ai/create-project', (req, res) => {
                     // the short course then names itself from its first source.
                     name: ownName,
                     goal: learnerDescription,
+                    asked,
                     color: projectColor,
                     icon: projectIcon,
                     // Resolved above; one left open was settled by the identity call.
@@ -930,9 +934,6 @@ app.post('/api/ai/create-project', (req, res) => {
 
         announceThinking(send);
         await settleIdentity();
-        // Only the learner's own words can ask for part of the files: the
-        // description may be one the identity step wrote.
-        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
         const thinkingText = await writePlanningNotes(run, { name, description, asked, lang: creationLang, src, time });
 
         await checkModel(send);
@@ -1293,9 +1294,9 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
-        // A goal edited since is the learner's; without a record of what they
-        // typed, nothing is left out.
-        const asked = !kept ? '' : kept.goal === goal ? kept.asked || '' : goal;
+        // Without a record of what the learner typed, nothing is left out.
+        const asked = !kept ? '' : kept.goal === goal ? kept.asked || ''
+            : wordsAfterEdit({ goal, name: project.name, was: kept.goal, asked: kept.asked || '' });
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,

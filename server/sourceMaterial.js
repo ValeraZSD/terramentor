@@ -450,7 +450,8 @@ export function leftOutTitles(src, ids) {
  * name, and a claimed part loses only the chapters named apart, never all of
  * them. When nothing would be left to teach, nothing is left out.
  *
- * Returns the claim lists and the outermost ids that really stay out.
+ * Returns the claim lists, the outermost ids that really stay out, and
+ * `without`, which gives a part as the pieces of it that are taught.
  */
 export function leaveOut(src, claims, leftOut, skip = []) {
     const claimed = new Set(claims.flat());
@@ -485,7 +486,7 @@ export function leaveOut(src, claims, leftOut, skip = []) {
         if (outTree.has(id)) return [];
         return under(id).some(x => outTree.has(x)) ? chapters(id).flatMap(without) : [id];
     };
-    return { claims: claims.map(c => [...new Set(c.flatMap(without))]), leftOut: out };
+    return { claims: claims.map(c => [...new Set(c.flatMap(without))]), leftOut: out, without };
 }
 
 /**
@@ -504,8 +505,7 @@ export function leaveOut(src, claims, leftOut, skip = []) {
  */
 export function coverTopLevel(src, claims, skip = [], leftOut = []) {
     if (!hasSources(src) || !claims.length) return { claims, placed: [], leftOut: [] };
-    const { claims: next, leftOut: out } = leaveOut(src, claims, leftOut, skip);
-    skip = [...skip, ...out];
+    const { claims: next, leftOut: out, without } = leaveOut(src, claims, leftOut, skip);
     const covered = new Set(next.flatMap(c => c.flatMap(id => subtree(src, id))));
     for (const id of skip) if (src.byId.has(id)) subtree(src, id).forEach(x => covered.add(x));
     const ownerOf = new Map();
@@ -514,12 +514,13 @@ export function coverTopLevel(src, claims, skip = [], leftOut = []) {
     for (const sec of src.sections) {
         if (sec.depth !== 0) continue;
         const tree = subtree(src, sec.id);
-        if (tree.some(id => covered.has(id))) continue;
+        const rest = without(sec.id);
+        if (!rest.length || tree.some(id => covered.has(id))) continue;
         let target = null;
         for (let j = sec.id - 1; j >= 1 && target == null; j--) if (ownerOf.has(j)) target = ownerOf.get(j);
         if (target == null) target = next.findIndex(c => c.length > 0);
         if (target < 0) target = 0;
-        next[target].push(sec.id);
+        next[target].push(...rest);
         tree.forEach(id => covered.add(id));
         placed.push(sec.id);
     }

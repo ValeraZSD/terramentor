@@ -160,6 +160,22 @@ export function withLearnerWords({ rewrite = '', typed = '', typedName = '', nam
     return both.length <= DESCRIPTION_MAX_CHARS ? both : own.join('\n');
 }
 
+/** @param {string|null|undefined} text */
+const sentences = (text) => String(text || '').split(/\n+|(?<=[.!?。！？])\s*/u).map(t => t.trim()).filter(Boolean);
+
+/**
+ * The learner's own words in a course whose goal was edited: what they typed
+ * at first (`asked`) and is still there, then what `goal` says that `was`, the
+ * goal before the edit, did not. A sentence the app wrote stays the app's.
+ */
+export function wordsAfterEdit({ goal = '', name = '', was = '', asked = '' }) {
+    const before = new Set(sentences(was));
+    return [
+        ...sentences(asked).filter(t => holds(`${name}\n${goal}`, t)),
+        ...sentences(goal).filter(t => !before.has(t)),
+    ].join('\n');
+}
+
 const asBool = (v) => (v === true || v === 'true') ? true : (v === false || v === 'false') ? false : null;
 
 /**

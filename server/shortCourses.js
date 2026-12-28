@@ -517,10 +517,12 @@ export function asSourceRows(rows = []) {
  * The one model call comes FIRST and the course is made only from its answer,
  * in one transaction: a failed or cancelled call leaves no half-made course,
  * only the staged material, which the window takes back on "Back".
+ * `goal` becomes its description; `asked` is all the learner typed, a wish typed
+ * as the name too, and what the topics are chosen for.
  * Returns `{ projectId, name, topics: [{ title, description }], leftOut }`, the last
  * being the parts of the files the goal did not ask for.
  */
-export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {}, time = null, fill = false } = {}) {
+export async function writeShortCourseNow({ name = '', goal = '', asked = goal, color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {}, time = null, fill = false } = {}) {
     const given = cleanLine(name, 500);
     const shown = asSourceRows(rows);
     const src = creationSources(shown);
@@ -539,18 +541,18 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
         acceptLanguage,
         explicit: typeof explicit === 'string' ? explicit : '',
     });
-    const sources = withText ? shortBlock(src, { goal }) : null;
+    const sources = withText ? shortBlock(src, { goal: asked }) : null;
     const most = shortTopicsWithin(SHORT.maxTopics, time);
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
         // With a date, no more than fit before it; `fill`: the subject is
         // bigger than that, so the course takes the whole room (courseTime.js).
         topics: fill ? most : shortTopicsWithin(withText ? topicCountFor(words) : 4, time),
-        proposed: [], fromTopic: !withText, lang: language.lang, sources, goal, time,
+        proposed: [], fromTopic: !withText, lang: language.lang, sources, goal: asked, time,
     });
     const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
-    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most, narrowed: !!goal });
+    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most, narrowed: !!asked });
     const leftOut = leftOutTitles(src, items.leftOut);
     // Under three topics is not a short course; the run builds it in phases.
     if (items.length < SHORT.minTopics) throw new Error(`The model wrote ${items.length} topics for this short course.`);
@@ -738,10 +740,10 @@ export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopic
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
         // parts the model was shown, never ones its topics were written without
-        // or the goal left out.
+        // or the goal left out, nor a part around one.
         const seen = Array.isArray(shown) ? new Set(shown) : null;
         const unasked = new Set(leftOut.flatMap(id => subtree(src, id)));
-        const ids = src.sections.map(s => s.id).filter(id => (!seen || seen.has(id)) && !unasked.has(id));
+        const ids = src.sections.map(s => s.id).filter(id => (!seen || seen.has(id)) && !subtree(src, id).some(x => unasked.has(x)));
         items.forEach((t, i) => {
             if (t.sections.length) return;
             const a = Math.floor((i * ids.length) / items.length);
