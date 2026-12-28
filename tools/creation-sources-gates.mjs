@@ -786,10 +786,11 @@ leaves = null;
 const third = r.row.id;
 got = await api(`projects/${third}/parts`);
 const pick = async (picked) => api(`projects/${third}/parts/apply`, { picked, stamp: (await api(`projects/${third}/parts/preview`, { picked })).stamp });
+const writeOn = async () => (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: third }) })).text();
 await pick([...got.picked, ...unitsOf(got, 'Seeds'), ...unitsOf(got, 'Grafting')]);
 db.prepare("INSERT INTO nodes (project_id, title, position) VALUES (?, 'My own phase', 9)").run(third);
 db.exec("DELETE FROM assistant_edits WHERE kind = 'parts'");
-await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: third }) })).text();
+await writeOn();
 const sizeOf = (title) => db.prepare('SELECT (SELECT COUNT(*) FROM live_nodes c WHERE c.parent_id = n.id) FROM live_nodes n WHERE n.project_id = ? AND n.title = ?').pluck().get(third, title);
 ok('two chapters of a left-out part are both written, under a phase named after it', sizeOf('Part II Sowing') === 2 && sizeOf('Seeds') > 0 && sizeOf('Grafting') > 0, JSON.stringify(['Part II Sowing', 'Seeds', 'Grafting'].map(sizeOf)));
 ok('...and a phase the learner made stays empty, on a device with no record of the change too', sizeOf('My own phase') === 0);
@@ -797,6 +798,10 @@ got = await api(`projects/${third}/parts`);
 await pick(got.picked.filter(u => !unitsOf(got, 'Seeds').includes(u)));
 got = await api(`projects/${third}/parts`);
 ok('...and one of the two is taken out alone', sizeOf('Seeds') === undefined && sizeOf('Part II Sowing') === 1 && !holds(got, 'Seeds') && holds(got, 'Grafting'), JSON.stringify(got.picked));
+await pick(got.picked.filter(u => !unitsOf(got, 'Grafting').includes(u)));
+db.exec("DELETE FROM assistant_edits WHERE kind = 'parts'; DELETE FROM nodes WHERE deleted_at IS NOT NULL");
+for (const title of ['Cuttings', 'Grafting']) { await pick([...(got = await api(`projects/${third}/parts`)).picked, ...unitsOf(got, title)]); await writeOn(); }
+ok('...and one added after another joins the same phase', sizeOf('Part II Sowing') === 2 && sizeOf('Cuttings') > 0 && sizeOf('Grafting') > 0, JSON.stringify(['Part II Sowing', 'Cuttings', 'Grafting'].map(sizeOf)));
 
 // A course written in one call has no phases: its topics come from one call too.
 const short = await import(`${B}shortCourses.js`);

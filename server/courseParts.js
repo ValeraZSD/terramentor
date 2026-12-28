@@ -441,9 +441,10 @@ function addOutline(c, write) {
         const part = partOf(id);
         const top = topOf(part);
         let phase = roots.find(p => c.under(top.id).some(x => c.citedBy(p).has(x)));
-        // Chapters of one part no phase teaches share a phase named after it, a section each.
-        const together = phase ? [] : write.filter(w => topOf(partOf(w)).id === top.id);
-        if (together.length > 1) {
+        // Chapters of a part no phase teaches share a phase named after it, a section
+        // each: one added later finds its place there too.
+        if (!phase && top.id !== id) {
+            const together = write.filter(w => topOf(partOf(w)).id === top.id);
             phase = insertNode(c, { parentId: null, siblings: roots, leaves: together.flatMap(c.under), title: unnumbered(top.title), provenance });
             addSources(c, phase.id, together);
             created.push(phase.id);
