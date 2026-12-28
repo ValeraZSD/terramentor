@@ -116,6 +116,13 @@ const PointLabel = ({ point }: { point: KeyPoints }) => (
     </li>
 );
 
+/** The key of a graph with no curve to read values off: a circle, or points alone. */
+export const PointKey = ({ points }: { points: KeyPoints[] }) => (
+    <ul className="vb-plot-key mt-2 flex flex-wrap gap-x-5 gap-y-1 py-1 text-sm text-normal">
+        {points.map(p => <PointLabel key={p.index} point={p} />)}
+    </ul>
+);
+
 function CurveLabel({ curve, decimalComma }: { curve: ReadoutCurve; decimalComma: boolean }) {
     const tex = useMemo(() => formulaTex(curve.fn, { decimalComma }), [curve.fn, decimalComma]);
     const long = curve.fn.length > 28;

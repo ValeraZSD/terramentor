@@ -378,6 +378,15 @@ section('Vega — a chart is read on the axis and the page it has');
     kept.forEach(style.straightenNumberAxis);
     check('…while names, real dates, the categories of a bar, a school year and a chosen order stay as written', kept.map(s => s.encoding.x.type).join() === 'ordinal,temporal,ordinal,ordinal,ordinal', kept.map(s => s.encoding.x.type).join());
 
+    const banded = { layer: [
+        { mark: 'rect', data: { values: [{ from: '2000', to: '2010' }] }, encoding: { x: { field: 'from', type: 'quantitative' }, x2: { field: 'to' } } },
+        line({ type: 'quantitative' }, [1990, 2005, 2020]),
+    ] };
+    style.straightenNumberAxis(banded);
+    const logged = line({ type: 'quantitative', scale: { type: 'log' } }, [1, 10, 100]);
+    style.straightenNumberAxis(logged);
+    check('a band behind a period leaves the axis on the data, and a chosen log scale stays', banded.layer.every(l => l.encoding.x.scale?.zero === false && l.encoding.x.axis.format === 'd') && banded.layer[0].data.values[0].to === 2010 && logged.encoding.x.scale.type === 'log', JSON.stringify([banded.layer.map(l => l.encoding), logged.encoding.x]));
+
     const twice = { mark: 'area', data: { values: [{ x: 1, y: 2 }, { x: 1, y: 2 }, { x: 1, y: 3 }] } };
     style.dropRepeatedRows(twice);
     const counted = { mark: 'area', data: { values: [{ x: 1 }, { x: 1 }] }, encoding: { y: { aggregate: 'count' } } };

@@ -30,7 +30,9 @@ const looksLikeYear = (v: number) => Number.isInteger(v) && v >= 1000 && v < 300
 export function straightenNumberAxis(spec: Obj): void {
     const units = chartUnits(spec);
     if (!units.some(u => ['line', 'area', 'trail'].includes(markOf(u)))) return;
-    if (units.some(u => ['bar', 'rect', 'tick', 'boxplot'].includes(markOf(u)))) return;
+    // A band behind a period (`x` to `x2`) or a level has no categories to keep.
+    const band = (u: Obj) => markOf(u) === 'rect' && isObj(u.encoding) && (isObj(u.encoding.x2) || !isObj(u.encoding.x));
+    if (units.some(u => ['bar', 'rect', 'tick', 'boxplot'].includes(markOf(u)) && !band(u))) return;
     const all = parts(spec);
     const rows = all.flatMap(p => inlineRows(p.data));
     const defs = all.map(p => (isObj(p.encoding) ? p.encoding.x : null)).filter(isObj).filter(d => typeof d.field === 'string');
@@ -54,10 +56,12 @@ export function straightenNumberAxis(spec: Obj): void {
     if (!defs.length || seen.size < 3) return;
     const years = [...seen].every(looksLikeYear);
     // School months 9, 10, 11, 12, 1, 2 are an order, not a scale.
-    if (!years && [...seen].some((v, i, all) => i > 0 && v < all[i - 1])) return;
+    if (!years && defs.some(d => d.type !== 'quantitative') && [...seen].some((v, i, all) => i > 0 && v < all[i - 1])) return;
+    const ends = all.map(p => (isObj(p.encoding) && isObj(p.encoding.x2) ? p.encoding.x2.field : null));
+    for (const field of new Set([...defs.map(d => d.field), ...ends])) {
+        if (typeof field === 'string') for (const row of rows) if (typeof row[field] === 'string') row[field] = Number(row[field]);
+    }
     for (const def of defs) {
-        const field = def.field as string;
-        for (const row of rows) if (typeof row[field] === 'string') row[field] = Number(row[field]);
         const axis = isObj(def.axis) ? { ...def.axis } : {};
         if (def.type !== 'quantitative') {
             // The points the author gave stay the ones that are named.
@@ -69,8 +73,10 @@ export function straightenNumberAxis(spec: Obj): void {
         }
         if (years) axis.format = 'd';
         if (def.axis !== null) def.axis = axis;
-        def.scale = { zero: false, nice: false, ...(isObj(def.scale) ? def.scale : {}) };
-        delete (def.scale as Obj).type;
+        const scale: Obj = { zero: false, nice: false, ...(isObj(def.scale) ? def.scale : {}) };
+        // A scale for dates or categories goes; one the author chose for numbers stays.
+        if (!['linear', 'log', 'pow', 'sqrt', 'symlog'].includes(String(scale.type))) delete scale.type;
+        def.scale = scale;
     }
 }
 
