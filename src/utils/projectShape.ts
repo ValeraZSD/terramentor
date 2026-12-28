@@ -22,6 +22,16 @@ export function countsInCards({ teaches, topics, cards }: {
 }
 
 /**
+ * The cards `countsInCards` is asked about. A deck whose word list has no card
+ * yet is a deck already: judged by its zero cards, it opened as a course that
+ * offers to set a finish date, and the page that says what it waits for was
+ * out of reach.
+ */
+export function cardsOrWaiting(project: { card_count?: number; list_waiting?: number }): number {
+    return project.card_count || (project.list_waiting ? 1 : 0);
+}
+
+/**
  * Whether a project's whole tree is ONE row: a single node with nothing under
  * it, no sections and no notes. A deck made from one word list or one small
  * Anki deck is that shape, and its tree column would list only the deck's own

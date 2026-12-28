@@ -290,7 +290,7 @@ export async function exportStillPng(el: SVGSVGElement | HTMLCanvasElement, opts
 /**
  * Hand the file to the browser. The revoke is DEFERRED on purpose: a
  * synchronous revoke after click() cancels a slow-starting download silently
- * (the Anki export shipped that bug — "Deck exported" and no file).
+ * (the Anki export shipped that bug — a "Deck exported" notice and no file).
  */
 export function downloadBlob(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);

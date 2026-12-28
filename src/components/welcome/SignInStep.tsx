@@ -9,6 +9,7 @@ import { Button, ButtonLink } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { ConnectProblem } from '../settings/SyncSettings';
+import StepBar, { useSaidInView } from './StepBar';
 import { hostOf, OUR_HOST } from '../../utils/syncHost';
 import { ArrivalAction, ArrivalProgress, ArrivalTitle, arrivalOf, useArrivalState } from '../feed/ArrivingCourses';
 import type { SyncBeginRefusal } from '../../types';
@@ -137,6 +138,8 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
         setBusy(false);
     };
 
+    const said = useSaidInView<HTMLDivElement>(refusal ?? state?.connectError);
+
     const h1 = 'outline-none text-2xl font-semibold text-strong';
     return (
         <div ref={box} className="space-y-5">
@@ -149,10 +152,12 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                             : t("Your browser opens at {{host}}. Sign in there and press Connect. Your courses, cards and progress are copied to this computer and stay online too.", { host })}
                     </p>}
                 </div>
-                <ConnectProblem refusal={refusal} error={state?.connectError ?? null} host={refusal?.host ?? host} again={AGAIN_TEXT} />
-                {NOT_NOW.has(refusal?.why ?? state?.connectError ?? '') && (
-                    <p className="text-base text-secondary">{t("Your courses online are safe. Sign in before you make courses here if you can: the two cannot be joined later.")}</p>
-                )}
+                <div ref={said} className="space-y-5 empty:hidden">
+                    <ConnectProblem refusal={refusal} error={state?.connectError ?? null} host={refusal?.host ?? host} again={AGAIN_TEXT} />
+                    {NOT_NOW.has(refusal?.why ?? state?.connectError ?? '') && (
+                        <p className="text-base text-secondary">{t("Your courses online are safe. Sign in before you make courses here if you can: the two cannot be joined later.")}</p>
+                    )}
+                </div>
                 {phase === 'waiting' ? (
                     <p role="status" className="flex items-center gap-2 text-base text-normal">
                         <Loader2 className="h-4 w-4 animate-spin motion-off:animate-none" aria-hidden="true" />{t("Finish in your browser")}
@@ -188,7 +193,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
 
             {heading === 'here' && (
                 <div>
-                    <ConnectProblem refusal={refusal} error={null} host={refusal?.host ?? host} />
+                    <div ref={said}><ConnectProblem refusal={refusal} error={null} host={refusal?.host ?? host} /></div>
                     <h1 ref={title} tabIndex={-1} className={h1}>{courses ? t("Your courses are here") : t("This account has no courses yet")}</h1>
                     {state?.connection?.label && <p className="mt-2 text-base text-secondary">{t("Signed in as {{account}}", { account: state.connection.label })}</p>}
                     <p className="mt-2 text-base text-secondary">
@@ -211,7 +216,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                 </div>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+            <StepBar>
                 {heading === 'ask' || heading === 'checking' ? <Button variant="quiet" edge onClick={() => void back()} disabled={busy || checking} icon={<ArrowLeft className="h-4 w-4" aria-hidden="true" />}>{t("Back")}</Button>
                     : heading === 'here' && !courses ? <Button variant="neutral" onClick={() => onDone(false)} disabled={busy}>{t("Continue")}</Button>
                     // Leaving the question open changes nothing: it waits in Settings.
@@ -225,7 +230,7 @@ export default function SignInStep({ title, onBack, onDone, onChoose }: {
                         : heading === 'here' && !courses ? <Button variant="primary" onClick={() => void otherAccount()} busy={busy}>{t("Use another account")}</Button>
                         : <Button variant={heading === 'copying' ? 'neutral' : 'primary'} onClick={() => onDone(true)}>{t("Continue")}</Button>}
                 </div>
-            </div>
+            </StepBar>
         </div>
     );
 }

@@ -28,7 +28,7 @@ import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { lookThroughLibrary } from './scannedPages.js';
 import { resumePendingRecovery } from './pdfRecovery.js';
-import { resumeWordListWork } from './wordListDeck.js';
+import { scheduleWordListResume } from './wordListDeck.js';
 import { settleStalePhotos } from './topicPhotos.js';
 import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
@@ -305,7 +305,7 @@ if (startsModelWork) setTimeout(() => { void lookThroughLibrary().catch(() => { 
 
 // A word list's translations and example sentences a restart interrupted: the
 // words still waiting are kept per deck (server/wordListDeck.js).
-if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /* never fatal */ } }, 9000);
+if (startsModelWork) scheduleWordListResume({ delay: 9000 });
 
 // Topic photos a stopped process left waiting: no run survives a restart
 // (server/topicPhotos.js), so they read as none and offer Look again.
