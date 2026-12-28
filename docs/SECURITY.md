@@ -1446,7 +1446,7 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   that can follow it, send sound or go on after a pause: another device signed in to the library
   sees that a talk runs and can end it, and cannot listen in or start the microphone again.
 - **What it sends.** Your microphone, as 16 kHz audio, from the moment a talk starts until you
-  pause it, end it or switch the microphone off (silence is sent now and then while it is off, to
+  pause it, end it, sign out or switch the microphone off (silence is sent now and then while it is off, to
   keep the link); anything you type into the talk; and, as text, what the tutor is told of the
   topic: the course's name, goal and language; the topic's title, description, Overview and the
   topics it sits under; its subtopics with their descriptions and the notes filed under it; the
