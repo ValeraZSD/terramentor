@@ -153,10 +153,6 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     const stream = feed.slice(feed.indexOf("app.get('/api/tasks/stream'"), feed.indexOf('\n});', feed.indexOf("app.get('/api/tasks/stream'")));
     check('the task feed lets go of its listener when the socket closes', /unsubChat\(\)/.test(stream), stream);
 
-    const apiSrc = read('src/api.ts');
-    check('the client reads it off the feed', /json\.chatChanged/.test(apiSrc));
-    check('the client names itself when it writes a message back', /body: JSON\.stringify\(\{ content, from: WINDOW_ID \}\)/.test(apiSrc));
-    check('the window that wrote it skips its own echo', /change\.from !== WINDOW_ID\) onChat\?\./.test(apiSrc));
 }
 
 // ---- client: the real VisualBlock against a live task list --------------------

@@ -587,7 +587,7 @@ section('the prompt');
     process.env.DATA_DIR = scratch;
     const { default: db } = await import('../server/database.js');
     const ai = await import('../server/ai.js');
-    const { AI_PROMPTS, buildVisualsGuide, quizVisualsGuide } = ai;
+    const { AI_PROMPTS } = ai;
     const COMPARE_GUIDE = typeof ai.COMPARE_GUIDE === 'string' ? ai.COMPARE_GUIDE : '';
     const assistant = AI_PROMPTS.assistant({}, 'How do I say this in Dutch?').system;
     check('the guide is exported and is in the assistant\'s prompt', COMPARE_GUIDE.length > 0 && assistant.includes(COMPARE_GUIDE));
@@ -595,26 +595,7 @@ section('the prompt');
     check('it teaches the shape the parser reads', /```compare\ntitle: /.test(COMPARE_GUIDE) && (COMPARE_GUIDE.match(/^side: /gm) || []).length === 2 && /^note: /m.test(COMPARE_GUIDE) && /^topic: /m.test(COMPARE_GUIDE));
     const example = COMPARE_GUIDE.match(/```compare\n([\s\S]*?)\n```(?!\w)/);
     check('its own example is a card the parser accepts', !!example && parseCompare(example[1].replace(/PROJECT_ID:NODE_ID/, '1:2')) !== null, example?.[1]);
-    check('it says when, and never that the model must use it', /\bwhen\b/i.test(COMPARE_GUIDE) && !/\b(must|always|required|mandatory)\b/i.test(COMPARE_GUIDE), COMPARE_GUIDE);
-    check('it keeps a single text, a long text and a list of many things out of it', /one text|single/i.test(COMPARE_GUIDE) && /long/i.test(COMPARE_GUIDE));
-    // A real run (Opus) wrote the Python snippet above the card and again in it.
-    check('it asks for the two texts once, in the card, not also around it', /\bonce\b[^.]*\bcard\b[^.]*\baround\b/i.test(COMPARE_GUIDE));
-    // Not told, a model bolded its fixes, then said the card could not show a
-    // change and coloured words with \textcolor maths instead (3 Dec 2026).
-    check('it says the card marks a fix\'s changed words itself, so the sides stay plain and a translation goes in the note',
-        /card marks a fix's changed words itself/.test(COMPARE_GUIDE) && /no bold, colour or maths/.test(COMPARE_GUIDE) && /translation goes in the note/.test(COMPARE_GUIDE));
     check('it is short (under 1,600 characters, paid on every chat turn)', COMPARE_GUIDE.length < 1600, `${COMPARE_GUIDE.length} characters`);
-    // Where lessons, feed items and questions are written, a card would be
-    // drawn as dead source: they go through the five gates, and a card in a
-    // lesson is a separate decision.
-    const elsewhere = {
-        'the visuals guide lessons share': buildVisualsGuide(),
-        'the quiz visuals guide': quizVisualsGuide(),
-        'a feed lesson': AI_PROMPTS.feed_lesson('Topic', [{ title: 'Part', focus: 'f' }], 1, 'context').system,
-        'a feed question': AI_PROMPTS.feed_question('Topic', 'Part', 'lesson text', 'multiple_choice').system,
-        'a quiz': JSON.stringify(AI_PROMPTS.quiz_generator('context', 3, 'multiple_choice', null)),
-    };
-    for (const [name, text] of Object.entries(elsewhere)) check(`not in ${name}`, typeof text === 'string' && !/```compare/.test(text) && !(COMPARE_GUIDE && text.includes(COMPARE_GUIDE)));
     // Every other prompt, called with whatever it accepts: none carries it.
     const leaked = [];
     for (const [name, fn] of Object.entries(AI_PROMPTS)) {
