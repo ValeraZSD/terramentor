@@ -2037,7 +2037,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "angepasst am {{when}} · Holdout-Log-Loss {{fmt}} → {{fmt2}}",
   "Fitted to you": "An dich angepasst",
   "Fitting the review times to your answers": "Die Wiederholungszeiten werden an deine Antworten angepasst",
-  "Fix this": "Dies beheben",
+  "Fix": "Beheben",
   "Fix with AI": "Mit KI beheben",
   "Flag": "Flagge",
   "Flame": "Flamme",

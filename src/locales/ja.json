@@ -1810,7 +1810,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "{{when}} に適合 · 検証用対数損失 {{fmt}} → {{fmt2}}",
   "Fitted to you": "あなたに適合済み",
   "Fitting the review times to your answers": "あなたの解答に合わせて復習のタイミングを調整しています",
-  "Fix this": "これを修正",
+  "Fix": "修正",
   "Fix with AI": "AIで修正",
   "Flag": "旗",
   "Flame": "炎",

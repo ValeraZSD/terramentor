@@ -2491,7 +2491,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "dopasowane {{when}} · log-loss na zbiorze testowym {{fmt}} → {{fmt2}}",
   "Fitted to you": "Dopasowane do Ciebie",
   "Fitting the review times to your answers": "Dopasowywanie terminów powtórek do twoich odpowiedzi",
-  "Fix this": "Napraw to",
+  "Fix": "Napraw",
   "Fix with AI": "Napraw z AI",
   "Flag": "Flaga",
   "Flame": "Płomień",

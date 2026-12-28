@@ -2037,7 +2037,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "afgestemd op {{when}} · holdout-log-loss {{fmt}} → {{fmt2}}",
   "Fitted to you": "Op jou afgestemd",
   "Fitting the review times to your answers": "Herhaalmomenten worden afgestemd op je antwoorden",
-  "Fix this": "Dit herstellen",
+  "Fix": "Herstellen",
   "Fix with AI": "Oplossen met AI",
   "Flag": "Vlag",
   "Flame": "Vlam",

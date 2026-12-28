@@ -2037,7 +2037,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "{{when}} को समायोजित · हेल्ड-आउट लॉग-लॉस {{fmt}} → {{fmt2}}",
   "Fitted to you": "आपके अनुसार समायोजित",
   "Fitting the review times to your answers": "दोहराव का समय आपके उत्तरों के हिसाब से तय किया जा रहा है",
-  "Fix this": "इसे ठीक करें",
+  "Fix": "ठीक करें",
   "Fix with AI": "AI से ठीक करें",
   "Flag": "झंडा",
   "Flame": "लौ",

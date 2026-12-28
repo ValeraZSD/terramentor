@@ -1810,7 +1810,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "đã khớp vào {{when}} · log-loss kiểm định {{fmt}} → {{fmt2}}",
   "Fitted to you": "Đã khớp theo bạn",
   "Fitting the review times to your answers": "Đang điều chỉnh thời điểm ôn tập theo câu trả lời của bạn",
-  "Fix this": "Sửa mục này",
+  "Fix": "Sửa",
   "Fix with AI": "Sửa bằng AI",
   "Flag": "Cờ",
   "Flame": "Ngọn lửa",

@@ -208,12 +208,11 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const { t: tr, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
-    // Save, Code and Copy stand under "…", on a phone and on a wide card alike.
+    // Code and Copy stand under "…", on a phone and on a wide card alike.
     const moreRef = useRef<HTMLButtonElement>(null);
     const [moreOpen, setMoreOpen] = useState(false);
     // A row of the menu is gone the moment it is chosen: focus goes back to
-    // "…" first, so it is not dropped on the page, and the Save dialog takes
-    // "…" as the control to return to when it closes.
+    // "…" first, so it is not dropped on the page.
     const fromMenu = (act: () => void) => () => {
         setMoreOpen(false);
         moreRef.current?.focus();
@@ -354,7 +353,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // Whether the model call running now is a rebuild from their note (true)
     // or a repair of a spec that failed to draw (false): the footer names it.
     const [feedbackSent, setFeedbackSent] = useState(false);
-    // The Fix this button: focus goes back to it when the panel it opened closes.
+    // The Fix button: focus goes back to it when the panel it opened closes.
     const fixButtonRef = useRef<HTMLButtonElement | null>(null);
     // What the block showed before a rebuild started, put back when the
     // rebuild is cancelled or brings nothing new: a drawing that was fine
@@ -1203,9 +1202,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         A drawing that renders and is wrong is the one failure
                         nothing in this app can detect — so the report has to be
                         one click from wherever the learner noticed it, and it
-                        has to be in a position they can learn. It alone stays
-                        in the row for that reason: Save, Code and Copy are
-                        about the spec, this is about the picture. */}
+                        has to be in a position they can learn. Save is about
+                        the picture too, so both stay in the row; Code and Copy
+                        are about the spec and stand under "…". */}
                     <Button
                         ref={fixButtonRef}
                         {...TOOL}
@@ -1216,8 +1215,22 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                         // The row is one button tall and the card clips: a ring outside it is cut.
                         className="focus-visible:ring-inset"
                     >
-                        {tr("Fix this")}
+                        {tr("Fix")}
                     </Button>
+                    {/* In place, but off, while a picture is being drawn: Fix
+                        does not move under the finger when it is ready. */}
+                    {(canSave || (status === 'pending' && !IFRAME_KINDS.has(kind))) && (
+                        <Button
+                            {...TOOL}
+                            onClick={() => setExportOpen(true)}
+                            disabled={!canSave}
+                            title={kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
+                            icon={<Download size={14} aria-hidden="true" />}
+                            className="focus-visible:ring-inset"
+                        >
+                            {tr("Save")}
+                        </Button>
+                    )}
                     <IconButton
                         ref={moreRef}
                         {...TOOL}
@@ -1233,11 +1246,6 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             </div>
 
             <MenuPopover open={moreOpen} onClose={() => setMoreOpen(false)} anchorRef={moreRef} label={tr("More")} align="end">
-                {canSave && (
-                    <MenuItem icon={<Download className="w-4 h-4" />} onSelect={fromMenu(() => setExportOpen(true))}>
-                        {kind === 'animation' ? tr("Save as GIF") : tr("Save as image")}
-                    </MenuItem>
-                )}
                 {/* "Code", not "Source": an answer's own Sources line (the
                     documents it read) sits right under this block. An error
                     shows the code itself, and there is no hiding it then. */}

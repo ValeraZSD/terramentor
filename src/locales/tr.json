@@ -2037,7 +2037,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "uyarlama tarihi: {{when}} · doğrulama log-kaybı {{fmt}} → {{fmt2}}",
   "Fitted to you": "Size göre uyarlandı",
   "Fitting the review times to your answers": "Tekrar zamanları cevaplarınıza göre ayarlanıyor",
-  "Fix this": "Bunu düzelt",
+  "Fix": "Düzelt",
   "Fix with AI": "Yapay zekâ ile düzelt",
   "Flag": "Bayrak",
   "Flame": "Alev",

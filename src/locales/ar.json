@@ -2945,7 +2945,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "تمت الملاءمة في {{when}} · خسارة اللوغاريتم على البيانات المحجوزة {{fmt}} ← {{fmt2}}",
   "Fitted to you": "تمت ملاءمته لك",
   "Fitting the review times to your answers": "جار ضبط مواعيد المراجعة حسب إجاباتك",
-  "Fix this": "إصلاح هذا",
+  "Fix": "إصلاح",
   "Fix with AI": "إصلاح بالذكاء الاصطناعي",
   "Flag": "علم",
   "Flame": "لهب",

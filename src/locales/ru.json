@@ -2491,7 +2491,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "подстроены {{when}} · лог-потери на отложенной выборке {{fmt}} → {{fmt2}}",
   "Fitted to you": "Подстроены под вас",
   "Fitting the review times to your answers": "Подбираем сроки повторения по вашим ответам",
-  "Fix this": "Исправить",
+  "Fix": "Исправить",
   "Fix with AI": "Исправить с помощью ИИ",
   "Flag": "Флаг",
   "Flame": "Пламя",

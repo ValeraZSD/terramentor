@@ -2037,7 +2037,7 @@
   "fitted on {{when}} · held-out log-loss {{fmt}} → {{fmt2}}": "برازش‌شده در {{when}} · خطای لگاریتمی ارزیابی {{fmt}} ← {{fmt2}}",
   "Fitted to you": "برازش‌شده با عملکرد شما",
   "Fitting the review times to your answers": "در حال تنظیم زمان مرورها بر اساس پاسخ‌های شما",
-  "Fix this": "اصلاح این مورد",
+  "Fix": "اصلاح",
   "Fix with AI": "اصلاح با هوش مصنوعی",
   "Flag": "پرچم",
   "Flame": "شعله",
