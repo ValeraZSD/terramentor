@@ -2,7 +2,7 @@ import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { SettingNote } from '../ui/SettingRow';
 
 /**
- * One block of the "Fit the engine to your history" card: its name, what it
+ * One block of the "Fit the app to your answers" card: its name, what it
  * is, the measured facts, then the action with its precondition on the left —
  * the same foot the activity log has, so the two collapsed diagnostic groups
  * in Settings read the same way.

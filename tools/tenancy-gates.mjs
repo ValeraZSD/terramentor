@@ -231,4 +231,4 @@ function pathToUrl(p) {
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+process.exitCode = fail ? 1 : 0; // Not `exit`: what a full pipe has not taken yet would be lost, the count above first.

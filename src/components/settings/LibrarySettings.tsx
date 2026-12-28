@@ -194,7 +194,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             failure this app cannot detect: nothing throws, every
                             gate has already passed it, and the only detector is
                             a person who knows what they were meant to be looking
-                            at. The "Fix this" button on every visual writes what
+                            at. The "Fix" button on every visual writes what
                             they said, the drawing they said it about, and what
                             the model produced afterwards, into one local file.
 
@@ -210,11 +210,11 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             </h3>
                             {/* ONE key, the button's name a placeholder:
                                 a sentence built from three keys around a
-                                bold "Fix this" gets its fragments
+                                bold "Fix" gets its fragments
                                 translated in English order in every
                                 language. */}
                             <SettingNote className="mt-1">
-                                {tr("Each time you press “{{fix}}” on a diagram, chart, animation or widget, your note and what the AI drew next are added to this file. Share it to get a bad drawing fixed for everyone.", { fix: tr("Fix this") })}
+                                {tr("Each time you press “{{fix}}” on a diagram, chart, animation or widget, your note and what the AI drew next are added to this file. Share it to get a bad drawing fixed for everyone.", { fix: tr("Fix") })}
                             </SettingNote>
                             {/* The same foot as the log's: what is in the
                                 file on the left, what you can do with it

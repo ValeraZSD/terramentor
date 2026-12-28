@@ -41,7 +41,7 @@ function recoveryModeOf(recovery: string | undefined, vision: string | undefined
  * One row of the Model-jobs panel: a background job that uses a model. It is
  * the shared `ExpandableSection` in its `row` variant and nothing else — the
  * open tint, the accent rule, the narrow-screen handling of the state line and
- * the indented body all live there now, because "Fit the engine to your
+ * the indented body all live there now, because "Fit the app to your
  * history", "Records & diagnostics" and "Background, sign-in and quitting"
  * were three hand-written copies of this same shape that each got one detail
  * different.
@@ -265,7 +265,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     {tr("Find resources for every topic during creation")}
                                 </label>
                                 <p className="text-sm text-muted">
-                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
+                                    {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find” on a topic to fetch links on demand.")}
                                 </p>
                             </div>
                             <Switch

@@ -451,7 +451,7 @@ export function readNotesI18n(body) {
         if (!text || typeof text !== 'object' || Array.isArray(text)) continue;
         const langs = Object.create(null);
         for (const [lang, value] of Object.entries(text).slice(0, NOTES_I18N_LANGS)) {
-            if (!/^[a-z]{2,3}$/.test(lang) || typeof value !== 'string') continue;
+            if (!/^(?:[a-z]{2,3}|zh-Hant)$/.test(lang) || typeof value !== 'string') continue;
             const plain = plainLine(value);
             if (plain) langs[lang] = plain;
         }

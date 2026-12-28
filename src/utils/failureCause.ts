@@ -215,6 +215,7 @@ const NOT_DONE: Record<AITaskSummary['kind'], string> = {
     embed: k("Search wasn't updated"),
     bulk: k("The study material wasn't finished"),
     recover: k("The maths in your PDF wasn't restored"),
+    scan: k("Your scanned pages weren't all read"),
     placement: k("Your placement wasn't prepared"),
     atlas: k("The names on your atlas weren't written"),
     media_describe: k("Your pictures weren't described"),

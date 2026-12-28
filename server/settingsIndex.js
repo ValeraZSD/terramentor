@@ -81,7 +81,7 @@ export const SETTINGS_PAGES = /** @type {const} */ ({
 export const SETTINGS_SUBPAGES = /** @type {const} */ ({
     shortcuts: { page: 'accessibility', label: k("Keyboard shortcuts") },
     feed: { page: 'learning', label: k("Your feed") },
-    tuning: { page: 'learning', label: k("Fit the engine to your history") },
+    tuning: { page: 'learning', label: k("Fit the app to your answers") },
     jobs: { page: 'ai', label: k("Model jobs") },
     visuals: { page: 'ai', label: k("Visuals") },
     deleted: { page: 'library', label: k("Recently deleted") },
@@ -173,11 +173,11 @@ export const SETTINGS_INDEX = [
         words: k("typos, spelling mistakes, misspelled answer"), keys: ['forgive_spelling'] },
     { id: 'run-code', page: 'learning', group: k("Your answers"), label: k("Run code answers"),
         words: k("programming, run code, code runner"), terms: ['Python', 'JavaScript'], keys: ['code_runner'] },
-    { id: 'fit-engine', page: 'learning', sub: 'tuning', group: k("Fit the engine to your history"), label: k("Fit the engine to your history"),
+    { id: 'fit-engine', page: 'learning', sub: 'tuning', group: k("Fit the app to your answers"), label: k("Fit the app to your answers"),
         words: k("spaced repetition, scheduling, optimise, memory model"), terms: ['FSRS', 'BKT'] },
     { id: 'learner-profile', page: 'learning', group: k("Learner profile"), label: k("Learner profile"),
         words: k("about me, background, my level, profile, tell the tutor"), keys: ['user_profile'] },
-    { id: 'remember-offers', page: 'learning', group: k("Learner profile"), label: k("Let the assistant suggest lines"),
+    { id: 'remember-offers', page: 'learning', group: k("Learner profile"), label: k("Let the assistant suggest additions"),
         words: k("suggestions, remember this, facts about me, offer to add"), keys: ['remember_offers'] },
 
     // ---- AI & Models ----------------------------------------------------------

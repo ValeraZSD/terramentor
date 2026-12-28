@@ -1251,8 +1251,8 @@ section('the screen');
         const host = doc.createElement('div'); doc.body.append(host);
         const unmount = view.mount(host);
         await settle();
-        const fileButton = () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Move it to Completed');
-        check('the screen is up, offering "Move it to Completed"', !!fileButton(), doc.body.textContent.slice(0, 120));
+        const fileButton = () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Move it to Finished');
+        check('the screen is up, offering "Move it to Finished"', !!fileButton(), doc.body.textContent.slice(0, 120));
         /** What the first button is described by. */
         const noteOf = () => doc.getElementById(fileButton()?.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
         check('…and saying what that does', /daily reviews|daily study/.test(noteOf()), noteOf());
