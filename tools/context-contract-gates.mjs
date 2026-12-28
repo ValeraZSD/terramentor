@@ -388,6 +388,8 @@ const NOT_DRIVEN = {
     'short.build': 'course creation',
     'wordlist.choose': 'a word-list deck: no topic context',
     'wordlist.batch': 'a word-list deck: no topic context',
+    'deck.choose': 'a deck on a subject: no topic context',
+    'deck.batch': 'a deck on a subject: no topic context',
     'feed.bank_map': 'runs only when a topic has a question bank to place',
     'feed.photo_parts': 'runs only when a topic learned by sight has photos and a lesson of several parts: part titles and photo names, covered by tools/topic-photos-gates.mjs',
     'feed.reask': 'runs only after a question missed in the feed: the prompt of feed.question with the missed one beside it, covered by tools/missed-question-gates.mjs',

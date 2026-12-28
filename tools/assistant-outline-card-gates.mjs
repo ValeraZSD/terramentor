@@ -395,7 +395,7 @@ console.log('--- 7. a word list ---');
     const m = await show('701');
     const text = m.host.textContent;
     check('it says what will be made: the name, how many, both languages, what for, and a new deck',
-        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'cooking at home, A2', 'A new deck'].every(w => text.includes(w)) && !text.includes('at most 100'), text);
+        ['In the kitchen', 'Up to 40 words', 'Dutch', 'English', 'Cooking at home, A2', 'A new deck'].every(w => text.includes(w)) && !text.includes('at most 100'), text);
     const full = await show('702', { lists: [{ ...LIST, count: 100 }] });
     check('...and the most a list holds only where the list is that long', /at most 100 words/.test(full.host.textContent), full.host.textContent);
     full.done();
@@ -437,7 +437,7 @@ console.log('--- 7. a word list ---');
     await wait(40);
     check('a deck written in part says what is there and what waits', /Deck made with 10 cards/.test(again.host.textContent) && /30 words do not have a card yet/.test(again.host.textContent), again.host.textContent);
     check('...with no tick, which would say it is finished', !again.host.querySelector('[data-action-foot] .lucide-check'), again.host.querySelector('[data-action-foot]')?.innerHTML);
-    for (const [ended, says] of [['owned', /already have every word.*Ask for harder words or another topic/], ['none', /No words came back/], ['stopped', /Nothing was made/]]) {
+    for (const [ended, says] of [['owned', /already have every word.*Ask for harder words or another topic/], ['none', /Nothing came back/], ['stopped', /Nothing was made/]]) {
         deck = { ...live(), live: false, ended };
         await act(async () => { globalThis.__setState({ aiTasks: [{ id: ended, kind: 'flashcards', status: 'error' }] }); });
         await wait(40);
