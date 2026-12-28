@@ -413,7 +413,7 @@ function envKeyOrigin() {
  * An address without what may hold a key (user name, password, query): what
  * failed is shown on screen, and copied into bug reports.
  */
-const bareAddress = (url) => String(url ?? '').replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
+const bareAddress = (url) => String(url ?? '').trim().replace(/^(https?:\/\/)[^/?#]*@/i, '$1').replace(/[?#].*$/s, '');
 
 /**
  * Attach the endpoint context to an error on its way out.

@@ -778,8 +778,9 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     ok('...and a page that is signed out does not go on asking', waiting('end').length === 1, waiting('end').length);
 
     await begin();
-    const first = talk.endTalk(), second = talk.endTalk(); await settle();
-    ok('ending twice asks the server once', waiting('end').length === 1, waiting('end').length);
+    let over = false;
+    const first = talk.endTalk(), second = talk.endTalk().then(() => { over = true; }); await settle();
+    ok('ending twice asks the server once, and both wait for its answer', waiting('end').length === 1 && !over, [waiting('end').length, over]);
     waiting('end')[0].res(state({ state: 'ended' })); await first; await second; await settle();
 }
 {

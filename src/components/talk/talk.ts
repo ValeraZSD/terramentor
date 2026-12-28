@@ -171,6 +171,8 @@ interface Run {
     lastState: { id: string; seq: number } | null;
     /** Pause or End was pressed and the learner has not gone on: nothing is sent or played, whatever the server says. */
     held: 'no' | 'pause' | 'end';
+    /** The End on its way: asked again, that one is waited for. */
+    ending: Promise<void> | null;
     /** A pause on its way to the server: Resume waits for its answer, or it could get there first. */
     pausing: Promise<void> | null;
     /** Resume was pressed; the talk stays held until the pause has settled. */
@@ -724,7 +726,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
         id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: null, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
-        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
+        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', ending: null, pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
         page: '', telling: false, moved: null,
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
@@ -870,9 +872,10 @@ export async function resumeTalk(): Promise<void> {
 }
 
 export async function endTalk(): Promise<void> {
-    const r = run;
-    // Ending already: a sign-out the server had made before asks twice.
-    if (!r || r.held === 'end') return;
+    if (run) await (run.ending ??= tryEnd(run));
+}
+
+async function tryEnd(r: Run): Promise<void> {
     // Nothing more is captured or played from the press on.
     r.held = 'end';
     const heard = playedMs(r);
