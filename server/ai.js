@@ -29,7 +29,7 @@ import { WORD_ASK_DEFAULT, WORD_ASK_MAX } from '../src/utils/wordList.ts';
 import { LANGUAGES } from './languageCatalog.js';
 import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, stageImports } from './widgetStage.js';
+import { STAGE_LIBRARIES, THREE_ADDONS, markStageBuild, scriptOpenings, stageImports } from './widgetStage.js';
 import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
@@ -3601,11 +3601,12 @@ function withoutLinks(html) {
         }
         return part;
     };
-    const opening = /<script\b[^<>]{0,2000}>/gi;
+    const opening = scriptOpenings();
     const closing = /<\/script\b[^>]{0,200}>/gi;
     let out = '';
     let done = 0;
     for (let open; (open = opening.exec(html));) {
+        if (!open.groups?.script) continue;
         closing.lastIndex = opening.lastIndex;
         if (!closing.exec(html)) break;
         out += markup(html.slice(done, open.index));

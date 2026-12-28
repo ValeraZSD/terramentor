@@ -118,7 +118,7 @@ export function withBoxesOf(first, second) {
 function wordsAround(text) {
     /** @type {Set<string>} */
     const visuals = new Set();
-    const words = String(text).replace(new RegExp(`(^|\\n)[ \\t]*\`\`\`[ \\t]*(${VISUAL_KIND_IDS.join('|')})[ \\t]*\\n[\\s\\S]*?(?:\\n[ \\t]*\`\`\`[ \\t]*(?=\\n|$)|$)`, 'gi'), (_all, before, kind) => {
+    const words = String(text).replace(new RegExp(`(^|\\n)[ \\t]*(\`{3,})[ \\t]*(${VISUAL_KIND_IDS.join('|')})[ \\t]*\\n[\\s\\S]*?(?:\\n[ \\t]*\\2\`*[ \\t]*(?=\\n|$)|$)`, 'gi'), (_all, before, _fence, kind) => {
         visuals.add(kind.toLowerCase());
         return before;
     });

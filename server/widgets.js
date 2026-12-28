@@ -8,7 +8,7 @@ import {
 } from './ai.js';
 import { widgetCompilePrompt } from './visualContract.js';
 import { builtBy } from './visualBuilds.js';
-import { firstChoice } from './aiJobs.js';
+import { chainFor } from './aiJobs.js';
 import { isStageBuild } from './widgetStage.js';
 
 /**
@@ -94,6 +94,21 @@ export function keepBuild(spec, html) {
     return true;
 }
 
+/** A page sent back to be improved, if it is a build of today's frame that passes the checks; else ''. */
+function sound(html) {
+    try { return isStageBuild(html) ? finalizeWidgetHtml(html) : ''; } catch { return ''; }
+}
+
+/** Whether every model a build may go to sees: a backup that does not would refuse the picture, and the build with it. */
+async function buildersSee(signal) {
+    try {
+        for (const m of chainFor('courses')) {
+            if (!m.enabled || !m.model || !['yes', 'listed'].includes(await visionAvailability(m.model, m, { signal }))) return false;
+        }
+        return true;
+    } catch { return false; }
+}
+
 /**
  * Compile a spec into a self-contained HTML document and cache it.
  *
@@ -110,9 +125,7 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
     let thinkingChars = 0;
     const answered = {};
     try {
-        // The model that builds, which need not be the main one.
-        const builder = picture ? firstChoice('courses') : null;
-        const seen = !!builder?.enabled && !!builder.model && ['yes', 'listed'].includes(await visionAvailability(builder.model, builder, { signal }));
+        const seen = !!picture && await buildersSee(signal);
         const { system, user } = widgetCompilePrompt(spec, { error, previousHtml, improve, note, seen });
         // A first build is a piece of design and gets room for it; a repair is a correction.
         const temperature = error ? 0.3 : 1;
@@ -128,7 +141,8 @@ export async function compileWidget({ spec, specHash, error = '', previousHtml =
         if (signal?.aborted) return { cancelled: true };
         const html = finalizeWidgetHtml(raw);
         // Not when a page sent back a build that failed there: that is the one stored now.
-        const was = error && previousHtml && !improve ? '' : getCachedBuild(spec)?.html;
+        // A better version is made from the page that was on screen, which another device may have replaced since.
+        const was = (improve && sound(previousHtml)) || (error && previousHtml && !improve ? '' : getCachedBuild(spec)?.html);
         if (was) storeBuild(beforeHash(spec), spec, was, null);
         storeBuild(hash, spec, html, answered.model || getAISettings().model);
         return { html, before: buildBefore(spec), specHash: hash };

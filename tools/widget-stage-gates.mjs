@@ -59,16 +59,17 @@ section('what a build may import');
             arc}from'd3';
         const { default: katex } = await import('https://esm.sh/katex@0.16.9');
         // import the heat from "outside" is prose
+        if (page) /;import 'missing'/.test(page);
         const page = \`
             import math from "./math.js"\`;
-        </script><p>import tea from 'China'</p>`);
+        </script><p>import tea from 'China'</p><!-- <script>import 'missing'</script> -->`);
     check('a CDN address becomes the name the frame knows', /from 'three';/.test(html) && /import\('katex'\)/.test(html) && !/https?:/.test(html), html);
     check('an add-on is known by its usual path, old or new', modules.includes('three/addons/controls/OrbitControls.js') && modules.includes('three/addons/utils/BufferGeometryUtils.js'), modules.join(' '));
     check('… and one written without spaces is read', modules.includes('d3'));
-    check('words in a comment, a text or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
+    check('words in a comment, a text, a pattern or on the page are not imports', !unknown.length && /China/.test(html), unknown.join(' '));
     const other = refused(doc('<script type="module">import x from "lodash"; x();</script>'));
     check('a library the frame does not have is refused, and the answer names the ones it has', /"lodash"/.test(other) && STAGE_LIBRARIES.every((l) => other.includes(l)), other);
-    const plain = finalizeWidgetHtml(doc('<script>import * as d3 from "d3"; d3.select("body");</script>'));
+    const plain = finalizeWidgetHtml(doc('<script type="text/javascript">import * as d3 from "d3"; d3.select("body");</script>'));
     check('a script that imports is made a module', /<script type="module">import/.test(plain), plain.slice(0, 160));
     const linked = finalizeWidgetHtml(doc('<script>for(let i=0;i<link.length;i++){if(i>2)break;}</script>', '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex/dist/katex.min.css"><script type="importmap">{"imports":{"three":"https://x.y/three.js"}}</script>'));
     check('a stylesheet link and an import map of its own are dropped, not a reason to build again, and a script is left whole', !/<link rel|importmap/.test(linked) && linked.includes('i<link.length;i++){if(i>2)break;}'), linked);

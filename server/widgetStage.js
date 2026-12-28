@@ -73,6 +73,8 @@ function codeOnly(src) {
     const read = (re, at) => { re.lastIndex = at; return re.exec(src)?.[0] ?? ''; };
     /** Braces open inside each `${…}` we are in. @type {number[]} */
     const inside = [];
+    /** For each `(` open, whether it is the head of an `if` or a loop: a slash after that head opens a pattern. @type {boolean[]} */
+    const heads = [];
     let out = '', last = '', i = 0;
     const template = () => {
         const s = read(text, i);
@@ -100,7 +102,9 @@ function codeOnly(src) {
             piece = c;
             out += c;
             if (inside.length && (c === '{' || c === '}')) inside[inside.length - 1] += c === '{' ? 1 : -1;
-            if (/\S/.test(c)) last = (c === '+' || c === '-') && last === c && src[i - 1] === c ? c + c : c;
+            if (c === '(') heads.push(/^(?:if|while|for|with)$/.test(last));
+            if (c === ')' && heads.pop()) last = 'else';
+            else if (/\S/.test(c)) last = (c === '+' || c === '-') && last === c && src[i - 1] === c ? c + c : c;
         }
         i += piece.length;
     }
@@ -160,6 +164,12 @@ export function stageModuleName(specifier) {
 }
 
 /**
+ * Where a script opens. A comment or a text field is matched whole and has no
+ * `script` group: an example of a script in one is never run.
+ */
+export const scriptOpenings = () => /<!--[\s\S]*?(?:-->|$)|<(textarea|title|style)\b[^<>]{0,2000}>[\s\S]*?(?:<\/\1\b|$)|(?<script><script\b[^<>]{0,2000}>)/gi;
+
+/**
  * The document with every import written by the name the frame knows, and what
  * it imports. `unknown` names what the frame does not have.
  * @param {string} html
@@ -172,20 +182,22 @@ export function stageImports(html) {
     let out = '';
     let done = 0;
     // Only script text is read: the word in a sentence on the page is not an import.
-    const opening = /<script\b[^<>]{0,2000}>/gi;
+    const opening = scriptOpenings();
     const closing = /<\/script\b/gi;
     for (let open; (open = opening.exec(html));) {
+        const tag = open.groups?.script;
+        if (!tag) continue;
         const start = closing.lastIndex = opening.lastIndex;
         const end = closing.exec(html)?.index;
         if (end === undefined) break;
         opening.lastIndex = end;
         // A shader or data kept in a script tag is not code of the page's.
-        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(open[0])?.[1] ?? '';
+        const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? '';
         if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue;
         const code = html.slice(start, end);
         const { names, module } = importsIn(code);
         // A script that imports runs only as a module, whether or not it says so.
-        out += html.slice(done, start - 1) + (module && !type ? ' type="module">' : '>');
+        out += html.slice(done, open.index) + (!module ? tag : type ? tag.replace(/\btype\s*=\s*["']?[^"'\s>]+["']?/i, 'type="module"') : `${tag.slice(0, -1)} type="module">`);
         done = start;
         for (const { from, to } of names) {
             const spec = code.slice(from, to);

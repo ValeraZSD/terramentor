@@ -359,7 +359,7 @@ async function compileVerified(
         } catch (e) {
             if (isAbort(e)) throw e;
             if (working) {
-                api.keepWidgetBuild(spec, working.html).catch(() => { });
+                if (!notTheBuilds(e)) api.keepWidgetBuild(spec, working.html).catch(() => { });
                 return working;
             }
             if (notTheBuilds(e)) throw e;
@@ -584,7 +584,7 @@ function mountWidget(
             if (isAbort(e)) return;
             // The server stored the new build when it finished, over the one on
             // screen. What the learner still sees is what must come back.
-            api.keepWidgetBuild(spec, html).catch(() => { });
+            if (!notTheBuilds(e)) api.keepWidgetBuild(spec, html).catch(() => { });
             say(staysAsItWas(e));
             button.disabled = false;
             if (otherButton) otherButton.disabled = false;
@@ -650,7 +650,9 @@ const renderWidget: VisualRenderer = async (el, code, ctx) => {
         };
         try {
             const { h } = await probeWidget(cached.html, ctx.palette, 'quick', ctx.signal);
-            mountWidget(el, cached.html, ctx, live, title, h, spec);
+            // Rebuilt from a note while the page was open: the one it had stays a press away, as after Improve.
+            const had = ranHere.get(spec);
+            mountWidget(el, cached.html, ctx, live, title, h, spec, had && had !== cached.html ? { html: had, h, newer: false } : undefined);
             return cleanup;
         } catch (e) {
             // The cache is written when the build finishes, BEFORE client-side
