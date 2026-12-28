@@ -133,7 +133,7 @@ button:focus-visible, .field:focus-visible {
 
 /* ---- answers */
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 8px; }
-.option { min-height: 44px; padding: 10px 14px; text-align: left; overflow-wrap: anywhere; }
+.option { min-height: 44px; padding: 10px 14px; text-align: start; overflow-wrap: anywhere; }
 .option.is-chosen { border: 2px solid var(--tm-text); padding: 9px 13px; background: var(--tm-bg-2); font-weight: 500; }
 
 .field {

@@ -34,6 +34,7 @@ import { freeColour } from '../utils/freeColour';
 import { OutlineBriefPanel } from './ExternalAuthoring';
 import type { BriefKept } from './ExternalAuthoring';
 import ProjectImportZone from './ProjectImportZone';
+import { scanLeft } from './ScanReader';
 import SourceFiles, { MAX_SOURCE_FILES, hostOf, linksIn, onlyLinks, usableSource, type SourceFile } from './creation/SourceFiles';
 import { MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
 import { Button } from './ui/Button';
@@ -55,7 +56,7 @@ import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
 import { findLearningLanguage } from '../../server/learningLanguage.js';
 import { catalogLanguage, languagesFromAcceptHeader, resolveCreationLanguage, typedName } from '../../server/creationLanguage.js';
-import type { AIStatus, StagedDocument } from '../types';
+import type { AIStatus, FileScan, StagedDocument } from '../types';
 import { failureText } from '../utils/failureText';
 
 /** Links read at once in one window; the rest wait their turn (see `pumpReads`). */
@@ -397,7 +398,23 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         return wanted.slice(fresh.length);
     }, [pumpReads, addToast, t]);
 
+    // The file as read again does not name its reader; the row still knows it.
+    const withReader = (read: StagedDocument, had: SourceFile['doc']): StagedDocument => (read.ok && read.scan && had?.ok
+        ? { ...read, scan: { ...read.scan, reader: had.scan?.reader } } : read);
+
     const linkFixes = {
+        mayLeave: async () => { const may = await mayLeave(); if (may) onCancel(); return may; },
+        onScan: (key: string, scan: FileScan) => {
+            setFiles(prev => prev.map(f => (f.key === key && f.doc?.ok ? { ...f, doc: { ...f.doc, scan } } : f)));
+        },
+        // Its pages were read: the file again, with its text and chapters.
+        onScanned: (key: string) => {
+            const doc = filesRef.current.find(x => x.key === key)?.doc;
+            if (!doc?.ok) return;
+            void api.getStagedDocument(doc.id).then((read) => {
+                if (mounted.current) setFiles(prev => prev.map(f => (f.key === key ? { ...f, doc: withReader(read, f.doc) } : f)));
+            }).catch((e: unknown) => addToast('error', t("Could not read it"), e instanceof Error ? e.message : undefined));
+        },
         onRetry: (key: string) => {
             const f = filesRef.current.find(x => x.key === key);
             if (f?.url) queueRead(key, { url: f.url });
@@ -427,8 +444,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         setFiles(prev => prev.filter(x => x.key !== key));
     };
 
-    const reading = files.some(f => f.status === 'reading');
+    const reading = files.some(f => f.status === 'reading' || (f.doc?.ok && f.doc.scan?.running));
     const usable = files.filter(usableSource);
+    // Scanned pages the course would be made without, said beside the button.
+    const pages = (of: 'waiting' | 'failed') => files.reduce((n, f) => n + (f.doc?.ok && f.doc.scan ? scanLeft(f.doc.scan)[of] : 0), 0);
+    const missingPages = [
+        pages('waiting') && t("{{count}} scanned pages are not read yet.", { count: pages('waiting') }),
+        pages('failed') && t("{{count}} scanned pages could not be read.", { count: pages('failed') }),
+    ].filter(Boolean).join(' ');
     const claimable = files.flatMap(f => (f.doc?.ok ? [f.doc] : []));
     const firstTitle = usable[0]?.doc?.ok ? usable[0].doc.suggestedTitle : '';
     const name = newName.trim();
@@ -440,7 +463,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         : reading ? t("Reading your material…")
         // Before the name: an empty name shows, a date that will not do does not.
         : badDate?.said ? t(badDate.text)
-            : !name && !usable.length ? t("Type a name, or add a link or a file, to start.")
+            : !name && !usable.length ? missingPages || t("Type a name, or add a link or a file, to start.")
                 : '';
     // A link pasted into the Name: the learner meant it as material.
     const nameLinks = linksIn(newName);
@@ -718,8 +741,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         KEEPS its room when there is nothing to say: hidden, it
                         would move the foot's top edge on a phone the moment a
                         file was read. */}
-                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && 'invisible')} aria-live="polite">
-                        {blockedAI || t("Type a name, or add a link or a file, to start.")}
+                    <p className={cx('min-w-0 text-sm text-slate-500 dark:text-slate-400', wide && 'flex-1', !blockedAI && !missingPages && 'invisible')} aria-live="polite">
+                        {blockedAI || missingPages || t("Type a name, or add a link or a file, to start.")}
                     </p>
                     {/* Import is the window's other first choice (Back), so the
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and

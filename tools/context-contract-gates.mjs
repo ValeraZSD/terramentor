@@ -399,6 +399,7 @@ const NOT_DRIVEN = {
     'paper.read': 'reads a photographed page: a picture, no topic context',
     'paper.grade_page': 'grades a photographed page: a picture',
     'vision.pdf': 'a picture of a PDF page',
+    'vision.page': 'a picture of a scanned page',
     'vision.describe': 'a picture on a card',
     'visual.author': 'draws from a self-contained brief, cached by the brief alone',
     'widget.compile': 'compiles a widget from its spec',

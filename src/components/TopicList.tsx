@@ -269,7 +269,7 @@ function TopicRow({ node, isNext, narrow, dropSide }: { node: TreeNode; isNext: 
                             className={`after:absolute after:inset-0 max-w-full text-start text-base leading-snug line-clamp-2 break-words rounded ${FOCUS_RING} ${selected ? 'font-medium text-accent-fg' : 'text-slate-900 dark:text-white'}`}
                         >
                             <span dir="auto">{node.title}</span>
-                            {!isNote && <span className="inline-block align-middle ms-1.5"><HeadStartMark node={node} /></span>}
+                            {!isNote && <span className="inline-block align-middle ms-1.5 empty:hidden"><HeadStartMark node={node} /></span>}
                         </button>
                         {/* The one fact a row adds: its cards. The mark says the rest. */}
                         {!isNote && cards > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t("{{count}} cards", { count: cards })}</p>}
@@ -334,7 +334,7 @@ export function TopicRowCopy({ node, isNext, columns, width, narrow }: { node: T
             <div className="min-w-0">
                 <p className="text-base leading-snug line-clamp-2 break-words text-slate-900 dark:text-white">
                     <span dir="auto">{node.title}</span>
-                    {!isNote && <span className="inline-block align-middle ms-1.5"><HeadStartMark node={node} /></span>}
+                    {!isNote && <span className="inline-block align-middle ms-1.5 empty:hidden"><HeadStartMark node={node} /></span>}
                 </p>
                 {!isNote && cards > 0 && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{t("{{count}} cards", { count: cards })}</p>}
             </div>

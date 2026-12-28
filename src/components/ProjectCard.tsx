@@ -17,8 +17,7 @@ import { useAICreationContext } from './aiCreationContext';
 import Modal from './Modal';
 import ExportProjectModal from './ExportProjectModal';
 import TaskFailure from './TaskFailure';
-import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, BookPlus, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
-import { MaterialPassPanel } from './ExternalAuthoring';
+import { Trash2, MoreVertical, Edit2, Upload, Loader2, CheckCircle2, Archive, RotateCcw, Trophy, Play, ExternalLink, CircleAlert, CalendarDays } from 'lucide-react';
 import ProjectFormFields from './ProjectFormFields';
 import LeftOutParts, { leftOutOf } from './creation/LeftOutParts';
 import { Button, IconButton } from './ui/Button';
@@ -88,7 +87,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     if (away && showMenu) setShowMenu(false);
     const [showEdit, setShowEdit] = useState(false);
     const [showExport, setShowExport] = useState(false);
-    const [showMaterial, setShowMaterial] = useState(false);
     const [editName, setEditName] = useState(project.name);
     const [editDescription, setEditDescription] = useState(project.description);
     const [editColor, setEditColor] = useState(project.color);
@@ -153,12 +151,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     const handleExport = (e: React.MouseEvent) => {
         e.stopPropagation();
         setShowExport(true);
-        setShowMenu(false);
-    };
-
-    const handleAddMaterial = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        setShowMaterial(true);
         setShowMenu(false);
     };
 
@@ -241,24 +233,18 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                 <MenuItem disabled={down} onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
                     {t("Edit")}
                 </MenuItem>
-                <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
-                    {t("Export")}
-                </MenuItem>
-                {!unwritten && download.item}
                 {/* Nothing to plan before its topics are written. */}
                 {!unwritten && (
                     <MenuItem disabled={down} onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
                         {hasWindow ? t("Open plan") : t("Set dates")}
                     </MenuItem>
                 )}
-                {/* A deck has no phases and no topics to write readings for:
-                    its material is its cards. Nor has a course whose topics
-                    are not written. */}
-                {!isDeck && !unwritten && (
-                    <MenuItem disabled={down} onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
-                        {t("Add material")}
-                    </MenuItem>
-                )}
+                {/* No "Add material": the menu manages the course, and its content
+                    is added inside it (the Dashboard's "Add teaching material"). */}
+                <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
+                    {t("Export")}
+                </MenuItem>
+                {!unwritten && download.item}
                 {/* The finished-project screen shows itself once, the moment
                     the last item is done. This is how it is reached afterwards. */}
                 {(progress >= 100 || status === 'completed') && (
@@ -437,15 +423,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
                         underDescription={<LeftOutParts titles={leftOutOf(project.left_out)} projectId={project.id} />}
                     />
                 </div>
-            </Modal>
-
-            <Modal
-                isOpen={showMaterial}
-                onClose={() => setShowMaterial(false)}
-                title={t("Add material — {{name}}", { name: project.name })}
-                maxWidth="max-w-xl"
-            >
-                <MaterialPassPanel projectId={project.id} />
             </Modal>
 
             {showWhy && why && <TaskFailure failure={why} onClose={() => setShowWhy(false)} onRetry={down ? undefined : () => { setShowWhy(false); void retry(); }} />}

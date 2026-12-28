@@ -10,6 +10,7 @@
  */
 import { catalogLanguage } from './creationLanguage.js';
 import { k } from './clientError.js';
+import { interfaceCodeOf } from './interfaceCode.js';
 
 /**
  * Per language, the words that say what KIND of picture it is, or nothing at
@@ -90,16 +91,19 @@ const ENGLISH_ONLY = new Set(('the with this that there their which while behind
 const SCRIPT_OF = {
     ru: /[Ѐ-ӿ]/gu, uk: /[Ѐ-ӿ]/gu, bg: /[Ѐ-ӿ]/gu,
     el: /[Ͱ-Ͽ]/gu,
-    ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
+    ja: /[぀-ヿ一-鿿㐀-䶿]/gu, zh: /[一-鿿㐀-䶿]/gu, 'zh-Hant': /[一-鿿㐀-䶿]/gu, ko: /[가-힯ᄀ-ᇿ]/gu,
     ar: /[؀-ۿ]/gu, fa: /[؀-ۿ]/gu, he: /[֐-׿]/gu, hi: /[ऀ-ॿ]/gu,
     th: /[฀-๿]/gu,
 };
 const LATIN = /[A-Za-zÀ-ɏ]/gu;
 const count = (s, re) => (s.match(re) || []).length;
 
-/** The language asked for as a catalog code, or '' (pt-BR -> pt; unknown -> ''). */
+/** The language asked for as a catalog code, or '' (pt-BR -> pt; zh-Hant stays
+ *  zh-Hant, a catalog language of its own; unknown -> ''). */
 export function descriptionLanguage(code) {
-    const base = String(code ?? '').trim().toLowerCase().split(/[-_]/)[0];
+    const whole = catalogLanguage(String(code ?? '').trim());
+    if (whole) return whole.code;
+    const base = interfaceCodeOf(code);
     return catalogLanguage(base) ? base : '';
 }
 
@@ -131,7 +135,7 @@ export function wrongLanguage(text, wanted) {
         const own = count(s.replace(/\P{L}+/gu, ''), SCRIPT_OF[code]);
         // A Chinese, Japanese or Korean word is often two characters
         // ("Photoshop界面"): there one character of the script is enough.
-        const floor = ['zh', 'ja', 'ko'].includes(code) ? 1 : 3;
+        const floor = ['zh', 'zh-Hant', 'ja', 'ko'].includes(code) ? 1 : 3;
         return own < floor && latin >= 8 ? 'Latin letters' : null;
     }
     if (code !== 'sr' && latin < letters * 0.5) return 'another script';
