@@ -18,6 +18,15 @@ const OTHERS = 0.6;
 const ROUND_PX = 60;
 /** A name wholly on ground that is not its own costs as much as so many circles. */
 const STRANGE = 28;
+/** So much of a name may lie on another course's land: a name all at sea, which counts 0.4, stands nowhere. */
+const ABROAD = 0.39;
+/** While the course is written the land goes on changing: a name that stands there stays up to this. */
+const ASTRAY = 0.5;
+
+/** Whether a name on ground this strange is left out. In a finished course one that stands there has no more leave than one that comes. */
+export function strays(strange: number, stands: boolean, settled: boolean): boolean {
+    return strange > (stands && !settled ? ASTRAY : ABROAD);
+}
 
 export function stageSpot(own: readonly Point[], circles: readonly Point[], layouts: readonly NameLayout[], free: (layout: NameLayout, x: number, y: number) => boolean, strange: (layout: NameLayout, x: number, y: number) => number): { layout: NameLayout; x: number; y: number } | null {
     const round = (p: Point, of: readonly Point[]) => of.reduce((sum, q) => sum + Math.exp(-((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / ROUND_PX ** 2), 0);

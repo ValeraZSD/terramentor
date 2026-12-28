@@ -36,7 +36,7 @@ import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
 import { STRANGER, nameSpot, nameSpots, type NameSpot } from './countryNames';
-import { stageSpot } from './stageNames';
+import { stageSpot, strays } from './stageNames';
 import type { NameLayout } from './topicNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
@@ -326,10 +326,6 @@ const STAGE_NAME = 0.06;
 const STAGE_NAME_PX = 15;
 /** How much of itself a quiet name keeps. */
 const STAGE_QUIET = 0.88;
-/** While more may come, a name waits until some of it can stand on land of its own course: all at sea is 0.4. */
-const STAGE_ABROAD = 0.39;
-/** At the end, and when the land under it has changed, it is left out sooner than written mostly on another course's. */
-const STAGE_ASTRAY = 0.5;
 /** A name is inside a land with this much of it there, and no more than so much on any other. */
 const STAGE_INSIDE = 0.75, STAGE_OVER = 0.125;
 let driftSpent = false;
@@ -2676,11 +2672,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     }
                     for (const its of on) {
                         const spot = among(its);
-                        if (spot && strange(spot.layout, spot.x, spot.y) < STAGE_ABROAD) return spot;
+                        if (spot && !strays(strange(spot.layout, spot.x, spot.y), false, settled)) return spot;
                     }
                     return among(every);
                 };
-                if (it?.on && spot && fits && calm && !it.looked) { it.looked = true; it.leaves = strange(it.layout, spot.x, spot.y) > STAGE_ASTRAY; }
+                if (it?.on && spot && fits && calm && !it.looked) { it.looked = true; it.leaves = strays(strange(it.layout, spot.x, spot.y), true, settled); }
                 fits &&= !it?.leaves;
                 // It comes back where it was, and looks for another place only when that one is taken or gone.
                 if (!fits && !it?.on && !it?.at) {
@@ -2689,7 +2685,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     // Where there was no room is looked at again when the view or the names on it are others.
                     if (missed.get(name) === scene) continue;
                     const found = search(), u = found && worldAt(found.x, found.y);
-                    if (!found || !u || strange(found.layout, found.x, found.y) > (settled ? STAGE_ASTRAY : STAGE_ABROAD)) {
+                    if (!found || !u || strays(strange(found.layout, found.x, found.y), false, settled)) {
                         missed.set(name, scene);
                         continue;
                     }
