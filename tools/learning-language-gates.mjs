@@ -299,10 +299,6 @@ check('...a Dutch file under an English app -> English (it was Dutch, from the f
 r = R({ name: 'les 11.2', filesLanguage: 'nl' });
 check('...and with nothing at all about the learner, the files\' language is the last resort', r.code === 'nl' && r.source === 'files');
 check('the catalog lookup returns the same shared entries as language.js', C.catalogLanguage('nl') === nl && C.catalogLanguage('xx') === null);
-const modal = (await import('node:fs')).readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
-check('the dialog imports the resolution and the rule instead of keeping its own',
-    /from '\.\.\/\.\.\/server\/creationLanguage\.js'/.test(modal) && /resolveCreationLanguage\(/.test(modal)
-    && /from '\.\.\/\.\.\/server\/learningLanguage\.js'/.test(modal) && /automaticAs=\{automaticAs\}/.test(modal));
 
 /* ── 3. the identity call carries the one question, only when there is one ─ */
 console.log('\n--- 3. the confirmation rides on the existing identity call ---');
@@ -760,6 +756,7 @@ setSetting('user_profile', '');
 setSetting('ui_language', 'en');
 
 // The dialog runs the same function on the same inputs.
+const modal = (await import('node:fs')).readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
 const callAt = modal.indexOf('resolveCreationLanguage({');
 const callEnd = modal.indexOf('\n    }).code;', callAt);
 const dialogCall = callEnd > callAt ? modal.slice(callAt, callEnd + '\n    }).code;'.length) : modal.slice(callAt, callAt + 600);

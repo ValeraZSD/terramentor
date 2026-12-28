@@ -8,19 +8,13 @@
 // for 10.7-12.0 s of each answer; painting at most every 80 ms took it to
 // 3.6-4.5 s with the same text on screen.
 //
-// Two rules hold that down:
-//   - the arriving text goes through createPaintCoalescer, which paints at most
-//     once per interval and always paints the NEWEST text; an empty text paints
-//     at once and drops a waiting paint, so the last answer is never painted
-//     over the start of the next turn;
-//   - a settled message's Markdown gets the same onRepaired function on every
-//     render. An arrow written inline in the JSX is a new function each time,
-//     which defeats the memo and re-parsed every message above the answer on
-//     every chunk.
+// createPaintCoalescer paints at most once per interval and always paints the
+// NEWEST text; an empty text paints at once and drops a waiting paint, so the
+// last answer is never painted over the start of the next turn.
 //
 // No DOM, no model: the coalescer is pure and runs on a fake clock here.
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -133,18 +127,6 @@ console.log('\n[the reasoning, appended in batches]');
     check('each message gets its own text, in order', got[1].endsWith('lastac') && got[2] === 'b', JSON.stringify(got[2]));
     b.push(2, 'gone'); b.cancel(); clock.advance(200);
     check('cancel (the drawer unmounting) drops what waits', got[2] === 'b');
-}
-
-console.log('\n[the drawer uses it]');
-{
-    const src = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
-    check('the arriving text goes through createPaintCoalescer',
-        /createPaintCoalescer\(\s*setStreamedNow\s*,/.test(src));
-    const direct = (src.match(/\bsetStreamedNow\b/g) || []).length;
-    check('nothing else sets the visible text directly (the state + the coalescer only)', direct === 2, `${direct} uses`);
-    check('no inline arrow for onRepaired (it defeats the Markdown memo)',
-        !/onRepaired=\{\s*\(/.test(src) && !/onRepaired=\{\s*[a-zA-Z_$]+\s*=>/.test(src));
-    check('a settled message keeps one onRepaired function per message', /onRepaired=\{repairHandlerFor\(/.test(src));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

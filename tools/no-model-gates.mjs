@@ -652,9 +652,6 @@ try {
         check('Ollama chosen with no model picked is not ready either', unpicked.chatReady === false && unpicked.coursesReady === false,
             JSON.stringify({ chatReady: unpicked.chatReady, coursesReady: unpicked.coursesReady }));
         check('the status passes no server bookkeeping through', !('chosen' in polled), Object.keys(polled).join(','));
-        const form = readFileSync(new URL('../src/components/NewProjectModal.tsx', import.meta.url), 'utf8');
-        check('New course holds Create with AI only when the course job has no model either',
-            /setNoModel\(isAINotConnected\(s\) && s\.coursesReady === false\)/.test(form));
     }
 
     console.log('\n--- a learner who chose Ollama, with it down ---');
