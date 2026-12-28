@@ -411,13 +411,18 @@ description: what the picture shows and every piece of writing in it, word for w
 \`\`\`
 \`to\` is a topic (PROJECT_ID:NODE_ID) or a whole course (PROJECT_ID). The description may run over several lines; for a document it may be one or two sentences, since its own text is saved with it. At most 2 per message.`;
 
+/** Is this file on a question the model declined? No later turn may reach it;
+ *  `question` is the one being answered now, whose own files stay in reach. */
+export const onDeclinedQuestion = (row, question = null) => row?.message_id != null && row.message_id !== question
+    && !!db.prepare('SELECT 1 FROM chat_messages WHERE id = ? AND declined = 1').get(row.message_id);
+
 /**
  * The tool that opens a file of THIS conversation again (Codex's `view_image`,
  * for documents too). A picture comes back as `images` — the turn attaches it
  * for the model to look at — and a document as text, a window at a time.
  * Another conversation's file is not there: the id is looked up inside this one.
  */
-export function openAttachmentTool(conversationId, { canSee = () => true } = {}) {
+export function openAttachmentTool(conversationId, { canSee = () => true, question = null } = {}) {
     return {
         name: 'open_attachment',
         minArg: 1,
@@ -428,7 +433,7 @@ export function openAttachmentTool(conversationId, { canSee = () => true } = {})
         async run(query) {
             const m = /^\s*#?(\d{1,9})(?:\s+from\s+(\d{1,9}))?\s*$/i.exec(String(query));
             const row = m ? db.prepare('SELECT * FROM chat_attachments WHERE id = ? AND conversation_id = ?').get(Number(m[1]), conversationId) : null;
-            if (!row) {
+            if (!row || onDeclinedQuestion(row, question)) {
                 return { context: `There is no attachment "${query}" in this conversation. Its files are named, with their ids, in the [Attached: …] lines of its messages.`, count: 0, summary: 'no such file' };
             }
             if (row.kind === 'image') {

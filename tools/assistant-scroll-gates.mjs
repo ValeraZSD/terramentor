@@ -89,6 +89,7 @@ if (sources > built) {
 
 const LONG_Q = 'Now the long version, please';
 const FAIL_Q = 'This one fails, please';
+const DECLINED_Q = 'This one is declined, please'; let declinedAsks = 0;
 const para = (i) => `Step ${i}. A wave on a string fixed at both ends reflects at each end, and the reflected wave adds to the incoming one. Where they always cancel the string stays still, a node; where they add the most it swings widest, an antinode.`;
 const LONG = Array.from({ length: 16 }, (_, i) => para(i + 1)).join('\n\n');
 const SHORT = 'Standing waves form when two equal waves travel in opposite directions.';
@@ -131,8 +132,9 @@ const stub = http.createServer((req, res) => {
                 return;
             }
             clearInterval(timer);
-            res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+            res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: asked.includes(DECLINED_Q) ? 'content_filter' : 'stop' }] })}\n\n`);
             res.end('data: [DONE]\n\n');
+            if (asked.includes(DECLINED_Q)) declinedAsks++;
         }, 35);
         res.on('close', () => clearInterval(timer));
     });
@@ -363,6 +365,16 @@ const run = (form) => async (page) => {
     check('a refused question stays at the top of the log', failed.questionAt != null && Math.abs(failed.questionAt - failed.pad) <= 4,
         `question at ${failed.questionAt?.toFixed(1)} px`);
     check('...with its notice in view under it', failed.noticeShown);
+    declinedAsks = 0; // a new chat's first question, declined halfway through the answer, then again
+    await page.press(`document.querySelector('aside[aria-label="Assistant"] [aria-label="New chat"]')`, 'New chat');
+    await ask(page, DECLINED_Q);
+    for (const [sent, when] of [[1, 'stays'], [2, 'and asked again stays']]) {
+        for (let t = 0; declinedAsks < sent && t < 300; t++) await sleep(50); // the reply has ended, so the notice is this one's
+        await page.waitFor(`!!(${NOTICE}) && !document.querySelector('[aria-label="Stop generating"]')`, 'the declined turn\'s notice', 15_000);
+        const left = (await sleep(600), await page.evaluate(STATE)).text;
+        check(`a question declined mid-answer ${when}, once, with its reason and no fragment`, left.split(DECLINED_Q).length === 2 && left.includes('declined this request') && !left.includes('Standing waves') && declinedAsks === sent, `${declinedAsks} asked: ${left}`);
+        if (sent === 1) await page.press(NOTICE, 'Try again');
+    }
 };
 
 const only = value('--only');

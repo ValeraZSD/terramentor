@@ -1473,6 +1473,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         settledContent = evt.content;
                         settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     }
+                    // Stopped, and none of its text kept: the model had declined.
+                    else if (stopped) full = '';
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
                     break;
                 }
@@ -1850,7 +1852,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; terminal = true; stopped = !!meta.cancelled; if (stopped && !settled?.trim()) full = ''; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1870,7 +1872,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // settled here and the card below says why. A turn that wrote or
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
+            // One the model declined keeps its question there, whatever it wrote;
+            // files sent without words stay on the card, to be sent again.
+            const refused = e?.failure?.finishReason === 'content_filter';
+            if (refused && !message) { full = ''; reasoned = false; }
             if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
+            if (refused && message) terminal = false;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),

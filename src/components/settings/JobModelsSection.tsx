@@ -506,6 +506,7 @@ function FallbackNoteText({ note }: { note: AIFallbackNote }) {
         refused: tr("{{when}}: {{model}} refused the request (HTTP {{status}}), so the next model was tried.", v),
         unreachable: tr("{{when}}: {{model}} could not be reached, so the next model was tried.", v),
         empty: tr("{{when}}: {{model}} sent an empty reply, so the next model was tried.", v),
+        declined: tr("{{when}}: {{model}} declined the request, so the next model was tried.", v),
         other: tr("{{when}}: {{model}} failed, so the next model was tried.", v),
     };
     return (

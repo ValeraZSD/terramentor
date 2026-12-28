@@ -147,6 +147,10 @@ console.log('\n--- the planning panel shows the notes ---');
     try { await readPlanningNotes(dropped(), () => {}); } catch (err) { partial = err.partial; }
     check('a stream that fails part-way keeps the notes read so far', partial === 'Начало плана.', partial);
     check('and the route reads them on failure', /catch \(thinkingError\) \{\s*thinkingText = thinkingError\?\.partial/.test(readFileSync('server/routes/createProject.js', 'utf8')));
+    const refused = async function* () { yield { type: 'thinking', content: 'Hmm.' }; yield { type: 'content', content: 'Начало плана.' }; throw Object.assign(new Error('declined'), { finishReason: 'content_filter' }); };
+    let refusal;
+    try { await readPlanningNotes(refused(), () => {}); } catch (err) { refusal = err; }
+    check('...but a declined one leaves nothing for the outline to read', refusal?.finishReason === 'content_filter' && !refusal.partial, String(refusal?.partial));
 }
 
 /* ── 4. validation of what the model proposes ───────────────────────────── */

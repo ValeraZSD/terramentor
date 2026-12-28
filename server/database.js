@@ -1786,6 +1786,9 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// On a question: 1 when the model declined it. It stays in the log, to be asked
+// again, and no later request carries it (server/chatTurn.js).
+addColumnIfMissing('chat_messages', 'declined', 'INTEGER DEFAULT NULL');
 
 /**
  * `now` as a string that compares correctly against a stored ISO timestamp.

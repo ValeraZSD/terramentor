@@ -471,6 +471,17 @@ ok('mid-answer, a reopened picture past the cap is cut — never one of the turn
     lateImages.length === 2 && lateImages.every((p, i) => p === own[i]) && /Not attached[^\n]*reopened\.png/.test(lateUser),
     `${lateImages.map(p => p.label).join(',')} ${lateUser.slice(-240)}`);
 
+// A continuation that breaks off leaves the reply as it stood; one the model declined ends the turn.
+const continuedWith = (error) => runLateLookups({
+    tail: { head: '', calls: [{ tool: 'open_attachment', arg: '2' }] },
+    tools: [{ name: 'open_attachment', run: async () => ({ context: 'opened', count: 1, summary: 'opened' }) }],
+    calls: [], items: [], context: [], message: 'q', system: 's', history: [],
+    answer: async () => { throw error; },
+}).then(text => ({ text }), thrown => ({ thrown }));
+const declinedLate = await continuedWith(Object.assign(new Error('declined'), { finishReason: 'content_filter' }));
+ok('a declined continuation is the turn\'s failure, not an empty answer', declinedLate.thrown?.finishReason === 'content_filter', JSON.stringify(declinedLate));
+ok('...while one that only broke off leaves the reply as it stood', (await continuedWith(new Error('socket hang up'))).text === '');
+
 // ---- 6. Save ------------------------------------------------------------------------
 console.log('\n6. Save: into the library, with the model\'s words, on the learner\'s press');
 const save = (id, body) => fetch(`${base}/api/assistant/attachments/${id}/save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

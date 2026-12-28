@@ -191,8 +191,9 @@ async function buildSourceContext(nodeId, projectId, message, { limit = 3, pageC
  * the streaming path guards its tail, so a continuation asking for yet another
  * lookup is dropped (one continuation per turn).
  *
- * An abort propagates so the caller saves the partial. Any other failure is logged
- * and the reply stands without its continuation.
+ * An abort propagates so the caller saves the partial, and so does a continuation
+ * the model declined: the turn is declined with it. Any other failure is logged and
+ * the reply stands without its continuation.
  *
  * @returns {Promise<string>} what the continuation added ('' when it wrote nothing)
  */
@@ -233,7 +234,7 @@ async function runLateLookups({ tail, tools, calls, items, context, message, sys
     try {
         return await answer(cont.user, contHistory);
     } catch (e) {
-        if (signal?.aborted) throw e;
+        if (signal?.aborted || e?.finishReason === 'content_filter') throw e;
         console.error('[tools] continuation failed:', e.message);
         return '';
     }
@@ -375,9 +376,11 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     const askedAgain = (message.trim() !== '' && pending.length === 0
         && lastRow?.role === 'user' && lastRow.content === message) ? lastRow.id : null;
     const keptFiles = askedAgain ? rowsByMessage([askedAgain]).get(askedAgain) || [] : [];
+    // A question the model declined is left out, its files with it: sent along,
+    // it gets the turns after it declined too.
     const historyRows = db.prepare(`
         SELECT id, role, content, created_at FROM chat_messages
-        WHERE conversation_id = ? AND id IS NOT ?
+        WHERE conversation_id = ? AND id IS NOT ? AND declined IS NULL
         ORDER BY created_at DESC, id DESC LIMIT 10
     `).all(conversationId, askedAgain).reverse();
     const filesOf = rowsByMessage(historyRows.map(r => r.id));
@@ -409,7 +412,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 findInChatsTool({ conversationId, zone }),
                 // Where a setting is and what it holds: read-only, never a credential.
                 ...settingsTools({ acceptLanguage }),
-                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees })] : []),
+                ...(convHasFiles ? [openAttachmentTool(conversationId, { canSee: () => sees, question: askedAgain })] : []),
             ],
         }));
     // The snapshot names the projects it leaves out, and the tool that reads
@@ -493,11 +496,15 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // Handed back on the terminal frame with the stored content: a client that
     // swaps in the resolved answer needs positions measured in it too.
     let finalActions = null;
+    let declined = false;
     const saveAssistant = () => {
+        if (declined) db.prepare('UPDATE chat_messages SET declined = 1 WHERE id = ?').run(userMessageId);
         if (!fullResponse.trim() && !thinkingText.trim()) {
             // A question asked again is left as it was found, its files with
-            // it: this retry did not write it, and the next one reuses it.
-            if (askedAgain) return null;
+            // it: this retry did not write it, and the next one reuses it. One
+            // the model declined stays too, marked (`declined`); files alone are
+            // released to be sent again, since only words are asked again in place.
+            if (askedAgain || (declined && message.trim())) return null;
             // Its files go back to the composer unsent, so a retry sends them.
             releaseAttachments(userMessageId);
             db.prepare('DELETE FROM chat_messages WHERE id = ?').run(userMessageId);
@@ -517,6 +524,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
                 finalActions ? JSON.stringify(finalActions) : null,
                 aiProvenance({ job: 'conversation' }),
                 before ? JSON.stringify(before) : null);
+        // Declined once, answered now: a question like any other again. Thinking
+        // broken off before any answer leaves the mark.
+        if (askedAgain && !declined && finalContent.trim()) db.prepare('UPDATE chat_messages SET declined = NULL WHERE id = ?').run(userMessageId);
         touch();
         return Number(info.lastInsertRowid);
     };
@@ -720,6 +730,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             ragLooked.length = lookupsBefore.context;
             emit({ actions: toolCalls.map(c => ({ ...c })) });
             continue;
+        }
+        // A reply the model declined leaves no text: its fragment is no answer,
+        // also when Stop was pressed as it ended.
+        if (error?.finishReason === 'content_filter') {
+            declined = true;
+            fullResponse = '';
+            thinkingText = '';
+            for (const c of toolCalls) if (c.at) c.at = { ...c.at, reasoning: 0, content: 0 };
         }
         if (signal.aborted) {
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
