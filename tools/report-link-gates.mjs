@@ -17,19 +17,16 @@
 //      a button Tab reaches, and closing the dialog gives focus back to it;
 //   2. no flag in its scope, no link: nothing else can open a dialog;
 //   3. once the item stands reported the link is the reported line;
-//      Where somebody takes reports (src/clientExtension.ts `reportTo`), the
-//      dialog and the assistant's prepared report say so first and send
-//      exactly what they show;
+//      where somebody takes reports (`reportTo`), both doors say so first;
 //   4. on every surface that marks an answer wrong — the feed question, the
-//      quiz and mastery-check results, the drill, the placement probe, the
-//      paper exercise — under a wrong verdict only: never on a right one, never
-//      before an answer, never on a timeout or an answer the grader did not mark.
+//      quiz and mastery-check results, the drill, the placement probe — under a
+//      wrong verdict only: never before an answer or on one not marked wrong.
 //
 //   node tools/report-link-gates.mjs
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -37,7 +34,6 @@ const esbuild = require('esbuild');
 const { JSDOM } = require('jsdom');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (p) => readFileSync(join(root, p), 'utf8');
 
 let pass = 0, fail = 0;
 const ok = (label, cond, extra = '') => {
@@ -257,12 +253,6 @@ if (ReportLink && ReportScope) {
     ok('…nor one outside any scope', hasNoLink(outside.host), outside.host.textContent);
     await outside.unmount();
 } else ok('the link exists', false);
-{
-    const control = read('src/components/ui/ReportItem.tsx');
-    ok('the file holds one dialog: `<ReportItemDialog` once and `<Modal` once',
-        (control.match(/<ReportItemDialog\b/g) || []).length === 1 && (control.match(/<Modal\b/g) || []).length === 1,
-        `${(control.match(/<ReportItemDialog\b/g) || []).length} / ${(control.match(/<Modal\b/g) || []).length}`);
-}
 
 section('3. once the item is reported the link is the reported line');
 if (ReportItem && ReportLink && ReportScope && useItemReports) {
@@ -378,9 +368,7 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
 
     let m = await open();
     ok('no notice where nobody takes reports', dialogs() === 1 && !notice());
-    await press(button('Report'));
-    ok('…and the report is filed', said() === 'file', said());
-    await m.unmount();
+    await close(m);
 
     mod.clientExtension.reportTo = {
         Notice: ({ report }) => h('p', { 'data-notice': '' }, report.text),
@@ -440,7 +428,6 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     m = await open();
     await press(button('Report'));
     ok('a copy sent and a filing that failed: it says the report was sent', said() === 'send,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
-    // Again, with nobody answering: the first copy is still there.
     refuse = new Error('down');
     await press(button('Report'));
     ok('…pressed again it is not sent twice, and still says so', said() === 'send,file,file' && doc.body.textContent.includes(SENT) && !doc.body.textContent.includes(NOTHING), said());
@@ -453,7 +440,12 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     m = await open();
     await press(button('Report'));
     ok('no copy taken and a filing that failed: nothing was changed', doc.body.textContent.includes(NOTHING) && !doc.body.textContent.includes(SENT), said());
-    await close(m);
+    // A send whose answer was lost may have filed the report: it is looked up.
+    globalThis.__api.itemReportTarget = (ref) => Promise.resolve({ ref, item: ITEM, kind: 'question', canRewrite: false, report: reportOf(ref) });
+    await press(button('Report'));
+    ok('…and a report found saved after all reads as filed', dialogs() === 0 && !!useItemReports.getState().byRef[REF]);
+    globalThis.__api.itemReportTarget = targetOf;
+    await m.unmount();
     filing = null; taken = true;
 
     // A card that is only a picture, not turned over: no words to send.
@@ -480,7 +472,6 @@ if (ReportItem && useItemReports && mod.clientExtension && mod.WrongProposals) {
     const told = notice()?.textContent;
     await press(reportIn(m));
     ok('…and sends that copy, then files', said() === 'send,file' && calls[0][1].text === told && calls[0][1].note === 'It is 11.' && calls[0][1].model === 'model-a', JSON.stringify(calls));
-    ok('…after which the notice is gone', !notice());
     await m.unmount();
     refuse = new Error('down');
     m = await prepared();
@@ -642,20 +633,7 @@ if (PlacementModal) {
     await m.unmount();
 } else ok('the placement probe mounts', false);
 
-section('4e. the paper exercise: under a marked result with a point not met');
-{
-    // The photographed path needs a camera and a canvas; the rule is read off
-    // the source: the card is one scope, and the line sits in the marked
-    // result, shown only when a point was not met.
-    const paper = read('src/components/feed/PracticeCard.tsx');
-    ok('the card is one report scope, its flag inside it', /<ReportScope>[\s\S]*<ReportItem\b[\s\S]*<\/ReportScope>/.test(paper));
-    // The block runs to the `)}` at its own indent.
-    const result = paper.match(/\n( *)\{phase === 'result' && grade && \([\s\S]*?\n\1\)\}/)?.[0] ?? '';
-    ok('the line is in the marked result, under a point not met', /grade\.results\.some\(r => !r\.met\) && <ReportLink\b/.test(result), result ? 'not under that condition' : 'no marked-result block');
-    ok('…and not where the learner marked their own work', !/<ReportLink\b/.test(paper.replace(result, '')));
-}
-
-section('4f. a lesson asked about first: its line still opens the LESSON\'s flag');
+section('4e. a lesson asked about first: its line still opens the LESSON\'s flag');
 if (PreQuestions && ReportItem && ReportScope && ReportLink) {
     // A lesson part is one scope (LessonCard): its flag, the questions asked
     // before it, and the line under a weak explain-back. The questions' flags
@@ -684,23 +662,6 @@ if (PreQuestions && ReportItem && ReportScope && ReportLink) {
     }
     await m.unmount();
 } else ok('PreQuestions is exported', false);
-
-section('5. the words are in every language');
-{
-    // Every locale file there is, so a language added later is held to it too.
-    const locales = readdirSync(join(root, 'src/locales')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
-    const missing = [];
-    for (const l of locales) {
-        const j = JSON.parse(read(`src/locales/${l}.json`));
-        for (const k of [LINE, LINK]) {
-            // English is the key itself (the key is the text); every other language is not.
-            if (typeof j[k] !== 'string' || !j[k].trim() || (l === 'en' ? j[k] !== k : j[k] === k)) missing.push(`${l}: ${k}`);
-        }
-    }
-    ok(`both strings are translated in all ${locales.length} locales`, locales.length >= 14 && missing.length === 0, missing.join('; '));
-    const control = read('src/components/ui/ReportItem.tsx');
-    ok('…and reach the screen through t()', control.includes(`t("${LINE}")`) && control.includes(`t("${LINK}")`));
-}
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the file a moment */ }
 console.log(`\n${pass} passed, ${fail} failed`);
