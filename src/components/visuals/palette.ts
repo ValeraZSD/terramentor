@@ -115,7 +115,7 @@ export function parseColor(raw: string | null | undefined): Rgb | null {
     if (!s || s === 'none' || s === 'transparent' || s === 'currentcolor' || s === 'inherit') return null;
     if (s.startsWith('url(') || s.startsWith('var(')) return null;
 
-    const named = NAMED[s];
+    const named = Object.prototype.hasOwnProperty.call(NAMED, s) ? NAMED[s] : undefined;
     const text = named ?? s;
 
     if (text.startsWith('#')) {
@@ -320,6 +320,11 @@ export function authorColour(raw: string, palette: VisualPalette, text = false):
         return withAlpha(mixColors(palette.bg, palette.muted, 0.55), colorAlpha(raw));
     }
     return adaptColor(chosen, palette, text ? 'text' : 'stroke') ?? raw;
+}
+
+/** A plain colour value and nothing more: a `background` it is written to can also hold an address to load. */
+export function isPlainColour(value: string): boolean {
+    return /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([-\d\s.,%/a-z]*\))$/i.test(value.trim());
 }
 
 /* ── reading the app's own tokens ───────────────────────────────────────── */

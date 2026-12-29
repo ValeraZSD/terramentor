@@ -1,4 +1,4 @@
-import { authorColour, HUE_WORDS, type VisualPalette } from './palette';
+import { authorColour, HUE_WORDS, luminance, parseColor, type VisualPalette } from './palette';
 import { chartUnits } from './sanitizeVega';
 
 /**
@@ -136,19 +136,24 @@ export function legendLayout(spec: Obj, width: number): Obj {
 /** Every colour the author wrote, moved to the page it is read on. */
 export function themeChartColours(spec: Obj, palette: VisualPalette): void {
     const themed = (raw: unknown, text: boolean): unknown => (typeof raw === 'string' ? authorColour(raw, palette, text) : raw);
+    const inkOf = (raw: unknown) => { const rgb = typeof raw === 'string' ? parseColor(raw) : null; return rgb ? luminance(rgb) : NaN; };
+    // Dark words on the cells of a heatmap are read on the cells, which keep their
+    // colours, and so is the dark half of a dark-and-white pair.
+    const cells = chartUnits(spec).some(u => markOf(u) === 'rect' && isObj(u.encoding) && COLOUR_CHANNELS.some(c => isObj((u.encoding as Obj)[c]) && 'field' in ((u.encoding as Obj)[c] as Obj)));
+    const words = (raw: unknown, pair: unknown[] = []) => (inkOf(raw) < 0.05 && (cells || pair.some(c => inkOf(c) > 0.85)) ? raw : themed(raw, true));
     for (const part of parts(spec)) {
         const text = markOf(part) === 'text';
         if (isObj(part.mark)) {
             const mark = { ...part.mark };
-            for (const key of COLOUR_CHANNELS) if (key in mark) mark[key] = themed(mark[key], text);
+            for (const key of COLOUR_CHANNELS) if (key in mark) mark[key] = text ? words(mark[key]) : themed(mark[key], false);
             part.mark = mark;
         }
         if (!isObj(part.encoding)) continue;
         for (const channel of COLOUR_CHANNELS) {
             const def = part.encoding[channel];
             if (!isObj(def)) continue;
-            if ('value' in def) def.value = themed(def.value, text);
-            for (const c of [def.condition].flat()) if (isObj(c) && 'value' in c) c.value = themed(c.value, text);
+            const said = [def, ...[def.condition].flat()].filter((c): c is Obj => isObj(c) && 'value' in c), pair = said.map(c => c.value);
+            for (const c of said) c.value = text ? words(c.value, pair) : themed(c.value, false);
             if (!isObj(def.scale)) continue;
             const scale: Obj = { ...def.scale };
             // A ramp means something by its order, and moving one stop breaks it:
