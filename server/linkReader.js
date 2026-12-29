@@ -166,12 +166,13 @@ export async function readLink(raw, { lang = 'en', signal } = {}) {
 const TITLE_BYTES = 256 * 1024;
 const TITLE_TIMEOUT_MS = 10_000;
 /** What a site answers in place of the page: a check for robots, a sign-in, a page that is not there. */
-const NOT_ITS_TITLE = /^(?:just a moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in\b|please wait|page not found)/i;
+const NOT_ITS_TITLE = /^(?:just a moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|before you continue|sign in\b|please wait|page not found)/i;
 /** The same said with words a real title may begin with ("Error correction code", "500 Spanish verbs"): only when no more follows, a dash or a stop does, or the rest of the message does. */
 const MAYBE_NOT_ITS_TITLE = new RegExp(`^(?:${[
     ['one moment', 'please'],
     ['log ?in', 'to\\b|required|page$'],
     ['loading', 'please|page$'],
+    ['captcha', 'required|check|challenge|verification|page$'],
     ['redirecting', 'to\\b|you\\b'],
     ['untitled', 'document|page$'],
     ['not found', ''],

@@ -1800,6 +1800,11 @@ const COURSE_MOVED = {
 /** What a course's card shows, so a change to it needs no notice; a status it already had changed nothing. */
 const ON_THE_CARD = ['name', 'description', 'icon', 'color', 'status'];
 
+/** A course as the server saved it. The list may fail to load after: what was saved is known all the same. */
+export function showSaved(now: Project) {
+    useStore.setState(s => ({ projects: s.projects.map(p => p.id === now.id ? { ...p, ...now } : p) }));
+}
+
 /**
  * What a change to a course did. One that moved it to another view took its
  * card off the screen: said by name, with the way back.
@@ -1819,7 +1824,7 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
             const course = projects.find(p => p.id === now.id);
             // Moved again since: this press is about the move it stands beside.
             if (course && (course.status ?? 'active') !== to) return;
-            await api.updateProject(now.id, { status: from });
+            showSaved(await api.updateProject(now.id, { status: from }));
             await loadProjects({ silent: true });
         } catch (e) {
             addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
@@ -3688,8 +3693,7 @@ export const useStore = create<AppState>((set, get) => ({
         const was = get().projects.find(p => p.id === id);
         try {
             const now = await api.updateProject(id, updates);
-            // The list may fail to load: what was saved is known all the same.
-            set(s => ({ projects: s.projects.map(p => p.id === id ? { ...p, ...now } : p) }));
+            showSaved(now);
             await get().loadProjects();
             sayCourseChanged(was, now, updates);
             return true;

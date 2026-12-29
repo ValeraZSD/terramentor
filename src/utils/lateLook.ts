@@ -2,7 +2,7 @@
 // (useCourseLook `handOver`): worn once the course exists, and never over a
 // look it was given by hand meanwhile.
 import { api, type CourseLook } from '../api';
-import { useStore } from '../store';
+import { showSaved, useStore } from '../store';
 
 /** The course wears another look than the one it was made with. */
 export function lookChanged(projectId: number, made: CourseLook): boolean {
@@ -17,7 +17,7 @@ export async function wearLook(projectId: number, made: CourseLook, look: Course
         // Another window may have given it a look: asked, not remembered.
         await useStore.getState().loadProjects({ silent: true });
         if (useStore.getState().projectsLoadError || lookChanged(projectId, made)) return;
-        await api.updateProject(projectId, { icon: look.icon, color: look.color });
+        showSaved(await api.updateProject(projectId, { icon: look.icon, color: look.color }));
         await useStore.getState().loadProjects({ silent: true });
     } catch { /* it keeps the look it was made with */ }
 }

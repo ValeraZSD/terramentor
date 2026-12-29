@@ -59,7 +59,7 @@ const stubs = {
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'
         + '};\n',
-    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
+    store: 'export const showSaved = () => {}; export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
     i18n: "const t = (s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''));\n"
         + "export const k = (s) => s;\nexport default { t, language: 'en' };\n",
 };
