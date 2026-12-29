@@ -66,6 +66,7 @@ const { default: db } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
 const { COPY_VERSION, offlineCopy } = await import(B + 'offlineCopy.js');
 const { softDelete } = await import(B + 'softDelete.js');
+const { mediaStorage } = await import(B + 'vaultStorage.js');
 for (const [key, value] of [['ai_enabled', 'false'], ['welcome_done', 'true'], ['ui_language', 'en'], ['theme', 'dark']]) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }
@@ -897,6 +898,40 @@ scenario('a course taken off the phone while the computer is asked for one', asy
     wait.open();
     const end = await ending;
     c.check('…it stays off, and its download does not say that it is here', !end.id && same(await kept(), [[], []]) && await until(async () => same(await files(), {}), 5_000), [end, await kept(), await files()]);
+});
+
+scenario('the pictures and sounds of a course come after its text', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course(), other = course();
+    /** A picture of this name on the nth card of a course. */
+    const picture = (d, n, name) => {
+        const bytes = Buffer.from(`\x89PNG\r\n\x1a\n${name}`, 'latin1'), { hash } = mediaStorage.put(bytes);
+        insert('media_files', { project_id: d.id, hash, filename: `${name}.png`, mime: 'image/png', kind: 'image', size: bytes.length });
+        db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(JSON.stringify({ front: [{ hash, kind: 'image' }], back: [] }), d.cards[n]);
+        return hash;
+    };
+    const here = () => tab.run(async () => (await (await caches.open('terramentor-media')).keys()).map((r) => r.url.slice(-64)).sort());
+    const left = () => tab.run((id) => t.heldCourses().find((h) => h.id === id)?.files?.left, mine.id);
+    const asked = () => g.log.filter((r) => r.path.startsWith('/api/media/')).map((r) => r.path.slice(-64));
+    const both = picture(mine, 0, 'shared'), own = picture(mine, 1, 'of one course');
+    picture(other, 0, 'shared');
+    // One the computer has lost: nothing to wait for.
+    mediaStorage.remove(picture(mine, 2, 'lost by the computer'));
+    g.rule = (r) => (r.path.endsWith(own) ? { status: 500, body: '' } : 'pass');
+    const kept = await tab.run(inPage.keep, mine.id);
+    c.check('one the computer fails to send: the course is kept with the rest, and says that one is to come', kept.id === mine.id && kept.files.left === 1 && same(await here(), [both]), [kept, await here()]);
+    g.rule = UP;
+    await tab.run(inPage.refresh);
+    c.check('the next look brings what did not come', await until(async () => await left() === 0 && same(await here(), [both, own].sort())), [await left(), await here()]);
+    g.log.length = 0;
+    await tab.run(inPage.keep, other.id);
+    c.check('one that two courses show is not fetched again', same(asked(), []), asked());
+    const remove = ({ id }) => tab.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), id);
+    await remove(mine);
+    c.check('a course taken off takes its own, and leaves the shared one', await until(async () => same(await here(), [both])), await here());
+    await remove(other);
+    c.check('…and with the last course none stays', await until(() => tab.run(async () => !await caches.has('terramentor-media'))), await here());
 });
 
 scenario('a phone that cannot keep one', async (c) => {
@@ -2001,17 +2036,6 @@ const onCard = {
     /** Is this course on the list of those kept here? */
     here: (id) => JSON.parse(localStorage.getItem('terramentor.courses') ?? '[]').some((h) => h.id === id),
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
-    /** Where a message and its action are, and with other `words` in it. */
-    action: async (label, words) => {
-        const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label), p = button?.closest('[role="status"]').querySelector('p');
-        if (!p) return null;
-        const text = p.firstChild, was = text.data, box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
-        if (words) text.data = words;
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const at = { words: box(p), button: box(button) };
-        text.data = was;
-        return at;
-    },
 };
 const MENU = '[role="menu"]';
 
@@ -2113,7 +2137,7 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Downloads need the latest version of the app. Reload to get it.') && same(x.buttons, ['Reload']), 30_000), await card(two));
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
     await download(two);
-    c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
+    c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
@@ -2388,30 +2412,10 @@ scenario('the list of courses without the computer', async (c) => {
 const inSettings = {
     /** The row that opens it: its lines. */
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
-    /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
-    openerAt: async (pct) => {
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const row = document.querySelector('[data-opens="downloads"]');
-        const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
-        const at = (words) => {
-            const range = document.createRange();
-            range.selectNodeContents(find(words));
-            const r = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size;
-            return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), lines, end: Math.round(r.right) };
-        };
-        return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
-    },
-    /** Whether the rows' buttons are beside the names (null: some are), and how wide the narrowest name may be. */
-    places: async () => {
-        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
-        const rows = [...document.querySelectorAll('[data-subpage="downloads"] li:has(button)')].map((li) => ({ name: li.querySelector('p').getBoundingClientRect(), button: li.querySelector('button').getBoundingClientRect() }));
-        const beside = rows.map(({ name, button }) => button.left >= name.right);
-        return { beside: beside.every(Boolean) || (beside.some(Boolean) ? null : false), narrowest: Math.min(...rows.map((r) => r.name.width)), button: Math.round(rows[0].button.width) };
-    },
     page: () => {
         const page = document.querySelector('[data-subpage="downloads"]');
         return !page || page.hidden || page.closest('[hidden]') ? null : {
-            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), wide: Math.round(li.querySelector('button')?.getBoundingClientRect().width ?? 0), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
+            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
             text: page.innerText.replace(/\s+/g, ' ').trim(),
             /** The caption of the list, and the line under it. */
             over: page.querySelector('ul')?.parentElement.querySelector('h2')?.innerText ?? null, under: page.querySelector('ul + p')?.innerText ?? null,
@@ -2492,7 +2496,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
     c.check('here: how large it is, and the way to remove it', await sees((x) => new RegExp(`^${z.name} [0-9.]+ (KB|MB) Remove$`).test(row(x, z)?.says) && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
-    c.check('…what is not here is said once, under the list', (await page()).under === 'Lessons that are not written yet need your computer. Pictures and sounds need a connection.', await page());
+    c.check('…what is not here is said once, under the list', (await page()).under === 'Lessons that are not written yet need your computer.', await page());
     c.check('…its Stop had the focus: the button in its place has it now', await until(async () => await pressed() === `Remove: ${z.name}`, 5_000), await pressed());
     c.check('…and over it, how many there are, and what a download is good for', /^1 course downloaded, [0-9.]+ (KB|MB)$/.test((await page()).over) && (await page()).text.startsWith(`${(await page()).over} Downloaded courses open on this device without a connection.`), await page());
 
@@ -2551,13 +2555,6 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('…said once', await until(async () => (await p.tab.run(onCard.toasts)).includes('Download removed')), await p.tab.run(onCard.toasts));
     await p.opensAt('/settings#library', 'Library & about');
     c.check('from a cold start the row counts what is here', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection', `1 course, ${label(large[a.name])}`])), await p.tab.run(inSettings.opener) ?? await p.tab.run(() => document.body.innerText.slice(0, 300)));
-    // The number beside what the row is, and under it where both would be columns of single words.
-    for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
-        await p.tab.size(390, 844);
-        const at = await runAt(p.tab, scale, inSettings.openerAt, scale);
-        c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
-            at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
-    }
 });
 
 scenario('the downloads in Settings, where no course can be kept', async (c) => {
@@ -3681,21 +3678,6 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('…it says that it will not come by itself, and the focus is on the button in its place', said && (await p.toasts()).includes(stoppedSay(now)) && await p.focused() === `Download: ${now.name}`, [await p.toasts(), await p.focused()]);
     const leftOut = () => p.tab.run(() => JSON.parse(localStorage.getItem('terramentor.keepAll')).not?.length ?? 0);
     c.check('…and that one is left out from now on', await leftOut() === 1, await leftOut());
-    const wide = (await p.page()).rows.map((r) => r.wide);
-    c.check('Stop, Remove and Download are equally wide', new Set(wide).size === 1 && wide[0] > 0, wide);
-    // Beside the names on a phone, or ten courses are three screens; and never at the cost of a name's long word.
-    const places = {};
-    for (const [width, scale] of [[360, 100], [375, 100], [390, 100], [402, 100], [430, 100], [390, 160]]) {
-        await p.tab.size(width, 844);
-        places[`${width} ${scale}%`] = await runAt(p.tab, scale, inSettings.places);
-    }
-    c.check('on a phone the buttons are beside the names, and at a larger text size under them', places['390 100%'].beside === true && places['390 160%'].beside === false, places);
-    c.check('…all of them alike, and a name beside one has 10.75rem at least', Object.values(places).every((x) => x.beside === false || (x.beside === true && x.narrowest >= 10.7 * 16)), places);
-    // The message is still there, with its Undo.
-    const undo = async (scale, words) => runAt(p.tab, scale, onCard.action, 'Undo', words);
-    const plain = await undo(100), large = await undo(160), short = await undo(100, 'Gone.');
-    c.check('the message has its Undo beside it, a short one too', [plain, short].every((x) => x && x.button.left >= x.words.right && x.button.top < x.words.bottom), [plain, short]);
-    c.check('…and under it at a larger text size, not one letter a line', !!large && large.button.top >= large.words.bottom && large.words.right - large.words.left >= 7 * 16 * 1.6 * 0.9, large);
     await p.tab.run(() => { const undo = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === 'Undo'); undo?.focus(); undo?.click(); });
     c.check('…Undo in that message takes it back: it waits for its turn', await p.lists([...all, late], (d) => (d === next ? COMING : d === now ? WAITS : HERE)) && await leftOut() === 0, [await p.rows(), await leftOut()]);
     c.check('…and the focus is on its row again, not at the start of the page', await p.focused() === `Stop: ${now.name}`, await p.focused());

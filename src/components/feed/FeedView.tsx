@@ -36,7 +36,7 @@ import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useServerDown } from '../../hooks/useServerDown';
-import { useFilesAway } from '../../offline/cardsAsked';
+import { useOnCopy } from '../../offline/cardsAsked';
 import { ContentLang } from '../../utils/contentLang';
 import { motionReduced } from '../../utils/accessibility';
 import { scrollIntoViewWithin, scrollPageTo } from '../../utils/scrollWithin';
@@ -405,7 +405,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // there is nothing to study.
     const down = useServerDown();
     /** Without the computer, and read from the courses on this device. */
-    const onCopy = useFilesAway();
+    const onCopy = useOnCopy();
     const wasDown = useRef(false);
     useEffect(() => {
         if (down) { wasDown.current = true; return; }

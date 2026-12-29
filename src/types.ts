@@ -136,6 +136,8 @@ export interface Project {
     /** When a topic was last closed (ISO), null before the first: the Finished
      *  list's date and order. */
     last_done_at?: string | null;
+    /** About what its pictures and sounds weigh. */
+    files_bytes?: number;
     /** How much of the project is DONE, 0–1: a closed topic counts 1, a topic
      *  whose content is cards counts the share of them met, every topic weighs
      *  the same (`server/progress.js`). This is the ONLY number drawn as a

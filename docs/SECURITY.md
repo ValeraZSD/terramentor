@@ -842,17 +842,23 @@ These are the edges of what the app can promise, and what to do at each one.
   accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
   that folder's permissions) is readable to them directly, so keep it in a folder only you can
   open.
-- **A course downloaded to a device can be read on that device.** Its text, cards, questions
-  and what you have answered in it are kept in that browser's storage, not encrypted, so that
-  they open while the computer cannot be reached. Your files, chats, keys and model
-  connections are not part of a download (`server/offlineCopy.js` lists what is). The app on a
+- **A course downloaded to a device can be read on that device.** Its text, cards, questions,
+  pictures, sounds and what you have answered in it are kept in that browser's storage, not
+  encrypted, so that they open while the computer cannot be reached. The material you uploaded,
+  chats, keys and model connections are not part of a download (`server/offlineCopy.js` lists
+  what is). The pictures and sounds are those the course's lessons and cards show, fetched from
+  the computer one at a time through `/api/media`, the route the screens use. The app on a
   phone's Home Screen downloads every active course by itself, unless **Automatic downloads** is
-  off in Settings → Library & about → Downloads on that phone. With a
-  password set, a device that signs out deletes its downloaded courses. One that is signed out
-  from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
-  it when it next reaches the computer: from then on its courses stay shut until someone signs
-  in there, and until then they open without the password. So lock the phone. Before you lend or
-  sell a device, turn **Automatic downloads** off on it and remove its downloaded courses.
+  off in Settings → Library & about → Downloads on that phone. Where the browser says the phone
+  is on mobile data or saving data, that fetches the text and leaves pictures and sounds for
+  later; a browser that does not say (an iPhone's does not) fetches them over any connection.
+  With a password set, a device that signs out deletes its downloaded courses, pictures and
+  sounds included. One that is signed out from the computer (**Sign out everywhere**, a new
+  password, a sign-in that ran out) learns of it when it next reaches the computer: from then on
+  its courses stay shut until someone signs in there, and until then they open without the
+  password. A picture or sound is a file in that storage, and whoever can inspect the browser can
+  read it either way. So lock the phone. Before you lend or sell a device, turn **Automatic
+  downloads** off on it and remove its downloaded courses.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run

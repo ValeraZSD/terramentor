@@ -350,7 +350,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
 
         const pathOf = (key) => new URL(typeof key === 'string' ? key : key.url, 'http://app.test').pathname;
-        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body });
+        const answer = (body, { status = 200, type = 'text/javascript' } = {}) => ({ ok: status < 400, status, redirected: false, type: 'basic', headers: new Headers({ 'content-type': type }), body, clone() { return this; }, text: async () => body, blob: async () => new Blob([body]) });
         /** A device with these caches (`{ name: [paths] }`), and `network(path)` behind it; `windows` it has open, and the `others` of its workers. */
         const device = (names, network, { windows = 1, others = {} } = {}) => {
             const held = new Map(Object.entries(names).map(([name, paths]) => [name, new Map(paths.map((p) => [p, answer(`kept ${p}`)]))]));
@@ -367,7 +367,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                     match: async (key, { cacheName }) => held.get(cacheName)?.get(pathOf(key)),
                 },
                 fetch: async (key) => { asked.push(pathOf(key)); return network(pathOf(key)); },
-                AbortController, URL, setTimeout, clearTimeout, Response: { error: () => ({ type: 'error' }) },
+                AbortController, URL, setTimeout, clearTimeout, Response,
             });
             return {
                 asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
@@ -379,8 +379,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
                     await work; return said;
                 },
                 async keep(...of) { return (await this.words(...of)).at(-1)[0]; },
-                get: async (path) => {
-                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}` }, respondWith: (p) => { got = p; } });
+                get: async (path, range) => {
+                    let got; listeners.fetch({ request: { method: 'GET', mode: 'no-cors', url: `http://app.test${path}`, headers: new Headers(range ? { range } : {}) }, respondWith: (p) => { got = p; } });
                     const res = await got; await new Promise((r) => setTimeout(r, 0)); return res;
                 },
             };
@@ -396,6 +396,15 @@ console.log('\n--- the service worker is a build artefact ----------------------
         check('...and one asked for goes to the network', (await without.get(code)).body, `sent ${code}`);
         ok('...without that making the cache that says "a course is kept here"', !without.has(OFFLINE));
         check('...or filling the build\'s own', without.files(CACHE).filter((p) => p.includes('study-')), []);
+
+        // A course's pictures and sounds come from the phone, a sound in the pieces a player asks for.
+        const media = `/api/media/${'a'.repeat(64)}`, heard = device({ 'terramentor-media': [media] }, gone);
+        const part = async (range) => { const r = await heard.get(media, range); return [r.status, r.headers.get('content-range'), await r.text()]; };
+        check('a picture or sound that is here is answered without the computer', [(await heard.get(media)).body, heard.asked], [`kept ${media}`, []]);
+        check('...the piece that is asked for, from the start, from the end, or none past it',
+            [await part('bytes=0-3'), await part('bytes=-4'), await part('bytes=999-')], [[206, 'bytes 0-3/80', 'kept'], [206, 'bytes 76-79/80', 'aaaa'], [416, 'bytes */80', '']]);
+        await heard.run('activate');
+        ok('...and an update keeps them', heard.has('terramentor-media'));
 
         const old = ['/assets/study-engine-0z.js', '/assets/study-sqlite-1a.wasm'];
         const keeps = device({ 'terramentor-old': ['/'], [OFFLINE]: old }, fine);

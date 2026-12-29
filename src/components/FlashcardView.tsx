@@ -14,7 +14,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
 import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
-import { askedNow, useCardsLeftBehind, useFilesAway } from '../offline/cardsAsked';
+import { askedNow, useCardsLeftBehind, useOnCopy } from '../offline/cardsAsked';
 import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { ContentLang } from '../utils/contentLang';
@@ -47,7 +47,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     const [removed, setRemoved] = useState<number[]>([]);
     /** Cards left the run with the computer. */
     const [leftSome, setLeftSome] = useState(false);
-    const filesAway = useFilesAway();
+    const onCopy = useOnCopy();
     /** Deleted on the way, or every rating of theirs refused: not counted as reviewed. */
     const [uncounted, setUncounted] = useState<number[]>([]);
     /** Every answer given that counts, for the counts and lists the run ends on. */
@@ -315,7 +315,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     {reviewed > 0 && (
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
-                    {leftSome && filesAway && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
+                    {leftSome && onCopy && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
                     {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     <div className="mt-6">
                         <SessionAnswers answered={list} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })} onListing={setListing}

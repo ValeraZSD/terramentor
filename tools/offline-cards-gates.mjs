@@ -990,7 +990,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     }
 }
 {
-    const storage = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1 }]) };
+    const storage = { 'terramentor.courses': JSON.stringify([{ uuid: 'c1', id: 1, name: 'Dutch', tag: 't', at: 0, size: 1, holds: { topics: 1, lessons: 1, files: true } }]) };
     const picture = (id) => ({ ...FC, id, front: '', back: `bone ${id}`, media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) });
     const NEED = /waits? for your computer/;
     {

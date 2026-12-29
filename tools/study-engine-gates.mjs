@@ -208,9 +208,9 @@ console.log(`        ${Math.round(performance.now() / 1000)} s with the engine b
 const complaints = [];
 /**
  * The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable
- * by name. `filled`: what an earlier one said it had made of these copies, and starts with in their place.
+ * by name. `filled`: what an earlier one said it had made of these copies, and starts with in their place; `files`: the pictures and sounds it has.
  */
-async function phoneWith(copies, filled) {
+async function phoneWith(copies, filled, files) {
     const shim = `
 const { parentPort } = require('node:worker_threads');
 globalThis.self = globalThis; globalThis.WorkerGlobalScope = function () {}; globalThis.location = new URL('http://phone/engine.js');
@@ -232,7 +232,7 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
             waits.delete(m.id);
             if (m.error) no(new Error(m.error)); else done(m.reply && readReply(m.reply));
         });
-        worker.postMessage({ wasm: built.wasm, ...(filled ? { filled } : { copies }) });
+        worker.postMessage({ wasm: built.wasm, files, ...(filled ? { filled } : { copies }) });
     });
     const ask = (method, url, body, headers = {}, more = {}) => new Promise((done, no) => {
         const id = ++n;
@@ -905,6 +905,9 @@ section('8. some of the courses');
         check('...and says that many are due, and that many new', here.due.every(n => n === 2) && here.fresh === 2 && here.behind === 6 && there.behind === 0, JSON.stringify(here));
         check('...of a course with as many cards as ever, and how many of them it can ask', here.cards.join() === '10,4' && there.cards.join() === '10,10', JSON.stringify([here.cards, there.cards]));
         await p.close();
+        const withFiles = await phoneWith([(await download(shown.id)).text], undefined, ['c'.repeat(64)]), has = await asks(withFiles.ask);
+        check('a phone that has their files asks every card, as the computer does', JSON.stringify(has) === JSON.stringify(there), JSON.stringify(has));
+        await withFiles.close();
         // What waits is shared out over days: the picture cards, owed the longest, take no part of a day's share there.
         db.prepare('DELETE FROM flashcards').run();
         const owes = (front, days) => insert('flashcards', { node_id, front, back: 'back', media: front ? null : on('sound'), ...met, next_review: isoAgo(days * DAY) });

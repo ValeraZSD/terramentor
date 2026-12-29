@@ -154,7 +154,7 @@
         }, STEP_MS).then(function () {
             return step(function () {
                 return typeof caches !== 'undefined'
-                    ? caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'terramentor-offline'; }).map(function (k) { return caches.delete(k); })); })
+                    ? caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== 'terramentor-offline' && k !== 'terramentor-media'; }).map(function (k) { return caches.delete(k); })); })
                     : null;
             }, STEP_MS);
         });

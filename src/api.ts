@@ -2665,7 +2665,7 @@ export const api = {
         }),
     /**
      * A course to keep on this device (src/offline/courses.ts): its text, its size in bytes and its tag; null when it is
-     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, 0 to 1.
+     * still as `tag` says. No screen waits for it. `onShare`: how much of it has come, its pictures and sounds included, 0 to 1.
      */
     getCourseCopy: (id: number, tag?: string, { signal, onShare }: { signal?: AbortSignal; onShare?: (share: number) => void } = {}): Promise<{ text: string; size: number; tag: string } | null> =>
         sendRequest<{ text: string; size: number; tag: string }>(`/projects/${id}/offline`, {
@@ -2673,7 +2673,7 @@ export const api = {
             timeout: 120_000,
             signal,
             read: async (res, alive) => {
-                const whole = Number(res.headers.get('X-Body-Length'));
+                const whole = Number(res.headers.get('X-Body-Length')), files = Number(res.headers.get('X-Files-Length')) || 0;
                 const pieces = res.body!.getReader(), decoder = new TextDecoder();
                 let text = '', size = 0;
                 for (;;) {
@@ -2682,7 +2682,7 @@ export const api = {
                     alive();
                     size += value.length;
                     text += decoder.decode(value, { stream: true });
-                    if (whole > 0) onShare?.(Math.min(size / whole, 1));
+                    if (whole > 0) onShare?.(Math.min(size, whole) / (whole + files));
                 }
                 return { text: text + decoder.decode(), size, tag: res.headers.get('ETag') ?? '' };
             },
