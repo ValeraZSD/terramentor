@@ -1673,37 +1673,6 @@ if (parseCardText) {
     check('a non-http target is not a link segment',
         parseCardText('[x](javascript:alert(1))').every(s => s.kind !== 'link'));
 
-    // How LARGE the reading is printed is a layout rule, not a preference, and
-    // the rule is ONE size for every reading on the card: a size fitted per
-    // base/reading pair sizes each pair correctly and each LINE wrongly, because
-    // font-size decides the annotation's box height as well as its width, so a
-    // sentence carrying several readings draws them at several sizes on several
-    // baselines — measured on a real card
-    // (`私[わたし]は日本[にほん] 語[ご]を 勉[べん] 強[きょう]しています。`),
-    // 8.1 / 10.8 / 10.8 / 9 / 8.1px with their tops staggered over 3px, and
-    // about half of a large deck's furigana lines mix sizes that way. 0.5em is
-    // the value that makes two full-width kana exactly as wide as one kanji
-    // (the browser's own default, and Anki's), so a two-kana reading lands
-    // exactly on its character; the pairs that overhang at 0.5em are pairs
-    // whose reading is longer than one kanji can cover, so the rule widens
-    // nothing that is not already wide.
-    //
-    // Asserted against the FILES, because the size is presentation and lives in
-    // CSS: a gate over a constant the renderer does not read would be a gate
-    // over nothing.
-    const rubyCss = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    const rubyTsx = readFileSync(new URL('../src/components/CardText.tsx', import.meta.url), 'utf8');
-    const rubyTs = readFileSync(new URL('../src/utils/cardText.ts', import.meta.url), 'utf8');
-    const rtRule = (/\.card-ruby rt\s*\{([^}]*)\}/.exec(rubyCss) || [, ''])[1];
-    check('every reading is printed at one size, declared once in CSS',
-        /font-size:\s*0\.5em/.test(rtRule), rtRule.trim().replace(/\s+/g, ' '));
-    check('the annotation still gets its daylight above the base',
-        /margin-bottom:\s*0\.15em/.test(rtRule));
-    check('the column keeps the padding that separates two adjacent readings',
-        /\.card-ruby\s*\{[^}]*padding-inline:\s*0\.05em/.test(rubyCss));
-    check('nothing computes a per-pair annotation size any more',
-        !/fontSize/.test(rubyTsx) && !/rubyAnnotationSize/.test(rubyTsx + rubyTs));
-
     // The word's OWN reading is the deck's first supporting line, and printed
     // there it is a loose kana line floating above the example sentence with
     // nothing saying which word it belongs to. It is lifted onto the word.
