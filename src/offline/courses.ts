@@ -463,7 +463,9 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
     await readJournal();
     const known = [...journal.keys()];
     const at = Date.now();
-    const got = await api.getCourseCopy(id, had?.tag, following);
+    // Kept by an older build's page, which took a copy and passed over the files it names: the whole of it again.
+    const tag = had?.holds?.files && !had.files ? undefined : had?.tag;
+    const got = await api.getCourseCopy(id, tag, following);
     let course: HeldCourse, text: string | null = null, list: FileList = [];
     if (got === null) {
         // As it is now: its files may have come meanwhile.

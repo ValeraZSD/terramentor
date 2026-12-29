@@ -924,6 +924,9 @@ scenario('the pictures and sounds of a course come after its text', async (c) =>
     g.rule = UP;
     await tab.run(inPage.refresh);
     c.check('the next look brings what did not come', await until(async () => await left() === 0 && same(await here(), [both, own].sort())), [await left(), await here()]);
+    const older = await tab.run(() => { const { files, ...row } = t.heldCourses()[0]; localStorage.setItem('terramentor.courses', JSON.stringify([row])); return caches.delete('terramentor-media').then(() => row); });
+    await tab.run(inPage.setDisk, 'courses', older).then(() => tab.run(inPage.refresh));
+    c.check('kept by an older build, which knew of no files: the next look brings them', await until(async () => await left() === 0 && same(await here(), [both, own].sort())), [await left(), await here()]);
     g.log.length = 0;
     await tab.run(inPage.keep, other.id);
     c.check('one that two courses show is not fetched again', same(asked(), []), asked());
