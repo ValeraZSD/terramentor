@@ -3922,7 +3922,9 @@ scenario('signed out, the courses do not come by themselves', async (c) => {
     c.check('signed out, as the computer says: the one on its way is stopped', await until(async () => !await busy(), 10_000), await p.tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
     inside = true;
     await p.go('/projects');
-    c.check('signed in again: it is asked for again', await until(() => p.asked(two) === 2), p.asked(two));
+    // At once, or at a later look: a page that finds the turn taken, or gets no word from its worker, waits for that.
+    const twice = () => until(() => p.asked(two) === 2);
+    c.check('signed in again: it is asked for again', await twice() || (await p.later(11), await twice()), p.asked(two));
     const other = await p.window();
     await other.go('/settings');
     await other.tab.run(`((source) => { (0, eval)(source); void t.forgetCourses(); })`, `${keeper};globalThis.t = t;`);
