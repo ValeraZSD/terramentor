@@ -353,8 +353,9 @@ const LINK_CACHE_MAX = 32;
 /** A player, not text: stripping its tags leaves a menu, never the talk. */
 const NO_TEXT_HOSTS = /(^|\.)(youtube\.com|youtu\.be|vimeo\.com|twitch\.tv|tiktok\.com|spotify\.com|soundcloud\.com)$/i;
 
-function lessonReadsLinks() {
-    return getSetting('lesson_reads_links', 'true') !== 'false';
+/** Not with AI features off: docs/SECURITY.md promises no outbound connection then. */
+export function lessonReadsLinks() {
+    return getSetting('ai_enabled', 'true') === 'true' && getSetting('lesson_reads_links', 'true') !== 'false';
 }
 
 const realFetch = (url) => fetchPageContent(url, LINK_PAGE_CHARS);

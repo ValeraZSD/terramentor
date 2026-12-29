@@ -1147,6 +1147,13 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     await p.click(p.buttons(list.host, 'Save')[0]);
     await p.wait();
     const put = p.sent('/api/resources/3', 'PUT');
+    const opens = [];
+    for (const [text, settings] of [['Lenses', {}], ['https://optics.example', {}], ['https://optics.example', { lesson_reads_links: 'false' }], ['https://optics.example', { ai_enabled: 'false' }]]) {
+        p.net.routes['/api/settings'] = () => json(settings);
+        for (const typed of ['', text]) { p.typeInto(list.host.querySelector('input[placeholder^="Paste"]'), typed); await p.wait(); }
+        opens.push(list.host.textContent.includes('opens this page once'));
+    }
+    check('a link typed is said to be opened, and only where it is', opens.join() === 'false,true,false,false', opens.join());
     check('a link renamed: its new name is sent, not the address and kind the screen had', put.length === 1 && JSON.stringify(put[0].body) === '{"title":"A better grammar"}', JSON.stringify(put.map(r => r.body)));
     list.done();
     p.mount(p.h(p.g.M.FlashcardEditor, { card: FC, onClose() { }, onSaved() { }, onDeleted() { } }));

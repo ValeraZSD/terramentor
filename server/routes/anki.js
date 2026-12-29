@@ -64,17 +64,18 @@ app.post('/api/import/anki/inspect', rejectOversizedBody(512 * 1024 * 1024), ank
 });
 
 app.post('/api/import/anki/commit', wrap(async (req, res) => {
-    const { stagingId, projectName, swapFrontBack, keepSchedule, color, includeMedia } = req.body || {};
+    const { stagingId, projectName, swapFrontBack, keepSchedule, color, icon, includeMedia } = req.body || {};
     const parsed = getStaged(stagingId);
     if (!parsed) {
         return res.status(410).json(keyed('That import expired — upload the deck again.'));
     }
-    // Unset means the deck's own name and the default colour; anything else is
+    // Unset means the deck's own name and the default look; anything else is
     // checked like every create.
     const unset = (v) => v === undefined || v === null || v === '';
     const pickedName = unset(projectName) ? undefined : projectName;
     const pickedColor = unset(color) ? undefined : color;
-    const fieldError = projectFieldError({ name: pickedName, color: pickedColor });
+    const pickedIcon = unset(icon) ? undefined : icon;
+    const fieldError = projectFieldError({ name: pickedName, color: pickedColor, icon: pickedIcon });
     if (fieldError) return res.status(400).json(fieldError);
     try {
         const result = commitImport(parsed, {
@@ -83,6 +84,7 @@ app.post('/api/import/anki/commit', wrap(async (req, res) => {
             keepSchedule: keepSchedule !== false,
             includeMedia: includeMedia !== false,
             color: pickedColor,
+            icon: pickedIcon,
         });
         dropStaged(stagingId);
         arrivedFinished(result.projectId);
