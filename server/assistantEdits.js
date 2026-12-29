@@ -349,7 +349,7 @@ function wordListNow(projectId) {
     return {
         live: !!db.prepare('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId),
         cards, words: left?.words ?? 0, running: !!left?.running, held: !!left?.held, choosing: !!left?.choosing,
-        ...(left?.subject ? { photos: left.photos ?? 0 } : {}),
+        ...(left?.subject ? { photos: left.photos ?? 0, unwritten: left.unwritten ?? 0 } : {}),
     };
 }
 

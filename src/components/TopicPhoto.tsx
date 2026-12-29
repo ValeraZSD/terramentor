@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -35,24 +35,30 @@ function archiveName(source: string | undefined) {
  * under it "CC BY-SA 4.0 · Wikimedia Commons", each a link where it has one.
  * The dot stays with the licence, so a line too narrow for both (large text, a
  * long licence) breaks behind it, never before it. `onPage`: under the picture
- * on a page of the app, not over it in the dark viewer.
+ * on a page of the app, not over it in the dark viewer. `recording`: a card's
+ * recording, on one quiet line, so it does not compete with the answer above.
  */
-export function PhotoCredit({ photo, onPage = false }: { photo: PhotoCreditFields; onPage?: boolean }) {
+export function PhotoCredit({ photo, onPage = false, recording = false }: { photo: PhotoCreditFields; onPage?: boolean; recording?: boolean }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
     // A drawing (a road sign, a symbol) is kept as the PNG the archive renders
     // of its SVG; its file page still names the SVG.
     const drawing = /\.svg$/i.test(photo.sourceUrl || '');
-    // No key is stopped here: Escape and Tab on a link belong to the viewer.
+    const kind = recording ? t("Word recording:") : drawing ? t("Drawing:") : t("Photo:");
+    // Escape and Tab on a link belong to the viewer. On a card a press opens the link and does not flip the card.
+    const onCard = recording ? {
+        onClick: (e: MouseEvent) => e.stopPropagation(),
+        onKeyDown: (e: KeyboardEvent) => { if (e.key === ' ' || e.key === 'Enter') e.stopPropagation(); },
+    } : {};
     const link = (href: string | undefined, label: string) => href
-        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', onPage ? 'text-accent-fg' : 'text-white decoration-white/50 can-hover:hover:decoration-white')}>{label}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link {...onCard} className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', recording ? 'py-1 text-muted' : onPage ? 'text-accent-fg' : 'text-white decoration-white/50 can-hover:hover:decoration-white')}>{label}</a>
         : <span>{label}</span>;
     return (
         <>
-            {photo.author && <p className="line-clamp-2">{drawing ? t("Drawing:") : t("Photo:")} {photo.author}</p>}
-            <p>
-                {!photo.author && <>{drawing ? t("Drawing:") : t("Photo:")} </>}
+            {photo.author && <p className={recording ? 'inline' : 'line-clamp-2'}>{kind} {photo.author}{recording && ' · '}</p>}
+            <p className={recording ? 'inline' : undefined}>
+                {!photo.author && <>{kind} </>}
                 {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
                 {link(source, archiveName(source))}
             </p>
