@@ -447,11 +447,11 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
     const freeList = await call('/api/ai/connections');
     ok('...and so does the connections list Settings draws', freeList.status === 200 && freeList.json?.modelFixed === false && Array.isArray(freeList.json?.connections), JSON.stringify(freeList.json?.modelFixed));
-    // The two Labs rows, as the search box finds them and as the assistant reads them.
-    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record'];
+    // The screen teacher's Labs rows, as the search box finds them and as the assistant reads them.
+    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record', 'labs-screen-teacher-limit'];
     const { readSettings } = await import('../server/settingsTools.js');
     const labsFound = async () => {
-        const answers = await Promise.all(['screen teacher', 'keep a record of each session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
+        const answers = await Promise.all(['screen teacher', 'keep a record of each session', 'spending limit for one session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
         const ids = answers.flatMap((a) => (a.json?.settings ?? []).map((s) => s.id));
         return LABS_ROWS.filter((id) => ids.includes(id)).length;
     };
@@ -496,9 +496,9 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,
         JSON.stringify([labsFree, labsWithFixed, labsRefused, labsThrew].map((r) => [r.status, r.json?.switchRefused])));
     ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false && recordRefused.json?.recordRefused === true && recordRefused.json?.switchRefused === false, JSON.stringify([labsFree, labsRefused, recordRefused].map((r) => r.json?.recordRefused)));
-    ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
-        foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
-    ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
+    ok('...the search box and the assistant offer the screen teacher\'s Labs rows, and neither where the switch is refused',
+        foundFree === 3 && readFree === 3 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
+    ok('...and all but the record row where the record switch alone is refused', foundNoRecord === 2 && readNoRecord === 2, JSON.stringify({ foundNoRecord, readNoRecord }));
 
     // The status names the assistant's model, which asks the chain hook.
     globalThis.__chainBroken = true;
