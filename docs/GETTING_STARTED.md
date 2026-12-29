@@ -86,8 +86,10 @@ Cards come in a few kinds:
   Learning.
 - **Checkpoint**: the end of a topic, where you can complete it or take its mastery check.
 
-Overdue work is served first. That is the whole catch-up mechanism: no nagging banner, the feed
-gives you what you are behind on.
+Overdue work is served first. After three days or more away, a large pile of reviews is spread over
+the coming days by itself: each day asks for the oldest cards first, and new cards wait until the
+pile is done. You can choose how fast. You can also enter days off, such as a holiday: no topic is
+planned on them, and reviews wait.
 
 A topic learned by looking (a style of building, a bird, a painter's work) comes with real photos
 from Wikimedia Commons, each with its author and licence, shown in its lessons. The course's

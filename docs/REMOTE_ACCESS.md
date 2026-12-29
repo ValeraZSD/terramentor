@@ -39,7 +39,9 @@ On the phone:
    the one-time code, and if Safari opens it, the Safari tab uses it up and the
    icon cannot.
 
-The computer has to stay on and awake while you use the app from the phone.
+The computer has to stay on and awake while you use the app from the phone,
+except for the courses the phone has downloaded: the app on your Home Screen
+keeps their lessons and cards for when it cannot reach the computer.
 That is the whole thing. The rest of this page explains each step and what to do
 when one of them does not go to plan.
 
