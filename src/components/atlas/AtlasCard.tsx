@@ -83,7 +83,7 @@ export default function AtlasCard({ focus, anchor, size, interactive, onOpenTopi
                 <>
                     <p className="font-semibold leading-snug">{focus.region.label}</p>
                     <p className="text-slate-200 dark:text-slate-100 mt-0.5">
-                        {tr("{{count}} topics", { count: focus.region.size })} {tr("· {{proven}} proven", { proven: focus.region.mastery.proven })}
+                        {tr("{{count}} topics", { count: focus.region.size })} {tr("· {{proven}} proven", { count: focus.region.mastery.proven, proven: focus.region.mastery.proven })}
                     </p>
                     <p className="text-slate-300 dark:text-slate-200 truncate">
                         <OwnLine>{focus.region.projects.map(p => p.name).join(' · ')}</OwnLine>

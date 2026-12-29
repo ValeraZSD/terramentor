@@ -28,6 +28,7 @@ import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
+import { percent } from '../utils/percent';
 import { fromDevice } from '../offline/fromDevice';
 
 type Tab = 'details' | 'questions';
@@ -494,7 +495,7 @@ export default function DetailPanel() {
                                 <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
                                     <span>{t("Progress:")}</span>
                                     <StatusBadge status={node.effectiveStatus || (node.progress?.percentage === 100 ? 'completed' : node.progress?.percentage ? 'in_progress' : 'not_started')} showLabel />
-                                    <span>{node.progress?.percentage || 0}%</span>
+                                    <span>{percent(node.progress?.percentage || 0)}</span>
                                 </div>
                             )}
 

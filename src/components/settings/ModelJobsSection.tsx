@@ -25,6 +25,7 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { switchSaver, valueSaver } from '../../utils/switchSaver';
 import { serverText } from '../../utils/serverText';
 import { announce } from '../../utils/a11y';
+import MarkedText, { marked } from '../ui/MarkedText';
 
 // How to recover math from PDFs whose text layer drops formulas. One UI control
 // over two backend settings (pdf_math_recovery + pdf_recovery_vision).
@@ -434,14 +435,17 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             <>
                                 <div className="flex items-baseline justify-between gap-3 flex-wrap">
                                     <p className="text-sm text-normal">
-                                        <span className="font-semibold text-strong">
-                                            {tr("{{described}} of {{images}}", { described: num(mediaStats.described), images: num(mediaStats.images) })}
-                                        </span>{' '}{tr("pictures described.")}
+                                        <MarkedText
+                                            text={tr("{{described}} of {{images}} pictures described.", { count: mediaStats.images, described: marked(num(mediaStats.described)), images: marked(num(mediaStats.images)) })}
+                                            className="font-semibold text-strong"
+                                        />
                                     </p>
                                     <p className="text-sm text-muted">
-                                        {tr("{{byAuthor}} by the deck author", { byAuthor: num(mediaStats.byAuthor) })}
-                                        {mediaStats.byVision > 0 && tr(", {{byVision}} by your model", { byVision: num(mediaStats.byVision) })}
-                                        {(mediaStats.byLearner ?? 0) > 0 && tr(", {{byLearner}} by you", { byLearner: num(mediaStats.byLearner ?? 0) })}
+                                        {[
+                                            tr("{{byAuthor}} by the deck author", { byAuthor: num(mediaStats.byAuthor) }),
+                                            mediaStats.byVision > 0 && tr("{{byVision}} by your model", { byVision: num(mediaStats.byVision) }),
+                                            (mediaStats.byLearner ?? 0) > 0 && tr("{{byLearner}} by you", { byLearner: num(mediaStats.byLearner ?? 0) }),
+                                        ].filter(Boolean).join(' · ')}
                                     </p>
                                 </div>
                                 <ProgressBar value={mediaStats.described} max={mediaStats.images} decorative />
@@ -554,7 +558,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         {embStatus?.probe?.ok && (
                                             <span className="text-sm text-success">
                                                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-success me-1 align-middle" />
-                                                {tr("connected")}{embStatus.probe.dim ? tr("({{dim}}-dim)", { dim: embStatus.probe.dim }) : ''}{tr(". Vault files will be indexed automatically.")}
+                                                {embStatus.probe.dim ? tr("Connected ({{dim}}-dim).", { dim: embStatus.probe.dim }) : tr("Connected.")} {tr("Vault files will be indexed automatically.")}
                                             </span>
                                         )}
                                     </div>
@@ -570,7 +574,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         </p>
                                     ) : (
                                         <p className="text-sm text-muted mb-2">
-                                            {tr("Name of the embedding model on the embedding provider above (e.g.")}{' '}<code className="text-xs">nomic-embed-text</code>{tr("). For Ollama, pull it first:")}{' '}<code className="text-xs">ollama pull nomic-embed-text</code>.
+                                            <MarkedText as="code" className="text-xs whitespace-nowrap" text={tr("Name of the embedding model on the embedding provider above, for example {{model}}. For Ollama, pull it first: {{command}}.", { model: marked('nomic-embed-text'), command: marked('ollama pull nomic-embed-text') })} />
                                         </p>
                                     )}
                                     {/* The endpoint's own EMBEDDING list when it
@@ -631,7 +635,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                             <p className={`${ACTION_LINE_TEXT} text-sm text-secondary tabular-nums`}>
                                                 <span className="font-medium">{embStatus.stats.indexed}</span> {tr("/ {{total}} files indexed", { count: embStatus.stats.total, total: embStatus.stats.total })}
                                                 <span className="text-muted"> {tr("· {{vectors}} vectors", { count: embStatus.stats.vectors, vectors: num(embStatus.stats.vectors) })}</span>
-                                                {embStatus.stats.error > 0 && <span className="text-danger"> {tr("· {{error}} failed", { error: embStatus.stats.error })}</span>}
+                                                {embStatus.stats.error > 0 && <span className="text-danger"> {tr("· {{error}} failed", { count: embStatus.stats.error, error: num(embStatus.stats.error) })}</span>}
                                             </p>
                                             <ActionLine>
                                             <Button

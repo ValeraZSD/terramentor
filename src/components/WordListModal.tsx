@@ -185,8 +185,8 @@ export default function WordListModal() {
             case 'header': return t("Column titles");
             // `overLimit` counts this line too.
             case 'over-limit': return parsed.overLimit > 1
-                ? t("Past the limit of {{limit}} words, with {{more}} more", { limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit - 1) })
-                : t("Past the limit of {{limit}} words", { limit: num(WORD_LIST_MAX_ROWS) });
+                ? t("Past the limit of {{limit}} words, with {{more}} more", { count: WORD_LIST_MAX_ROWS, limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit - 1) })
+                : t("Past the limit of {{limit}} words", { count: WORD_LIST_MAX_ROWS, limit: num(WORD_LIST_MAX_ROWS) });
         }
     };
 

@@ -517,7 +517,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                                     <span className="text-slate-500 dark:text-slate-400"> → </span>
                                     <MathText content={item.answer} />
                                     {!a.correct && a.given && (
-                                        <span className="text-red-500 dark:text-red-400"> {t("(you:")}{' '}{a.given || '—'})</span>
+                                        <span className="text-red-500 dark:text-red-400"> {t("(your answer: {{answer}})", { answer: a.given })}</span>
                                     )}
                                 </span>
                             </li>
@@ -538,7 +538,7 @@ export default function DrillPlayer({ spec, onRoundComplete, onDone }: Props) {
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                     {missed.length > 0 && (
                         <Button variant="primary" onClick={() => startRound(shuffle(missed.map(a => a.itemIndex)), false)}>
-                            {t("Only the {{length}} I missed", { length: missed.length })}
+                            {t("Only the {{length}} I missed", { count: missed.length, length: missed.length })}
                         </Button>
                     )}
                     {onDone && (

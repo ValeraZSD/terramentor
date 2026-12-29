@@ -907,7 +907,7 @@ try {
     ok('…a day that has passed is said there too, and left out of the prompt', /This date has passed/.test(all().textContent) && briefs.at(-1)?.deadline === '', briefs.at(-1));
     await choose('In 2 weeks');
     await fill(all().querySelector('textarea[aria-label="The chatbot\'s reply"]'), '{"project":{"name":"From a reply"},"nodes":[]}');
-    await click(buttons().find(b => /to add it$/.test(b.textContent.trim())));
+    await click(buttons().find(b => /^Add this reply$/.test(b.textContent.trim())));
     await settle();
     ok('the course made from the reply gets the date, from today, on the learner\'s study week',
         dates.length === 1 && /\/projects\/77$/.test(dates[0].url) && JSON.stringify(dates[0].body) === JSON.stringify({ start_date: localDay(0), deadline: localDay(14), study_days: '[1,2,3,4,5,6,7]' }), dates);

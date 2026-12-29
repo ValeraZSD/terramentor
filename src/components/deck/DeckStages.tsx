@@ -171,7 +171,7 @@ export default function DeckStages({ stages, currentStageId, onStudy, onOpen }: 
                                         {tr("{{fmt}}/{{fmt2}} met", { fmt: fmt(stage.seen), fmt2: fmt(stage.cards) })}
                                         {/* JSX drops the newline between these, so the space before
                                             the separator has to be written: "5/50 met· 3 due". */}
-                                        {stage.due > 0 && <>{' '}<span className="text-accent-fg font-medium">{tr("· {{fmt}} due", { fmt: fmt(stage.due) })}</span></>}
+                                        {stage.due > 0 && <>{' '}<span className="text-accent-fg font-medium">{tr("· {{fmt}} due", { count: stage.due, fmt: fmt(stage.due) })}</span></>}
                                     </p>
                                 </button>
 
