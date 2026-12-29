@@ -224,7 +224,6 @@ section('a route answered late does not land on the route after it');
         `resources of ${resourcesOf(s) || 'nothing'}, tree ${st.nodes.map(n => n.id)}`);
 }
 
-
 // ---------------------------------------------------------------------------
 section('search: a failure is a state of its own, and an old answer is not a new one');
 const results = (q) => ({ projects: [], nodes: [{ type: 'node', nodeId: 1, projectId: 1, title: q, matchField: 'title', snippet: '', matchRanges: [], score: 1 }], resources: [], documents: [] });
