@@ -275,7 +275,7 @@ section('a course moved to another view says where, by name, and Undo brings it 
         s.act(() => useStore.setState({ toasts: [] }));
     }
     await change({ status: 'archived' });
-    await run(() => useStore.setState({ projects: [{ ...row, status: 'completed' }] }));
+    row = { ...row, status: 'completed' };   // in another window: this one has not heard
     const before = wrote.length;
     await press('Undo');
     check('a course moved again since is left where it is', wrote.length === before, JSON.stringify(wrote));

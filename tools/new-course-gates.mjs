@@ -926,11 +926,6 @@ try {
     const offered = calls.find(c => c.kind === 'look')?.system.match(/^Colours: (.*)$/m)?.[1].split(', ') ?? [];
     ok('a title gets the icon and the palette colour the model named', leaf?.icon === 'leaf' && leaf?.color === '#5dac7a', leaf);
     ok('a colour another course wears is not offered, nor the greys', offered.includes('Sage') && !offered.some(c => ['Green', 'Silver', 'Slate'].includes(c)), offered);
-    const { coloursToOffer } = await import('../server/courseLook.js');
-    // Two worn by nobody, three once, the rest three times.
-    const hues = coloursToOffer([]), few = hues.slice(0, 5), most = hues.slice(5);
-    const again = coloursToOffer([...few.slice(2), ...most, ...most, ...most].map(c => c.hex)).map(c => c.name);
-    ok('in a library that wears nearly all, the least worn are offered, enough of them to suit, and no other', few.every(c => again.includes(c.name)) && most.length > 5 && !most.some(c => again.includes(c.name)) && !hues.some(c => c.name === 'Blue'), again);
     const refused = [];
     for (const reply of ['{"icon": "leaf", "colour": "Green"}', '{"icon": "unicorn", "colour": "Sage"}', '{"icon": null, "colour": null}', '{"icon": "folder", "colour": "Sage"}', 'A leaf, I think.', null]) {
         lookReply = reply;

@@ -5,7 +5,7 @@
 // plugin and the public/ directory is copied late, and both must be on disk
 // before anything walks the tree.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { transformSync } from 'esbuild';
 import { precompress } from './precompress.mjs';
@@ -28,7 +28,9 @@ export function compressPlugin() {
             try {
                 for (const name of BOOT_SCRIPTS) {
                     const file = join(outDir, name);
-                    writeFileSync(file, transformSync(readFileSync(file, 'utf8'), { minifyWhitespace: true, legalComments: 'none' }).code);
+                    // Renamed into place: a write that stops halfway leaves the original whole.
+                    writeFileSync(`${file}.tmp`, transformSync(readFileSync(file, 'utf8'), { minifyWhitespace: true, legalComments: 'none' }).code);
+                    renameSync(`${file}.tmp`, file);
                 }
                 const { files, raw, br } = precompress(outDir);
                 const kb = (n) => `${(n / 1024).toFixed(0)} kB`;

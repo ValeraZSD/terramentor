@@ -116,8 +116,9 @@ other limits.
   - **(b3) Naming a link you paste into a topic.** With that same setting on, pasting a link into a
     topic's resources opens that one page once, to name the link by the page's title
     (`readLinkTitle` in `server/linkReader.js`): the same ordinary, vetted request as (b2), at
-    most 256 KB of the page and 10 seconds. A YouTube link is asked of `www.youtube.com/oembed`,
-    which is sent the video's address. A name you give the link is never replaced, and a page
+    most 256 KB of the page and 10 seconds (a site name still being looked up then is waited for
+    up to 5 seconds more, and nothing is sent after it). A YouTube link is asked of
+    `www.youtube.com/oembed`, which is sent the video's address. A name you give the link is never replaced, and a page
     that cannot be read leaves the link named by its site. With the setting off, or AI features
     off, nothing is opened.
   - **(c) Fetching a URL you explicitly asked it to fetch.**

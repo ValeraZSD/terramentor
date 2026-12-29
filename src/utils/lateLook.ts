@@ -12,8 +12,11 @@ export function lookChanged(projectId: number, made: CourseLook): boolean {
 
 /** Quiet both ways: a course that is gone or cannot be reached keeps the look it was made with. */
 export async function wearLook(projectId: number, made: CourseLook, look: CourseLook | null | undefined) {
-    if (!look || lookChanged(projectId, made)) return;
+    if (!look) return;
     try {
+        // Another window may have given it a look: asked, not remembered.
+        await useStore.getState().loadProjects({ silent: true });
+        if (lookChanged(projectId, made)) return;
         await api.updateProject(projectId, { icon: look.icon, color: look.color });
         await useStore.getState().loadProjects({ silent: true });
     } catch { /* it keeps the look it was made with */ }

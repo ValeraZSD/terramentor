@@ -1809,8 +1809,10 @@ function sayCourseChanged(was: Project | undefined, now: Project, updates: Proje
     const from = was?.status ?? 'active';
     const to = now.status ?? 'active';
     const undo = async () => {
-        const { projects, loadProjects } = useStore.getState();
-        const course = projects.find(p => p.id === now.id);
+        const { loadProjects } = useStore.getState();
+        // Another window or device may have moved it since: asked, not remembered.
+        await loadProjects({ silent: true });
+        const course = useStore.getState().projects.find(p => p.id === now.id);
         // Moved again since: this press is about the move it stands beside.
         if (course && (course.status ?? 'active') !== to) return;
         try {
@@ -3683,6 +3685,8 @@ export const useStore = create<AppState>((set, get) => ({
         const was = get().projects.find(p => p.id === id);
         try {
             const now = await api.updateProject(id, updates);
+            // The list may fail to load: what was saved is known all the same.
+            set(s => ({ projects: s.projects.map(p => p.id === id ? { ...p, ...now } : p) }));
             await get().loadProjects();
             sayCourseChanged(was, now, updates);
             return true;
