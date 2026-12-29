@@ -141,6 +141,9 @@ section('the course Dashboard has one way into today\'s work');
     useStore.setState({ feedScope: { kind: 'project', id: 1 }, feedCards: [{ key: 'lesson-1', kind: 'lesson', nodeId: 3 }] });
     void useStore.getState().loadFeed({ kind: 'practice', id: 1, section: 2 });
     check('a practice load does not keep the lessons it was opened from, so its failure can be said', useStore.getState().feedCards.length === 0);
+    useStore.setState({ view: 'settings', workspaceView: 'practice', feedScope: { kind: 'practice', id: 1, section: 2 }, feedCards: [{ key: 'q-1', kind: 'question', nodeId: 7 }], feedDone: { 'q-1': true } });
+    useStore.getState().practiseWeakest(1, 2);
+    check('a finished round makes way when practice is opened from Settings', useStore.getState().feedCards.length === 0);
     check('there is no "Today\'s Plan" list', !text.includes("Today's Plan"));
     check('the other topics due today are not listed as rows of their own',
         !text.includes('Continuity') && !text.includes('Derivatives'));

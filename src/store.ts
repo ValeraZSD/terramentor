@@ -146,7 +146,8 @@ function feedAnswerSaved(key: string, nodeId?: number) {
     const card = feedCards.find(c => c.key === key);
     const topic = card && 'nodeId' in card ? card.nodeId : nodeId;
     if (topic != null) noteAnswerSaved(topic);
-    if (card && (card.kind === 'lesson' || card.kind === 'question')) {
+    // A question of a mixed round teaches no topic here: no checkpoint follows it.
+    if (card && (card.kind === 'lesson' || (card.kind === 'question' && !card.mixed))) {
         const teaching = (c: FeedCard) => (c.kind === 'lesson' || c.kind === 'question') && c.nodeId === card.nodeId;
         const open = feedCards.some(c => teaching(c) && !feedDone[c.key]);
         const closed = feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === card.nodeId);
@@ -2925,10 +2926,12 @@ export const useStore = create<AppState>((set, get) => ({
     practiseWeakest: (projectId, section) => {
         const scope: FeedScope = { kind: 'practice', id: projectId, section };
         // Pressed on the practice page itself: the address may not change, so
-        // the next round is asked for here.
-        if (get().view === 'workspace' && get().workspaceView === 'practice' && !midPractice(get(), scope)) {
+        // the next round is asked for here. Pressed elsewhere, Settings say, a
+        // finished round makes way and the page asks for its own.
+        const onPage = get().view === 'workspace' && get().workspaceView === 'practice';
+        if ((onPage || get().feedScope?.kind === 'practice') && !midPractice(get(), scope)) {
             set({ feedScope: null, feedCards: [], feedWeakest: null });
-            void get().loadFeed(scope);
+            if (onPage) void get().loadFeed(scope);
         }
         const nav = get()._navigate;
         if (nav) nav(`/project/${projectId}/practice${section == null ? '' : `/${section}`}`);
@@ -3065,6 +3068,8 @@ export const useStore = create<AppState>((set, get) => ({
         const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer && !checksOut.has(c.nodeId);
         const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
         const kept = (cards: FeedCard[], atLeast = 0) => {
+            // A practice round is one set, and its score counts every answer in it.
+            if (get().feedScope?.kind === 'practice') return cards;
             const front = readFeedFront();
             const at = front === null ? -1 : cards.findIndex(c => c.key === front);
             return at < 0 ? cards : cards.slice(0, Math.max(at, atLeast));
