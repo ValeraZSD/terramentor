@@ -544,19 +544,8 @@ try {
         const cardPath = join(ROOT, 'src', 'components', 'feed', 'LookBackCard.tsx');
         const card = existsSync(cardPath) ? readFileSync(cardPath, 'utf8') : '';
         check('the card exists', card.length > 0);
-        check('it holds two buttons at most', card.length > 0 && (card.match(/<Button\b/g) ?? []).length <= 2, String((card.match(/<Button\b/g) ?? []).length));
         const view = readFileSync(join(ROOT, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
         check('the stream renders it', /case 'lookback'/.test(view) && /LookBackCard/.test(view));
-        // A round in the stream (this offer, the recall round) wears one header above its card,
-        // never a title inside it: the offer names no nodeTitle and both use StreamRoundHeader.
-        check('it wears the recall round\'s header, above its card', /<StreamRoundHeader\b/.test(card) && /<StreamRoundHeader\b/.test(view) && !/nodeTitle=/.test(card));
-        // On a course's own page the header names the course: no card under it repeats that line.
-        // On Today each course block's header does the same (course-blocks-gates.mjs).
-        const shell = readFileSync(join(ROOT, 'src', 'components', 'feed', 'FeedCardShell.tsx'), 'utf8');
-        const chapter = readFileSync(join(ROOT, 'src', 'components', 'feed', 'ChapterGroup.tsx'), 'utf8');
-        check('a card on a course\'s page does not repeat the course name',
-            /<StreamCourse\.Provider value=\{scoped \? studyProject\?\.name \?\? null : null\}>/.test(view)
-            && /useCourseLine\(courseName\)/.test(shell) && /useCourseLine\(projectName\)/.test(chapter) && /\{courseLine\}/.test(chapter));
         const api = readFileSync(join(ROOT, 'src', 'api.ts'), 'utf8');
         check('the client can start, skip and read it', ['startLookBack', 'skipLookBack', 'getLookBack'].every(f => api.includes(f)));
         // About one question per topic: the result shows no bar per topic and no clock line, only

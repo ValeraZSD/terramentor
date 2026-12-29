@@ -6,7 +6,7 @@ import { explainRegion } from '../../utils/lessonSelection';
 import { ratingOfFeedCard, useStore } from '../../store';
 import { focusIsLost } from '../../utils/a11y';
 import { Button } from '../ui/Button';
-import { Undo2 } from 'lucide-react';
+import { MonitorOff, Undo2 } from 'lucide-react';
 import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
@@ -14,6 +14,7 @@ import type { FeedCard, FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
 import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
+import { useAskedNow } from '../../offline/cardsAsked';
 import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
 import { KeptNote } from '../AnswerNotes';
@@ -91,6 +92,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
     // A rated card the feed mounts again shows its answer: there is no turning it any more.
     const flipped = turned || (locked && !holds && !deleted);
+    // Its picture or sound stayed on the computer. One turned already is on the screen with it, also when it is turned back.
+    const [wasTurned, setWasTurned] = useState(false);
+    if (turned && !wasTurned) setWasTurned(true);
+    const waitsForFile = !useAskedNow()(fc) && !wasTurned && !locked;
 
     // The flip takes away the Reveal button that held focus, so focus moves to
     // the ratings, and back to Reveal answer when the card is turned back from
@@ -187,6 +192,14 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         if (focusIsLost(document.activeElement)) ratingsRef.current?.focus();
     }, [refocus, locked]);
 
+    // One line and no more: several may stand under each other.
+    if (waitsForFile && !editing) return (
+        <p data-card-plate data-waits className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-sm text-muted">
+            <MonitorOff className="h-5 w-5 shrink-0" aria-hidden="true" />
+            {t("This card asks with a picture or a sound, so it waits for your computer.")}
+        </p>
+    );
+
     return (
         <FeedCardShell
             projectColor={fc.project_color}
@@ -275,7 +288,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             {/* Before the flip, Reveal answer covers the row the ratings will
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
-            {!locked && (
+            {!locked && !waitsForFile && (
                 <div data-rating-row className="relative mt-3">
                 {!flipped && (
                     <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setTurned(true)}

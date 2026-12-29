@@ -183,7 +183,7 @@ console.log('\n--- the cards panel ---');
 {
     const deck = (owed) => ({
         project: { id: COURSE, name: 'Gate', color: '#0369a1', icon: 'Book', kind: 'deck', description: '' },
-        totals: { new: 10, learning: 0, young: 5, mature: 0, cards: 15 },
+        totals: { new: 10, learning: 0, young: 5, mature: 0, cards: 15 }, askable: 15,
         dueReviews: owed, newAvailable: 0, newRemaining: 0, newPerDay: 0, introducedToday: 0,
         reviewed: 5, lapsed: 0, seen: 5, forecast: { days: [owed, 0, 0, 0, 0, 0, 0], beyond: 0 },
         stages: [], matureDays: 21, currentStageId: null, desiredRetention: 0.9,

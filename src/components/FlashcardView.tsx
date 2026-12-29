@@ -14,6 +14,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
 import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
+import { askedNow, useCardsLeftBehind, useFilesAway } from '../offline/cardsAsked';
 import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { ContentLang } from '../utils/contentLang';
@@ -44,6 +45,9 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     const [flashcards, setFlashcards] = useState(given);
     /** Deleted on the way: they stay in the run's list, by place, and are not in the number to do. */
     const [removed, setRemoved] = useState<number[]>([]);
+    /** Cards left the run with the computer. */
+    const [leftSome, setLeftSome] = useState(false);
+    const filesAway = useFilesAway();
     /** Deleted on the way, or every rating of theirs refused: not counted as reviewed. */
     const [uncounted, setUncounted] = useState<number[]>([]);
     /** Every answer given that counts, for the counts and lists the run ends on. */
@@ -86,11 +90,12 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     const onClose = () => close(edits);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- told of the cards, not of a new callback
     useEffect(() => { onSeen?.(edits); }, [edits]);
-    const stored = flashcards[queue.index];
+    /** The run's cards as last saved, each in its own place. */
+    const asSaved = flashcards.map(c => ({ ...c, ...edits[c.id] }));
     // A card edited in this session is shown as edited without a reload —
     // `flashcards` is owned by the caller and only refetched when the session
     // closes, so the local override is what keeps the card on screen honest.
-    const currentCard = stored ? { ...stored, ...(edits[stored.id] ?? {}) } : stored;
+    const currentCard = asSaved[queue.index];
     // A topic's cards belong to the course open in the panel; those of a session over several name theirs.
     const openProject = useStore(s => s.currentProjectId);
     const projectId = currentCard?.project_id ?? openProject;
@@ -125,11 +130,19 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
             onDelete(flashcards[i].id);
         }
         const ids = cards.map(i => flashcards[i].id);
-        setRemoved(prev => [...prev, ...cards]);
+        // One that had left the run already is deleted now.
+        setRemoved(prev => [...prev.filter(i => !cards.includes(i)), ...cards]);
         setUncounted(prev => [...prev.filter(id => !ids.includes(id)), ...ids]);
         undoSteps.current = undoSteps.current.filter(s => !cards.includes(s.index));
         queue.drop(...cards);
     };
+    // Not done and not deleted: its day is what it was.
+    useCardsLeftBehind(queue, asSaved, saving || undoing || editing || listing, left => {
+        undoSteps.current = undoSteps.current.filter(s => !left.includes(s.index));
+        setRemoved(prev => [...prev, ...left]);
+        setLeftSome(true);
+        setUncounted(prev => [...prev, ...left.map(i => flashcards[i].id)]);
+    });
     useRefusedMeanwhile(saving || undoing || editing || listing, ({ cardId, name, gone }) => {
         const index = flashcards.findIndex(c => c.id === cardId);
         if (gone && index >= 0) return dropCard(index);
@@ -275,14 +288,15 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         const reviewed = flashcards.length - uncounted.length;
         const list = answeredCards(answers, removed);
         const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
-        const missed = list.filter(c => c.ratings.includes('again'));
+        const missed = list.filter(c => c.ratings.includes('again') && askedNow(asSaved[c.index]));
         // A deleted card stays out of it: the caller's list may still hold it.
-        const next = missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id));
+        const next = missed.length ? missed.map(c => asSaved[c.index]) : given.filter(c => !dropped.current.has(c.id) && askedNow({ ...c, ...edits[c.id] }));
         /** Another run of these cards, as they were saved: one rated in this run is not due again yet. */
         const again = (cards: Flashcard[]) => {
             undoSteps.current = [];
             setFlashcards(cards.map(c => ({ ...c, ...edits[c.id] })));
             setRemoved([]);
+            setLeftSome(false);
             setUncounted([]);
             setAnswers([]);
             setRatingsGiven(stillWaiting);
@@ -302,9 +316,10 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     {reviewed > 0 && (
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
+                    {leftSome && filesAway && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
                     {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     <div className="mt-6">
-                        <SessionAnswers answered={list} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })} onListing={setListing}
+                        <SessionAnswers answered={list} cardAt={i => asSaved[i]} onListing={setListing}
                             projectId={projectId ?? undefined} goodSays={goods.length && goods.every(a => a.keptDate) ? t("Knew it") : undefined} held={() => writing.current} />
                     </div>
 

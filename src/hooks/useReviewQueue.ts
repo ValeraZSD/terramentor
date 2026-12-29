@@ -93,6 +93,13 @@ export interface ReviewQueue {
      * lost its steps back too, and the caller takes out its own.
      */
     dropUnseen: (gone: (index: number) => boolean) => ReadonlySet<number>;
+    /**
+     * Let go of cards that can no longer be asked, wherever they are: still to
+     * come, on a ladder, or on the screen (`keep` and a card turned over stay).
+     * Returns those that had no answer. One on a ladder has been answered: it is
+     * done, and the steps back to its ratings stay.
+     */
+    letGo: (gone: (index: number) => boolean, keep: number | null) => ReadonlySet<number>;
     /** Restart the session from the beginning. */
     reset: () => void;
     /**
@@ -101,6 +108,8 @@ export interface ReviewQueue {
      * the caller uses it to look up what to undo. See `canGoBack`.
      */
     back: () => number | null;
+    /** How many cards were answered, whatever was taken back since: the same card asked again is another asking. */
+    asked: number;
     /** True while there is a step to take back. */
     canGoBack: boolean;
     /** Which card `back()` would return to, without moving. Lets a caller look
@@ -176,6 +185,7 @@ export function useReviewQueue(total: number): ReviewQueue {
     const [history, setHistory] = useState<Step[]>([]);
     /** The learner has chosen to be served early; see `waitingUntil` below. */
     const [waitingOverride, setWaitingOverride] = useState(false);
+    const [asked, setAsked] = useState(0);
 
     /**
      * Where to go next, given the state this step is about to produce.
@@ -213,6 +223,7 @@ export function useReviewQueue(total: number): ReviewQueue {
 
     const step = useCallback((requeueAt: number | null, markReviewed: boolean) => {
         setFlipped(false);
+        setAsked(n => n + 1);
         setWaitingOverride(false);
         const wasPendingAt = pending.has(index) ? (pending.get(index) as number) : null;
 
@@ -265,6 +276,27 @@ export function useReviewQueue(total: number): ReviewQueue {
         setHistory(h => h.filter(s => !out.has(s.index)));
         return out;
     }, [reviewed, pending, index, total]);
+
+    const letGo = useCallback((gone: (index: number) => boolean, keep: number | null) => {
+        const unanswered = new Set<number>(), nextReviewed = new Set(reviewed), nextPending = new Map(pending);
+        for (let i = 0; i < total; i++) {
+            if (reviewed.has(i) || (i === index && (flipped || i === keep)) || !gone(i)) continue;
+            if (!nextPending.delete(i)) unanswered.add(i);
+            nextReviewed.add(i);
+        }
+        if (nextReviewed.size === reviewed.size) return unanswered;
+        setReviewed(nextReviewed);
+        setPending(nextPending);
+        setHistory(h => h.filter(s => !unanswered.has(s.index))
+            // Taking its last rating back opens it again.
+            .map((s, at, all) => (nextReviewed.has(s.index) && !reviewed.has(s.index) && !all.slice(at + 1).some(later => later.index === s.index) ? { ...s, markedReviewed: true } : s)));
+        if (nextReviewed.has(index) && !reviewed.has(index)) {
+            setWaitingOverride(false);
+            const target = findNext(index, nextReviewed, nextPending, Date.now());
+            if (target !== null) setIndex(target);
+        }
+        return unanswered;
+    }, [reviewed, pending, index, flipped, total]);
 
     const reset = useCallback(() => {
         setIndex(0);
@@ -383,8 +415,10 @@ export function useReviewQueue(total: number): ReviewQueue {
         advance,
         skip,
         dropUnseen,
+        letGo,
         reset,
         back,
+        asked,
         canGoBack: history.length > 0,
         peekBack: history.length > 0 ? history[history.length - 1].index : null,
         drop,

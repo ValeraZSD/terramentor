@@ -18,6 +18,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
+import { askedNow, useCardsLeftBehind, useFilesAway } from '../offline/cardsAsked';
 import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
@@ -272,6 +273,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [skipped, setSkipped] = useState(0);
     /** The cards deleted on the way, by their place in the queue. */
     const [removed, setRemoved] = useState<number[]>([]);
+    /** Cards left the run with the computer. */
+    const [leftSome, setLeftSome] = useState(false);
     /** Reported cards moved past, and cards reviewed elsewhere meanwhile: out of the session, but not reviewed in it. */
     const [passed, setPassed] = useState<number[]>([]);
     /** Cards the server refused a rating of, once it was reached: not reviewed, unless another answer of theirs counts. */
@@ -353,19 +356,43 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setFromCopy(fromDevice(due));
         setStillDue(new Set(due.map(c => c.id)));
     };
-    useEffect(() => {
-        if (!stillDue || saving || undoing) return;
-        setStillDue(null);
-        const gone = queue.dropUnseen(i => !stillDue.has(cards[i].id));
+    const leaveOut = (out: Iterable<number>) => {
+        const gone = new Set(out);
         // Not a step back to one of them either: only a skip leaves such a step.
         const left = undoSteps.current.filter(s => !gone.has(s.index));
         const skips = undoSteps.current.length - left.length;
         undoSteps.current = left;
         setSkipped(n => n - skips);
         setPassed(prev => [...prev, ...gone]);
+    };
+    const filesAway = useFilesAway();
+    useCardsLeftBehind(queue, cards, loading || saving || undoing || editing || moreOpen || listing, left => { leaveOut(left); setLeftSome(true); });
+    useEffect(() => {
+        if (!stillDue || saving || undoing) return;
+        setStillDue(null);
+        leaveOut(queue.dropUnseen(i => !stillDue.has(cards[i].id)));
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `leaveOut` is made of the same
     }, [stillDue, saving, undoing, queue, cards]);
     // With no card on screen there is none to keep: the computer may have some.
     useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null || cards.length === 0 ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);
+
+    const reviewAgain = () => {
+        undoSteps.current = [];
+        dropped.current.clear();
+        setGiven(stillWaiting);
+        queue.reset();
+        setSkipped(0);
+        setRemoved([]);
+        setLeftSome(false);
+        setPassed([]);
+        setRefused([]);
+        setFlagged([]);
+        setEndedEarly(false);
+        setAnswers([]);
+        void loadDueCards();
+    };
+    // Every card left with the computer, and none was answered: it is back, and so are they.
+    useReloadOnReturn(leftSome && queue.isComplete && answers.length === 0, reviewAgain, loading);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.
@@ -469,6 +496,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         if (!gone.length) return;
         for (const i of gone) dropped.current.add(cards[i].id);
         setRemoved(prev => [...prev, ...gone]);
+        setPassed(prev => prev.filter(i => !gone.includes(i)));
         undoSteps.current = undoSteps.current.filter(s => !gone.includes(s.index));
         queue.drop(...gone);
     }, [queue, cards]);
@@ -703,7 +731,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
         const reported = flagged.filter(reportedAt);
         const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
-        const missed = answered.filter(c => c.ratings.includes('again')).map(c => cards[c.index]);
+        const missed = answered.filter(c => c.ratings.includes('again')).map(c => cards[c.index]).filter(askedNow);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -743,17 +771,18 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
                     <div>
                         <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                            {nothingDue ? t("No cards due") : stoppedShort ? t("Session paused") : t("Session complete")}
+                            {nothingDue ? (filesAway ? t("No more cards here for now") : t("No cards due")) : stoppedShort ? t("Session paused") : t("Session complete")}
                         </h2>
                         {(nothingDue || reviewedLine) && (
                             <p className="text-muted mt-2">
-                                {nothingDue ? t("All flashcards are up to date. Check back later!") : reviewedLine}
+                                {nothingDue ? (filesAway ? t("Cards that ask with a picture or a sound wait for your computer.") : t("All flashcards are up to date. Check back later!")) : reviewedLine}
                             </p>
                         )}
                         {/* Its own line: two counts are two sentences. */}
                         {stoppedShort && (
                             <p className="text-muted mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
                         )}
+                        {leftSome && filesAway && !nothingDue && <p className="text-muted mt-1">{t("Cards that ask with a picture or a sound wait for your computer.")}</p>}
                         {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     </div>
 
@@ -800,20 +829,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 {...SESSION_ACTION}
                                 // An undo landing in the new round would open it on the old card.
                                 disabled={undoing}
-                                onClick={() => {
-                                    undoSteps.current = [];
-                                    dropped.current.clear();
-                                    setGiven(stillWaiting);
-                                    queue.reset();
-                                    setSkipped(0);
-                                    setRemoved([]);
-                                    setPassed([]);
-                                    setRefused([]);
-                                    setFlagged([]);
-                                    setEndedEarly(false);
-                                    setAnswers([]);
-                                    loadDueCards();
-                                }}
+                                onClick={reviewAgain}
                             >
                                 {t("Review again")}
                             </Button>

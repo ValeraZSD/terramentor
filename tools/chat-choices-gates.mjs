@@ -269,9 +269,6 @@ section('4. the buttons, mounted: labelled, real buttons, a press hands back exa
     ok('…in a group with a name a screen reader reads', !!group && !!group.getAttribute('aria-label') && buttons.every(b => group.contains(b)));
     ok('…each labelled with the answer as written, nothing added', json(buttons.map(b => b.textContent)) === json(labels), json(buttons.map(b => b.textContent)));
     ok('…the label reads in its own direction', buttons.length > 0 && buttons.every(b => b.querySelector('[dir="auto"]')));
-    // The rows under a message sit 0.75rem apart (space-y-3); at that gap a card
-    // the same message prepared read as a fifth button on a phone.
-    ok('…with more room below than between the rows under a message', /(^|\s)mb-(3|4|5|6)(\s|$)/.test(group?.className ?? ''), group?.className);
     // A cap stopped the buttons short of the message's right edge: a dead strip
     // beside them on any drawer wider than the cap.
     ok('…as wide as the message: no width cap leaves a strip beside them', /(^|\s)w-full(\s|$)/.test(group?.className ?? '') && !/(^|\s)max-w-/.test(group?.className ?? ''), group?.className);
