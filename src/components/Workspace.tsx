@@ -546,7 +546,7 @@ export default function Workspace() {
                 <div data-workspace-center="" className={`flex-1 ${fit.center ? 'flex' : 'hidden'} flex-col overflow-hidden bg-canvas min-w-0`}>
                     {workspaceView === 'dashboard' && (cardsOnly ? <DeckDashboard /> : <StudyDashboard />)}
                     {workspaceView === 'tree' && <NodeTree />}
-                    {workspaceView === 'vault' && <VaultProjectView />}
+                    {workspaceView === 'vault' && <VaultProjectView key={currentProjectId} />}
                     {workspaceView === 'exam' && currentProjectId != null && <MockExamView key={currentProjectId} projectId={currentProjectId} />}
                     {workspaceView === 'sight' && currentProjectId != null && <PhotoPractice key={currentProjectId} projectId={currentProjectId} />}
                     {/* Study is the scoped stream — except for a project measured

@@ -13,7 +13,7 @@ import { cardCode } from './feed/feedCards';
 
 /**
  * What the app frame opens over a page: the assistant, the mastery check,
- * placement, the Anki import, Explain on selected text, the day's activity, the
+ * placement, the Anki import, the word list, Explain on selected text, the day's activity, the
  * preview of a course's update, the record of a task.
  *
  * None is on the first screen of a visit, and most draw course text, so they
@@ -31,6 +31,8 @@ type Anki = typeof import('./AnkiImportModal')['default'];
 type CardsRun = typeof import('./feed/CardsOverPage')['default'];
 /** The preview of a course's update. */
 type CourseUpdate = ComponentType<{ open: boolean; onClose: () => void }>;
+/** The word list: opened by the import doors through the store. */
+type WordList = ComponentType<{ open: boolean; onClose: () => void }>;
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
 type TaskDetail = typeof import('./TaskDetailModal')['default'];
@@ -49,6 +51,7 @@ const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')
 const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
 const cardsRun = onDemand<CardsRun>(() => withFonts(import('./feed/CardsOverPage')));
 const courseUpdate = onDemand<CourseUpdate>(async () => (await import('./CourseUpdateModal')).default);
+const wordList = onDemand<WordList>(async () => (await import('./WordListModal')).default);
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
 const taskDetail = onDemand<TaskDetail>(() => import('./TaskDetailModal').then(m => m.default));
@@ -99,6 +102,12 @@ export function CourseUpdateModal() {
     return <CourseUpdateOverPage open={open} onClose={close} />;
 }
 export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+const WordListOverPage = overlay(wordList, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export function WordListModal() {
+    const open = useStore(s => s.wordListOpen);
+    const close = useStore(s => s.closeWordList);
+    return <WordListOverPage open={open} onClose={close} />;
+}
 export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const TaskDetailModal = overlay<ComponentProps<TaskDetail>>(taskDetail, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
@@ -131,5 +140,5 @@ export async function preloadCourseOverlays(): Promise<void> {
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki, taskDetail, taskFailure].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, anki, wordList, taskDetail, taskFailure].map(o => o.preload()));
 }
