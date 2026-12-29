@@ -519,16 +519,38 @@ export function searchCorpusBuilds() {
 }
 
 /**
+ * Where in `lower` the most of `tokens` stand within `reach` characters, the
+ * first such place. A word is looked for at the start of words, and inside
+ * them only where none starts with it ("art" is not found in "start").
+ */
+function bestPlace(lower, tokens, reach) {
+    const spots = tokens.map(t => {
+        const starts = [...lower.matchAll(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${t}`, 'gu'))].map(m => m.index);
+        return starts.length ? starts : [lower.indexOf(t)].filter(i => i >= 0);
+    });
+    const next = spots.map(() => 0);
+    let best = 0, most = 0;
+    for (const at of [...new Set(spots.flat())].sort((a, b) => a - b)) {
+        const together = spots.filter((places, i) => {
+            while (places[next[i]] < at) next[i]++;
+            return places[next[i]] < at + reach;
+        }).length;
+        if (together > most) { best = at; most = together; }
+        if (most === tokens.length) break;
+    }
+    return best;
+}
+
+/**
  * A result's line of text: `length` characters of `text` around the first
- * place one of the words stands, from the start when it stands there already.
+ * place its words stand together, from the start when that is near it.
  */
 function snippetOf(text, tokens, length) {
     const lower = text.toLowerCase();
     // Lowering can change a text's length (İ): its places are not the text's then.
-    const places = lower.length === text.length ? tokens.map(t => lower.indexOf(t)).filter(i => i >= 0) : [];
-    const first = places.length ? Math.min(...places) : 0;
+    const first = lower.length === text.length ? bestPlace(lower, tokens, length / 2) : 0;
     let start = 0;
-    if (first > length * 0.6) {
+    if (first > length / 2) {
         // From the start of a word, a few words before.
         const gap = text.slice(first - 40, first).search(/\s/);
         start = gap < 0 ? first : first - 40 + gap + 1;

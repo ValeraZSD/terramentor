@@ -360,9 +360,14 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const allResults = useMemo(() => {
         if (!searchResults) return instantResults;
         const quick = (type: SearchResultItem['type']) => instantResults.filter(r => r.type === type);
+        // The library's answer has no notes: this course's stay, among its topics by score.
+        const notes = new Set(nodes.filter(n => n.is_note).map(n => n.id));
+        const quickNotes = instantResults.filter(r => r.type === 'node' && notes.has(r.nodeId));
         return [
             ...(searchResults.projects.length ? searchResults.projects : quick('project')),
-            ...(searchResults.nodes.length ? searchResults.nodes : quick('node')),
+            ...(searchResults.nodes.length
+                ? [...searchResults.nodes, ...quickNotes].sort((a, b) => (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title))
+                : quick('node')),
             ...searchResults.resources,
             ...searchResults.documents,
             // A row drawn only where there are keys, only beside the phone's
@@ -373,7 +378,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                 return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
             }),
         ];
-    }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
+    }, [searchResults, instantResults, nodes, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query, and again in another course:
     // the answer puts the open one first.

@@ -1925,7 +1925,16 @@ export const useStore = create<AppState>((set, get) => ({
     studyNodeId: null,
     _navigate: null,
     searchTarget: null,
-    setSearchTarget: (target) => set({ searchTarget: target }),
+    setSearchTarget: (target) => {
+        set({ searchTarget: target });
+        // Its topic is open already, so no route loads the links: one added
+        // elsewhere is read now, and one deleted since is given up.
+        const missing = () => target?.kind === 'resource' && get().selectedNodeId === target.nodeId && !get().resources.some(r => r.id === target.id);
+        if (target?.kind !== 'resource' || !missing()) return;
+        void get().loadResources(target.nodeId).catch(() => { /* given up below */ }).then(() => {
+            if (get().searchTarget === target && missing()) set({ searchTarget: null });
+        });
+    },
     assistantOpen: false,
     assistantPrefill: null,
     assistantPrefillSends: false,

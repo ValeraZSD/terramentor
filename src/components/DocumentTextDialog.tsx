@@ -59,11 +59,15 @@ export default function DocumentTextDialog({ doc, onClose }: { doc: TextDocument
         const body = bodyRef.current;
         const parts = queryParts(find);
         if (!body || !text || !parts.length || !canMarkFoundWords()) return;
-        const ranges = foundRanges(body, parts, FOUND_MAX);
-        if (!ranges.length) return;
+        const all = foundRanges(body, parts);
+        if (!all.length) return;
+        // In a long file a common word alone passes the limit: the marks go around the place it opens at.
+        const best = bestHit(text, all.map(r => r.startOffset), parts);
+        const from = Math.max(0, best - FOUND_MAX / 2);
+        const ranges = all.slice(from, from + FOUND_MAX);
         let clear = drawFoundBoxes(body, ranges);
         const scroller = body.parentElement!;
-        const at = ranges[bestHit(text, ranges.map(r => r.startOffset), parts)].getBoundingClientRect();
+        const at = all[best].getBoundingClientRect();
         scroller.scrollTop += at.top - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
         const watch = typeof ResizeObserver === 'undefined' ? null
             : new ResizeObserver(() => { clear(); clear = drawFoundBoxes(body, ranges); });

@@ -171,6 +171,9 @@ section('inside a course the whole library is searched, the course first');
     const named = await open({ ...answer([], [{ ...node, matchField: 'description', score: 0.5 }, there]), projects: [{ type: 'project', projectId: 3, title: 'Limits', matchField: 'name', snippet: '', matchRanges: [], score: 2 }] }, { state: inCourse });
     check('a course named by the words stands over a weaker match in this course', named.groups().map(g => g.split(' > ')[0]).join(' | ') === 'Courses | Topics in this course | Topics in other courses', named.groups().join(' | '));
     named.close();
+    const noted = await open(answer([], [node]), { state: { ...inCourse, nodes: [{ id: 7, project_id: 1, title: 'My limits', is_note: 1 }] } });
+    check('a note of this course stays beside the library\'s topics', !!noted.rowOf('My limits') && !!noted.rowOf('Limits at infinity'), noted.groups().join(' | '));
+    noted.close();
     // Settings lies over the course loaded last, which is not on screen.
     const away = await open(answer([], [node, there]), { state: { view: 'settings', currentProjectId: 1 } });
     check('outside a course there is one list and no course is put first', !away.asked.at(-1)?.near && away.groups()[0]?.startsWith('Topics >'), away.groups().join(' | '));
