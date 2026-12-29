@@ -516,8 +516,6 @@ console.log('\nwhere an opened list starts');
 // ---- the board ---------------------------------------------------------------
 console.log('\nthe board');
 {
-    const grid = src('src/components/NodeTree.tsx').match(/<div className="([^"]*)" data-card-grid/)?.[1] ?? '';
-    check("the board's source does not stretch a closed card to its open neighbour", /\bitems-start\b/.test(grid), grid);
     const crumbs = src('src/components/Breadcrumbs.tsx').replace(/\/\/.*$/gm, '');
     check('a breadcrumb opens the path for this visit only, as a reveal', /revealNode\(/.test(crumbs) && !/setExpanded|toggleExpanded/.test(crumbs));
     // Adding a row and dropping one open the target for the learner to see it

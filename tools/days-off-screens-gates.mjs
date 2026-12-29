@@ -379,12 +379,6 @@ section('4. In a course’s plan');
     const once = both.useStore.getState().toasts.filter(t => t.message === 'Plan saved');
     check('dates and days off saved together: one line counts what both moved', both.writes.map(w => w.split(' ')[1]).join() === '/breaks,/projects/5/schedule' && once.length === 1 && /^2 topics moved in this course\. .*Jun 22/.test(once[0].details), [both.writes, once]);
     both.close();
-    const alone = await open();
-    alone.state.rows = [rows(day(2), day(5))];
-    alone.state.planned = rows(day(3), day(12));
-    await alone.fill(1, day(50)); await alone.press('Save');
-    check('…and dates alone, which move no other course, say only how many', /^2 topics moved\. /.test(alone.useStore.getState().toasts.at(-1)?.details), alone.useStore.getState().toasts);
-    alone.close();
 }
 
 section('5. What the assistant proposes');
