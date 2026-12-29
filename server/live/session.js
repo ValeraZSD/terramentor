@@ -204,6 +204,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let guessed = null;
     /** The engine hears a voice; its words are written down later. */
     let voiceOn = false;
+    let voiceStopped = -Infinity;
+    /** Marks the helper is placing on the window. */
+    let landing = 0;
     /** What the session may cost before it pauses; a Resume there allows `limitUsd` more. */
     let limit = limitUsd;
     /** The number of the state that said the limit was reached: a Resume must have seen it. */
@@ -329,11 +332,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (!closing || state !== 'live') return;
         const t = now();
         // Words just heard may go on ("wait, one more"): the next of them keep it open.
-        const due = Math.max(closing.seen, voiceEnds + HEARD_LAG_MS, closing.said ? 0 : closing.at + GOODBYE_WAIT_MS, lastHeard >= closing.at ? lastHeard + LATE_WORDS_MS : 0);
+        const due = Math.max(closing.seen, voiceEnds + HEARD_LAG_MS, closing.said ? 0 : closing.at + GOODBYE_WAIT_MS, lastHeard >= closing.at ? lastHeard + LATE_WORDS_MS : 0, voiceStopped >= closing.at ? voiceStopped + LATE_WORDS_MS : 0);
         // So may a voice with no words yet, and a sketch asked for before the goodbye is still drawn.
         // (The finder's own time limit ends that wait.)
         const over = !(speaking || voiceOn) || t - closing.at > CLOSE_AT_MOST_MS;
-        if (over && !seeking.size && t >= due) return end('teacher');
+        if (over && !seeking.size && !landing && t >= due) return end('teacher');
         closing.stop = later(closeWhenHeard, Math.min(500, Math.max(50, due - t)));
     }
     /** The learner has more to say, or paused: the end the teacher asked for is off. */
@@ -359,7 +362,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             let drawn = { shown: true };
             if (surface) {
                 // `exact`: its place is known, so the helper takes only a control that fits it closely.
-                try { drawn = await surface.mark(found ? { ...mark, exact: true } : mark, on); } catch { drawn = { shown: false, why: 'the window did not answer' }; }
+                landing++;
+                try { drawn = await surface.mark(found ? { ...mark, exact: true } : mark, on); } catch { drawn = { shown: false, why: 'the window did not answer' }; } finally { landing--; }
                 if (state === 'ended') return;
                 if (!drawn?.shown) return refuse(`not shown: ${drawn?.why || 'the window could not show it'}`);
             } else {
@@ -377,7 +381,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         };
         if (call.kind === 'end') {
             closing?.stop();
-            closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), seen: 0, stop: () => { } };
+            closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), seen: closing?.seen ?? 0, stop: () => { } };
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
             return closeWhenHeard();
         }
@@ -467,6 +471,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     function onEvent(e) {
         switch (e.type) {
             case 'voice':
+                if (state !== 'live') return;
+                if (voiceOn && !e.on) voiceStopped = now();
                 voiceOn = !!e.on;
                 return;
             case 'link':
@@ -480,11 +486,15 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 // again) on the server's count; the link after it, because a
                 // live state alone reads as linked.
                 if (state === 'live') { sayState(); send({ type: 'link', up: !!e.up }); }
+                // That reply may have been the one past the limit: no other is paid for on the next link.
+                if (!e.up && state === 'live' && usage.usd >= limit && !closing) pause('limit');
                 return;
             case 'audio': {
                 hearing = false;
                 const bytes = Buffer.byteLength(String(e.data ?? ''), 'base64');
                 uncountedBytes += bytes;
+                // The rest of a message the session was paused in.
+                if (state !== 'live') return;
                 voiceEnds = Math.max(voiceEnds, now()) + bytes / VOICE_BYTES_PER_MS;
                 // Another reply after the goodbye, to words heard since: they had more to say.
                 if (closing?.over && lastHeard >= closing.at) {

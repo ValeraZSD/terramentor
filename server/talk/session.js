@@ -327,7 +327,7 @@ export function createTalkSession({
     /** What it says next is written on behind the words before it. */
     let joins = false;
     /** The tutor asked to end the talk: since when, and since when nothing is left to hear.
-     *  `over`: the turn it was said in has ended, at `overAt`. @type {{ at: number, quiet: number, heard: number, over: boolean, overAt: number, timer: ReturnType<typeof setTimeout> } | null} */
+     *  `voice`: when a voice last stopped. `over`: the turn it was said in has ended, at `overAt`. @type {{ at: number, quiet: number, heard: number, voice: number, over: boolean, overAt: number, timer: ReturnType<typeof setTimeout> } | null} */
     let leaving = null;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
@@ -435,7 +435,7 @@ export function createTalkSession({
         if (saying) leaving.quiet = Infinity;
         else if (leaving.quiet === Infinity) leaving.quiet = now();
         // Called before a word of the goodbye: it is waited for.
-        if (!saying && now() - leaving.quiet >= LEAVE_LAG_MS && now() - leaving.at >= GOODBYE_WAIT_MS && now() - leaving.heard >= LATE_WORDS_MS) return end('tutor');
+        if (!saying && now() - leaving.quiet >= LEAVE_LAG_MS && now() - leaving.at >= GOODBYE_WAIT_MS && now() - Math.max(leaving.heard, leaving.voice) >= LATE_WORDS_MS) return end('tutor');
         leaving.timer = later(leave, 200);
     }
     /** They have more to say: the talk goes on. */
@@ -748,7 +748,7 @@ export function createTalkSession({
         const call = other ? { kind: /** @type {const} */ ('find'), query: reach?.asks(name, args) ?? '' } : readTalkCall(name, args);
         if ('kind' in call && call.kind === 'end') {
             stay();
-            leaving = { at: now(), quiet: Infinity, heard: -Infinity, over: false, overAt: Infinity, timer: later(leave, 200) };
+            leaving = { at: now(), quiet: Infinity, heard: -Infinity, voice: -Infinity, over: false, overAt: Infinity, timer: later(leave, 200) };
             return engine.answer(callId, name, { result: 'The talk closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it goes on: answer them, and call this again if they only said goodbye.' }, 'SILENT');
         }
         if ('error' in call && name === 'show_source') return refuse(call.error, 'SILENT');
@@ -1042,6 +1042,7 @@ export function createTalkSession({
                 finishTurn(false);
                 return send({ type: 'turn' });
             case 'voice':
+                if (leaving && voiceOn && !e.on) leaving.voice = now();
                 voiceOn = !!e.on;
                 if (voiceOn) {
                     if (tail) { tail.voiceAt = tail.events.length; tail.before ??= new Set(prepared); }

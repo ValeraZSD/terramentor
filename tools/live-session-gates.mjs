@@ -932,8 +932,30 @@ section('5c. the teacher ends the session itself');
     x.pass(5000);
     ok('a voice whose words are not written down yet is waited for', x.s.state().state === 'live');
     x.f.emit({ type: 'voice', on: false });
-    x.pass(2000);
-    ok('...and with no words from it, it ends', x.s.state().state === 'ended');
+    x.pass(1200);
+    ok('...and so are the words, once it has stopped', x.s.state().state === 'live');
+    x.pass(1000);
+    ok('...and with none, it ends', x.s.state().state === 'ended');
+    {
+        // On a window the helper takes a moment to place a mark, once it is found.
+        let land = () => { };
+        const surface = { mark: () => new Promise(res => { land = () => res({ shown: true }); }), clear() { }, state() { }, caption() { } };
+        x = await start({ surface, window: { app: 'a', title: 'a' } });
+        x.f.emit({ type: 'tool', id: 'w', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
+        x.f.emit(voice(500));
+        await x.bye();
+        x.f.emit({ type: 'turn' });
+        x.pass(4000);
+        ok('a mark the helper is still placing is waited for', x.s.state().state === 'live');
+        land();
+        await settle();
+        x.pass(1000);
+        await x.bye();
+        x.pass(2500);
+        ok('...and stays to be seen, also when the teacher ends it once more', x.s.state().state === 'live');
+        x.pass(10_000);
+        ok('...before it ends', x.s.state().state === 'ended');
+    }
     {
         // Draw me one, then we are done.
         const g = fakeFinder({ hat: { top: 429, left: 142, bottom: 544, right: 246 } });
@@ -1090,6 +1112,8 @@ section('5d. the spending limit');
     const linked = s.state().usd;
     f.emit({ type: 'link', up: false });
     ok('one lost with the connection is counted too', Math.abs(s.state().usd - linked - first - 0.003) < 1e-9, [linked, s.state().usd]);
+    for (let i = 0; i < 4 && s.state().state === 'live'; i++) { f.emit({ type: 'link', up: true }); f.emit({ type: 'audio', data: 'AAAA' }); f.emit({ type: 'link', up: false }); }
+    ok('...and pauses at the limit, before another reply is paid for', s.state().why === 'limit' && s.state().usd < s.state().limitUsd + first, [s.state().why, s.state().usd, s.state().limitUsd]);
     s.end('learner');
 }
 {
