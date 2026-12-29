@@ -11,7 +11,7 @@
  * @type {[RegExp, string][]}
  */
 export const LEAVING_FRAME = [
-    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)(?!location\s*=\s*\d+\s*(?:,[^()]{0,99})?\)\s*(?:(?:flat|smooth|centroid)\s+)*(?:in|out)\s+(?:(?:low|medium|high)p|float|u?int|[iu]?vec[234]|mat[234](?:x[234])?)[ \t]+(?!in(?:stanceof)?\b)\w)location\s*=(?!=)/,
+    [/(?<![\w$.])(?:window|self|top|parent|document|globalThis|frames)\s*\.\s*location\b|(?<![\w$.-])location\s*\.\s*(?:href|assign|replace)\b|(?<![\w$.-]|(?:var|let|const)\s+)(?!location\s*=\s*\d+\s*\)\s*(?:(?:flat|smooth|centroid)\s+)*(?:in|out)\s+(?:(?:low|medium|high)p|float|u?int|[iu]?vec[234]|mat[234](?:x[234])?)[ \t]+(?!in(?:stanceof)?\b)\w)location\s*=(?!=)/,
         'a navigation (location) — a visual never leaves its frame'],
     [/\b(?:webkit)?RTC(?:PeerConnection|DataChannel)\b/, 'a WebRTC connection — a visual never opens a connection'],
     [/\bsendBeacon\b/, 'navigator.sendBeacon — a visual never sends anything out'],
