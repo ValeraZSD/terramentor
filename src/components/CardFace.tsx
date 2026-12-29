@@ -317,7 +317,7 @@ function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPl
             <MediaRegion media={sideMedia.filter(m => !onBoth.includes(m))} placed={placed} size={size} fit={inList} title={photoTitle} />
             {/* Who spoke a person's recording: under the answer, as a photo's credit is. */}
             {flipped && !inList && [...sideAudio, ...questionAudio].filter(c => c.credit).map(c => (
-                <div key={`by:${c.hash}`} data-read-skip onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') e.stopPropagation(); }} className="w-fit max-w-full text-caption text-muted" dir="auto">
+                <div key={`by:${c.hash}`} data-read-skip className="w-fit max-w-full text-caption text-muted" dir="auto">
                     <PhotoCredit photo={c.credit!} recording />
                 </div>
             ))}

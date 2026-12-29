@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -46,9 +46,13 @@ export function PhotoCredit({ photo, onPage = false, recording = false }: { phot
     // of its SVG; its file page still names the SVG.
     const drawing = /\.svg$/i.test(photo.sourceUrl || '');
     const kind = recording ? t("Word recording:") : drawing ? t("Drawing:") : t("Photo:");
-    // No key is stopped here: Escape and Tab on a link belong to the viewer.
+    // Escape and Tab on a link belong to the viewer. On a card a press opens the link and does not flip the card.
+    const onCard = recording ? {
+        onClick: (e: MouseEvent) => e.stopPropagation(),
+        onKeyDown: (e: KeyboardEvent) => { if (e.key === ' ' || e.key === 'Enter') e.stopPropagation(); },
+    } : {};
     const link = (href: string | undefined, label: string) => href
-        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', recording ? 'py-1 text-muted' : onPage ? 'text-accent-fg' : 'text-white decoration-white/50 can-hover:hover:decoration-white')}>{label}</a>
+        ? <a href={href} target="_blank" rel="noopener noreferrer" data-link {...onCard} className={cx('inline-block rounded-sm underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-accent', recording ? 'py-1 text-muted' : onPage ? 'text-accent-fg' : 'text-white decoration-white/50 can-hover:hover:decoration-white')}>{label}</a>
         : <span>{label}</span>;
     return (
         <>
