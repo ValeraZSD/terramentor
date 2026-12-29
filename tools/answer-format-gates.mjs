@@ -352,8 +352,8 @@ check('"1,25" is not an answer to 125, and a key typed as it is stored is', mark
 // The box: what it says, and what it asks before the answer is marked.
 // React looks for a window when it loads, so there is one first.
 const dom = new (require('jsdom').JSDOM)('<!doctype html><body></body>', { url: 'http://localhost/', pretendToBeVisual: true });
-const globalsBefore = Object.fromEntries(['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map(k => [k, globalThis[k]]));
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+const globalsBefore = Object.fromEntries(['window', 'document', 'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT'].map(k => [k, globalThis[k]]));
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle.bind(dom.window), IS_REACT_ACT_ENVIRONMENT: true });
 const box = await import(pathToFileURL(await bundleClient('number-box.ts', `
     export * from './src/components/answer/numberReading';
     export { setNumberPreference } from './src/utils/numberFormat';

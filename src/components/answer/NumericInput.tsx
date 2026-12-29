@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { FIELD_BASE, cx } from '../ui/vocabulary';
 import { prettyUnit, submitOnEnter } from './formats';
 import type { AnswerInputProps } from './AnswerInput';
+import { isRtl } from '../../utils/direction';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import NumberNote from './NumberNote';
 import { markedReading, readingOf, settleAsTyped, useDecimalMarks } from './numberReading';
@@ -33,6 +34,8 @@ export default function NumericInput({ question, value, onChange, disabled, resu
     const unit = prettyUnit(question.unit).trim();
     const noteId = useId();
     const box = useRef<HTMLInputElement>(null);
+    // The box itself is left to right, so its start is not the page's.
+    const rtl = isRtl();
     const marks = useDecimalMarks(projectId);
     const reading = result ? markedReading(question, shown, result.correct, marks) : readingOf(question, shown, marks);
     // Said once the typing rests, or at once on Enter: "3 1/" on the way to
@@ -89,10 +92,10 @@ export default function NumericInput({ question, value, onChange, disabled, resu
                     aria-invalid={(!result && note?.state === 'unreadable') || undefined}
                     className={cx(
                         FIELD_BASE,
-                        'w-full h-11 ps-3.5 text-base tabular-nums rtl:text-end',
+                        'w-full h-11 text-base tabular-nums', rtl && 'text-end',
                         // Room for the unit, so a long answer scrolls under it
                         // rather than running through it.
-                        unit ? 'pe-20 rtl:ps-20 rtl:pe-3.5' : 'pe-3.5',
+                        !unit ? 'ps-3.5 pe-3.5' : rtl ? 'ps-20 pe-3.5' : 'ps-3.5 pe-20',
                         // Settled: the field stops inviting a caret, but stays read.
                         result && 'cursor-default',
                     )}
