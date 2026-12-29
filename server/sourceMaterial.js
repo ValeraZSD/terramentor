@@ -497,6 +497,13 @@ export function leaveOut(src, claims, leftOut, skip = []) {
  * ones meant when there are enough of them; else each one not claimed itself.
  */
 export function withoutTitled(src, claims, titles) {
+    const out = titledIds(src, claims, titles);
+    const gone = new Set(out.flatMap(id => subtree(src, id)));
+    return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
+}
+
+/** The § numbers `titles` names, read the way `withoutTitled` reads them. */
+export function titledIds(src, claims, titles) {
     const trees = (ids) => new Set(ids.flatMap(id => subtree(src, id)));
     const claimed = new Set(claims.flat());
     const reached = trees([...claimed]);
@@ -510,8 +517,7 @@ export function withoutTitled(src, claims, titles) {
         const apart = same.filter(id => !reached.has(id) && !within.has(id));
         return apart.length >= count ? apart : same.filter(id => !claimed.has(id));
     })];
-    const gone = trees(out);
-    return leaveOut(src, claims.map(c => c.filter(id => !gone.has(id))), out).claims;
+    return out;
 }
 
 /**

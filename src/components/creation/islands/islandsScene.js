@@ -2406,9 +2406,9 @@ export function createIslands(canvas, env) {
         if (helm && !goal && met && now < ENTER && st.open === 'return') helm = null;
         const anew = !helm && !!env.boat;
         if (!helm) {
-            // in the same picture it goes on where it was; in another from the nearest open water, never from under the words
+            // in the same picture it goes on where it was; in another, or where the words have grown over it, from the nearest open water, never from under them
             const o = env.boat,
-                same = o && o.w === w && o.h === h && o.rtl === !!env.rtl,
+                same = o && o.w === w && o.h === h && o.y * h < floor - 6 && o.rtl === !!env.rtl,
                 was = o && (same ? ground(o.x * w, o.y * h) : ground(clamp(o.x * w, HX + 4, w - HX - 4), clamp(o.y * h, SAIL + 4, Math.max(SAIL + 4, floor - 12))));
             if (was && (same || !(C && costAt(C, was) > 175))) helm = createHelm({ ship: SHIP, x: was[0], z: was[1], a: env.boat.a, v: env.boat.v, t: now - 1 / 60 });
             else if (met || (C && st.open !== 'create')) {
