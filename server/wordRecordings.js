@@ -95,7 +95,8 @@ async function ask(params, { signal, stats }) {
 
 /**
  * A recording for each of `words` that has one, asked for as long as `live` says the deck is there.
- * @param {string[]} words @param {string} language @param {{ signal?: AbortSignal, stats: object, live: () => boolean }} how
+ * A search that gets no answer ends the asking (`how.failed`), and what was found before it is kept.
+ * @param {string[]} words @param {string} language @param {{ signal?: AbortSignal, stats: object, live: () => boolean, failed?: any }} how
  */
 async function find(words, language, how) {
     const found = new Map();
@@ -112,7 +113,12 @@ async function find(words, language, how) {
     const iso3 = ISO3[language];
     for (const word of words.filter(w => iso3 && !found.has(w) && !w.includes('"'))) {
         if (!how.live()) break;
-        const pages = await ask({ generator: 'search', gsrsearch: `filetype:audio intitle:"${iso3}" intitle:"${word}"`, gsrnamespace: '6', gsrlimit: '10' }, how);
+        let pages;
+        try { pages = await ask({ generator: 'search', gsrsearch: `filetype:audio intitle:"${iso3}" intitle:"${word}"`, gsrnamespace: '6', gsrlimit: '10' }, how); } catch (err) {
+            if (how.signal?.aborted) throw err;
+            how.failed = err;
+            break;
+        }
         const fits = pages.map(recordingOf).flatMap(c => c && isLinguaLibreOf(c.title, iso3, word, c.author) ? [c] : []);
         // The one spelled as the card spells it, where there are two ("Weg" and "weg").
         const best = fits.find(c => c.title.normalize('NFC').includes(`-${word}.`)) ?? fits[0];
@@ -145,8 +151,10 @@ export async function addRecordings(projectId, cards, language, { signal, state 
     });
     const live = () => !!stmt('SELECT 1 FROM live_projects projects WHERE id = ?').get(projectId);
     if (!wanted.length || state.silent || !live()) return;
+    /** @type {{ signal?: AbortSignal, stats: object, live: () => boolean, failed?: any }} */
+    const how = { signal, stats, live };
     try {
-        const found = await find([...new Set(wanted.map(c => c.word))], language, { signal, stats, live });
+        const found = await find([...new Set(wanted.map(c => c.word))], language, how);
         for (const card of wanted) {
             // A deck deleted meanwhile asks for nothing more.
             if (!live()) return;
@@ -171,6 +179,7 @@ export async function addRecordings(projectId, cards, language, { signal, state 
             };
             state.added += stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(JSON.stringify({ front: [clip], back: [] }), card.cardId).changes;
         }
+        if (how.failed) throw how.failed;
     } catch (err) {
         state.silent = true;
         if (!signal?.aborted) console.warn('[Deck] recordings left out:', err?.message);

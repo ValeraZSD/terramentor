@@ -730,10 +730,8 @@ check('a cancel before the run started leaves no deck either', !isLive(queuedAsk
 console.log('\n--- 7. a deck on any subject ---');
 // The archive: what it says of its photo of each thing. It files the wren's search under another bird.
 const FILES = { 'Turdus merula': 'Turdus merula male.jpg', 'Pica pica': 'Pica pica in Utrecht.jpg', 'Troglodytes troglodytes': 'Garden bird.jpg', 'Corvus corax': 'Corvus corax.jpg', France: 'France, Paris.jpg', Spain: 'Spain, Madrid.jpg' };
-let archive = 'up', searches = [], onSearch = null;
-const text = (value) => ({ value });
-// Recordings: under the usual file name, or one of Lingua Libre's; a word that only ends alike is not the word.
-const SPOKEN = { 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9] };
+let archive = 'up', searches = [], onSearch = null, text = (value) => ({ value });
+const SPOKEN = { 'Nl-raam.ogg': ['cc0', 'Ann Lee'], 'Nl-dak.ogg': ['cc-by-sa-4.0', 'Ann Lee'], 'Nl-zolder.ogg': ['gfdl', 'Ann Lee'], 'LL-Q7411 (nld)-Bo Ek-trap.wav': ['cc0', 'Speaker: Bo Ek Recorder: Bo Ek'], 'LL-Q7411 (nld)-Bo Ek-boter-stroop.wav': ['cc0', 'Bo Ek'], 'Nl-kelder.ogg': ['cc0', 'Ann Lee', 9] }; // recordings: under the usual file name, or Lingua Libre's
 function recordings(u) {
     const word = /intitle:"([^"]+)"$/.exec(u.searchParams.get('gsrsearch') ?? '')?.[1];
     searches.push(word ?? u.searchParams.get('titles')), onSearch?.();
@@ -843,6 +841,8 @@ const carriedSay = await carry('anki', '/api/import/anki/inspect', 'deck', spoke
 check('...and who spoke, the licence and the page go along through Anki and back', same(carriedSay.map(m => m?.front[0]?.credit), db.prepare('SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id').pluck().all(spoken).map(m => JSON.parse(m ?? 'null')?.front[0].credit)), JSON.stringify(carriedSay));
 for (const [was, now] of [['het dak', 'dak'], ['de trap', 'de ladder'], ['dak', '']]) await call('PUT', `/api/ai/flashcards/${db.prepare('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.front = ?').pluck().get(spoken, was)}`, { front: now });
 check('a corrected word loses the recording of the old one, and keeps it where the word is the same or the sound becomes the question', same(sayOf(spoken).slice(0, 2).map(c => c.clips), [clip('', 'dak', 'Ann Lee'), null]), JSON.stringify(sayOf(spoken).slice(0, 2)));
+onSearch = () => { if (searches.length > 1) throw new Error('timed out'); };
+check('a search that gets no answer keeps the recordings found before it', same(sayOf(await askWords('Half', 'het raam', 'de deur')).map(c => c.clips), [clip('het raam', 'raam', 'Ann Lee'), null]), JSON.stringify(searches));
 onSearch = () => db.prepare('UPDATE projects SET deleted_at = ? WHERE id = (SELECT MAX(id) FROM projects)').run(new Date().toISOString());
 await askWords('Gone', 'de stoel', 'de tafel', 'de kast');
 check('a deck deleted while recordings are looked for asks for nothing more', searches.length === 1 && !(onSearch = null), JSON.stringify(searches));

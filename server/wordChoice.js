@@ -94,7 +94,7 @@ export function mediaAfterEdit(raw, was, now, language) {
         // Anki brings a recording back without its word: the old front has it.
         const said = m.say ?? bareWord(was, language);
         if (!said) return [m];
-        if (blank) return [{ ...m, at: '' }];
+        if (blank) return [{ ...m, at: '', say: said }];
         return word?.toLocaleLowerCase() === said.toLocaleLowerCase() ? [{ ...m, at: now }] : [];
     });
     return front.length || media.back?.length ? JSON.stringify({ ...media, front }) : null;
