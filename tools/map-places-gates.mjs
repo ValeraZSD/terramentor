@@ -885,11 +885,14 @@ console.log('\n--- a library of one course, and one that is being written ---');
     const part = () => Array.from({ length: 4 }, () => addTopic(p, topicOf(own, 0.1)));
     await buildAtlas(); run(0);
     const first = addTopic(p, topicOf(like, 0.1)), lay = await buildAtlas(), settledOn = (id) => db.prepare('SELECT loose FROM map_places WHERE node_id = ?').get(id).loose === 0, away = homeOf(lay, first).size === 9 && settledOn(first);
-    run(1); const last = part(), done = await buildAtlas();
+    // Its last vectors come in two goes, and somebody opens the map before each.
+    const last = Array.from({ length: 4 }, () => addTopic(p, null)); run(1);
+    for (const some of [[], last.slice(0, 2), last.slice(2)]) { for (const id of some) putVector(id, topicOf(own, 0.1)); invalidateAtlas(); await buildAtlas(); }
+    const done = await buildAtlas();
     check('a topic that came early is with its course after the last part, though the course is finished by then', away && togetherIn(done, [first, ...last]) === 5, `${away}, ${togetherIn(done, [first, ...last])}`);
     // A finished course that gets more parts is marked as being written again.
-    db.prepare('DELETE FROM nodes WHERE project_id = ?').run(p); db.prepare('DELETE FROM vec_nodes WHERE rowid NOT IN (SELECT id FROM nodes)').run();
-    const old = addTopic(p, topicOf(like, 0.1)); await buildAtlas(); const lies = settledOn(old); run(0); const more = part(), again = await buildAtlas();
+    db.prepare('DELETE FROM nodes WHERE project_id = ?').run(p); db.prepare('DELETE FROM vec_nodes WHERE rowid NOT IN (SELECT id FROM nodes)').run(); run(0);
+    const old = addTopic(p, topicOf(like, 0.1)); await buildAtlas(); run(1); invalidateAtlas(); await buildAtlas(); const lies = settledOn(old); run(0); const more = part(), again = await buildAtlas();
     check('...and an old topic of a course that gets more parts stays', lies && homeOf(again, old).size === 9 && togetherIn(again, more) === 4 && homeOf(again, more[0]) !== homeOf(again, old), `${lies}, ${homeOf(again, old).size}, ${togetherIn(again, more)}`);
     seed = drawn;
 }

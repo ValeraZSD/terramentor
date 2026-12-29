@@ -11,8 +11,8 @@
 //           their own, on free ground beside the regions they are most like and
 //           the lands of their own course, where those are about as like them.
 //   home    a topic that came before its course had land goes to that land once it has,
-//           if that is more like it, or if it only waited as a guest. Only while the
-//           course is being written, or in the build the topic came in.
+//           if that is more like it; one that waited as a guest waits there instead.
+//           Only what came while the course was being written, or in this build.
 //   cut     a region grown past the size limit becomes two where it lies.
 //   join    past the limit on regions, a small one goes to the neighbour it is most like;
 //           where no two such lie side by side, the new topics stay guests instead.
@@ -550,7 +550,7 @@ export function capsFor(dirs, counts) {
  */
 async function callHome(map, made, mayMove) {
     const regions = [...map, ...made], owners = ownersOf(regions);
-    const landsOf = new Map();
+    const landsOf = new Map(), changed = new Set();
     for (const [r, course] of owners) if (course != null && r.centroid) landsOf.set(course, [...(landsOf.get(course) ?? []), r]);
     for (const r of map) {
         let sum = null, n = 0;
@@ -572,8 +572,10 @@ async function callHome(map, made, mayMove) {
             }
             unseat(r, m);
             seat(region, m, loose);
+            if (!loose) changed.add(r).add(region);
         }
     }
+    for (const r of changed) r.centroid = middleOf(r);
 }
 
 /**
@@ -706,6 +708,7 @@ export async function growMap(regions, fresh, { threshold, limit, arrange, early
 
 // ---- the stored map ------------------------------------------------------------
 
+const topicsIn = (course) => db.prepare('SELECT COUNT(*) FROM live_nodes WHERE project_id = ? AND is_note = 0').pluck().get(course);
 const settingOf = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
 
 /** The model that wrote the vectors now in the library, or null on one that does not say. */
@@ -828,7 +831,7 @@ function takeOverKeys(regions, earlier) {
 
 let chain = Promise.resolve();
 
-/** The topics that came while their course was being written, by course (`callHome`). Not those it had before. */
+/** The topics seated while their course was being written, by course (`callHome`). Those that lay there before are not in it. */
 const came = new Map();
 
 /**
@@ -898,7 +901,7 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
         state = { ...stored.state, space: stored.state.space ?? space.model };
     }
 
-    let changed = whole;
+    let changed = whole, saved = true;
     // Vectors of another model cannot be compared with the regions, so nothing is seated meanwhile.
     if (whole || !moved) {
         const homes = new Set(regions.flatMap(r => r.members.map(m => m.id)));
@@ -924,10 +927,6 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
         }
     }
 
-    // Forgotten after the last part has been seated: the course is marked finished before that part gets here.
-    const written = new Set(topics.filter(t => t.writing).map(t => t.project_id));
-    for (const course of came.keys()) if (!written.has(course)) came.delete(course);
-
     // One order whether the regions were just worked out or read back.
     for (const r of regions) {
         r.members.sort((x, y) => x.id - y.id);
@@ -948,10 +947,18 @@ async function placeNow(topics, { space: model, archived, redraw, limit, waiting
                 writeMap(regions, state, whole ? null : stored.places);
             } catch (err) {
                 if (redraw) throw err;
+                saved = false;
                 // The picture is still right; it is worked out again on the next build.
                 console.error(`[Atlas] the map's places could not be saved: ${err.message}`);
             }
         }
+    }
+
+    // A course is marked finished before the vectors of its last part are here: its early topics
+    // are forgotten once every topic it has is on the map.
+    if (saved) for (const course of came.keys()) {
+        const here = topics.filter(t => t.project_id === course);
+        if (!here.some(t => t.writing) && here.length >= topicsIn(course)) came.delete(course);
     }
 
     // A region whose topics are all archived or in the bin keeps its ground and is not drawn.
