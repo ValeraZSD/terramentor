@@ -29,11 +29,12 @@ import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssCol
 import { accentTextSurface } from './utils/accentVars';
 import { themeVars, themeColorFor, themeRamp } from './utils/themeRamp';
 import { type A11yPrefs, A11Y_KEYS, applyA11yToDom, cachedA11yPrefs, motionReduced, readA11yPrefs, resolveContrast, storedA11yValue, systemPrefersDark, watchSystemPreferences } from './utils/accessibility';
+import { announce } from './utils/a11y';
 import { glideSettled, glideStep, type Glide } from './utils/glide';
 import i18n from './i18n';
 // A cycle, and a safe one: each side reads the other only inside functions.
 import { openCreationRunForTask } from './components/creation/creationRuns';
-import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
+import { k, setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
@@ -1704,7 +1705,8 @@ interface AppState {
     reorderNodes: (nodeIds: number[], parentId: number | null, movedId?: number) => Promise<void>;
     refreshNodes: () => Promise<void>;
     loadResources: (nodeId: number) => Promise<void>;
-    createResource: (resData: Partial<Resource>) => Promise<void>;
+    /** `nameByPage`: a pasted link, which takes its page's title once that is read. */
+    createResource: (resData: Partial<Resource>, options?: { nameByPage?: boolean }) => Promise<void>;
     updateResource: (id: number, updates: Partial<Resource>) => Promise<void>;
     deleteResource: (id: number) => Promise<void>;
     reorderResources: (resourceIds: number[]) => Promise<void>;
@@ -1848,6 +1850,53 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
             await refreshCourse();
         },
     });
+}
+
+const COURSE_MOVED = {
+    active: k('"{{name}}" moved to Active'),
+    completed: k('"{{name}}" moved to Finished'),
+    archived: k('"{{name}}" moved to Archived'),
+};
+/** What a course's card shows, so a change to it needs no notice; a status it already had changed nothing. */
+const ON_THE_CARD = ['name', 'description', 'icon', 'color', 'status'];
+
+/**
+ * What a save wrote, on the course's row. The list may fail to load after: what was saved is known all the same.
+ * Only the fields it wrote: another save may have ended while this one was under way.
+ */
+function showSaved(now: Project, updates: ProjectUpdate) {
+    const saved = Object.fromEntries(Object.entries(now).filter(([field]) => field in updates));
+    useStore.setState(s => ({ projects: s.projects.map(p => p.id === now.id ? sameSource(p, { ...p, ...saved }) : p) }));
+}
+
+/**
+ * What a change to a course did. One that moved it to another view took its
+ * card off the screen: said by name, with the way back.
+ */
+function sayCourseChanged(was: Project | undefined, now: Project, updates: ProjectUpdate) {
+    const { addToast } = useStore.getState();
+    const from = was?.status ?? 'active';
+    const to = now.status ?? 'active';
+    const undo = async () => {
+        const { loadProjects } = useStore.getState();
+        try {
+            // Another window or device may have moved it since: asked, not
+            // remembered, and nothing is written when that cannot be told: a
+            // copy kept on this device may be older than the move itself.
+            const course = (await api.getProjects(true)).find(p => p.id === now.id);
+            // Moved again since: this press is about the move it stands beside.
+            if (!course || (course.status ?? 'active') === to) showSaved(await api.updateProject(now.id, { status: from }), { status: from });
+            await loadProjects({ silent: true });
+        } catch (e) {
+            addToast('error', i18n.t("Couldn't undo that"), failureText(e, '') || undefined);
+        }
+    };
+    if (updates.status && was && from !== to) {
+        addToast('success', i18n.t(COURSE_MOVED[to], { name: now.name }), undefined, { label: i18n.t('Undo'), run: undo });
+    } else if (Object.keys(updates).some(field => !ON_THE_CARD.includes(field))) {
+        const dates = 'deadline' in updates || 'start_date' in updates;
+        addToast('success', dates ? i18n.t('Plan saved') : i18n.t('Changes to "{{name}}" saved', { name: now.name }));
+    }
 }
 
 /**
@@ -3797,10 +3846,14 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     updateProject: async (id, updates) => {
+        // Saved as it was opened.
+        if (!Object.keys(updates).length) return true;
+        const was = get().projects.find(p => p.id === id);
         try {
-            await api.updateProject(id, updates);
+            const now = await api.updateProject(id, updates);
+            showSaved(now, updates);
             await get().loadProjects();
-            get().addToast('success', i18n.t('Course updated'));
+            sayCourseChanged(was, now, updates);
             return true;
         } catch (e: any) {
             get().addToast('error', i18n.t("The course wasn't changed"), e.message);
@@ -4046,11 +4099,16 @@ export const useStore = create<AppState>((set, get) => ({
         set({ resources });
     },
 
-    createResource: async (resData) => {
+    createResource: async (resData, { nameByPage = false } = {}) => {
         try {
-            await api.createResource(resData);
+            const made = await api.createResource(resData);
             if (resData.node_id) await get().loadResources(resData.node_id);
-            get().addToast('success', i18n.t('Resource added'));
+            // The row itself says it to the eye.
+            announce(i18n.t('Resource added'));
+            // Said by the name changing, and by nothing when it cannot be read.
+            if (nameByPage) void api.nameResource(made.id).then(({ title }) => set(s => ({
+                resources: s.resources.map(r => (r.id === made.id && r.title === made.title ? { ...r, title } : r)),
+            })), () => { /* it keeps its site's name */ });
         } catch (e: any) {
             get().addToast('error', i18n.t("The resource wasn't added"), e.message);
         }
@@ -4131,13 +4189,13 @@ export const useStore = create<AppState>((set, get) => ({
             }));
             // A duplicate arriving under the pointer restarts the clock, but does not start it.
             const held = toastClock.get(existing.id)?.since === null;
-            armToast(existing.id, toastDuration(type), () => { get().removeToast(existing.id); }, held);
+            armToast(existing.id, toastDuration(type),() => { get().removeToast(existing.id); }, held);
             return;
         }
         const id = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
         const toast: Toast = { id, type, message, details, timestamp: Date.now(), count: 1 };
         set(state => ({ toasts: [...state.toasts, toast] }));
-        armToast(id, toastDuration(type), () => { get().removeToast(id); });
+        armToast(id, toastDuration(type),() => { get().removeToast(id); });
     },
 
     removeToast: (id) => {

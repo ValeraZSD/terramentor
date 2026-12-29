@@ -19,14 +19,24 @@ export const COURSE_LOOK = { limitMs: 45_000 };
 /** The two greys are for a course that wants no colour: never offered. */
 const HUES = PROJECT_PALETTE.filter(c => c.name !== 'Silver' && c.name !== 'Slate');
 
+/** Fewer colours than this leave a model none that suits. */
+const OFFER_MIN = 5;
+/** What a course has that nobody gave a colour (database.js): it counts as worn once more than it is. */
+const UNCHOSEN = '#3b82f6';
+
 /**
- * The palette's hues no course wears (the rule of `freeColour`), or all of them once each is worn.
- * @param {unknown[]} worn
+ * The palette's hues the library wears least (`freeColour` picks by the same count): the unworn ones,
+ * and the next least worn while those are few.
+ * @param {unknown[]} worn every course's colour, one entry per course
  */
 export function coloursToOffer(worn) {
-    const taken = new Set(worn.map(c => normalizeHex(typeof c === 'string' ? c : '')));
-    const free = HUES.filter(c => !taken.has(c.hex));
-    return free.length ? free : HUES;
+    const times = new Map(HUES.map(c => [c.hex, c.hex === UNCHOSEN ? 1 : 0]));
+    for (const c of worn) {
+        const hex = normalizeHex(typeof c === 'string' ? c : '');
+        if (hex && times.has(hex)) times.set(hex, (times.get(hex) ?? 0) + 1);
+    }
+    const counts = HUES.map(c => times.get(c.hex) ?? 0).sort((a, b) => a - b);
+    return HUES.filter(c => (times.get(c.hex) ?? 0) <= counts[OFFER_MIN - 1]);
 }
 
 /**
@@ -50,7 +60,7 @@ export function readLook(raw, offered) {
 export async function suggestCourseLook(title, { signal } = {}) {
     const name = typeof title === 'string' ? title.replace(/["\s]+/g, ' ').trim().slice(0, NAME_MAX * 2) : '';
     if (!/[\p{L}\p{N}]/u.test(name)) return null;
-    const offered = coloursToOffer(stmt('SELECT DISTINCT color FROM live_projects projects').all().map((/** @type {any} */ r) => r.color));
+    const offered = coloursToOffer(stmt('SELECT color FROM live_projects projects').all().map((/** @type {any} */ r) => r.color));
     const { system, user } = AI_PROMPTS.course_look({ name, colours: offered.map(c => c.name) });
     try {
         return readLook(await generateResponse(user, system, [], {

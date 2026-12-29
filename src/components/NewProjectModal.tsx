@@ -50,7 +50,7 @@ import { hasPhysicalKeyboard } from '../utils/platform';
 import { cx } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
 import { preloadCreationRunView, prepareCreationGlobe } from './creation/CreationRunHost';
-import AppearancePicker from './creation/AppearancePicker';
+import NameWithLook from './creation/NameWithLook';
 import { useCourseLook } from './creation/useCourseLook';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
@@ -188,7 +188,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [newDescription, setNewDescription] = useState(draft?.description ?? '');
     // Colour and icon start as the first palette colour no other project
     // wears (so a library does not turn one purple) and the folder. They are
-    // one tile at the start of the Name field (creation/AppearancePicker),
+    // one tile at the start of the Name field (creation/NameWithLook),
     // which costs no row and shows what the course will wear. Left alone, the
     // two are chosen from the title (useCourseLook, below).
     const [firstLook] = useState(() => ({ icon: draft?.icon || DEFAULT_PROJECT_ICON, color: draft?.color || freeColour(projects) }));
@@ -216,8 +216,6 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // The name field has been typed in: a file's title never overwrites that.
     const nameTyped = useRef(!!draft?.name);
     const [nameFocused, setNameFocused] = useState(false);
-    // The tile is being pressed: Safari gives a pressed button no focus, so the blur does not name it.
-    const pressing = useRef(false);
 
     // What a cancel lets go. Set on every render, so it always sees the
     // current list. Not an unmount cleanup: React's development double-mount
@@ -587,32 +585,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             >
                 {id => (
                     <>
-                        {/* The tile at the start of the field is the course's
-                            icon and colour (creation/AppearancePicker): it sits
-                            where the card will show them, beside the name. */}
-                        <div
-                            className="relative min-w-0"
-                            // The title is left when focus goes past the tile too: the tile is
-                            // pressed to choose by hand. Another window coming forward blurs the
-                            // field as well, but it is still the active one.
-                            onBlur={e => {
-                                const stays = pressing.current || e.currentTarget.contains(e.relatedTarget) || document.activeElement === e.target;
-                                pressing.current = false;
-                                if (!stays) setNameFocused(false);
-                            }}
-                        >
-                            <div onPointerDown={() => { pressing.current = true; }} onPointerCancel={() => { pressing.current = false; }} className="absolute start-1 top-1/2 z-10 -translate-y-1/2 touch:start-0">
-                                <AppearancePicker icon={look.icon} color={look.color} glow={glow} onIcon={icon => choose({ icon })} onColor={color => choose({ color })} onOpen={open => { pressing.current = false; setNameFocused(false); setPicking(open); }} />
-                            </div>
-                            <TextInput
-                                id={id}
-                                value={newName}
-                                onChange={e => { nameTyped.current = true; setNewName(e.target.value); }}
-                                onFocus={() => { pressing.current = false; setNameFocused(true); }}
-                                placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
-                                className="ps-11 touch:ps-12"
-                            />
-                        </div>
+                        <NameWithLook
+                            id={id}
+                            value={newName}
+                            onChange={name => { nameTyped.current = true; setNewName(name); }}
+                            onFocused={setNameFocused}
+                            picker={{ look, glow, choose, setPicking }}
+                            placeholder={firstTitle || t("e.g., Machine Learning, Japanese N3…")}
+                        />
                         {/* The first box is where a learner holding only a
                             link pastes it. It is moved, not refused. */}
                         {nameIsLink && (

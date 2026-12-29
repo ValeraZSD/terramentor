@@ -515,7 +515,7 @@ export function dropStaged(id) {
  * node and card the import created, so undo is one delete.
  */
 export function commitImport(staged, {
-    projectName, swapFrontBack = false, keepSchedule = true, color = '#3B82F6',
+    projectName, swapFrontBack = false, keepSchedule = true, color = '#3B82F6', icon = 'book',
     includeMedia = true,
 } = {}) {
     const parsed = includeMedia ? staged : withoutPictures(staged);
@@ -543,7 +543,7 @@ export function commitImport(staged, {
     const run = db.transaction(() => {
         const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
         const projectId = insertProject.run(
-            name, describeDeck(parsed), color, 'book', pos, 'deck',
+            name, describeDeck(parsed), color, icon, pos, 'deck',
         ).lastInsertRowid;
 
         // Deck path -> node id, each level created once: `A::B::C` is three nested

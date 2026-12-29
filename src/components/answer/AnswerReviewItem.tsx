@@ -9,6 +9,8 @@ import AnswerInput from './AnswerInput';
 import AnswerKey from './AnswerKey';
 import SpellingNote from './SpellingNote';
 import SpellingOffer from './SpellingOffer';
+import NumberNote from './NumberNote';
+import { markedReading, useDecimalMarks } from './numberReading';
 import { formatOf, answerAsText } from './formats';
 import { FLAG_FLOAT, ReportLink, ReportScope } from '../ui/ReportItem';
 import type { RunResult } from '../../runner/protocol';
@@ -59,6 +61,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     const missed = !correct && !unmarked;
     const said = unmarked ? '' : explanation || question.explanation;
     const look = VERDICT_LOOK[kind];
+    const marks = useDecimalMarks(projectId);
     const Mark = look.icon;
     // A review question from another topic is explained from that topic.
     const helpTopic = questionTopic(question, { nodeId, nodeTitle });
@@ -121,6 +124,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 </span>
                             </p>
                         )}
+                        {missed && <NumberNote reading={markedReading(question, answer, correct, marks)} />}
                         {missed && (
                             <div className="mt-1.5">
                                 <AnswerKey question={question} />
