@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
-import { exportProjectToFile } from '../utils/projectFiles';
+import { exportBundleToFile, exportProjectToFile } from '../utils/projectFiles';
 import VaultPanel from './VaultPanel';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import Checkbox from './Checkbox';
@@ -61,18 +61,7 @@ export default function VaultProjectView() {
         setShowOptions(false);
         setExporting(true);
         try {
-            const { blob, filename } = await api.exportBundle(project.id, { includeNotes, includeProgress });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            // Same reason as the Anki export below: a bundle carrying the
-            // vault's originals is large, and revoking synchronously after
-            // click() cancels the download silently.
-            setTimeout(() => URL.revokeObjectURL(url), 60_000);
+            await exportBundleToFile(project.id, { includeNotes, includeProgress });
         } catch (e: any) {
             addToast('error', t("The file wasn't saved"), e.message);
         } finally {
@@ -90,8 +79,8 @@ export default function VaultProjectView() {
     const handleExportAnki = async () => {
         setExportingAnki(true);
         try {
-            const { notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
-            if (notice) addToast(notice.kind, notice.title, notice.detail);
+            const { saved, notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
+            if (saved && notice) addToast(notice.kind, notice.title, notice.detail);
         } catch (e: any) {
             addToast('error', t("The file wasn't saved"), e.message);
         } finally {

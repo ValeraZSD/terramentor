@@ -61,6 +61,7 @@ const settle = () => new Promise(r => setTimeout(r, 15));
 const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms === 50_000 ? 40 : ms, ...rest);
 globalThis.window = globalThis;
+globalThis.addEventListener ??= () => {}; // src/modelPermission.ts listens for a press
 
 const enc = new TextEncoder();
 

@@ -2,6 +2,7 @@
 import { routeTable } from './routeTable.js';
 import { applyParts, courseParts, hasCourseParts, planParts } from '../courseParts.js';
 import { errorBody } from '../clientError.js';
+import { answerRefused } from '../modelPermission.js';
 
 const app = routeTable('courseParts');
 
@@ -11,6 +12,7 @@ const handle = (run) => async (req, res) => {
         res.json(await run(Number(req.params.id) || 0, req.body ?? {}));
     } catch (e) {
         const err = /** @type {any} */ (e);
+        if (err?.modelPermission) return void answerRefused(res, err.messageKey);
         // A preview that no longer holds comes back with the new one.
         const status = Number(err?.status) || 500;
         res.status(status).json({ ...errorBody(err, status), ...(err?.preview ? { preview: err.preview } : {}), ...(err?.reason ? { reason: err.reason } : {}) });

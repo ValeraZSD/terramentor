@@ -33,7 +33,7 @@
 //      with its original, and the language of the files decides an unset one;
 //   8. a creation with no files carries none of this in its prompts.
 
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -805,6 +805,12 @@ let seen = await api(`projects/${course}/parts/preview`, { picked: widened });
 ok('putting a part back previews what gets written and takes nothing', JSON.stringify(seen.write) === '["Part II Sowing"]' && !seen.remove?.length && !seen.skip?.length, JSON.stringify(seen));
 ok('a preview that no longer holds is refused with the new one', (await api(`projects/${course}/parts/apply`, { picked: widened, stamp: 'old' })).preview?.stamp === seen.stamp);
 ok('keeping no part at all is refused', (await api(`projects/${course}/parts/preview`, { picked: [] })).http === 400);
+writeFileSync(join(scratch, 'hook.mjs'), "export default { modelPermission: () => globalThis.__refusal ?? null };");
+await (await import('../server/extension.js')).loadExtension(join(scratch, 'hook.mjs'));
+globalThis.__refusal = 'Say yes first.';
+const unasked = await fetch(`${base}/api/projects/${course}/parts/apply`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ picked: widened, stamp: seen.stamp }) });
+globalThis.__refusal = null;
+ok('where the learner has to allow the model first, the app is told to ask and the course stays as it was', unasked.status === 403 && unasked.headers.get('X-Model-Permission') === 'needed' && storedLeft() !== '[]' && !sowing(course), `${unasked.status} ${storedLeft()}`);
 let done = await api(`projects/${course}/parts/apply`, { picked: widened, stamp: seen.stamp });
 await (await fetch(`${base}/api/ai/continue-creation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: course }) })).text();
 const phases = db.prepare('SELECT title FROM live_nodes nodes WHERE project_id = ? AND parent_id IS NULL AND is_note = 0 ORDER BY position').all(course).map(p => p.title);

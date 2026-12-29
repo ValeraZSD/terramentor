@@ -501,7 +501,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     const studyHeader = studying ? (
         // Drawn on the page like the home feed's strip (FeedHeader): it
         // scrolls away with the page, so a fill would only hide the pattern.
-        <div className="max-w-2xl mx-auto px-4">
+        <div className="w-full max-w-2xl mx-auto px-4">
             <div className="py-2.5 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700">
                 <Button
                     size="sm"
@@ -969,7 +969,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
 function PracticeHeader({ section }: { section?: string | null }) {
     const { t } = useTranslation();
     return (
-        <div className="max-w-2xl mx-auto px-4">
+        <div className="w-full max-w-2xl mx-auto px-4">
             <div className="pt-gutter pb-2">
                 <h1 className="text-heading font-semibold text-strong">{t("Practise your weakest topics")}</h1>
                 {section && <p className="text-help text-secondary"><OwnLine>{section}</OwnLine></p>}

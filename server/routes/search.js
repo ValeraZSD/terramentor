@@ -28,7 +28,7 @@ const scopeOf = (raw) => {
 };
 
 app.get('/api/search', (req, res) => {
-    const { q, projectId, near, limit, lang } = req.query;
+    const { q, projectId, near, limit, lang, app: client } = req.query;
     const scope = scopeOf(projectId);
     if (scope.bad) return res.status(400).json(apiError('projectId must be a project id'));
     // The course the learner is in: the whole library is searched, its results first.
@@ -45,8 +45,9 @@ app.get('/api/search', (req, res) => {
         });
         // Settings are the app's, not a project's, so a search inside a project
         // still finds them. `lang` is the interface's language; an absent or odd
-        // one reads as English.
-        const settings = searchSettings(q, { lang: typeof lang === 'string' ? lang : 'en' });
+        // one reads as English. `app=phone`: the page runs in the phone app, whose
+        // Settings has rows of its own.
+        const settings = searchSettings(q, { lang: typeof lang === 'string' ? lang : 'en', phone: client === 'phone' });
         res.json({ ...results, settings });
     } catch (err) {
         console.error('[Search] Error:', err.message);
