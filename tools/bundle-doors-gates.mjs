@@ -428,11 +428,11 @@ console.log('\n--- two Anki files of one course can be told apart ---');
     // The real writer over a stand-in for the server: what the learner sees is
     // the name of the download and the notice's title.
     const { build } = createRequire(import.meta.url)('esbuild');
-    const stub = { api: `export const api = { exportAnki: async () => ({ blob: new Blob(['x']), filename: 'Human anatomy.apkg', stats: { cards: 14, decks: 1, mediaFiles: 1, missingMedia: [] } }) };`, i18next: 'export default { t: (k) => k };' };
+    const stub = { api: `export const api = { exportAnki: async () => ({ blob: new Blob(['x']), filename: 'Human anatomy.apkg', stats: { cards: 14, decks: 1, mediaFiles: 1, missingMedia: [] } }) };`, i18next: 'export default { t: (k) => k };', i18n: 'export default { t: (k) => k };', store: 'export const useStore = { getState: () => ({}) };' };
     const out = (await build({
         entryPoints: [fileURLToPath(new URL('src/utils/projectFiles.ts', ROOT))], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
         plugins: [{ name: 'stubs', setup(b) {
-            b.onResolve({ filter: /^i18next$|^\.\.\/api$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onResolve({ filter: /^i18next$|^\.\.\/(api|i18n|store)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stub[a.path], loader: 'js' }));
         } }],
     })).outputFiles[0].text;

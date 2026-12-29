@@ -14,8 +14,10 @@ import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } fr
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
+import ThisPhoneSection from './ThisPhoneSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
 import DownloadsSection from './DownloadsSection';
+import { phoneApp } from '../../phoneApp';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
@@ -154,15 +156,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 </SettingGroup>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
 
-                <ListSection>
+                {/* The phone app keeps no course: its web view has no service worker to open one with. */}
+                {!phoneApp() && <ListSection>
                     <SubPageRow
                         to="downloads"
                         hint={tr("Courses that open without a connection")}
                         value={held.length ? tr("{{count}} courses, {{size}}", { count: held.length, size: sizeOf(held) }) : undefined}
                     />
-                </ListSection>
+                </ListSection>}
 
                 <ThisComputerSection active onQuit={() => setQuitting(true)} />
+
+                <ThisPhoneSection active />
 
                 <AboutSection />
 

@@ -815,6 +815,16 @@ if (InlineQuestion) {
         await settle();
         check('...the right second try shows "Right this time" and saves nothing more', saved.length === 1 && text(mq.host).includes('Right this time'), `${saved.length} ${text(mq.host).slice(0, 200)}`);
         await mq.unmount();
+
+        // Practice from weak topics: the topic's Overview, offered under a miss only.
+        const inRound = (key, answer) => { globalThis.__st.state = { ...globalThis.__st.state, feedCards: [], feedAnswers: answer ? { [key]: answer } : {} }; return h(QuestionCard, { card: { ...card, key, mixed: true, overview: { markdown: 'What the perfectum is.' } }, done: !!answer, onDone() { } }); };
+        const offered = [];
+        for (const [key, answer] of [['o-1', null], ['o-2', { correct: true, answer: KEY }], ['o-3', { correct: false, answer: FIRST }]]) {
+            const m = await mount(inRound(key, answer));
+            offered.push(text(m.host).includes('Topic overview'));
+            await m.unmount();
+        }
+        check('a practice question offers its topic Overview after a miss, never before an answer or after a right one', JSON.stringify(offered) === '[false,false,true]', JSON.stringify(offered));
     } else check('the real feed card (QuestionCard) bundles', false);
 } else check('the feed question mounts', false);
 

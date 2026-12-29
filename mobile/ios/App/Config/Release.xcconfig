@@ -1,0 +1,9 @@
+#include "App.xcconfig"
+
+TM_NAME = Terramentor
+TM_BUNDLE_ID = com.terramentor.app
+TM_HOST = learn.terramentor.com
+TM_DOMAIN_MODE =
+
+// Your team and your site, in a file git leaves out (README.md).
+#include? "Local.xcconfig"

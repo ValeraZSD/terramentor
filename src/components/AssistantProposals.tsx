@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, ExternalLink, Flag, Layers, Lightbulb, Link2,
+    AlertTriangle, ArrowUpRight, BookmarkPlus, Bug, Check, Dumbbell, ExternalLink, Flag, Layers, Lightbulb, Link2,
     Folder, FolderPlus, ListPlus, ListTree, Loader2, MessageSquareWarning, MoveRight, Pencil, PenLine, Plus, RotateCw, ShieldCheck, SkipForward, Trash2, Undo2, UserRound, X,
 } from 'lucide-react';
 import { refreshAboutYou, useAboutYou } from '../utils/aboutYou';
@@ -17,15 +17,15 @@ import { useOpenMasteryCheck } from '../hooks/useOpenMasteryCheck';
 import Markdown from './Markdown';
 import { Button } from './ui/Button';
 import ReportProblemDialog from './ReportProblemDialog';
-import { ProjectIcon, PROJECT_ICONS } from './ProjectIcon';
+import CourseTile from './CourseTile';
+import { PROJECT_ICONS } from './ProjectIcon';
 import { useLanguages } from './ProjectFormFields';
 import {
     linkOf, liveOutcome, similarFront, shortCourseMade, shownAddress, PROJECT_FIELDS, type CardProposal, type CheckTarget, type CourseDraftProposal, type LinkProposal,
-    type OutlineProposal, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
+    type OutlineProposal, type PracticeTarget, type ProjectEditProposal, type ProjectField, type ReportProposal, type SaveProposal, type ShortCourseProposal, type TopicEditProposal,
     type SubjectDeckProposal, type WordListProposal, type WrongProposal,
 } from '../utils/assistantWrites';
 import { REPORT_FORMS } from '../utils/report';
-import { accentSolidTriplet } from '../utils/color';
 import { projectColourName } from '../../server/projectFields.js';
 import { useCreationRuns } from './creation/creationRuns';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -101,6 +101,20 @@ export function CheckButtons({ checks, labels }: { checks: CheckTarget[]; labels
                 </Button>
             ))}
         </div>
+    );
+}
+
+/** Practice of a course's weakest topics, the course page's own button. */
+export function PracticeButton({ practice, onOpen }: { practice: PracticeTarget | null; onOpen: () => void }) {
+    const { t } = useTranslation();
+    const course = useStore(s => s.projects.find(p => p.id === practice?.projectId));
+    const practiseWeakest = useStore(s => s.practiseWeakest);
+    if (!practice || !course) return null;
+    return (
+        <Button className="max-w-full self-start" icon={<Dumbbell className="w-4 h-4 shrink-0" aria-hidden="true" />} title={course.name}
+            onClick={() => { practiseWeakest(course.id, practice.section); onOpen(); }}>
+            <span className="min-w-0 truncate">{t("Practise your weakest topics")}</span>
+        </Button>
     );
 }
 
@@ -506,19 +520,6 @@ function ApplyFoot({ outcome, stale, busy, inPlace, canApply, onApply, onUndo, a
                 <ActionToggle done={applied} again={undone} busy={busy} icon={Check} label={applyLabel} onDo={onApply} onUndo={onUndo} />
             )}
         </ActionFoot>
-    );
-}
-
-/** A course's tile as its card draws it: the colour made safe for white, the drawing on it. */
-function CourseTile({ icon, color, size = 'md' }: { icon: string | null | undefined; color: string | null | undefined; size?: 'sm' | 'md' }) {
-    return (
-        <span
-            className={`flex shrink-0 items-center justify-center rounded-lg text-white ${size === 'sm' ? 'h-7 w-7' : 'h-9 w-9'}`}
-            style={{ backgroundColor: `rgb(${accentSolidTriplet(String(color || '#3B82F6'))})` }}
-            aria-hidden="true"
-        >
-            <ProjectIcon icon={icon} className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-        </span>
     );
 }
 

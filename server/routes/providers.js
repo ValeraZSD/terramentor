@@ -17,6 +17,7 @@ import { holdOpen, releaseHold } from '../signInHold.js';
 import { aiConnected, reconcile, saveKeyFor } from '../aiConnections.js';
 import { firstChoice, heldBack, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
+import { modelRefusal } from '../modelPermission.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody } from '../clientError.js';
@@ -99,7 +100,11 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         // A word list is written by the Questions job, made only where a main model is chosen (assistantEdits.js).
         wordsNow: !!settings.model && jobOpen('questions', health),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
-        modelFixed: modelFixed(), ...health,
+        modelFixed: modelFixed(),
+        // The learner has not said yes to this model yet (modelPermission.js): the
+        // controls stay, and the first press asks.
+        ...(modelRefusal(settings) ? { modelPermission: 'needed' } : {}),
+        ...health,
         // Every model held back for now: said here, before the learner starts something it would refuse.
         ...(held ? { available: false, paused: true, messageKey: undefined, params: undefined, ...held } : {}),
     });

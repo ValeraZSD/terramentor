@@ -5,7 +5,7 @@ import type {
 
 /** Cards that belong to a topic's own narrative, so they group into a chapter. */
 export type ChapterCard = FeedLessonCard | FeedQuestionCard | FeedCheckpointCard | FeedPracticeCard | FeedRevisitCard;
-export type StandaloneCard = FeedFlashcardCard | FeedRecallCard | FeedReaskCard | FeedNoticeCard | FeedLookBackCard | FeedReviewsCard;
+export type StandaloneCard = FeedQuestionCard | FeedFlashcardCard | FeedRecallCard | FeedReaskCard | FeedNoticeCard | FeedLookBackCard | FeedReviewsCard;
 
 export type FeedGroup =
     | { type: 'chapter'; head: ChapterCard; cards: ChapterCard[]; continued: boolean }
@@ -44,7 +44,8 @@ export function groupCards(cards: FeedCard[]): FeedGroup[] {
             else groups.push({ type: 'review', cards: [card] });
             continue;
         }
-        if (!isChapterCard(card)) {
+        // A question of a mixed set is no part of a topic's chapter.
+        if (!isChapterCard(card) || (card.kind === 'question' && card.mixed)) {
             groups.push({ type: 'single', card });
             continue;
         }

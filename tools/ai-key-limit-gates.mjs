@@ -237,6 +237,9 @@ try {
             check(`${name}: …in the server's own answers too`, /out of credit/.test(told), told);
             check(`${name}: …and does not lead with Try again`, failureFix(inUse(status, body)) !== 'again');
         }
+        const pause = { message: 'Paused', messageKey: 'Paused', final: true };
+        check('a refusal said to be final offers no press; one that only lacks the yes to the model does',
+            failureFix(pause) === 'wait' && failureFix({ ...pause, httpStatus: 403, modelPermission: true }) === 'again');
         check('OpenRouter out of credit links its own credits page', addCreditUrl(atOR(402, OR_CREDITS)) === 'https://openrouter.ai/settings/credits', addCreditUrl(atOR(402, OR_CREDITS)));
         check('…another endpoint gets no link, whatever its body names', addCreditUrl(inUse(402, OR_CREDITS)) === null);
         check('…nor does OpenRouter refusing for another reason', addCreditUrl(atOR(429, '{"error":{"message":"Rate limit exceeded"}}')) === null);

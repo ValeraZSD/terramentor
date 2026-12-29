@@ -45,7 +45,7 @@
 // could be asked for wait in the row like words.
 
 import db from './database.js';
-import { generateResponse, aiConfigured } from './ai.js';
+import { aiProvenance, generateResponse, aiMayWork } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
 import { checkItemKeys, isShortKey } from './feedQuality.js';
 import { MIN_SPLIT, planStages } from './deckStructure.js';
@@ -119,7 +119,7 @@ const hasWork = (p) => !!p && (!!p.ask || p.items.length > 0);
 const roomIn = (p) => Math.max(0, (p.want ?? Infinity) - (p.made ?? 0));
 
 /** Would a start take this row up: something to ask for, not held, and a model? */
-const canStart = (p) => !!p && !p.paused && (!!p.ask || p.items.some(it => !it.parked)) && aiConfigured();
+const canStart = (p) => !!p && !p.paused && (!!p.ask || p.items.some(it => !it.parked)) && aiMayWork();
 
 /** Set while a resume of every waiting deck is due (`scheduleWordListResume`). */
 let resumeTimer = null;
@@ -375,7 +375,7 @@ export function continueWordList(projectId, opts) {
 
 /** At boot: every deck whose word-list work a restart interrupted. */
 export function resumeWordListWork() {
-    if (!aiConfigured()) return 0;
+    if (!aiMayWork()) return 0;
     // GLOB, not LIKE: `_` in the prefix would be a LIKE wildcard.
     const rows = stmt('pendingKeys', "SELECT key FROM settings WHERE key GLOB 'word_list_pending_*'").pluck().all();
     const byUuid = stmt('byUuid', 'SELECT id FROM live_projects projects WHERE uuid = ?').pluck();

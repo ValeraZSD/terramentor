@@ -9,6 +9,7 @@ import { useShownLocation } from './hooks/useShownLocation';
 import AuthGate from './components/AuthGate';
 import Layout from './components/Layout';
 import PasswordAgainDialog from './components/PasswordAgainDialog';
+import ModelPermissionHost from './components/ModelPermissionHost';
 import { ErrorBoundary, workspaceFallback } from './components/ErrorBoundary';
 import RouteChunk, { preloadRouteChunk } from './components/RouteChunk';
 import { preloadScheduleModal } from './components/ScheduleModalHost';
@@ -45,6 +46,7 @@ const importWorkspace = () => import('./components/Workspace');
 const importSettings = () => import('./components/Settings');
 const importAtlas = () => import('./components/AtlasView');
 const importTeacher = () => import('./components/live/TeacherView');
+const importReview = () => import('./components/ReviewView');
 // Seen once per library, so it is not in the entry chunk either.
 const importWelcome = () => import('./components/welcome/WelcomeFlow');
 const importOpenRouterReturn = () => import('./components/welcome/OpenRouterReturn');
@@ -58,6 +60,7 @@ function preloadOpeningRoute(path: string): void {
     else if (path === '/settings') void preloadRouteChunk(k("Settings"), importSettings);
     else if (path === '/atlas') void preloadRouteChunk(k("Atlas"), importAtlas);
     else if (path === '/teacher') void preloadRouteChunk(k("Screen teacher"), importTeacher);
+    else if (path === '/review') void preloadRouteChunk(k("Review"), importReview);
 }
 preloadOpeningRoute(window.location.pathname);
 
@@ -198,7 +201,7 @@ export default function App() {
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;
     // The welcome connects a model too, so the password dialog rides along.
-    if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /></>;
+    if (welcome === 'needed' && !welcomeWaits) return <><RouteChunk name={k("Welcome")} load={importWelcome} /><PasswordAgainDialog /><ModelPermissionHost /></>;
 
     const workspace = (
         <RouteChunk name="Workspace" load={importWorkspace} fallback={workspaceFallback} />
@@ -208,6 +211,7 @@ export default function App() {
         <ErrorBoundary componentName="Application">
             <UpdatePrompt />
             <PasswordAgainDialog />
+            <ModelPermissionHost />
             <Layout>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes location={shown}>
@@ -232,6 +236,9 @@ export default function App() {
                         } />
                         <Route path="/teacher" element={
                             <RouteChunk name={k("Screen teacher")} load={importTeacher} />
+                        } />
+                        <Route path="/review" element={
+                            <RouteChunk name={k("Review")} load={importReview} />
                         } />
                         <Route path="/project/:projectId/timeline/:nodeId?" element={<RetiredCourseView />} />
                         <Route path="/project/:projectId/calendar/:nodeId?" element={<RetiredCourseView />} />

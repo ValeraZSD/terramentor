@@ -317,6 +317,41 @@ export function askedOn(days, { now = new Date(), ranges = daysOffRanges() } = {
     return out;
 }
 
+/**
+ * For today and each day after it: is it a day off, and the most reviews it asks
+ * for if nothing is studied until then (null: every one that is due). For a phone
+ * that counts by itself with no connection (server/dueTimes.js).
+ */
+export function mostAsked(days, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    const { date: today, timeZone } = gate.day;
+    const nowIso = now.toISOString();
+    const isOff = offFrom(today);
+    const studied = lastStudied(gate.day);
+    const last = studied ?? today;
+    let share = gate.plan?.perDay ?? null;
+    let coming = null;
+    // Back after days off or days away: shared out anew when it is a pile, as `startPlan` will then.
+    // A pace the learner chose goes on after a day or two.
+    const back = (k) => {
+        if (gate.plan?.chosen && (last < gate.plan.from ? daysBetween(gate.plan.from, addDays(today, k)) : daysBetween(last, addDays(today, k)) - 1) < MISSED_DAYS) return share;
+        coming ??= comingDue(nowIso, gate.day, isOff);
+        const owed = waitingNow(nowIso, gate.day) + coming.slice(0, k).reduce((a, b) => a + b, 0);
+        const usual = usualReviews(last, timeZone);
+        return isPile(owed, usual) ? suggestedShare(owed, usual, coming.slice(k), (n) => isOff(k + n)) : null;
+    };
+    const out = [];
+    for (let k = 0; k < days; k++) {
+        const off = k === 0 ? gate.off : isOff(k);
+        const away = studied && daysBetween(last, addDays(today, k)) - 1 >= MISSED_DAYS;
+        if (!off && k > 0 && (out[k - 1].off || away)) share = back(k);
+        let most = off ? 0 : share;
+        if (k === 0 && most) most = Math.max(0, most * sharesToday(gate.plan, today) - gate.done) + againNow(nowIso, gate.day);
+        out.push({ off, most });
+    }
+    return out;
+}
+
 /** The plan as Today draws it (`CatchUp`, src/components/breaks/breakData.ts), or null. */
 export function catchUpView({ now = new Date() } = {}) {
     const gate = reviewGate({ now });

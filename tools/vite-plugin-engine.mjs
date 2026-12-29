@@ -24,9 +24,12 @@ export function studyEnginePlugin() {
     let serving = false;
     let files = DEV;
     let made = null;
+    let read = [];
     const engine = () => (made ??= buildStudyEngine().catch(err => { made = null; throw err; }));
     return {
         name: 'terramentor-study-engine',
+        // What it is made of, for the list of licences.
+        api: { inputs: () => read },
         configResolved(config) {
             serving = config.command === 'serve';
         },
@@ -49,6 +52,7 @@ export function studyEnginePlugin() {
         async buildStart() {
             if (serving) return;
             const { code, wasm, inputs } = await engine();
+            read = inputs.map(file => resolve(file));
             for (const file of inputs) this.addWatchFile(file);
             files = [named(ENGINE_NAME, 'js', code), named(WASM_NAME, 'wasm', wasm)];
             this.emitFile({ type: 'asset', fileName: files[0], source: code });
