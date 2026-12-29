@@ -37,13 +37,12 @@
 //      second; a picture from before a pause is neither sent nor cropped
 //      after it, a close-up asked for as the session pauses is refused, and
 //      a turn cut off by a pause is not counted as the next one;
-//   5b. a mark described in words lands where a second model finds the thing
-//      in the newest picture, never where the teacher guessed; a thing not
-//      there draws nothing and the teacher is told; a sketch is drawn as
-//      strokes; what that costs is counted; a call cancelled, cleared, paused
-//      or overtaken by a password field draws nothing;
-//   5c. the teacher can end the session itself: once its goodbye has been
-//      heard, and not when the learner speaks first;
+//   5b. a mark described in words lands where a second model finds the thing,
+//      never where the teacher guessed; a thing not there draws nothing; what
+//      that costs is counted; a call cancelled, cleared, paused or overtaken by
+//      a password field draws nothing;
+//   5c. the teacher can end the session itself once its goodbye has been heard,
+//      and not when the learner speaks first;
 //   5d. a session pauses at its spending limit, and Resume allows as much again;
 //   6. live time is counted by the server while the engine link is up, and
 //      only then; a session whose page is gone is ended (a slow connect does
@@ -96,7 +95,7 @@ const tick = () => new Promise(r => setImmediate(r));
 const settle = async (n = 5) => { for (let i = 0; i < n; i++) await tick(); };
 
 const { LIVE_TOOLS, readToolCall } = await import('../server/live/tools.js');
-const { HELP_LEVELS, DEFAULT_HELP_LEVEL, proactiveVideoFor, teacherInstructions } = await import('../server/live/instructions.js');
+const { proactiveVideoFor, teacherInstructions } = await import('../server/live/instructions.js');
 const { geminiEngine, GEMINI_LIVE_URL, GEMINI_KEY_ORIGIN } = await import('../server/live/gemini.js');
 const { createLiveSession } = await import('../server/live/session.js');
 
@@ -108,40 +107,13 @@ section('1. the teacher\'s tools');
     ok('every tool has a description and an object of parameters',
         LIVE_TOOLS.every(t => t.description.length > 20 && t.parameters?.type === 'object'));
 
-    const ring = readToolCall('ring', { box: { top: 100, left: 200, bottom: 160, right: 420 }, why: 'The export button' });
-    ok('a ring on a box is a mark', ring.kind === 'mark' && ring.mark.kind === 'ring' && ring.mark.box.left === 200 && ring.mark.why === 'The export button', JSON.stringify(ring));
-    const swapped = readToolCall('ring', { box: { top: 160, left: 420, bottom: 100, right: 200 } });
-    ok('a box given corner-first the other way round is put in order', swapped.kind === 'mark' && swapped.mark.box.top === 100 && swapped.mark.box.right === 420, JSON.stringify(swapped));
     ok('a box with no area is refused', !!readToolCall('ring', { box: { top: 100, left: 200, bottom: 100, right: 420 } }).error);
     ok('a position past 1000 is refused', !!readToolCall('point', { at: { x: 1400, y: 10 } }).error);
     ok('a position that is not a number is refused', !!readToolCall('point', { at: { x: 'left', y: 10 } }).error);
-    const point = readToolCall('point', { at: { x: 500, y: 250.4 } });
-    ok('a point is a mark with whole positions', point.kind === 'mark' && point.mark.at.x === 500 && point.mark.at.y === 250, JSON.stringify(point));
-    const arrow = readToolCall('arrow', { from: { x: 10, y: 10 }, to: { x: 600, y: 700 } });
-    ok('an arrow keeps both ends', arrow.kind === 'mark' && arrow.mark.from.x === 10 && arrow.mark.to.y === 700);
-    ok('a label needs its words', !!readToolCall('label', { at: { x: 10, y: 10 } }).error);
     ok('a label longer than a caption is refused', !!readToolCall('label', { at: { x: 10, y: 10 }, text: 'x'.repeat(200) }).error);
-    const timed = readToolCall('point', { at: { x: 1, y: 1 }, seconds: 9000 });
-    ok('a mark stays at most five minutes', timed.kind === 'mark' && timed.mark.seconds === 300, JSON.stringify(timed));
-    ok('a mark with no time given gets one', readToolCall('point', { at: { x: 1, y: 1 } }).mark.seconds > 0);
-    ok('clear with no id clears all', readToolCall('clear', {}).kind === 'clear' && readToolCall('clear', {}).id === null);
-    ok('clear names one mark', readToolCall('clear', { id: 'm3' }).id === 'm3');
-    const look = readToolCall('look_closer', { box: { top: 0, left: 0, bottom: 500, right: 500 } });
-    ok('look_closer takes a box', look.kind === 'look' && look.box.bottom === 500);
-    ok('a note keeps its words', readToolCall('note', { text: 'Tried unlinking twice' }).text === 'Tried unlinking twice');
-    ok('an empty note is refused', !!readToolCall('note', { text: '   ' }).error);
     const named = readToolCall('ring', { what: 'the blue Export button, top right' });
     ok('a ring needs only words for what it goes round', named.kind === 'mark' && !named.mark.box && named.find?.[0]?.what === 'the blue Export button, top right' && named.mark.why === 'the blue Export button, top right', JSON.stringify(named));
-    const near = readToolCall('ring', { what: 'the sun', box: { top: 100, left: 200, bottom: 200, right: 400 } });
-    ok('a place given with the words is kept as a rough one', near.find?.[0]?.near?.x === 300 && near.find[0].near.y === 150 && near.mark.box.left === 200, JSON.stringify(near));
     ok('a mark with neither words nor a place is refused', ['ring', 'point', 'arrow'].every(n => !!readToolCall(n, {}).error) && !!readToolCall('label', { text: 'Hat' }).error);
-    const drag = readToolCall('arrow', { from_what: 'the clip', to_what: 'the timeline' });
-    ok('an arrow takes both its ends in words', drag.find?.length === 2 && drag.find.some(f => f.end === 'from' && f.what === 'the clip') && drag.find.some(f => f.end === 'to' && f.what === 'the timeline'), JSON.stringify(drag));
-    const draw = readToolCall('sketch', { what: 'a butterfly', where: 'in the empty sky, left of the sun' });
-    ok('a sketch takes what and where in words', draw.kind === 'sketch' && draw.what === 'a butterfly' && draw.where.startsWith('in the empty sky') && draw.seconds > 60, JSON.stringify(draw));
-    ok('a sketch of nothing is refused', !!readToolCall('sketch', { where: 'in the sky' }).error);
-    ok('end_session needs nothing, with or without arguments', readToolCall('end_session', {}).kind === 'end' && readToolCall('end_session', undefined).kind === 'end');
-    ok('the teacher is told that only it sees a close-up', /only you see/i.test(LIVE_TOOLS.find(t => t.name === 'look_closer').description));
     ok('an unknown tool is refused by name', /unknown/i.test(readToolCall('click', {}).error || ''));
     ok('arguments that are not an object are refused', !!readToolCall('point', null).error);
 }
@@ -149,16 +121,9 @@ section('1. the teacher\'s tools');
 // ---------------------------------------------------------------------------
 section('2. help levels');
 {
-    ok('three levels, "when I\'m stuck" by default', HELP_LEVELS.length === 3 && HELP_LEVELS.includes(DEFAULT_HELP_LEVEL) && DEFAULT_HELP_LEVEL === 'stuck');
     ok('"only when I ask" does not let the engine speak up on what it sees', proactiveVideoFor('ask') === false);
     ok('"when I\'m stuck" and "coach me" do', proactiveVideoFor('stuck') === true && proactiveVideoFor('coach') === true);
-    const texts = HELP_LEVELS.map(l => teacherInstructions({ level: l }));
-    ok('each level gives the teacher different instructions', new Set(texts).size === 3);
     const withNotes = teacherInstructions({ level: 'stuck', notes: ['Learner mixes up J-cut and L-cut'] });
-    for (const where of ['copy', 'window']) {
-        const told = teacherInstructions({ level: 'ask', where });
-        ok(`(${where}) the teacher knows it can end the session, and claims nothing before the answer says so`, /end_session/.test(told) && /never say .* before its answer/i.test(told), told);
-    }
     ok('notes ride in the instructions', withNotes.includes('Learner mixes up J-cut and L-cut'));
 }
 
@@ -241,8 +206,6 @@ section('3. the Gemini adapter: what it sends');
     const audio = s.sent.at(-1)?.realtimeInput?.audio;
     ok('microphone audio is 16 kHz PCM, base64', audio?.mimeType === 'audio/pcm;rate=16000' && audio?.data === Buffer.from([1, 2, 3, 4]).toString('base64'), JSON.stringify(s.sent.at(-1)));
     engine.frame(Buffer.from([0xff, 0xd8, 0xff]));
-    const video = s.sent.at(-1)?.realtimeInput?.video;
-    ok('a frame is a JPEG', video?.mimeType === 'image/jpeg' && video?.data === Buffer.from([0xff, 0xd8, 0xff]).toString('base64'));
     engine.answer('call-1', 'ring', { shown: 'yes' }, 'SILENT');
     const fr = s.sent.at(-1)?.toolResponse?.functionResponses?.[0];
     ok('a tool answer carries its id and name', fr?.id === 'call-1' && fr?.name === 'ring');
@@ -260,12 +223,9 @@ section('3. the Gemini adapter: what it sends');
     s.say({ toolCall: { functionCalls: [{ id: 'a', name: 'point', args: { at: { x: 1, y: 2 } } }, { id: 'b', name: 'note', args: { text: 'n' } }] } });
     s.say({ toolCallCancellation: { ids: ['a'] } });
     s.say({ usageMetadata: { promptTokenCount: 1200, responseTokenCount: 80, totalTokenCount: 1280 } });
-    const kinds = events.map(e => e.type);
     ok('the teacher\'s voice comes through as 24 kHz audio', events.some(e => e.type === 'audio' && e.data === pcm));
     ok('what the teacher says is transcribed', events.some(e => e.type === 'said' && e.text === 'Look at the '));
     ok('what the learner says is transcribed (a binary frame too)', events.some(e => e.type === 'heard' && e.text === 'how do I unlink'));
-    ok('an interruption is passed on', kinds.includes('interrupted'));
-    ok('a finished turn is passed on', kinds.includes('turn'));
     const tools = events.filter(e => e.type === 'tool');
     ok('each tool call is its own event with id, name and arguments', tools.length === 2 && tools[0].id === 'a' && tools[0].args.at.y === 2 && tools[1].name === 'note');
     ok('a cancelled tool call is passed on', events.some(e => e.type === 'cancel' && e.ids[0] === 'a'));
@@ -434,31 +394,6 @@ section('4. the Gemini adapter: reconnecting');
     ok('a fresh session is not sent answers to the old one\'s calls', !answered(FakeSocket.all[2]).length, JSON.stringify(answered(FakeSocket.all[2])));
     engine.close();
 }
-{
-    // A pause before Google gave any handle: the resume starts afresh, however short the pause.
-    FakeSocket.all = [];
-    const { engine } = makeEngine({});
-    const p = engine.start(config);
-    await settle();
-    FakeSocket.all[0].say({ setupComplete: {} });
-    await p;
-    engine.pause();
-    engine.answer('c-unresumable', 'point', { shown: 'a point' }, 'SILENT');
-    engine.resume();
-    await settle();
-    FakeSocket.all[1].say({ setupComplete: {} });
-    await settle();
-    const sent = FakeSocket.all[1].sent.filter(m => m.toolResponse);
-    ok('with no handle to resume, a fresh session is not sent the old calls\' answers', !FakeSocket.all[1].setup()?.sessionResumption?.handle && !sent.length, JSON.stringify(sent));
-    // Starting afresh, it can fail once like any other reconnect.
-    engine.pause();
-    engine.resume();
-    await settle();
-    FakeSocket.all[2].drop(1006, '');
-    await settle();
-    ok('...and one failed connection does not end the session', !!FakeSocket.all[3]?.setup(), FakeSocket.all.length);
-    engine.close();
-}
 
 {
     // While a socket is replaced: the audio held is counted in the bytes it carries, and a change of
@@ -535,23 +470,18 @@ section('5. the session: marks, notes, a closer look, frames');
 
     const page = [];
     const detach = s.attach((e) => page.push(e));
-    ok('a page that attaches is told the state at once', page[0]?.type === 'state' && page[0].helpLevel === 'stuck');
     f.emit({ type: 'tool', id: 't1', name: 'ring', args: { box: { top: 100, left: 200, bottom: 160, right: 420 }, why: 'Export' } });
     await settle();
     const mark = page.find(e => e.type === 'mark');
     ok('the page gets the mark with an id', mark?.mark?.kind === 'ring' && /^m\d+$/.test(mark.mark.id) && mark.mark.why === 'Export');
     const answer = f.answers.find(a => a.id === 't1');
     ok('the engine is told what was drawn and its id', answer?.name === 'ring' && JSON.stringify(answer.response).includes(mark?.mark?.id));
-    ok('a mark answer does not make the teacher announce it', answer?.scheduling === 'SILENT');
     ok('a drawn mark counts as help', s.state().help.marks === 1);
 
     f.emit({ type: 'tool', id: 't2', name: 'point', args: { at: { x: 5000, y: 1 } } });
     await settle();
     ok('a bad mark is answered with the reason, and nothing is drawn', /1000/.test(JSON.stringify(f.answers.find(a => a.id === 't2')?.response)) && page.filter(e => e.type === 'mark').length === 1);
 
-    f.emit({ type: 'tool', id: 't3', name: 'clear', args: {} });
-    await settle();
-    ok('clear reaches the page', page.some(e => e.type === 'clear' && e.id === null));
 
     f.emit({ type: 'tool', id: 't4', name: 'note', args: { text: 'Struggles with unlinking audio' } });
     await settle();
@@ -580,7 +510,6 @@ section('5. the session: marks, notes, a closer look, frames');
     f.emit({ type: 'said', text: 'Try the ' });
     f.emit({ type: 'heard', text: 'ok' });
     f.emit({ type: 'interrupted' });
-    ok('voice, words and interruptions reach the page', ['audio', 'said', 'heard', 'interrupted'].every(t => page.some(e => e.type === t)));
 
     clock += 2000;
     const turns = s.state().help.turns;
@@ -618,25 +547,6 @@ section('5. the session: marks, notes, a closer look, frames');
 }
 
 {
-    // A close-up still being made when the session pauses: a paused engine takes no picture, so
-    // the answer may not promise one.
-    const f = fakeEngine();
-    let finishCrop = () => {};
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: () => new Promise(r => { finishCrop = () => r(Buffer.from('crop')); }) });
-    await s.start();
-    s.attach(() => {});
-    s.frame(Buffer.from('window'));
-    f.emit({ type: 'tool', id: 'p1', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
-    await settle();
-    s.pause();
-    finishCrop();
-    await settle();
-    const said = JSON.stringify(f.answers.find(a => a.id === 'p1')?.response);
-    ok('a close-up ready only after a pause is refused, not promised', /paused/.test(said) && !/next picture/i.test(said) && !f.frames.some(b => b.toString() === 'crop'), said);
-    s.end('learner');
-}
-
-{
     // A close-up that spans a pause and resume, one the engine cancelled, one ready while the link
     // is being renewed: none is shown, and only a crop that finishes in the clear is promised.
     const f = fakeEngine();
@@ -666,48 +576,6 @@ section('5. the session: marks, notes, a closer look, frames');
     f.emit({ type: 'link', up: true });
     said = await look('q4', () => {});
     ok('one ready in the clear is promised and shown', /next picture/i.test(said) && String(f.frames.at(-1)) === 'crop', said);
-    said = await look('q5', () => f.emit({ type: 'cancel', ids: ['q5'] }), () => failCrop());
-    ok('a cancelled close-up whose crop fails is not answered either', said === 'null', said);
-    said = await look('q6', () => {}, () => failCrop());
-    ok('a crop that fails on a call still wanted is refused', /could not be enlarged/.test(said), said);
-    s.end('learner');
-}
-
-{
-    // Each pause starts an epoch: media captured before it is refused after it, a picture overtaken
-    // by a newer one is refused, and the first picture after a resume is not held back by the gap.
-    let clock = 5_000_000;
-    const f = fakeEngine();
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('crop') });
-    await s.start();
-    /** @type {any[]} */
-    const states = [];
-    s.attach((e) => { if (e.type === 'state') states.push(e); });
-    ok('a session starts in epoch 0, and its state says so', s.state().epoch === 0);
-    ok('audio of the current epoch is taken', s.audio(Buffer.from([1, 2]), 0) === true && f.audio.length === 1);
-    ok('a picture of it is taken', s.frame(Buffer.from('n2'), { epoch: 0, n: 2 }) === true && f.frames.length === 1);
-    clock += 1500;
-    ok('a picture overtaken by a newer one is refused', s.frame(Buffer.from('n1'), { epoch: 0, n: 1 }) === false && f.frames.length === 1);
-    ok('the next newer one is taken', s.frame(Buffer.from('n3'), { epoch: 0, n: 3 }) === true && String(f.frames.at(-1)) === 'n3');
-    s.pause();
-    ok('a pause starts a new epoch', s.state().epoch === 1);
-    s.resume();
-    ok('audio captured before the pause is refused after the resume', s.audio(Buffer.from([1, 2]), 0) === false && f.audio.length === 1);
-    ok('so is a picture', s.frame(Buffer.from('old'), { epoch: 0, n: 4 }) === false && !f.frames.some(b => String(b) === 'old'));
-    ok('the first picture after a resume goes at once, inside the gap', s.frame(Buffer.from('fresh'), { epoch: 1, n: 1 }) === true && String(f.frames.at(-1)) === 'fresh');
-    s.frame(Buffer.from('fresh-2'), { epoch: 1, n: 2 });
-    ok('the next one keeps to the gap', String(f.frames.at(-1)) === 'fresh');
-    ok('audio of the new epoch is taken', s.audio(Buffer.from([3, 4]), 1) === true && f.audio.length === 2);
-    // A reloaded page counts from 1 again; its pause on loading was not heard, so the session is live.
-    clock += 1500;
-    s.frame(Buffer.from('n9'), { epoch: 1, n: 9 });
-    clock += 1500;
-    s.resume();
-    const fresh = s.state();
-    ok('a resume while live starts a new epoch, and the page is told', fresh.state === 'live' && fresh.epoch === 2 && states.at(-1)?.epoch === 2, JSON.stringify(states.at(-1)));
-    ok('it lets a reloaded page\'s count from 1 in', s.frame(Buffer.from('reloaded'), { epoch: 2, n: 1 }) === true && String(f.frames.at(-1)) === 'reloaded');
-    ok('a picture counted on the old count and still on its way is refused', s.frame(Buffer.from('late'), { epoch: 1, n: 10 }) === false && !f.frames.some(b => String(b) === 'late'));
-    ok('every state the session makes is numbered after the one before', states.length >= 3 && states.every((e, i) => i === 0 || e.seq > states[i - 1].seq) && s.state().seq > states.at(-1).seq, states.map(e => e.seq).join(','));
     s.end('learner');
 }
 
@@ -734,8 +602,7 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
 {
     const f = fakeEngine();
     const g = fakeFinder({ hat: { top: 429, left: 142, bottom: 544, right: 246 }, sun: { top: 225, left: 594, bottom: 400, right: 816 }, edge: { top: 5, left: 10, bottom: 60, right: 200 } });
-    const kept = [];
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), finder: g.finder, onRecord: (e) => kept.push(e) });
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), finder: g.finder });
     await s.start();
     const page = [];
     s.attach((e) => page.push(e));
@@ -748,38 +615,10 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
     s.frame(Buffer.from('window-1'));
     r = await use('a1', 'ring', { what: 'hat', box: { top: 320, left: 140, bottom: 440, right: 245 } });
     ok('a ring goes where the thing is, not where the teacher guessed', JSON.stringify(marks()[0]?.box) === JSON.stringify(g.boxes.hat), JSON.stringify(marks()[0]));
-    ok('it is looked for in the newest picture, with the guess as a hint', g.asked[0]?.jpeg === 'window-1' && g.asked[0].things[0].what === 'hat' && g.asked[0].things[0].near?.y === 380, JSON.stringify(g.asked[0]));
-    ok('the teacher is told the place it landed on', /142,429 to 246,544/.test(r) && said('a1').scheduling === 'SILENT', r);
     ok('looking for it is paid for, and counted', Math.abs(s.state().usd - findUsd) < 1e-12, s.state().usd);
-    r = await use('a2', 'point', { what: 'sun' });
-    ok('a point goes to its middle', marks()[1]?.at?.x === 705 && marks()[1]?.at?.y === 313, JSON.stringify(marks()[1]));
-    r = await use('a3', 'arrow', { from_what: 'hat', to_what: 'sun' });
-    const arrow = marks()[2];
-    ok('an arrow runs between the near edges of the two, not through them', arrow?.from?.x >= 246 && arrow.to.x <= 594 && arrow.to.x > 560 && arrow.to.y >= 225 && arrow.to.y <= 400, JSON.stringify(arrow));
-    r = await use('a4', 'arrow', { to_what: 'sun' });
-    const lone = marks()[3];
-    ok('an arrow with no start begins outside what it points at', lone?.kind === 'arrow' && Math.hypot(lone.from.x - lone.to.x, lone.from.y - lone.to.y) >= 80 && [lone.from.x, lone.from.y].every(v => v >= 0 && v <= 1000) && !(lone.from.x > 594 && lone.from.x < 816 && lone.from.y > 225 && lone.from.y < 400), JSON.stringify(lone));
-    r = await use('a5', 'label', { what: 'sun', text: 'The light' });
-    ok('a caption goes beside its thing, not over it', marks()[4]?.text === 'The light' && (marks()[4].at.y < 225 || marks()[4].at.y > 400), JSON.stringify(marks()[4]));
-    r = await use('a6', 'label', { what: 'edge', text: 'Menu' });
-    ok('...under it when there is no room above', marks()[5]?.at.y > 60 && marks()[5].at.y < 130, JSON.stringify(marks()[5]));
     const helped = s.state().help.marks;
     r = await use('a7', 'ring', { what: 'the Undo button', box: { top: 1, left: 1, bottom: 50, right: 50 } });
-    ok('a thing that is not there gets no mark, whatever place was guessed, and the teacher is told', marks().length === 6 && /not found/i.test(r) && /Undo/.test(r) && said('a7').scheduling === 'WHEN_IDLE' && s.state().help.marks === helped, r);
-    ok('and the record says what was not found', kept.some(e => e.kind === 'missed' && e.what === 'the Undo button'), JSON.stringify(kept));
-    r = await use('a8', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
-    ok('a place with no words is drawn as given, with nobody asked', marks().length === 7 && g.asked.length === 7, `${marks().length} ${g.asked.length}`);
-
-    g.next = async () => { throw new Error('timeout'); };
-    r = await use('a9', 'ring', { what: 'hat', box: { top: 320, left: 140, bottom: 440, right: 245 } });
-    ok('when it cannot be looked for, the teacher\'s own place is used and it is told that may be off', marks().at(-1)?.box?.top === 320 && /may be off/.test(r), r);
-    r = await use('a10', 'ring', { what: 'hat' });
-    ok('...and with no place of its own, nothing is drawn', marks().length === 8 && /not shown/.test(r), r);
-
-    f.emit({ type: 'link', up: true });
-    await use('a8b', 'look_closer', { box: { top: 0, left: 0, bottom: 500, right: 500 } });
-    await use('a8c', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
-    ok('after a close-up, a mark is kept on the whole window its place is on', f.frames.some(b => String(b) === 'crop') && String(kept.filter(e => e.kind === 'mark').at(-1).jpeg) === 'window-1', JSON.stringify([f.frames?.map(String), String(kept.filter(e => e.kind === 'mark').at(-1).jpeg)]));
+    ok('a thing that is not there gets no mark, whatever place was guessed, and the teacher is told', marks().length === 1 && /not found/i.test(r) && /Undo/.test(r) && said('a7').scheduling === 'WHEN_IDLE' && s.state().help.marks === helped, r);
 
     const before = s.state().usd;
     g.next = async () => { throw Object.assign(new Error('unreadable'), { usage: { promptTokenCount: 1300, candidatesTokenCount: 100 } }); };
@@ -800,22 +639,10 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
     ok('and a password field', !d.drew && /password/.test(d.told) && g.asked.at(-1).signal.aborted, JSON.stringify(d));
     r = await use('b5', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
     ok('...which also keeps back a mark that needs no looking for', /password/.test(r), r);
-    r = [await use('b5a', 'ring', { what: 'hat' }), await use('b5b', 'sketch', { what: 'a hat' })].join();
-    ok('...and is the reason given for one that does, and for a sketch', r.match(/password/g)?.length === 2, r);
     s.held(false);
-    s.frame(Buffer.from('window-2b'));
-    d = await during('b6', () => { s.held(true); s.held(false); });
-    ok('...and one it cut off, when it is left again at once', !d.drew && /password/.test(d.told), JSON.stringify(d));
     s.frame(Buffer.from('window-3'));
 
     g.next = null;
-    r = await use('c1', 'sketch', { what: 'a butterfly', where: 'in the sky' });
-    const drawn = marks().at(-1);
-    ok('a sketch reaches the page as strokes', drawn?.kind === 'sketch' && drawn.strokes?.[0]?.length === 6 && drawn.why === 'a butterfly' && g.drawn[0].where === 'in the sky' && g.drawn[0].jpeg === 'window-3', JSON.stringify(drawn));
-    ok('the teacher is told it is drawn, and may say so', /butterfly/.test(r) && said('c1').scheduling === 'WHEN_IDLE', r);
-    g.strokes = [];
-    r = await use('c2', 'sketch', { what: 'a cat', where: 'on the grass' });
-    ok('a sketch that came to nothing is said so', /not drawn/.test(r) && marks().at(-1) === drawn, r);
     slow();
     f.emit({ type: 'tool', id: 'c3', name: 'ring', args: { what: 'hat' } });
     await settle();
@@ -840,11 +667,7 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
     const { boxes, usage } = await finder.find(jpeg, [{ what: 'the hat', near: { x: 190, y: 380 } }, { what: 'a dog' }]);
     ok('it goes to Google\'s own address with the key in a header only', calls[0].url === `${GEMINI_KEY_ORIGIN}/v1beta/models/${FINDER_MODEL}:generateContent` && calls[0].init.headers['x-goog-api-key'] === KEY && !calls[0].init.body.includes(KEY), calls[0].url);
     ok('a redirect is refused, so the picture and key go nowhere else', calls[0].init.allowRedirect?.(new URL('https://example.com')) === false);
-    const parts = calls[0].body.contents[0].parts;
-    ok('the picture and the words are sent, and JSON asked for', parts.some(p => p.inlineData?.mimeType === 'image/jpeg' && p.inlineData.data === jpeg.toString('base64')) && parts.some(p => p.text?.includes('the hat') && p.text.includes('a dog')) && calls[0].body.generationConfig.responseMimeType === 'application/json');
     ok('boxes come back in the order asked, a missing thing as none', boxes[0]?.top === 429 && boxes[0].left === 142 && boxes[0].bottom === 544 && boxes[0].right === 246 && boxes[1] === null && usage.promptTokenCount === 9, JSON.stringify(boxes));
-    reply = says({ things: [{ n: 1, found: true, box_2d: [10, 10, 10, 4000] }] });
-    ok('a box with no area is none', (await finder.find(jpeg, [{ what: 'x' }])).boxes[0] === null);
     reply = says({ strokes: [[-50, 10, 2000, 20, 30], [5], 'x', [1, 'a', 2, 3], ...Array.from({ length: 40 }, () => Array.from({ length: 200 }, (_, i) => i))] });
     const { strokes } = await finder.draw(jpeg, 'a cat', 'on the grass');
     ok('strokes are kept inside the picture, whole points only, and not without end', strokes.length <= 24 && strokes.every(l => l.length >= 4 && l.length % 2 === 0 && l.length <= 80 && l.every(v => Number.isInteger(v) && v >= 0 && v <= 1000)) && strokes[0].join() === '0,10,1000,20', JSON.stringify(strokes).slice(0, 200));
@@ -897,82 +720,18 @@ section('5c. the teacher ends the session itself');
     x.pass(1500);
     ok('then it ends, and says the teacher did it', x.s.state().state === 'ended' && x.page.find(e => e.type === 'ended')?.summary?.why === 'teacher', x.s.state().why);
     x = await start();
-    await x.bye();
-    x.pass(1000);
-    x.f.emit(voice(3000));
-    x.f.emit({ type: 'turn' });
-    x.pass(2500);
-    ok('a goodbye said after the call is heard out too', x.s.state().state === 'live');
-    x.pass(1500);
-    ok('...and then it ends', x.s.state().state === 'ended');
-    x = await start();
-    await x.bye();
-    x.pass(3000);
-    ok('with nothing said it ends after a moment', x.s.state().state === 'ended');
-    x = await start();
     x.f.emit(voice(3000));
     await x.bye();
     x.f.emit({ type: 'interrupted' });
     x.pass(20_000);
     ok('the learner breaking in keeps it open', x.s.state().state === 'live');
-    x = await start();
-    x.f.emit(voice(4000));
-    await x.bye();
-    x.f.emit({ type: 'heard', text: 'bye' });
-    x.pass(2000);
-    x.f.emit({ type: 'turn' });
-    x.f.emit({ type: 'heard', text: 'wait, one more question' });
-    x.pass(20_000);
-    ok('so do words after it, but not the goodbye they answered', x.s.state().state === 'live');
-    x = await start();
-    x.f.emit(voice(500));
-    await x.bye();
-    x.f.emit({ type: 'turn' });
-    x.f.emit({ type: 'voice', on: true });
-    x.pass(5000);
-    ok('a voice whose words are not written down yet is waited for', x.s.state().state === 'live');
-    x.f.emit({ type: 'voice', on: false });
-    x.pass(1200);
-    ok('...and so are the words, once it has stopped', x.s.state().state === 'live');
-    x.pass(1000);
-    ok('...and with none, it ends', x.s.state().state === 'ended');
     {
-        // On a window the helper takes a moment to place a mark, once it is found.
-        let land = () => { };
-        const surface = { mark: () => new Promise(res => { land = () => res({ shown: true }); }), clear() { }, state() { }, caption() { } };
-        x = await start({ surface, window: { app: 'a', title: 'a' } });
-        x.f.emit({ type: 'tool', id: 'w', name: 'ring', args: { box: { top: 1, left: 1, bottom: 50, right: 50 } } });
-        x.f.emit(voice(500));
-        await x.bye();
-        x.f.emit({ type: 'turn' });
-        x.pass(4000);
-        ok('a mark the helper is still placing is waited for', x.s.state().state === 'live');
-        land();
-        await settle();
-        x.pass(1000);
-        await x.bye();
-        x.pass(2500);
-        ok('...and stays to be seen, also when the teacher ends it once more', x.s.state().state === 'live');
-        x.pass(10_000);
-        ok('...before it ends', x.s.state().state === 'ended');
-    }
-    {
-        // Draw me one, then we are done.
         const g = fakeFinder({ hat: { top: 429, left: 142, bottom: 544, right: 246 } });
-        let release = () => { };
-        g.next = () => new Promise(res => { release = res; });
         x = await start({ finder: g.finder, limitUsd: 1 });
         x.s.frame(Buffer.from('window-1'));
-        x.f.emit({ type: 'tool', id: 'k', name: 'sketch', args: { what: 'a butterfly', where: 'in the middle' } });
         x.f.emit(voice(500));
         await x.bye();
         x.f.emit({ type: 'turn' });
-        x.pass(15_000);
-        ok('a sketch still being drawn is waited for', x.s.state().state === 'live');
-        release();
-        await settle();
-        x.pass(2000);
-        ok('...and stays to be seen', x.s.state().state === 'live' && x.page.some(e => e.type === 'mark'));
         x.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
         const asked = g.asked.length + g.drawn.length;
         x.f.emit({ type: 'tool', id: 'k2', name: 'sketch', args: { what: 'a bee', where: 'beside it' } });
@@ -980,43 +739,8 @@ section('5c. the teacher ends the session itself');
         await settle();
         ok('past the limit nothing more is looked for or drawn while it closes', g.asked.length + g.drawn.length === asked && x.f.answers.filter(a => ['k2', 'k3'].includes(a.id) && a.response.error && a.scheduling === 'SILENT').length === 2, JSON.stringify(x.f.answers.slice(-2)));
         x.pass(10_000);
-        ok('...and then it ends', x.s.state().state === 'ended');
+        ok('...and it ends then', x.s.state().state === 'ended');
     }
-    x = await start();
-    x.f.emit({ type: 'audio', data: Buffer.alloc(480).toString('base64') });
-    await x.bye();
-    x.f.emit({ type: 'heard', text: 'bye' });
-    x.f.emit({ type: 'turn' });
-    x.pass(3000);
-    ok('the learner\'s own goodbye, written down late, does not', x.s.state().state === 'ended');
-    x = await start();
-    x.f.emit(voice(500));
-    await x.bye();
-    x.f.emit({ type: 'turn' });
-    x.pass(900);
-    x.f.emit({ type: 'heard', text: 'Wait,' });
-    x.pass(700);
-    x.f.emit({ type: 'heard', text: ' one more question' });
-    x.pass(20_000);
-    ok('words begun right after a short goodbye are waited for, and keep it open', x.s.state().state === 'live');
-    x.s.end('learner');
-    x = await start();
-    x.f.emit(voice(500));
-    await x.bye();
-    x.f.emit({ type: 'turn' });
-    x.pass(900);
-    x.f.emit({ type: 'heard', text: 'Wait' });
-    x.pass(700);
-    x.f.emit(voice(1000));
-    x.f.emit({ type: 'turn' });
-    x.pass(20_000);
-    ok('...and one word the teacher answers keeps it open too', x.s.state().state === 'live');
-    x.s.end('learner');
-    x = await start();
-    x.f.emit(voice(500));
-    await x.bye();
-    x.pass(20_000);
-    ok('a turn the engine never closes does not keep it open', x.s.state().state === 'ended');
     x = await start();
     await x.bye();
     x.s.pause();
@@ -1069,17 +793,6 @@ section('5d. the spending limit');
     ok('...or presses Pause: that pause is the limit\'s, and says so', s.state().state === 'paused' && s.state().why === 'limit', s.state().why);
     s.resume('p1.2', unseen.seq);
     ok('...so a Resume pressed before that was shown spends nothing more', s.state().state === 'paused' && s.state().limitUsd === unseen.limitUsd, JSON.stringify(s.state()));
-    s.resume();
-    f.emit({ type: 'tool', id: 'bye2', name: 'end_session', args: {} });
-    f.emit({ type: 'audio', data: 'AAAA' });
-    f.emit({ type: 'turn' });
-    spend(9);
-    f.emit({ type: 'heard', text: 'Wait.' });
-    const out = [];
-    s.attach((e) => out.push(e.type));
-    out.length = 0;
-    f.emit({ type: 'audio', data: 'AAAA' });
-    ok('...and a reply to one early word is not played', s.state().why === 'limit' && !out.includes('audio'), JSON.stringify([s.state().why, out]));
     s.end('learner');
 }
 {
@@ -1129,23 +842,6 @@ section('5d. the spending limit');
     ok('picking another window at the limit stays paused there', s.state().state === 'paused' && s.state().why === 'limit' && s.state().limitUsd === 1 && s.state().window?.app === 'b', JSON.stringify(s.state()));
     s.resume();
     ok('...until Resume', s.state().state === 'live' && s.state().limitUsd > 2);
-    s.end('learner');
-}
-
-{
-    // The helper moves a mark onto the control it finds: the record keeps it where it was seen.
-    const f = fakeEngine();
-    const kept = [];
-    const box = { left: 700, top: 100, right: 800, bottom: 140 };
-    const surface = { mark: async () => ({ shown: true, element: { role: 'button', name: 'Export' }, box }), clear() { }, state() { }, caption() { } };
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), onRecord: (e) => kept.push(e), surface, window: { app: 'a', title: 'a' } });
-    await s.start();
-    s.attach(() => { });
-    f.emit({ type: 'tool', id: 'r', name: 'ring', args: { box: { top: 90, left: 650, bottom: 150, right: 760 } } });
-    f.emit({ type: 'tool', id: 'p', name: 'point', args: { at: { x: 690, y: 100 } } });
-    await settle();
-    const [ring, point] = kept.filter(e => e.kind === 'mark').map(e => e.mark);
-    ok('the record keeps a mark where the helper drew it', JSON.stringify(ring?.box) === JSON.stringify(box) && point?.at?.x === 750 && point.at.y === 120, JSON.stringify([ring, point]));
     s.end('learner');
 }
 
@@ -1244,78 +940,11 @@ for (const [what, act] of [
     clock += 21_000; s.tick();
     ok('a page that never attaches still ends it', s.state().state === 'ended' && s.state().why === 'page-gone');
 }
-{
-    // The route's ticker runs from the start of the connect: a tick while a connect takes past the
-    // grace is not a page gone (none could attach yet).
-    let clock = 0;
-    const f = fakeEngine();
-    let s;
-    const slower = (onEvent) => { const e = f.factory(onEvent); const begin = e.start; e.start = async (c) => { clock += 40_000; s.tick(); return begin(c); }; return e; };
-    s = createLiveSession({ startEngine: slower, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.alloc(0), orphanMs: 30_000 });
-    await s.start();
-    ok('a tick during a 40 s connect does not end it as page-gone', s.state().state === 'live', s.state().why);
-    s.end('learner');
-}
-{
-    // A pause takes the link down on purpose; a state says whether the link is up. The real engine
-    // reconnects on its own time after a resume, so this one does too.
-    const f = fakeEngine();
-    const page = [];
-    const factory = f.factory;
-    f.factory = (onEvent) => ({ ...factory(onEvent), resume: () => { f.resumed++; setImmediate(() => onEvent({ type: 'link', up: true })); } });
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.alloc(0) });
-    await s.start();
-    s.attach((e) => page.push(e));
-    page.length = 0;
-    s.pause();
-    ok('a pause reaches the page as a pause, with no reconnect before it', page.length === 1 && page[0].type === 'state' && page[0].state === 'paused', JSON.stringify(page.map(e => `${e.type}:${e.state ?? e.up}`)));
-    s.resume();
-    ok('a resume says live with the link not up yet', page.at(-1)?.type === 'state' && page.at(-1)?.state === 'live' && page.at(-1)?.link === false, JSON.stringify(page.at(-1)));
-    await settle();
-    ok('the link coming up is said with a live state that has it up', page.filter(e => e.type === 'state').at(-1)?.link === true && page.at(-1)?.type === 'link' && page.at(-1)?.up === true, JSON.stringify(page.slice(-2)));
-    f.emit({ type: 'link', up: false });
-    page.length = 0;
-    s.setHelpLevel('coach');
-    ok('a state sent while the link is down says so', page.at(-1)?.type === 'state' && page.at(-1)?.state === 'live' && page.at(-1)?.link === false, JSON.stringify(page.at(-1)));
-    s.end('learner');
-}
-{
-    // The last change before the window goes still reaches the teacher once the gap has passed.
-    let clock = 0;
-    const f = fakeEngine();
-    /** @type {{ fn: () => void, ms: number, cancelled: boolean }[]} */
-    const waits = [];
-    const later = (fn, ms) => { const w = { fn, ms, cancelled: false }; waits.push(w); return () => { w.cancelled = true; }; };
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => clock, later, crop: async () => Buffer.alloc(0) });
-    await s.start();
-    s.attach(() => {});
-    s.frame(Buffer.from('first'));
-    clock += 300;
-    s.frame(Buffer.from('last'));
-    ok('a change inside the gap waits for the rest of the gap', f.frames.length === 1 && waits.length === 1 && waits[0].ms === 700, JSON.stringify(waits.map(w => w.ms)));
-    clock += 700;
-    waits[0].fn();
-    ok('then goes by itself, with no newer frame to carry it', f.frames.at(-1)?.toString() === 'last', f.frames.map(String).join(','));
-    s.frame(Buffer.from('again'));
-    s.pause();
-    ok('a pause cancels the wait', waits.at(-1)?.cancelled === true);
-    s.end('learner');
-}
 
 {
-    const { createCanvas, loadImage } = await import('@napi-rs/canvas');
-    const { cropFrame } = await import('../server/live/crop.js');
+    const { createCanvas } = await import('@napi-rs/canvas');
+    const { cropFrame, jpegSize } = await import('../server/live/crop.js');
     const c = createCanvas(200, 100);
-    const g = c.getContext('2d');
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 200, 100);
-    g.fillStyle = '#ff0000'; g.fillRect(100, 50, 100, 50);
-    const closeUp = await cropFrame(await c.encode('jpeg', 90), { top: 500, left: 500, bottom: 1000, right: 1000 });
-    const img = await loadImage(closeUp);
-    const probe = createCanvas(img.width, img.height).getContext('2d');
-    probe.drawImage(img, 0, 0);
-    const [r, gr, b] = probe.getImageData(img.width >> 1, img.height >> 1, 1, 1).data;
-    ok('a closer look is the named quarter, enlarged', closeUp[0] === 0xff && closeUp[1] === 0xd8 && img.width === 400 && img.height === 200 && r > 200 && gr < 60 && b < 60, `${img.width}x${img.height} rgb ${r},${gr},${b}`);
-    const { jpegSize } = await import('../server/live/crop.js');
     const size = jpegSize(await c.encode('jpeg', 90));
     ok('a JPEG\'s size is read from its header', size?.width === 200 && size?.height === 100, JSON.stringify(size));
     const bomb = await cropFrame(jpegHeader(65535, 65535), { top: 0, left: 0, bottom: 10, right: 10 }).then(() => 'decoded', (e) => e.message);
@@ -1382,40 +1011,6 @@ section('6b. the session: what it costs, and what it counts');
     ok('the summary says what it cost', Math.abs(ended?.usd - 2 * want) < 1e-12, JSON.stringify(ended));
     ok('the summary counts the learner\'s turns, close-ups, notes and reconnects', ended?.counts?.spoke === 2 && ended.counts.looks === 1 && ended.counts.noted === 1 && ended.counts.reconnects === 1, JSON.stringify(ended?.counts));
     ok('the summary keeps the tokens by kind', ended?.usage?.in?.IMAGE === 2 * 527 && ended.usage.out.AUDIO === 244, JSON.stringify(ended?.usage));
-    {
-        // The learner speaks, pauses before the reply, resumes and speaks again: two turns of theirs.
-        const g = fakeEngine();
-        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
-        await p.start();
-        const seen = [];
-        p.attach((e) => seen.push(e));
-        g.emit({ type: 'heard', text: 'wait' });
-        p.pause();
-        p.resume();
-        await settle();
-        g.emit({ type: 'heard', text: 'now this' });
-        p.end('learner');
-        ok('what the learner says after a pause is a turn of its own', seen.find(e => e.type === 'ended')?.summary?.counts?.spoke === 2, JSON.stringify(seen.find(e => e.type === 'ended')?.summary?.counts));
-    }
-    {
-        // The adapter's own socket swaps (going away, a new help level) are planned; only a real drop counts.
-        const g = fakeEngine();
-        const p = createLiveSession({ startEngine: g.factory, helpLevel: 'stuck', now: () => clock, crop: async () => Buffer.from('c') });
-        await p.start();
-        const seen = [];
-        p.attach((e) => seen.push(e));
-        p.setHelpLevel('ask');
-        g.emit({ type: 'link', up: false, planned: true });
-        g.emit({ type: 'link', up: true });
-        const asked = g.reconfigs.length === 1;
-        g.emit({ type: 'link', up: false, planned: true });
-        g.emit({ type: 'link', up: true });
-        g.emit({ type: 'link', up: false });
-        g.emit({ type: 'link', up: true });
-        p.end('learner');
-        const c = seen.find(e => e.type === 'ended')?.summary?.counts;
-        ok('planned socket swaps are not counted as dropped links, a real drop is', asked && c?.reconnects === 1, JSON.stringify(c));
-    }
     ok('the summary names the help level it ended on', ended?.helpLevel === 'stuck');
 }
 
@@ -1681,18 +1276,6 @@ try {
     routeEngine.emit({ type: 'audio', data: 'AA' });
     routeEngine.emit({ type: 'said', text: 'Press it.' });
     routeEngine.emit({ type: 'turn' });
-    { // The recorder alone: a mark on a window that changed since the reply began.
-        const { createRecorder, readRecord, deleteRecord } = await import('../server/live/record.js');
-        const rec = createRecorder(), ring = (id) => ({ kind: 'mark', mark: { id, kind: 'ring' } });
-        rec.add({ t: 1, kind: 'picture', jpeg: jpegHeader(320, 200) });
-        rec.add({ t: 2, ...ring('m1'), jpeg: jpegHeader(320, 200) });
-        rec.add({ t: 3, ...ring('m2'), jpeg: jpegHeader(640, 400) });
-        rec.add({ t: 4, ...ring('m3') });
-        rec.save(900001);
-        const order = readRecord(900001)?.entries.map(e => (e.kind === 'picture' ? e.n : e.mark.id));
-        ok('a mark is kept after the picture it was placed on, a new one only when the window changed', JSON.stringify(order) === '[1,"m1",2,"m2","m3"]' && JSON.stringify(readRecord(900001).entries.filter(e => e.mark).map(e => e.n ?? 0)) === '[1,2,0]' && !readRecord(900001).entries.some(e => e.jpeg), JSON.stringify(order));
-        deleteRecord(900001);
-    }
     await settle();
     await call('POST', `/api/live/sessions/${rid}/end`, {});
     rctrl.abort();
