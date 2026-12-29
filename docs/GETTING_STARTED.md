@@ -88,8 +88,8 @@ Cards come in a few kinds:
 
 Overdue work is served first. After three days or more away, or after days off, a large pile of
 reviews is spread over the coming days by itself: each day's share holds the cards that have waited
-longest, and new cards wait until the pile is done. You can choose how fast. This starts when the
-app can reach your computer, not on a phone that studies its downloaded courses alone.
+longest, and new cards wait until the pile is done. You can choose how fast. A phone away from your
+computer starts this only if all your courses are downloaded on it, finished ones too.
 
 You can also enter days off, such as a holiday. Reviews wait on those days, and topics are planned
 around them, unless they cover every study day a course has left before its deadline.
