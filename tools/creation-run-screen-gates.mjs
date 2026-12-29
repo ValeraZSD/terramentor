@@ -710,7 +710,7 @@ if (!HEAD) {
     await show({ tree: course(2) });
     const before = note();
     await show({ tree: course(2) }, { lesson: true });
-    check('the note says that studying can start once it can', !!before && !!note() && note() !== before, `${before} / ${note()}`);
+    check('the note says that studying can start once it can', !!before && !/start/.test(before) && /^[^|]*start[^|]*$/.test(note()), `${before} / ${note()}`);
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
