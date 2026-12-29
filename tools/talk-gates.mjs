@@ -384,6 +384,9 @@ try {
         ok('the learner speaking or typing first keeps it open', !more.ended && !wrote.ended, [more.ended, wrote.ended]);
         ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
         ok('...and an answer begun there is not played', late.s.state().why === 'limit' && late.events.filter(e => e.type === 'audio').length === goodbyes, [late.s.state().why, goodbyes]);
+        dear.f.emit({ type: 'tool', id: 'late', name: 'end_talk', args: {} }); dear.s.resume();
+        dear.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
+        ok('...and a second ask to end it, come while paused, does not lift the next limit', dear.s.state().why === 'limit', dear.s.state());
         for (const x of [more, wrote, dear, typedOn, late]) x.s.end('learner');
         mock.timers.reset();
     }

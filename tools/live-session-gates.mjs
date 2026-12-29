@@ -764,6 +764,7 @@ section('5d. the spending limit');
     s.resume();
     ok('Resume allows as much again', s.state().state === 'live' && Math.abs(s.state().limitUsd - 2.1) < 1e-4, s.state().limitUsd);
     s.pause();
+    f.emit({ type: 'tool', id: 'late', name: 'end_session', args: {} }); // Late: it may not lift the limit below.
     s.resume();
     ok('a pause of the learner\'s own allows nothing more', Math.abs(s.state().limitUsd - 2.1) < 1e-4);
     spend(1.05);

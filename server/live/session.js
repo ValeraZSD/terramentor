@@ -60,7 +60,7 @@ const VOICE_BYTES_PER_MS = 48;
 /** From the last of a goodbye sent to the last of it heard: the way to the page and its buffer. */
 const HEARD_LAG_MS = 600;
 /** How long an end asked for with nothing said waits for the goodbye that may follow. */
-const GOODBYE_WAIT_MS = 1500;
+const GOODBYE_WAIT_MS = 3000;
 /** Words written down this soon after the end was asked for are the ones it answers. */
 const LATE_WORDS_MS = 1500;
 /** What the teacher is told of one asked for past the limit while the session closes. */
@@ -380,6 +380,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             answer({ shown: describeMark(mark, { on: surface ? 'window' : 'copy', element: drawn.element, guessed }), id: mark.id }, m.kind === 'sketch' ? 'WHEN_IDLE' : 'SILENT');
         };
         if (call.kind === 'end') {
+            // One come late, while paused, would outlive the pause and keep the limit from pausing again.
+            if (state !== 'live') return answer({ error: 'the session is paused, so it was not ended' }, 'SILENT');
             closing?.stop();
             closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), seen: closing?.seen ?? 0, stop: () => { } };
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
