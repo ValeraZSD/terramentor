@@ -15,15 +15,15 @@
 // bracket (`sphere ({r: 1})`), and so does a brief's prose ("a blue sphere (the
 // Earth)"), so CODE_SHAPE is what tells the two apart. Mirrors
 // src/components/visuals/scene3dSpec.ts; tools/scene3d-gates.mjs holds them equal.
-const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
+const KIT_CALL = /\b(sphere|box|cylinder|cone|torus|solid|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\s*\(/g;
 // A declaration, or a line that is one call statement (`label(b, 'Ball');`,
 // or the `});` that closes one). Prose ends a line with `);` too ("a plane (the
 // cut face);") but does not open that line with the call. Space within the line
 // only: `^\s*` would run on over every blank line after each line start. A
 // statement may end in a line comment, or (JavaScript needs no semicolons) be a
 // toolkit call alone on its line, written as code: no space before its bracket.
-const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*(?:\/\/.*)?\r?$|^[ \t]*(?:sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\(.*\)[ \t]*(?:\/\/.*)?\r?$/m;
-const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|rod|arrow|line|tube|ring|plane)\s*\(/g;
+const CODE_SHAPE = /\b(const|let|var)\s+[\w$]+\s*=|^[ \t]*(?:[\w$.]+[ \t]*\(.*|[}\])]+)\);[ \t]*(?:\/\/.*)?\r?$|^[ \t]*(?:sphere|box|cylinder|cone|torus|solid|rod|arrow|line|tube|ring|plane|group|pivot|label|views|onFrame|caption|title)\(.*\)[ \t]*(?:\/\/.*)?\r?$/m;
+const SHAPE_CALL = /\b(sphere|box|cylinder|cone|torus|solid|rod|arrow|line|tube|ring|plane)\s*\(/g;
 const callOf = (name) => new RegExp(`\\b${name}\\s*\\(`);
 
 /** Drawn toolkit code (two or more of its calls, written as code), not a brief. */
