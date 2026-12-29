@@ -368,7 +368,7 @@ try {
             if (dear) t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
             return t;
         };
-        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), soon = await goodbye(), brief = await goodbye(), hushed = await goodbye(), dear = await goodbye(true), dearSoon = await goodbye(true), typedOn = await goodbye(true);
+        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), soon = await goodbye(), brief = await goodbye(), hushed = await goodbye(), dear = await goodbye(true), dearSoon = await goodbye(true), typedOn = await goodbye(true), unwritten = await goodbye(true);
         const told = t.f.answers.at(-1);
         hushed.s.hush();
         await pass(1200);
@@ -379,6 +379,11 @@ try {
         speaks(brief.f, 'Yes?'); brief.f.emit({ type: 'turn' });
         const played = dearSoon.events.filter(e => e.type === 'audio').length;
         speaks(dearSoon.f, 'Yes?');
+        // Heard, but none of it was written down before the tutor answered.
+        const voice = Buffer.alloc(3200); for (let i = 0; i < 3200; i += 2) voice.writeInt16LE(i % 4 ? 6000 : -6000, i);
+        unwritten.s.audio(voice, unwritten.s.state().epoch);
+        const wordless = unwritten.events.filter(e => e.type === 'audio').length;
+        speaks(unwritten.f, 'Yes?');
         ok('asked to end the talk, it is told the talk closes by itself, and the talk stays open while its goodbye is heard',
             told.id === 'bye' && !told.response.error && told.scheduling === 'SILENT' && !t.ended, told);
         heard(more.f, 'Wait, one more thing.');
@@ -393,7 +398,8 @@ try {
         ok('...and so do words begun right after the goodbye, or one word the tutor answers', !soon.ended && !brief.ended, [soon.ended, brief.ended]);
         ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
         ok('...and an answer begun there is not played', dearSoon.s.state().why === 'limit' && leaked === 0, [dearSoon.s.state().why, leaked]);
-        for (const x of [more, wrote, soon, brief, hushed, dear, dearSoon, typedOn]) x.s.end('learner');
+        ok('...also when their words were never written down', unwritten.s.state().why === 'limit' && unwritten.events.filter(e => e.type === 'audio').length === wordless, unwritten.s.state().why);
+        for (const x of [unwritten, more, wrote, soon, brief, hushed, dear, dearSoon, typedOn]) x.s.end('learner');
         mock.timers.reset();
     }
     {

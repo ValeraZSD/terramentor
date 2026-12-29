@@ -324,7 +324,7 @@ export function createTalkSession({
     /** What it says next is written on behind the words before it. */
     let joins = false;
     /** The tutor asked to end the talk: since when, and since when nothing is left to hear.
-     *  `over`: the turn it was said in has ended. @type {{ at: number, quiet: number, heard: number, over: boolean, timer: ReturnType<typeof setTimeout> } | null} */
+     *  `over`: the turn it was said in has ended, at `overAt`. @type {{ at: number, quiet: number, heard: number, over: boolean, overAt: number, timer: ReturnType<typeof setTimeout> } | null} */
     let leaving = null;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
@@ -743,7 +743,7 @@ export function createTalkSession({
         const call = other ? { kind: /** @type {const} */ ('find'), query: reach?.asks(name, args) ?? '' } : readTalkCall(name, args);
         if ('kind' in call && call.kind === 'end') {
             stay();
-            leaving = { at: now(), quiet: Infinity, heard: -Infinity, over: false, timer: later(leave, 200) };
+            leaving = { at: now(), quiet: Infinity, heard: -Infinity, over: false, overAt: Infinity, timer: later(leave, 200) };
             return engine.answer(callId, name, { result: 'The talk closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it goes on: answer them, and call this again if they only said goodbye.' }, 'SILENT');
         }
         if ('error' in call && name === 'show_source') return refuse(call.error, 'SILENT');
@@ -960,8 +960,9 @@ export function createTalkSession({
             case 'audio':
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
-                // Another answer after the goodbye, to words heard since: they had more to say.
-                if (!speaking && leaving?.over && leaving.heard >= leaving.at) {
+                // Another answer after the goodbye, to words heard since, or a voice whose words are not
+                // written down yet: they had more to say.
+                if (!speaking && leaving?.over && (leaving.heard >= leaving.at || lastLoud >= leaving.overAt)) {
                     stay();
                     // Past the limit none of that answer is played.
                     if (usage.usd >= limit) return pause('limit');
@@ -1023,7 +1024,7 @@ export function createTalkSession({
             case 'turn':
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
-                if (leaving && speaking) leaving.over = true;
+                if (leaving && speaking) { leaving.over = true; leaving.overAt = now(); }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
                 if (!speaking && !written && isHalf()) { openAgain(); return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {

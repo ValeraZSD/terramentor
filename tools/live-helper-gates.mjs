@@ -85,8 +85,8 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 /** Waits until `fn()` is truthy, at most `ms`; returns its last value. */
 async function until(fn, ms = 3000, step = 25) {
     const end = Date.now() + ms;
-    let v = fn();
-    while (!v && Date.now() < end) { await wait(step); v = fn(); }
+    let v = await fn();
+    while (!v && Date.now() < end) { await wait(step); v = await fn(); }
     return v;
 }
 

@@ -86,7 +86,7 @@ const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
  * }} Engine
  * @typedef {(e: Record<string, unknown>) => void} PageWriter
  * @typedef {{
- *   mark: (mark: Record<string, any>, n: number) => Promise<{ shown: boolean, element?: { role: string, name: string } | null, why?: string }>,
+ *   mark: (mark: Record<string, any>, n: number) => Promise<{ shown: boolean, element?: { role: string, name: string } | null, box?: import('./tools.js').Box | null, why?: string }>,
  *   clear: (id: string | null) => void,
  *   state: (s: Record<string, any>) => void,
  *   caption: (text: string) => void,
@@ -208,6 +208,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
 
     /** @type {Buffer | null} */
     let lastSent = null;
+    /** The newest whole window sent, `sentNum`'s: `lastSent` may be a close-up. @type {Buffer | null} */
+    let sentWindow = null;
     /** The number of the newest picture, and of the newest the teacher was sent (a close-up has none). */
     let lastFrameNum = 0;
     let sentNum = 0;
@@ -218,7 +220,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         stopFrameTimer();
         lastFrameSent = now();
         lastSent = jpeg;
-        if (jpeg === lastFrame) sentNum = lastFrameNum;
+        if (jpeg === lastFrame) { sentNum = lastFrameNum; sentWindow = jpeg; }
         engine.frame(jpeg);
     };
     /** The newest frame goes once the gap has passed, unless it already went. */
@@ -335,9 +337,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         const refuse = (/** @type {string} */ why) => answer({ error: why }, 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
         /** Draws a mark where the learner sees it and tells the teacher what landed. `picture`, `on`: the one its place is on, and its number. */
-        const drawMark = async (/** @type {import('./tools.js').Mark} */ m, { on = sentNum, picture = lastSent, guessed = false, found = false } = {}) => {
+        const drawMark = async (/** @type {import('./tools.js').Mark} */ m, { on = sentNum, picture = sentWindow, guessed = false, found = false } = {}) => {
             const mark = { ...m, id: `m${++markCount}` };
-            /** @type {{ shown: boolean, element?: { role: string, name: string } | null, why?: string }} */
+            /** @type {{ shown: boolean, element?: { role: string, name: string } | null, box?: import('./tools.js').Box | null, why?: string }} */
             let drawn = { shown: true };
             if (surface) {
                 // `exact`: its place is known, so the helper takes only a control that fits it closely.
@@ -348,7 +350,10 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
                 send({ type: 'mark', mark });
             }
-            record({ kind: 'mark', mark, jpeg: picture });
+            // The helper may have moved it onto the control it found: kept where it was seen.
+            const b = drawn.box;
+            const seen = !b ? mark : m.kind === 'ring' ? { ...mark, box: b } : m.kind === 'point' ? { ...mark, at: { x: Math.round((b.left + b.right) / 2), y: Math.round((b.top + b.bottom) / 2) } } : mark;
+            record({ kind: 'mark', mark: seen, jpeg: picture });
             help.marks++;
             // A mark goes with words already being said; a sketch took its time, so the teacher may speak of it now.
             answer({ shown: describeMark(mark, { on: surface ? 'window' : 'copy', element: drawn.element, guessed }), id: mark.id }, m.kind === 'sketch' ? 'WHEN_IDLE' : 'SILENT');
@@ -364,7 +369,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (call.kind === 'mark') {
             /** @type {import('./tools.js').Mark | null} */
             let placed = null;
-            let guessed = false, on = sentNum, picture = lastSent;
+            let guessed = false, on = sentNum, picture = sentWindow;
             if (call.find.length && finder) {
                 if (lastFrame) {
                     const seen = lastFrame, things = call.find;

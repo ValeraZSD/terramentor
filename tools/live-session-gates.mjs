@@ -776,6 +776,11 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
     r = await use('a10', 'ring', { what: 'hat' });
     ok('...and with no place of its own, nothing is drawn', marks().length === 8 && /not shown/.test(r), r);
 
+    f.emit({ type: 'link', up: true });
+    await use('a8b', 'look_closer', { box: { top: 0, left: 0, bottom: 500, right: 500 } });
+    await use('a8c', 'ring', { box: { top: 1, left: 1, bottom: 50, right: 50 } });
+    ok('after a close-up, a mark is kept on the whole window its place is on', f.frames.some(b => String(b) === 'crop') && String(kept.filter(e => e.kind === 'mark').at(-1).jpeg) === 'window-1', JSON.stringify([f.frames?.map(String), String(kept.filter(e => e.kind === 'mark').at(-1).jpeg)]));
+
     const before = s.state().usd;
     g.next = async () => { throw Object.assign(new Error('unreadable'), { usage: { promptTokenCount: 1300, candidatesTokenCount: 100 } }); };
     await use('a11', 'ring', { what: 'hat' });
@@ -965,7 +970,7 @@ section('5c. the teacher ends the session itself');
 section('5d. the spending limit');
 {
     const f = fakeEngine();
-    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), limitUsd: 1 });
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), limitUsd: 1, now: () => 1_000_000 });
     await s.start();
     s.attach(() => { });
     // Voice in at USD 3 a million tokens.
@@ -1032,6 +1037,23 @@ section('5d. the spending limit');
     ok('picking another window at the limit stays paused there', s.state().state === 'paused' && s.state().why === 'limit' && s.state().limitUsd === 1 && s.state().window?.app === 'b', JSON.stringify(s.state()));
     s.resume();
     ok('...until Resume', s.state().state === 'live' && s.state().limitUsd > 2);
+    s.end('learner');
+}
+
+{
+    // The helper moves a mark onto the control it finds: the record keeps it where it was seen.
+    const f = fakeEngine();
+    const kept = [];
+    const box = { left: 700, top: 100, right: 800, bottom: 140 };
+    const surface = { mark: async () => ({ shown: true, element: { role: 'button', name: 'Export' }, box }), clear() { }, state() { }, caption() { } };
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), onRecord: (e) => kept.push(e), surface, window: { app: 'a', title: 'a' } });
+    await s.start();
+    s.attach(() => { });
+    f.emit({ type: 'tool', id: 'r', name: 'ring', args: { box: { top: 90, left: 650, bottom: 150, right: 760 } } });
+    f.emit({ type: 'tool', id: 'p', name: 'point', args: { at: { x: 690, y: 100 } } });
+    await settle();
+    const [ring, point] = kept.filter(e => e.kind === 'mark').map(e => e.mark);
+    ok('the record keeps a mark where the helper drew it', JSON.stringify(ring?.box) === JSON.stringify(box) && point?.at?.x === 750 && point.at.y === 120, JSON.stringify([ring, point]));
     s.end('learner');
 }
 
