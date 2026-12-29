@@ -431,8 +431,10 @@ export function createTalkSession({
     /** Ends the talk the tutor asked to end, once its goodbye has been said and heard. */
     function leave() {
         if (!leaving || state !== 'live') return;
-        const saying = speaking || held || tail || wait || goingOn || voiceOn || heardMs() < sentMs;
-        if (saying) { leaving.quiet = Infinity; leaving.said = true; }
+        const ours = speaking || held || tail || wait || goingOn || heardMs() < sentMs;
+        const saying = ours || voiceOn;
+        if (ours) leaving.said = true;
+        if (saying) leaving.quiet = Infinity;
         else if (leaving.quiet === Infinity) leaving.quiet = now();
         // Called before a word of the goodbye: it is waited for.
         if (!saying && now() - leaving.quiet >= LEAVE_LAG_MS && now() - leaving.at >= (leaving.said ? LATE_WORDS_MS : GOODBYE_WAIT_MS) && now() - Math.max(leaving.heard, leaving.voice) >= LATE_WORDS_MS) return end('tutor');

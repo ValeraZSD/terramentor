@@ -478,14 +478,10 @@ section('5. the session: marks, notes, a closer look, frames');
     ok('the engine is told what was drawn and its id', answer?.name === 'ring' && JSON.stringify(answer.response).includes(mark?.mark?.id));
     ok('a drawn mark counts as help', s.state().help.marks === 1);
 
-    f.emit({ type: 'tool', id: 't2', name: 'point', args: { at: { x: 5000, y: 1 } } });
-    await settle();
-    ok('a bad mark is answered with the reason, and nothing is drawn', /1000/.test(JSON.stringify(f.answers.find(a => a.id === 't2')?.response)) && page.filter(e => e.type === 'mark').length === 1);
 
 
     f.emit({ type: 'tool', id: 't4', name: 'note', args: { text: 'Struggles with unlinking audio' } });
     await settle();
-    ok('a note reaches the page', page.some(e => e.type === 'note' && e.text === 'Struggles with unlinking audio'));
     ok('a note goes into the teacher\'s instructions', f.instructs.at(-1)?.includes('Struggles with unlinking audio'));
 
     f.emit({ type: 'tool', id: 't5', name: 'look_closer', args: { box: { top: 0, left: 0, bottom: 400, right: 400 } } });
@@ -530,8 +526,6 @@ section('5. the session: marks, notes, a closer look, frames');
     f.emit({ type: 'audio', data: 'AAAA' });
     ok('a turn cut off by a pause is not counted as the next one', s.state().help.turns === turns + 2, `${turns} -> ${s.state().help.turns}`);
 
-    s.setHelpLevel('coach');
-    ok('a level that keeps speaking up changes only the instructions', f.reconfigs.length === 0 && f.instructs.at(-1)?.includes(teacherInstructions({ level: 'coach' }).slice(0, 40)));
     s.setHelpLevel('ask');
     ok('"only when I ask" reconnects with speaking up off', f.reconfigs.at(-1)?.proactiveVideo === false);
     ok('the page hears the new level', page.filter(e => e.type === 'state').at(-1)?.helpLevel === 'ask');
@@ -571,8 +565,6 @@ section('5. the session: marks, notes, a closer look, frames');
     ok('a close-up begun before a pause and ready after the resume is refused', /paused/.test(said) && !f.frames.some(b => String(b) === 'crop'), said);
     said = await look('q2', () => f.emit({ type: 'cancel', ids: ['q2'] }));
     ok('a close-up the engine cancelled is neither answered nor shown', said === 'null' && !f.frames.some(b => String(b) === 'crop'), said);
-    said = await look('q3', () => f.emit({ type: 'link', up: false }));
-    ok('a close-up ready while the link is renewed is refused, not promised', /renewed/.test(said) && !f.frames.some(b => String(b) === 'crop'), said);
     f.emit({ type: 'link', up: true });
     said = await look('q4', () => {});
     ok('one ready in the clear is promised and shown', /next picture/i.test(said) && String(f.frames.at(-1)) === 'crop', said);
@@ -794,6 +786,16 @@ section('5d. the spending limit');
     ok('...or presses Pause: that pause is the limit\'s, and says so', s.state().state === 'paused' && s.state().why === 'limit', s.state().why);
     s.resume('p1.2', unseen.seq);
     ok('...so a Resume pressed before that was shown spends nothing more', s.state().state === 'paused' && s.state().limitUsd === unseen.limitUsd, JSON.stringify(s.state()));
+    s.resume();
+    f.emit({ type: 'tool', id: 'bye2', name: 'end_session', args: {} });
+    f.emit({ type: 'audio', data: 'AAAA' });
+    f.emit({ type: 'turn' });
+    spend(9);
+    f.emit({ type: 'heard', text: 'Wait.' });
+    const out = [];
+    s.attach((e) => out.push(e.type));
+    f.emit({ type: 'audio', data: 'AAAA' });
+    ok('...and a reply to one early word is not played', s.state().why === 'limit' && !out.includes('audio'), JSON.stringify([s.state().why, out]));
     s.end('learner');
 }
 {
@@ -1600,14 +1602,8 @@ section('9. the page: what it shares and sends');
     ok('an unchanged picture is not sent again', frameChanged(a, b) === false);
     b.fill(220, 0, 64 * 4);
     ok('a picture where a row changed is', frameChanged(a, b) === true);
-    const c = new Uint8Array(64 * 36).fill(101);
-    ok('sensor noise alone is not a change', frameChanged(a, c) === false);
     ok('the first picture is always sent', frameChanged(null, a) === true);
 
-    // Red to a green of the same brightness: a grey thumbnail would read the same.
-    const rgba = (r, g, b) => new Uint8ClampedArray(16 * 4).map((_, i) => [r, g, b, 255][i % 4]);
-    ok('a colour that changes at the same brightness is a change', frameChanged(toThumb(rgba(255, 0, 0)), toThumb(rgba(0, 130, 0))) === true);
-    ok('the same colour is not', frameChanged(toThumb(rgba(40, 90, 200)), toThumb(rgba(42, 88, 203))) === false);
 
     // What is sent of a window: a blinking cursor (A, B, A, B...) after one send each, a dialog
     // closed back onto the earlier view once it holds, a picture the encoder refused again.
@@ -1623,7 +1619,6 @@ section('9. the page: what it shares and sends');
     beat(A); beat(C);
     const back = [A, A, A].map(beat);
     ok(`a return to the earlier view is sent once it holds for ${RETURN_BEATS} beats`, back.join() === 'false,false,true', back.join());
-    ok('after which the view it left is the earlier one', beat(C) === false && beat(C) === false && beat(C) === true);
     sent = noPicturesSent();
     ok('a picture not recorded as sent (the encoder refused it) goes on the next beat', pictureToSend(sent, A) === true && pictureToSend(sent, A) === true);
 

@@ -368,13 +368,16 @@ try {
             if (dear) t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
             return t;
         };
-        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), dear = await goodbye(true), typedOn = await goodbye(true), late = await goodbye(true);
+        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), dear = await goodbye(true), typedOn = await goodbye(true), late = await goodbye(true), unwritten = await goodbye(true);
         const told = t.f.answers.at(-1);
         await pass(1700);
         // The tutor answers over its own goodbye, before their words are written down.
         const goodbyes = late.events.filter(e => e.type === 'audio').length;
         late.f.emit({ type: 'voice', on: true });
         speaks(late.f, 'Yes?');
+        // Heard, but none of it was written down before the tutor answered.
+        const voice = Buffer.alloc(3200); for (let i = 0; i < 3200; i += 2) voice.writeInt16LE(i % 4 ? 6000 : -6000, i);
+        unwritten.s.audio(voice, unwritten.s.state().epoch); speaks(unwritten.f, 'Yes?');
         ok('asked to end the talk, it is told so, and the talk stays open while its goodbye is heard', told.id === 'bye' && !told.response.error && !t.ended, told);
         for (const x of [more, dear, late]) heard(x.f, 'Wait, one more thing.');
         wrote.s.say('One more question');
@@ -383,11 +386,11 @@ try {
         ok('...and ends once it has been, by the tutor, also when it went past the limit', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
         ok('the learner speaking or typing first keeps it open', !more.ended && !wrote.ended, [more.ended, wrote.ended]);
         ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
-        ok('...and an answer begun there is not played', late.s.state().why === 'limit' && late.events.filter(e => e.type === 'audio').length === goodbyes, [late.s.state().why, goodbyes]);
+        ok('...and an answer begun there is not played, also when their words were never written down', [late, unwritten].every(x => x.s.state().why === 'limit' && x.events.filter(e => e.type === 'audio').length === goodbyes), [late.s.state().why, unwritten.s.state().why, goodbyes]);
         dear.f.emit({ type: 'tool', id: 'late', name: 'end_talk', args: {} }); dear.s.resume();
         dear.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
         ok('...and a second ask to end it, come while paused, does not lift the next limit', dear.s.state().why === 'limit', dear.s.state());
-        for (const x of [more, wrote, dear, typedOn, late]) x.s.end('learner');
+        for (const x of [more, wrote, dear, typedOn, late, unwritten]) x.s.end('learner');
         mock.timers.reset();
     }
     {
