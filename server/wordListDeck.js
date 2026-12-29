@@ -804,7 +804,9 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
             pauseWordList(projectId);
             return { cancelled: true, ...result };
         }
-        // A model that failed for good leaves the rest pending for the next start.
+        // A model that failed for good leaves the rest pending for the next start;
+        // the cards already written are read without it.
+        void recording.then(() => speakDeck(projectId, pending.wordLanguage, { signal }));
         throw err;
     } finally {
         // A stop ends it at once; it never throws.
@@ -812,6 +814,11 @@ export async function runWordListWork(projectId, { emit = () => {}, signal } = {
     }
     // After the recordings: the server's voice reads only what has none.
     await speakDeck(projectId, pending.wordLanguage, { signal });
+    // Cancelled while it read: what is still owed waits for a Continue, as above.
+    if (signal?.aborted) {
+        pauseWordList(projectId);
+        return { cancelled: true, ...result };
+    }
     // Not one chosen word passed: an empty deck is nothing to keep.
     if (pending.chosen && !result.cards && !hasWork(readPending(projectId)) && liveProject().get(projectId)) {
         if (dropEmptyDeck(projectId, pending, 'none')) throw nothingMade('Nothing came back that could be used, so no deck was made.');
