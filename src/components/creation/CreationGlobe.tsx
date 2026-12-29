@@ -20,12 +20,12 @@ import { DEFAULT_THEME_TINT, useStore } from '../../store';
 import { namesOf } from './globe/globeNames';
 import type { AtlasArrivals, AtlasRegion } from '../../types';
 import { atlasSurfaces } from '../../utils/themeSurfaces';
-import { accentHue, courseHues } from '../atlas/atlasColors';
+import { accentHue } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle, type StagePart, type StagePins } from '../atlas/GlobeMap';
 import { prepareLand } from '../atlas/landBuild';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
 import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
-import { createLights, landedAt, type Named, type Place, placeAt } from './globe/globeLights';
+import { createLights, landedAt, type Named, type Place, placeAt, planetHues } from './globe/globeLights';
 import { type SceneFrame, type SceneMemory, sceneAt } from './sceneState';
 
 /** The planet comes in in this long. */
@@ -392,7 +392,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, color, look
     // ---- colours
     // The learner's other courses keep their colours, but quietly: what is being made stands out from them.
     // It is counted among them from the start, before it has land, so that no course changes its colour when it comes.
-    const stored = useMemo(() => courseHues([...(regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color }))), ...(projectId === null ? [] : [{ id: projectId, color }])]), [regions, projectId, color]);
+    const stored = useMemo(() => planetHues(regions ?? NONE, projectId, color), [regions, projectId, color]);
     const hues = useMemo(() => new Map([...stored].map(([id, hue]) => [id, { ...hue, s: Math.min(1, hue.s * (id === projectId ? OWN_SAT : QUIET_SAT)[env?.dark ? 0 : 1]) }])), [stored, projectId, env?.dark]);
     // The lights have the colour of its land, whatever land one of them stands on, without what pale land is
     // strengthened by: at a light's own depth that made a grey course's lights a vivid blue.

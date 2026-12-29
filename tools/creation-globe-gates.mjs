@@ -39,6 +39,8 @@ const G = await import(`data:text/javascript;base64,${Buffer.from(built.outputFi
     const wholeRun = [true, false].map(dark => litAt(dark, 60, 'complete', () => true)).join(), stopped = litAt(true, 60, 'cancelled', n => n !== 4), midway = litAt(true, 2.6, null, () => true), one = litAt(true, 60, 'complete', () => true, true);
     if (page) globalThis.document = page; else delete globalThis.document;
     check('every part of a finished course is lit; a section and a phase once all of theirs is, also in a stopped run', wholeRun === '11|11|p0,p0s0,p0s1,p1,p1s0,11|11|p0,p0s0,p0s1,p1,p1s0' && stopped === '8|11|p0s0,p1,p1s0' && midway === '3|11|p0s0' && one === '6|6|', JSON.stringify([wholeRun, stopped, midway, one]));
+    const map = [{ projects: [{ id: 7, color: '#2563eb' }, { id: 3, color: '#d97706' }] }], hue = (own, color, on = map) => G.planetHues(on, own, color).get(7)?.h;
+    check('a colour the course gets after the map was read is the one its land and lights take, and without one the map\'s stays', hue(7, '#16a34a') === hue(7, '#16a34a', [{ projects: [{ id: 7, color: '#16a34a' }, map[0].projects[1]] }]) && hue(7, '#16a34a') !== hue(7, '#2563eb') && hue(7, null) === hue(null, null));
     const lum = (c) => c.map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
     const tones = [0, 0.12, 0.35, 0.6, 0.75].flatMap(h => [0.55, 1].map(s => G.lightTones({ h, s }, false)));
     check('on a light page nothing of a light is near black, and its ring stands off the palest land three to one', tones.every(t => Object.values(t).every(c => lum(c) > 0.13) && (G.GLOBE_PALEST.light + 0.05) / (lum(t.line) + 0.05) >= 3), JSON.stringify(tones[0]));

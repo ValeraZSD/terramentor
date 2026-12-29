@@ -17,11 +17,18 @@
  * Pure drawing: no React, no clock of its own, no request. Everything is a function
  * of the moment it is given, so a frame drawn again is the same frame.
  */
-import { type CourseHue, fillAtLuminance } from '../../atlas/atlasColors';
+import { type CourseHue, courseHues, fillAtLuminance } from '../../atlas/atlasColors';
 import type { GlobeView } from '../../atlas/GlobeMap';
 import { slerp } from '../../atlas/globeFlight';
 import { angleBetween, type Vec3 } from '../../atlas/globeProjection';
 import type { SceneMoment, ScenePhase, SceneTopic } from '../sceneState';
+
+/** The colours on the planet: every course on the map, and the one being made from the start, before it has land.
+ *  Its own `color` goes before the map's: a look that comes late is newer than the map. */
+export function planetHues(regions: readonly { projects: { id: number; color: string | null }[] }[], own: number | null, color: string | null): Map<number, CourseHue> {
+    const mine = own === null ? [] : [{ id: own, color }], there = regions.flatMap(r => r.projects);
+    return courseHues(color ? [...mine, ...there] : [...there, ...mine]);
+}
 
 /** How long a spark is in the air, in seconds. */
 export const FLIGHT_S = 0.85;
