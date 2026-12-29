@@ -95,10 +95,12 @@ export default function NumericInput({ question, value, onChange, disabled, resu
                         'w-full h-11 text-base tabular-nums', rtl && 'text-end',
                         // Room for the unit, so a long answer scrolls under it
                         // rather than running through it.
-                        !unit ? 'ps-3.5 pe-3.5' : rtl ? 'ps-20 pe-3.5' : 'ps-3.5 pe-20',
+                        unit && !rtl ? 'ps-3.5 pe-20' : 'ps-3.5 pe-3.5',
                         // Settled: the field stops inviting a caret, but stays read.
                         result && 'cursor-default',
                     )}
+                    // The unit is on the other side there. Not a class: no other box needs it, and each one adds to the first load.
+                    style={unit && rtl ? { paddingInlineStart: '5rem' } : undefined}
                 />
                 {unit && (
                     <span
