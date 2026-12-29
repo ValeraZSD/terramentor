@@ -138,6 +138,8 @@ process.env.AI_BASE_URL = `${modelAt}/v1`;
 process.env.AI_MODEL = 'stand-in';
 process.env.AI_API_KEY = 'sk-stand-in';
 const carried = () => sent.filter((r) => r.method !== 'GET' && r.method !== 'HEAD');
+/** Whether the lesson writer asked for this topic's plan (its plan names the course's other topics too). */
+const planned = (title) => carried().some((r) => r.body.includes(`Topic to teach: ${title}`));
 
 const REFUSAL = 'Say yes first.';
 const hook = join(scratch, 'hook.mjs');
@@ -345,10 +347,11 @@ console.log('\n--- 4. allowed, then taken back ---');
     globalThis.__allowed = true;
     ok('the search model answers the moment the yes is there', (await embeddings.probeEmbedding()).ok === true);
     // Asked for in section 3 and never written: the yes alone starts its writer.
-    const before = carried().length;
+    const early = planned('Spring tides');
     await permission.permissionGiven();
-    for (let i = 0; i < 150 && carried().length === before; i++) await pause(20);
-    ok('...and the topic opened before it is written, with nothing pressed again', carried().slice(before).some((r) => r.body.includes('Spring tides')));
+    // The search model's requests may go first: it is the writer's that is waited for.
+    for (let i = 0; i < 500 && !planned('Spring tides'); i++) await pause(20);
+    ok('...and the topic opened before it is written, with nothing pressed again', !early && planned('Spring tides'), String(early));
     for (let i = 0; i < 150 && embeddingOf(waiting) !== 'indexed'; i++) await pause(20);
     ok('...and the document that waited is indexed', embeddingOf(waiting) === 'indexed', String(embeddingOf(waiting)));
     const silent = [];
@@ -387,7 +390,7 @@ console.log('\n--- 4. allowed, then taken back ---');
     for (let last = -1; last !== carried().length;) { last = carried().length; await pause(250); }
     feedGen.requestNode(another);
     await pause(300);
-    ok('taken back: a topic opened starts no writer again', !carried().some((r) => r.body.includes('Neap tides') && r.body.includes('lesson plan')) && feedGen.lessonWriteState(another)?.modelPermission === true, JSON.stringify(feedGen.lessonWriteState(another)));
+    ok('taken back: a topic opened starts no writer again', !planned('Neap tides') && feedGen.lessonWriteState(another)?.modelPermission === true, JSON.stringify(feedGen.lessonWriteState(another)));
     const leaks = [];
     for (const [name, open] of doors) if ((await through(open)).sent) leaks.push(name);
     ok('taken back: every door is shut again at once', leaks.length === 0, leaks.join(', '));
