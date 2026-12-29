@@ -78,7 +78,8 @@ export function bareWord(text, language) {
 /**
  * A card's stored media after its front was edited. A recording the archive gave
  * for the old word goes, and stays where the word is still the same ("huis"
- * for "het huis"). A deck's own clips carry no credit and are left alone.
+ * for "het huis") or the front was emptied, which makes the sound the question.
+ * A deck's own clips carry no credit and are left alone.
  * @param {string} raw the `media` column @param {unknown} was @param {unknown} now @param {string} language
  * @returns {string | null}
  */
@@ -86,10 +87,15 @@ export function mediaAfterEdit(raw, was, now, language) {
     let media;
     try { media = JSON.parse(raw); } catch { return raw; }
     if (!Array.isArray(media?.front)) return raw;
+    const blank = !String(now ?? '').trim();
     const word = bareWord(now, language);
     const front = media.front.flatMap((/** @type {any} */ m) => {
-        if (m?.kind !== 'audio' || !m.credit || !m.say || m.at !== was) return [m];
-        return word && word.toLocaleLowerCase() === m.say.toLocaleLowerCase() ? [{ ...m, at: now }] : [];
+        if (m?.kind !== 'audio' || !m.credit || m.at !== was) return [m];
+        // Anki brings a recording back without its word: the old front has it.
+        const said = m.say ?? bareWord(was, language);
+        if (!said) return [m];
+        if (blank) return [{ ...m, at: '' }];
+        return word?.toLocaleLowerCase() === said.toLocaleLowerCase() ? [{ ...m, at: now }] : [];
     });
     return front.length || media.back?.length ? JSON.stringify({ ...media, front }) : null;
 }
