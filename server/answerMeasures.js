@@ -8,7 +8,7 @@
 // verdict: the graders do that (server/answerFormats.js).
 
 import { parseNumber, readPieces } from './answerFormats.js';
-import { typedNumber } from './typedNumber.js';
+import { markedNumber } from './typedNumber.js';
 
 const text = (v) => (v == null ? '' : String(v));
 const norm = (v) => text(v).trim().toLowerCase().replace(/\s+/g, ' ');
@@ -44,8 +44,8 @@ const BY_FORMAT = {
         return { chose: r.startsWith('t') ? 'true' : r.startsWith('f') ? 'false' : null };
     },
     numeric(q, response) {
-        const given = typedNumber(text(response))?.value ?? null;
         const key = parseNumber(text(q.correct_answer));
+        const given = markedNumber(response, q.correct_answer, key);
         if (given === null || key === null) return { parsed: false };
         const error = given - key;
         return { error: round(error), relError: key === 0 ? null : round(error / Math.abs(key)) };

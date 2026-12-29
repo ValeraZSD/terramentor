@@ -5,7 +5,7 @@ import {
     formatOf, parseSequence, parseNumber, defaultTolerance, normalizeTyped, acceptedAnswers, spellingSlipOf,
     readPieces, arrangementsOf, foldPiece, formTested,
 } from '../components/answer/formats';
-import { typedNumber } from '../../server/typedNumber.js';
+import { markedNumber } from '../../server/typedNumber.js';
 import { testsToGradeBy, runnableLanguage } from '../runner/languages';
 import { runVerdict } from '../runner/verdict';
 import { loadRunner } from '../runner/load';
@@ -116,8 +116,7 @@ export function gradeLocally(
     }
     if (question.type === 'numeric') {
         const key = parseNumber(question.correct_answer);
-        // A stored key can be written in a way `parseNumber` misreads ("3×10⁸"): the same text is still right.
-        const given = answer.trim() === String(question.correct_answer).trim() ? key : typedNumber(answer)?.value ?? null;
+        const given = markedNumber(answer, question.correct_answer, key);
         if (given === null || key === null) return false;
         const stated = Number(question.tolerance);
         const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(question.correct_answer);

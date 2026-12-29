@@ -1359,7 +1359,7 @@ try {
         await press(el, '1250');
         for (const go of ['Next', 'Next', 'Next', 'Submit mastery check']) await press(el, go);
         await settle(50);
-        check('...and once it is settled the check is marked', !/Submit mastery check|Which number/.test(el.textContent) && !el.querySelector('input'), (el.textContent || '').slice(0, 200));
+        check('...and once it is settled the check is marked', /Not yet mastered/.test(el.textContent) && !/Submit mastery check|Which number/.test(el.textContent) && !el.querySelector('input'), (el.textContent || '').slice(0, 200));
     });
 
     // The mock exam asks the same way, but not about a question reported as wrong.

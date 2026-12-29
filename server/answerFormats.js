@@ -14,7 +14,7 @@
  */
 import { normalizeChoice, sanitizeExplanation, LATEX_NR_COMMANDS } from './agentic.js';
 import { sameOption } from './questionOptions.js';
-import { typedNumber } from './typedNumber.js';
+import { markedNumber } from './typedNumber.js';
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
@@ -758,11 +758,9 @@ export const ANSWER_FORMATS = {
             return out;
         },
         grade(q, answer) {
-            // A stored key can be written in a way `parseNumber` misreads ("3×10⁸"): the same text is still right.
-            const given = text(answer) === String(q.correct_answer ?? '').trim() ? parseNumber(q.correct_answer) : typedNumber(answer)?.value ?? null;
-            if (given === null) return false;
             const key = parseNumber(q.correct_answer);
-            if (key === null) return false;
+            const given = markedNumber(answer, q.correct_answer, key);
+            if (given === null || key === null) return false;
             const stated = statedTolerance(q.tolerance);
             const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(q.correct_answer);
             return Math.abs(given - key) <= numericWindow(tol);

@@ -181,9 +181,25 @@ export function typedNumber(raw) {
         const joined = first.thousands === null && under.thousands === null ? null
             : (first.thousands ?? first.value) / (under.thousands ?? under.value);
         const same = first.thousands !== null && under.thousands !== null;
+        // "1,250/2.500" is 500 to one reader and 0.0005 to the next, never the 0.5 both marks as decimals give.
+        if (same && first.mark !== under.mark) return null;
         return read(first.value / under.value, same ? null : joined, rest.slice(slash[0].length + under.length),
             // The mark in doubt: "1.5/1,250" turns on the comma.
             (first.thousands === null && under.thousands !== null ? under.mark : first.mark) || under.mark);
     }
     return read(first.value, first.thousands, rest, unsure ? '' : first.mark);
+}
+
+/**
+ * The number an answer is marked as, for both graders and the measures.
+ * A stored key can be written in a way the key's parser misreads ("3×10⁸"): the
+ * same text is still right, unless it was read as the other of its two numbers.
+ * @param {unknown} answer @param {unknown} key The stored key. @param {number | null} keyValue What its parser made of it.
+ * @returns {number | null}
+ */
+export function markedNumber(answer, key, keyValue) {
+    const read = typedNumber(answer);
+    const typed = String(answer ?? '').trim();
+    if (typed && typed === String(key ?? '').trim() && read?.other !== keyValue) return keyValue;
+    return read?.value ?? null;
 }

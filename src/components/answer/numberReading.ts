@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import type { QuizQuestion } from '../../types';
 import { useStore } from '../../store';
-import { typedNumber } from '../../../server/typedNumber.js';
+import { markedNumber, typedNumber } from '../../../server/typedNumber.js';
 import { getNumberPreference, num, subscribeNumberPreference } from '../../utils/numberFormat';
 import { gradeLocally } from '../../utils/grading';
-import { prettyUnit } from './formats';
+import { parseNumber, prettyUnit } from './formats';
 
 /**
  * What the app made of a number while it can still be changed.
@@ -129,6 +129,8 @@ export function needsSettling(question: NumberQuestion, text: string, marks: str
 export function markedReading(question: QuizQuestion, text: string, correct: boolean, marks: string): NumberReading {
     const reading = readingOf(question, text, marks);
     if (reading.state === 'plain' || gradeLocally(question, text) !== correct) return PLAIN;
+    // Marked as the stored key's own text, and not as the number read here: that is not said either.
+    if (markedNumber(text, question.correct_answer, parseNumber(question.correct_answer)) !== (typedNumber(text)?.value ?? null)) return PLAIN;
     return reading.state === 'ask' ? { state: 'read', shown: reading.options[1].shown } : reading;
 }
 
@@ -142,6 +144,7 @@ const snapshot = () => `${version} ${getNumberPreference()}`;
 /** `decimalMarks` for a course on screen; the caller renders again when a reading is settled. */
 export function useDecimalMarks(projectId?: number | null): string {
     useSyncExternalStore(subscribe, snapshot, snapshot);
-    const language = useStore(s => (projectId == null ? undefined : s.projects.find(p => p.id === projectId)?.content_language));
-    return decimalMarks(language);
+    const course = useStore(s => (projectId == null ? null : s.projects.find(p => p.id === projectId)));
+    // The course is not loaded yet: how it writes a decimal is unknown, so neither mark is taken as settled.
+    return course === undefined ? '.,' : decimalMarks(course?.content_language);
 }

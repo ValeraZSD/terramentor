@@ -336,7 +336,7 @@ const TYPED_NUMBERS = [
     ['€ 1.250,-', 1250], ['1,250.-', 1250], ['12.500,--', 12500], ['1.000.000,-', 1000000], ['1.250.-', 1.25, 1250], ['1.250,', 1.25, 1250], ['1,250', 1.25, 1250], ['1.250', 1.25, 1250], ['-1,250', -1.25, -1250], ['x = 1,250', 1.25, 1250], ['12.500 kg', 12.5, 12500], ['2 x 105', 2e5, 210], ['9.81 × 102', 981, 1000.62], ['1.5/1,250', 1.2, 0.0012],
     ['3.0 × 10^8', 3e8], ['3 · 10⁸ m/s', 3e8], ['2*10^-3', 0.002], ['6,02E23', 6.02e23], ['10^3', 1000], ['10⁻²', 0.01], ['10⁻2', 0.01], ['1,250 × 10^3', 1250, 1250000], ['1,250e3', 1250, 1250000], ['1,234,567/1,234', 1234567 / 1234],
     ['9.8 m/s^2', 9.8], ['4 kg m s-2', 4], ['50%', 50], ['50٪', 50], ['20 °C', 20], ['$5', 5], ['-€5,50', -5.5], ['٣٫٥', 3.5], ['３．５', 3.5],
-    ...['abc', '1/0', '-', 'v =', '2x = 10', 'x + 1 = 5', 'x- 1 = 4', 'x != 5', 'y = 3x', '1,250 × 105', '0.234 5/6', '3 1', '1,000,00', '2.5.5', '3 or 4', '5-3', '2 + 3', '5 × 3', '12:30', '3 5/2', '2 100/300', '3π', '2^3',
+    ...['abc', '1/0', '-', 'v =', '2x = 10', 'x + 1 = 5', 'x- 1 = 4', 'x != 5', 'y = 3x', '1,250 × 105', '0.234 5/6', '3 1', '1,000,00', '2.5.5', '3 or 4', '5-3', '2 + 3', '5 × 3', '12:30', '3 5/2', '2 100/300', '1,250/2.500', '3π', '2^3',
         'x = 1, y = 2', '>5', '19.6 ± 0.1', '1/2/3', '--5', '5'.repeat(101)].map(t => [t, null]),
 ];
 const marked = (key, typed) => [gradeLocally, gradeLocallyClient].map(g => g({ type: 'numeric', correct_answer: String(key), tolerance: 0 }, typed)).join();
@@ -348,7 +348,7 @@ for (const [typed, value, other = null] of TYPED_NUMBERS) {
         (read?.value ?? null) === value && (read?.other ?? null) === other && verdicts, JSON.stringify(read));
 }
 check('"1,25" is not an answer to 125, and a key typed as it is stored is', marked(125, '1,25') === 'false,false' && marked('3×10⁸', '3×10⁸') === 'true,true'
-    && !gradeLocally({ type: 'numeric', correct_answer: 5, tolerance: 0 }, ''));
+    && !gradeLocally({ type: 'numeric', correct_answer: 5, tolerance: 0 }, '') && marked('1.250,', '1.250,') === 'false,false' && marked('1.250,', '1250') === 'true,true');
 
 // The box: what it says, and what it asks before the answer is marked.
 // React looks for a window when it loads, so there is one first.
@@ -393,13 +393,13 @@ for (const [why, text, style, course, said] of [
 ]) check(why, saidOf(text, style, course) === said, saidOf(text, style, course));
 box.setNumberPreference(POINT);
 check('an answer marked before this reading, with another verdict, is left alone',
-    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain'
+    box.markedReading({ ...ask, correct_answer: '3.5' }, '3 1/2', false, '.').state === 'plain' && box.markedReading({ ...ask, correct_answer: '3 1/2' }, '3 1/2', true, '.').state === 'plain'
     && box.markedReading({ ...ask, correct_answer: '7' }, '3 1/2', false, '.').state === 'read');
 {
     await box.boot();
     const el = document.body.appendChild(document.createElement('div'));
     let sent = 0, changed = null;
-    const type = (value) => box.mount(el, { question: ask, value, onChange: (v) => { changed = v; }, onSubmit: () => { sent++; } });
+    const type = (value, projectId) => box.mount(el, { question: ask, projectId, value, onChange: (v) => { changed = v; }, onSubmit: () => { sent++; } });
     const enter = () => box.act(() => { el.querySelector('input').dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     const press = (label) => box.act(() => { [...el.querySelectorAll('button')].find(b => b.textContent === label).click(); });
     let off = type('1,250');
@@ -415,6 +415,8 @@ check('an answer marked before this reading, with another verdict, is left alone
     off(); off = type('3 or 4'); enter();
     check('an unreadable answer is not handed in, and the box says so',
         sent === 1 && el.querySelector('input').getAttribute('aria-invalid') === 'true' && /can't be read as one number/.test(el.textContent), el.textContent);
+    off(); off = type('1.250', 99); enter();
+    check('a point is asked about while the course, and so its decimal mark, is not known', sent === 1 && el.querySelectorAll('button').length === 2, el.textContent);
     off(); el.remove(); dom.window.close();
     Object.assign(globalThis, globalsBefore);
 }
