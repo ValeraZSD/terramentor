@@ -945,7 +945,7 @@ function pendingWidget(nodeId) {
         const spec = extractWidgetSpecs(lesson.content)[0]; // one widget per topic
         if (!spec) continue;
         const specHash = specHashOf(spec);
-        if (getCachedBuild(specHash)) continue; // already built (possibly by chat)
+        if (getCachedBuild(spec)) continue; // already built (possibly by chat)
         return { lessonId: lesson.id, spec, specHash, meta };
     }
     return null;
