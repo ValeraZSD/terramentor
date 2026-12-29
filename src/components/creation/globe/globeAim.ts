@@ -58,7 +58,7 @@ export interface Look {
 export function aimAt(m: SceneMemory, places: Map<string, Place>): Aim | null {
     const of = (id: string) => places.get(id)?.u;
     const topics = m.tree.flatMap(p => p.sections.flatMap(s => s.topics));
-    const all = () => [...m.tree.map(p => p.id), ...topics.map(t => t.id)].map(of).filter((u): u is Vec3 => !!u);
+    const all = () => [...m.tree.flatMap(p => [p.id, ...p.sections.map(s => s.id)]), ...topics.map(t => t.id)].map(of).filter((u): u is Vec3 => !!u);
     if (m.end !== null) {
         const every = all();
         return every.length ? { key: `${m.end}|${every.length}`, places: every, main: null } : null;
