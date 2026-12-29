@@ -8,8 +8,11 @@ import { ArrowDown, CheckCircle2, HelpCircle, History } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
-import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/ReportItem';
+import { Explain } from '../ui/Disclosure';
+import Markdown from '../Markdown';
+import ReportItem, { FLAG_FLOAT_XS, FLAG_IN_ROW, ReportScope, reportedLine } from '../ui/ReportItem';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
+import { isolate } from '../../utils/direction';
 import { useReportOn } from '../../utils/itemReportStore';
 import { shownAnswer, useKeptFeedAnswer, useSavedLate } from '../../utils/keptAnswers';
 import { KeptNote } from '../AnswerNotes';
@@ -62,7 +65,9 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
     // it is sent (`offline/answerStore.ts`).
     const kept = useKeptFeedAnswer(card.key, card.question.uuid);
     const savedLate = useSavedLate(card.key, card.question.uuid);
-    const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept));
+    const [graded, setGraded] = useState<GradedAnswer | null>(() => shownAnswer<GradedAnswer>(kept)
+        // A practice round is left and opened again with its answers on it.
+        ?? (card.kind === 'question' && card.mixed && useStore.getState().feedAnswers[card.key] || null));
     // One answer on this card is one attempt: a retry of its save sends the
     // same id, so an answer that was stored and only lost its reply counts once.
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());
@@ -73,6 +78,11 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
 
     const isRecall = card.kind === 'recall';
     const isSecondTry = card.kind === 'reask';
+    // Its place in a set that mixes topics. Which topic it is from is part of
+    // the question, so the card says so only once it is answered.
+    const mixed = card.kind === 'question' && card.mixed;
+    const place = useStore(s => (mixed ? s.feedCards.filter(c => c.kind === 'question' && c.mixed).findIndex(c => c.key === card.key) + 1 : 0));
+    const total = useStore(s => (mixed ? s.feedCards.filter(c => c.kind === 'question' && c.mixed).length : 0));
 
     // Half right and not marked are kept as such on the answer's row; the
     // evidence still reads `correct` alone.
@@ -129,6 +139,18 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         <p className="text-sm text-slate-600 dark:text-slate-400">{reportedLine(t, standing)}</p>
     );
 
+    const openTopic = () => openProjectNode(card.projectId, card.nodeId);
+
+    // Practice from weak topics: a miss may need the topic again, not only the key.
+    const overview = card.kind === 'question' ? card.overview : undefined;
+    const reading = overview && (
+        <Explain summary={t("Topic overview")} className="mt-3">
+            <div data-ai-written={overview.writtenBy ? (overview.writtenBy.model ?? '') : undefined}>
+                <Markdown content={overview.markdown} nodeId={card.nodeId} autoBuild={false} className="text-sm leading-6" />
+            </div>
+        </Explain>
+    );
+
     // A kept answer is already on its way: no Continue to send it a second time.
     const continueButton = kept || (savedLate && graded) ? <KeptNote saved={!kept} className="mt-3" /> : graded && !done && (
         <ActionLine end className="mt-4">
@@ -176,7 +198,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
         <FeedCardShell
             projectColor={card.projectColor}
             projectName={card.projectName}
-            nodeTitle={card.nodeTitle}
+            nodeTitle={!place ? card.nodeTitle : graded ? `${t("Question {{n}}", { n: place })} · ${isolate(card.nodeTitle)}` : t("Question {{n}} of {{total}}", { n: place, total })}
             // The flag floats at the end of this small label line, as on a
             // flashcard: floated into the stem it read as part of the question.
             // Under a pill the line takes the card's full width, so the flag
@@ -184,7 +206,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             // The same line before and after a report: a line that moved would
             // mount the flag anew, and Undo would lose the focus it is given.
             wideSubtitle={!!label}
-            subtitle={(
+            subtitle={place ? undefined : (
                 <>
                     {report && <span className={`${FLAG_FLOAT_XS} flex`}>{report}</span>}
                     {isRecall
@@ -194,7 +216,7 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
                             : t("Check your understanding")}
                 </>
             )}
-            badge={pill ? (
+            badge={place ? report && <span className={FLAG_IN_ROW}>{report}</span> : pill ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
                     <History className="w-3 h-3" />
                     {pill}
@@ -204,10 +226,10 @@ export default function QuestionCard({ card, done, onDone, inChapter = false, la
             // says it is fixed: while the verdict is on screen it speaks alone.
             // So does "Reported", as on a flashcard.
             done={done && !kept && !standing && !(isSecondTry && graded)}
-            onOpenNode={() => openProjectNode(card.projectId, card.nodeId)}
+            onOpenNode={place && !graded ? undefined : openTopic}
         >
             <InlineQuestion question={card.question} graded={graded} onGraded={handleGraded} nodeId={card.nodeId} nodeTitle={card.nodeTitle} projectName={card.projectName} projectId={card.projectId}
-                surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} onDraft={clock.input}
+                surface={isRecall ? 'feed-recall' : 'feed-question'} reportedNote={reportedNote} helpKey={card.key} reading={reading} onDraft={clock.input}
                 onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)} />
             {continueButton}
         </FeedCardShell>

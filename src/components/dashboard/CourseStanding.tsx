@@ -1,11 +1,14 @@
-import { CalendarDays, CalendarPlus, RefreshCw, TrendingUp } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Dumbbell, RefreshCw, TrendingUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import type { PaceVerdict } from '../../types';
+import type { PaceVerdict, WeakestTopics } from '../../types';
+import { isolate } from '../../utils/direction';
+import { listFormat } from '../../utils/locale';
 import { todayStr } from '../../utils/tree';
 import { VerdictPill, finishBy, shortDay, verdictLine } from '../plan/verdict';
-import { IconButton } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
+import { Button, IconButton } from '../ui/Button';
 import { ListRow } from '../ui/List';
 import ProgressBar from '../ui/ProgressBar';
 import { DashboardSection } from './DashboardSection';
@@ -18,7 +21,7 @@ import { DashboardSection } from './DashboardSection';
  * Nothing finished yet is one sentence, not an empty bar here and a stack of
  * empty phase bars below (`PhaseProgress` stays away until a topic is done).
  */
-export function CourseStanding({ projectId, done, total, percent, verdict, deadline, onRefresh }: {
+export function CourseStanding({ projectId, done, total, percent, verdict, deadline, weakest, onRefresh }: {
     projectId: number;
     done: number;
     total: number;
@@ -28,11 +31,14 @@ export function CourseStanding({ projectId, done, total, percent, verdict, deadl
     /** Null until it is read; `band: 'no_date'` for a course with no date. */
     verdict: PaceVerdict | null;
     deadline: string | null | undefined;
+    /** The topics to practise first; null while the answers name none. */
+    weakest: WeakestTopics | null | undefined;
     onRefresh: () => void;
 }) {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const openPlan = useStore(s => s.setShowScheduleModal);
+    const practiseWeakest = useStore(s => s.practiseWeakest);
     // The verdict and the counts are read apart. One for another date, or one the counts
     // contradict about being finished, is from before the change and is not said.
     const allDone = percent === 100 && done >= total;
@@ -84,6 +90,19 @@ export function CourseStanding({ projectId, done, total, percent, verdict, deadl
                 />
             </div>}
             </div>
+            {weakest && (
+                <div data-weakest="" className="mt-gutter flex flex-wrap items-center gap-x-section gap-y-stack border-t border-line pt-gutter">
+                    <div className={ACTION_LINE_TEXT}>
+                        <p className="text-body font-medium text-strong">{weakest.title ? t("Weakest so far: {{section}}", { section: isolate(weakest.title) }) : t("Weakest so far")}</p>
+                        <p className="text-help text-secondary">{listFormat(weakest.topics.map(topic => isolate(topic.title)))}</p>
+                    </div>
+                    <ActionLine>
+                        <Button icon={<Dumbbell className="w-4 h-4" aria-hidden="true" />} onClick={() => practiseWeakest(projectId, weakest.section)}>
+                            {t("Practise these topics")}
+                        </Button>
+                    </ActionLine>
+                </div>
+            )}
         </DashboardSection>
     );
 }
