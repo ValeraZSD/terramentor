@@ -46,14 +46,16 @@ export function saveCreationContext(projectId, { name, goal, asked, notes, files
 }
 
 /**
- * New notes for a goal edited after the stop; the files and the size stand.
+ * New notes for a goal edited after the stop; the files and the size stand,
+ * the parts the learner ticked for the old goal do not.
  * @param {number} projectId
  * @param {{ name: string, goal: string, asked: string, notes: string }} context
  */
 export function saveNotes(projectId, { name, goal, asked, notes }) {
     db.prepare(`
         INSERT INTO creation_context (project_id, name, goal, asked, notes) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(project_id) DO UPDATE SET name = excluded.name, goal = excluded.goal, asked = excluded.asked, notes = excluded.notes
+        ON CONFLICT(project_id) DO UPDATE SET name = excluded.name, goal = excluded.goal, asked = excluded.asked, notes = excluded.notes,
+            parts = CASE WHEN name = excluded.name AND goal = excluded.goal THEN parts ELSE json_remove(parts, '$.picked') END
     `).run(projectId, name, goal, asked, String(notes || '').slice(0, NOTES_MAX_CHARS));
 }
 
@@ -78,16 +80,26 @@ export function saveParts(projectId, nodeId, ids) {
 }
 
 /**
+ * The parts the learner ticked when the run asked, for the run that continues this one.
+ * @param {number} projectId
+ * @param {string[]} units
+ */
+export function savePicked(projectId, units) {
+    savePartsStmt.run('$.picked', JSON.stringify(units), projectId);
+}
+
+/**
  * What a stopped run left, or null.
  * @param {number} projectId
  * @returns {{ name: string, goal: string, asked: string|null, notes: string, size: string|null, phases: number|null,
- *     files: { documentId: number, kind: string, mark: string|null, map: object }[], parts: Record<string, number[]> } | null}
+ *     files: { documentId: number, kind: string, mark: string|null, map: object }[], parts: Record<string, number[]>, picked: string[]|null } | null}
  */
 export function readCreationContext(projectId) {
     const row = /** @type {any} */ (db.prepare('SELECT name, goal, asked, notes, size, phases, files, parts FROM creation_context WHERE project_id = ?').get(projectId));
     if (!row) return null;
     const files = parse(row.files, []);
-    return { ...row, notes: row.notes || '', files: Array.isArray(files) ? files : [], parts: parse(row.parts, {}) };
+    const { picked, ...parts } = parse(row.parts, {});
+    return { ...row, notes: row.notes || '', files: Array.isArray(files) ? files : [], parts, picked: Array.isArray(picked) ? picked : null };
 }
 
 /** @param {number} projectId */
