@@ -28,6 +28,8 @@
  *  - a stroke under a clip-path counts only inside the clip's rectangle
  *    (percents are of the frame); a clip that is not one plain rectangle
  *    leaves the stroke out;
+ *  - two labels in one place are no clash when a moving clip-path shows only
+ *    one of them (a row of marks that changes as something passes);
  *  - a solid fill painted over the line around a label hides it there; a
  *    gradient only when every stop is solid;
  *  - a drawing that is not an SVG, holds over MAX_NODES elements or is not
@@ -589,6 +591,18 @@ function clipBox(node, rules, byId, frame) {
     return box;
 }
 
+/**
+ * The clip path that moves over an element (its own or an ancestor's), or null.
+ * A row of marks shown through one replaces the row under it as it passes.
+ */
+function movingClip(node, rules, byId) {
+    for (let n = node; n && n.name !== '#root'; n = n.parent) {
+        const el = byId.get(/#([^'")\s]+)/.exec(ownProps(n, rules)['clip-path'] || '')?.[1]);
+        if (el?.name === 'clipPath' && flat(el).some(c => /^(animate|animateTransform|animateMotion|set)$/.test(c.name))) return el;
+    }
+    return null;
+}
+
 /** An element's outline as polylines in its own units. */
 function localParts(node, a) {
     if (node.name === 'line') return [[[num(a.x1, 0), num(a.y1, 0)], [num(a.x2, 0), num(a.y2, 0)]]];
@@ -884,6 +898,7 @@ function problemsIn(source) {
     const order = new Map(flat(svg).map((n, i) => [n, i]));
     const covers = coversOf(svg, rules).map(c => ({ ...c, solid: opacityOver(c.node, rules, times, 'fill', shown).map(o => o >= SOLID) }));
     const problems = [];
+    const byId = new Map(flat(svg).filter(n => n.attrs.id).map(n => [n.attrs.id, n]));
     for (const l of labels) {
         if (Date.now() > until) throw OUT_OF_TIME;
         if (!l.seen.some(Boolean)) continue;
@@ -929,6 +944,8 @@ function problemsIn(source) {
             // behind the label, not a clash.
             if (la.node === lb.node && Math.abs(la.box[1] - lb.box[1]) >= 0.75 * (la.box[3] - la.box[1])) continue;
             if (la.text === lb.text && la.box.every((v, i) => Math.abs(v - lb.box[i]) < 2)) continue;
+            // One row seen only through a moving clip takes the other's place.
+            if (movingClip(la.node, rules, byId) !== movingClip(lb.node, rules, byId)) continue;
             const both = times.map((_, i) => la.seen[i] && lb.seen[i]);
             if (!both.some(Boolean)) continue;
             const when = span(times, both, loop);

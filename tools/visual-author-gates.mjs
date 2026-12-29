@@ -481,10 +481,10 @@ check('a label that fades in from its own opacity counts only once it shows',
 const setLine = layoutProblems(plain(`<line x1="40" y1="200" x2="40" y2="200" stroke="#111111" stroke-width="2"><set attributeName="x2" to="300" begin="2s" fill="freeze"/></line>${label(200, 206, 'reached')}${'<circle cx="10" cy="10" r="2" fill="#111111"><animate attributeName="r" values="2;3" dur="6s" repeatCount="indefinite"/></circle>'}`));
 check('a line a <set> stretches into a label is read where the set puts it',
     setLine.length === 1 && /from about 2\.\d s/.test(setLine[0].when), JSON.stringify(setLine));
-check('two lines of one text written on top of each other do overlap',
-    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" y="102">second line</tspan></text>')).length === 1);
-check('…while two lines a line apart do not',
-    layoutProblems(plain('<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" dy="1.1em">second line</tspan></text>')).length === 0);
+const linesApart = at => layoutProblems(plain(`<text x="20" y="100" font-size="16" fill="#111111"><tspan x="20" y="100">first line</tspan><tspan x="20" ${at}>second line</tspan></text>`)).length;
+check('two lines of one text on top of each other overlap; a line apart they do not', linesApart('y="102"') === 1 && linesApart('dy="1.1em"') === 0);
+const twoRows = move => layoutProblems(plain(`<defs><clipPath id="patch"><rect x="0" y="80" width="60" height="40">${move}</rect></clipPath></defs>${label(100, 100, '+')}<g clip-path="url(#patch)">${label(100, 100, '\u2212')}</g>`)).length;
+check('a row of marks a moving clip shows over another is no overlap; a still clip leaves it one', twoRows('<animate attributeName="x" values="0;300" dur="6s" repeatCount="indefinite"/>') === 0 && twoRows('') === 1);
 check('a clip that is itself clipped is left out, not guessed',
     layoutProblems(clipped('<rect x="0" y="0" width="360" height="240" clip-path="url(#none)"/>', longLine).replace('<defs>', '<defs><clipPath id="none"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0
     && layoutProblems(clipped('<rect x="0" y="0" width="360" height="240"/>', longLine).replace('<clipPath id="plot"', '<clipPath id="plot" clip-path="url(#plot2)"').replace('<defs>', '<defs><clipPath id="plot2"><rect x="0" y="0" width="1" height="1"/></clipPath>')).length === 0);
