@@ -4,6 +4,7 @@
 import { ratedHere, owed } from '../offline/ratings';
 import { useWaiting, type WaitingAnswer } from '../offline/answerStore';
 import type { FeedCard } from '../types';
+import type { GradedAnswer } from './grading';
 
 /** What a question card shows for its answer. */
 export interface ShownAnswer { correct: boolean; answer: string }
@@ -41,16 +42,20 @@ function questionUuid(card: FeedCard): string | undefined {
 
 /**
  * A page of the stream as this device has answered it: the cards it is done
- * with, a flashcard as its last rating here left it, and no opening question
- * asked twice. `answers` are the ones the server may not have counted yet.
+ * with and what its questions showed, a flashcard as its last rating here left
+ * it, and no opening question asked twice. `answers` are the ones the server may not have counted yet.
  */
-export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswer[]): { cards: FeedCard[]; done: Record<string, true> } {
+export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswer[]): { cards: FeedCard[]; done: Record<string, true>; answers: Record<string, GradedAnswer> } {
     const done: Record<string, true> = {};
-    if (!answers.length) return { cards, done };
+    const graded: Record<string, GradedAnswer> = {};
+    if (!answers.length) return { cards, done, answers: graded };
     const ratings = answers.filter(a => a.kind === 'rating');
     const asked = new Set(answers.filter(a => a.kind === 'pre-questions').map(a => a.subject));
     const shown = cards.map((card) => {
-        if (keptFeedAnswer(card.key, questionUuid(card), answers)) done[card.key] = true;
+        const kept = keptFeedAnswer(card.key, questionUuid(card), answers);
+        if (kept) done[card.key] = true;
+        const verdict = card.kind === 'question' ? shownAnswer<GradedAnswer>(kept) : null;
+        if (verdict) graded[card.key] = verdict;
         if (card.kind === 'flashcard') {
             const rated = ratedHere(card.card, ratings);
             if (!rated) return card;
@@ -61,7 +66,7 @@ export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswe
         if (card.kind === 'checkpoint' && !(card.nodeStatus === 'completed' && card.eligible) && answers.some(a => passedHere(a, card.nodeId))) done[card.key] = true;
         return card.kind === 'lesson' && card.preQuestions && asked.has(preQuestionsSubject(card.nodeId)) ? { ...card, preQuestions: undefined } : card;
     });
-    return { cards: shown, done };
+    return { cards: shown, done, answers: graded };
 }
 
 const toldOfCheck = ({ kind, body, shown }: WaitingAnswer, nodeId: number) => (kind === 'check' && body.nodeId === nodeId ? (shown ?? {}) as { passed?: boolean } : null);

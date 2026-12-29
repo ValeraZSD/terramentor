@@ -393,6 +393,12 @@ check('a malformed check is stripped and offers nothing',
     splitChecks('Go. [[check:3:NONE]]').checks.length === 0 && !splitChecks('Go. [[check:3:NONE]]').body.includes('[['));
 check('at most two checks, one per topic',
     splitChecks('[[check:1:2]][[check:1:2]][[check:1:3]][[check:1:4]]').checks.length === 2);
+const practise = splitChecks('Work on these.\n\n[[practise:3:12]]');
+check('practice of the weakest topics names its course and section, and leaves the prose alone',
+    practise.practice?.projectId === 3 && practise.practice.section === 12 && practise.body === 'Work on these.' && splitChecks('[[practise:3]]').practice?.section === null);
+check('a malformed one is stripped and offers nothing', splitChecks('Go. [[practise:ID]]').practice === null && !splitChecks('Go. [[practise:ID]]').body.includes('[['));
+check('a section that is no id does not become the whole course', splitChecks('[[practise:3:NONE]][[practise:3:12]]').practice?.section === 12 && splitChecks('[[practise:3:0]]').practice === null && splitChecks('[[practise:3:]][[practise:3:12]]').practice?.section === 12);
+check('a half-streamed one with spaces does not flash', splitChecks('Work. [[practise:3: 1', true).body === 'Work.');
 check('a half-streamed check does not flash', !splitChecks('Ready [[che', true).body.includes('[['));
 
 const CARD = 'Worth keeping:\n\n```card\ntopic: 3:41\nfront: What shifts in the Doppler effect?\nback: The observed frequency —\nnot the emitted one.\n```\n\nNext, the formula.';

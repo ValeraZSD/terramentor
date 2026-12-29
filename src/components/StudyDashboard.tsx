@@ -436,6 +436,7 @@ export default function StudyDashboard() {
                                     percent={stats.progressPercent}
                                     verdict={paceData?.verdict ?? null}
                                     deadline={project.deadline}
+                                    weakest={dashboard?.weakest}
                                     onRefresh={() => void handleRefresh()}
                                 />
                             ),
