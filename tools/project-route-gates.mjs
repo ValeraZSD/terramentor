@@ -164,6 +164,9 @@ console.log('\n=== create-project refuses a colour or icon the plain create refu
     setSetting.run('lesson_reads_links', 'false');
     ok('…and with links switched off in Settings nothing is fetched', await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
     setSetting.run('lesson_reads_links', 'true');
+    setSetting.run('ai_enabled', 'false');
+    ok('…nor with AI features off, when SECURITY.md promises no outbound connection', await nameIt(await paste('optics.example')) === 'optics.example' && asked === 2, asked);
+    setSetting.run('ai_enabled', 'true');
     setReaderFetchForTest(null);
 }
 

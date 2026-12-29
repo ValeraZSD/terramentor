@@ -166,7 +166,18 @@ export async function readLink(raw, { lang = 'en', signal } = {}) {
 const TITLE_BYTES = 256 * 1024;
 const TITLE_TIMEOUT_MS = 10_000;
 /** What a site answers in place of the page: a check for robots, a sign-in, a page that is not there. */
-const NOT_ITS_TITLE = /^(?:just a moment|one moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in|log ?in|please wait|loading|redirecting|untitled|error\b|not found|page not found|[45]\d\d\b)/i;
+const NOT_ITS_TITLE = /^(?:just a moment|attention required|client challenge|access (?:to this page )?(?:has been )?denied|security check|vercel security|are you (?:a )?(?:human|robot)|robot check|verify(?:ing)? (?:that )?you|human verification|captcha|before you continue|sign in|please wait|page not found)/i;
+/** The same said with words a real title may begin with ("Error correction code", "500 Spanish verbs"): only when no more follows, or the rest of the message does. */
+const MAYBE_NOT_ITS_TITLE = new RegExp(`^(?:${[
+    ['one moment', 'please'],
+    ['log ?in', 'to\\b|required|page$'],
+    ['loading', 'please|page$'],
+    ['redirecting', 'to\\b|you\\b'],
+    ['untitled', 'document|page$'],
+    ['not found', ''],
+    ['error', '\\(?\\d{3,4}\\b|page$|occurred|loading'],
+    ['[45]\\d\\d', '\\(?(?:error|(?:page |file )?not found|forbidden|unauthori[sz]ed|bad (?:request|gateway)|internal server|service (?:temporarily )?unavailable|gateway time|too many requests|access denied)'],
+].map(([words, rest]) => `${words}(?:\\s*$|\\s*[.…!:|,](?!\\d)|\\s+[-–—·•»]${rest && `|\\s+(?:${rest})`})`).join('|')})`, 'i');
 
 /**
  * The title of the page at a link the learner saved, or '' when it cannot be told: no more than the start of a page is
@@ -191,7 +202,7 @@ export async function readLinkTitle(raw, { lang = 'en' } = {}) {
             if (READABLE_FILE.test(name) && /\p{L}{3}/u.test(titleFromFile(name))) title = titleFromFile(name);
         }
         title = title.replace(/\s+/g, ' ').trim().slice(0, 200);
-        return /[\p{L}\p{N}]/u.test(title) && !NOT_ITS_TITLE.test(title) ? title : '';
+        return /[\p{L}\p{N}]/u.test(title) && !NOT_ITS_TITLE.test(title) && !MAYBE_NOT_ITS_TITLE.test(title) ? title : '';
     } catch {
         return '';
     }

@@ -420,6 +420,15 @@ for (const p of ['members', 'gone', 'broken', 'slow', 'down']) unnamed.push(awai
 reader.setReaderFetchForTest(async (u) => (/oembed/.test(u) ? Response.json({ title: 'How  lenses bend light' }) : new Response(`<title>${new URL(u).pathname === '/robot' ? 'Just a moment...' : 'Sign in to continue'}</title>`, { headers: { 'content-type': 'text/html' } })));
 for (const p of ['robot', 'login']) unnamed.push(await titleOf(`https://money.example/${p}`));
 ok('…a page that fails, asks for a sign-in or checks for robots names nothing', unnamed.every(t => t === ''), unnamed);
+const REAL = ['Error correction code', 'Error-correcting codes', '401(k) basics', '500 Spanish verbs', '500-year floods', 'Loading data with pandas', 'Login shells explained', 'One moment in history', 'Untitled Goose Game'];
+const ERRORS = ['404 Not Found', 'Error 404', '404', '404 | Optics', '500 Internal Server Error', 'Error: page missing', 'Loading...', 'Log in to continue', 'Login | Optics', 'One moment, please...', 'Not Found - Optics', 'Untitled document'];
+const kept = [];
+for (const title of [...REAL, ...ERRORS]) {
+    reader.setReaderFetchForTest(async () => new Response(`<title>${title}</title>`, { headers: { 'content-type': 'text/html' } }));
+    if (await titleOf('https://money.example/x')) kept.push(title);
+}
+ok('…while a real title that begins with such a word is kept', kept.join() === REAL.join(), kept);
+reader.setReaderFetchForTest(async () => Response.json({ title: 'How  lenses bend light' }));
 ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);
 ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/page`) === '' && asked === 0, asked);

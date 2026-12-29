@@ -118,8 +118,8 @@ other limits.
     (`readLinkTitle` in `server/linkReader.js`): the same ordinary, vetted request as (b2), at
     most 256 KB of the page and 10 seconds. A YouTube link is asked of `www.youtube.com/oembed`,
     which is sent the video's address. A name you give the link is never replaced, and a page
-    that cannot be read leaves the link named by its site. With the setting off, nothing is
-    opened.
+    that cannot be read leaves the link named by its site. With the setting off, or AI features
+    off, nothing is opened.
   - **(c) Fetching a URL you explicitly asked it to fetch.**
   - **(c2) Reading a link you add as course material.** In the New course window a link is read
     when you paste or drop it there, or press Add link (several at once, up to 100 sources in
