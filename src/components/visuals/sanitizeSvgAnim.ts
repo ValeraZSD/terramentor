@@ -746,6 +746,11 @@ export function sanitizeAnimatedSvg(code: string): SVGSVGElement {
     svg.removeAttribute('width');
     svg.removeAttribute('height');
 
+    // A word stretched or squashed to a width the author guessed.
+    for (const words of Array.from(svg.querySelectorAll('text, tspan, textPath'))) {
+        words.removeAttribute('textLength');
+        words.removeAttribute('lengthAdjust');
+    }
     floorLabelSizes(svg);
 
     const hasSmil = !!svg.querySelector('animate, animateTransform, animateMotion, set');

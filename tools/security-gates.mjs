@@ -1080,7 +1080,7 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
 <polyline points="0,0 10,10 20,0" fill="none"/><polygon points="0,0 10,10 20,0" fill-rule="evenodd"/>
 <use href="#sy" x="100" y="10" width="20" height="20"/><use xlink:href="#sy" x="130" y="10" width="20" height="20"/>
 <circle class="dot" cx="5" cy="5" r="4" transform-origin="5 5"/>
-<text x="10" y="80" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle" dominant-baseline="middle" letter-spacing="1" textLength="80" lengthAdjust="spacingAndGlyphs">a<tspan dx="2" dy="1" fill="#333">b</tspan></text>
+<text x="10" y="80" font-family="sans-serif" font-size="14" font-weight="bold" text-anchor="middle" dominant-baseline="middle" letter-spacing="1">a<tspan dx="2" dy="1" fill="#333">b</tspan></text>
 <text font-size="12"><textPath href="#orbit" startOffset="10%">around</textPath></text>
 <circle r="5"><animateMotion dur="4s" repeatCount="indefinite" rotate="auto" keyPoints="0;1" keyTimes="0;1" calcMode="linear"><mpath href="#orbit"/></animateMotion></circle>
 <rect width="5" height="5"><animate attributeName="x" from="0" to="50" by="5" dur="2s" begin="0s" end="indefinite" fill="freeze" restart="always" repeatDur="indefinite" additive="sum" accumulate="none" attributeType="XML"/></rect>
