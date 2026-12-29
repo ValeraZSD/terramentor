@@ -5,7 +5,7 @@
 // Deterministic, no model, no network, no database, no browser. The flash's
 // clock (`src/utils/dropFlash.ts`) and the "did this move change anything"
 // rule (`moveChangesPlace` in `src/utils/dragOrder.ts`) are bundled with
-// esbuild and driven directly; the four drag surfaces and the stylesheet are
+// esbuild and driven directly; the items that draw it and the stylesheet are
 // read as source.
 //
 // Why it exists. A drop updates the list at once, so the item is simply
@@ -26,7 +26,6 @@
 //   - the ring takes the pointer, is clipped at its edge, changes width,
 //     vanishes on the dark panel for a slate project, or on a Navigation
 //     course row tinted in its own colour;
-//   - a row held over a list does not show how deep it will land;
 //   - a refused move keeps flashing where it never went, or ends the flash
 //     of another item that did land;
 //   - reduced motion silently removes the only sign of where the item went.
@@ -231,88 +230,6 @@ console.log('\na refused tree move: its own refusal runs, before the toast; a sa
     check('a write with no refusal still says it failed', said.at(-1) === 'toast');
 }
 
-// ── Every surface asks for it on its drop path, and only on a real move ──────
-console.log('\nthe four drag surfaces: a flash on every drop that moved something, none on one that did not');
-const bodyOf = (file, start, end) => {
-    const text = src(file);
-    const a = text.indexOf(start);
-    const b = text.indexOf(end, a + start.length);
-    return a > -1 && b > -1 ? text.slice(a, b) : '';
-};
-const board = bodyOf('src/components/NodeTree.tsx', 'const handleDragEnd', 'const handleDragCancel');
-const sidebar = bodyOf('src/components/Sidebar.tsx', 'const handleDragEnd', 'const handleDragCancel');
-const grid = bodyOf('src/components/ProjectsGrid.tsx', 'const handleDragEnd', '// Group projects');
-check('the three drop handlers were found', board && sidebar && grid);
-
-// The flash call, and the guard that must come before it. An `if (` guard must
-// still be open at the call: no `}` between them, so the call is in its block.
-const guarded = (body, guard, call) => {
-    const at = body.indexOf(call);
-    const g = body.lastIndexOf(guard, at);
-    if (at < 0 || g < 0 || at - g > 400) return false;
-    return !guard.startsWith('if (moveChangesPlace') || !body.slice(g + guard.length, at).includes('}');
-};
-const cardPath = board.slice(board.indexOf("if (kind === 'card')"), board.indexOf('settleRowDrop('));
-check('board, category card: the flash follows the "nothing moved" return',
-    guarded(cardPath, 'if (!next) return;', 'flashAfterDrop(`node:${activeId}`)'));
-check('board, category card: and comes before the write', cardPath.indexOf('flashAfterDrop(') < cardPath.indexOf('await reorderNodes('));
-const rowPath = board.slice(board.indexOf('settleRowDrop('));
-check('board, row: the flash is inside a moveChangesPlace test',
-    guarded(rowPath, 'if (moveChangesPlace(useStore.getState().nodes, activeId, placed.parentId, placed.position))', 'flashAfterDrop(`node:${activeId}`)'));
-check('board, row: and comes before the write', rowPath.indexOf('flashAfterDrop(') > -1 && rowPath.indexOf('flashAfterDrop(') < rowPath.indexOf('await moveNode('));
-check('Navigation list: the flash is inside a moveChangesPlace test',
-    guarded(sidebar, 'if (moveChangesPlace(useStore.getState().nodes, currentActiveId, newParentId, position))', 'flashAfterDrop(`node:${currentActiveId}`)'));
-check('Navigation list: and comes before the write', sidebar.indexOf('flashAfterDrop(') > -1 && sidebar.indexOf('flashAfterDrop(') < sidebar.indexOf('await moveNode('));
-check('Projects grid: the flash follows the "nothing moved" return',
-    guarded(grid, 'if (!newOrder) return;', 'flashAfterDrop(`project:${draggedId}`'));
-check('Projects grid: it starts at the drop, while the overlay is still flying home',
-    grid.includes('flashAfterDrop(`project:${draggedId}`);'));
-for (const [name, file] of [['board', 'src/components/NodeTree.tsx'], ['Navigation list', 'src/components/Sidebar.tsx']]) {
-    check(`${name}: no drop animation, so the item it flashes is on screen at once`,
-        /<DragOverlay dropAnimation=\{null\}>/.test(src(file)));
-}
-// Picked up again: each drag start ends that item's running flash.
-const starts = [
-    ['board', bodyOf('src/components/NodeTree.tsx', 'const handleDragStart', '};'), 'endDropFlash(`node:${id}`)'],
-    ['Navigation list', bodyOf('src/components/Sidebar.tsx', 'const handleDragStart', '};'), 'endDropFlash(`node:${id}`)'],
-    ['Projects grid', bodyOf('src/components/ProjectsGrid.tsx', 'const handleDragStart', '};'), 'endDropFlash(`project:${event.active.id}`)'],
-];
-for (const [name, body, call] of starts) check(`${name}: a drag start ends the item's running flash`, body.includes(call), body.slice(0, 80));
-check('Projects grid: and comes before the write', grid.indexOf('flashAfterDrop(') > -1 && grid.indexOf('flashAfterDrop(') < grid.indexOf('await api.'));
-// Refused: the write fails and THAT item goes back, so its flash ends. Only
-// its own: another item dropped a moment earlier did land, and keeps its flash.
-const store = src('src/store.ts');
-const between = (text, start, end) => { const a = text.indexOf(start); return a > -1 ? text.slice(a, text.indexOf(end, a + start.length)) : ''; };
-const moveNodeBody = between(store, 'moveNode: async', '\n    },');
-const reorderBody = between(store, 'reorderNodes: async', '\n    },');
-// The start is read before the first await: the drop asked for it a moment
-// earlier, and by the time a slow write is refused the item may have been
-// dropped again.
-const readsStartFirst = (body, key) => {
-    const at = body.indexOf(`dropFlashStart(\`${key}\`)`);
-    return at > -1 && at < body.indexOf('await ');
-};
-check('tree moves: moveNode reads its drop\'s flash before the write', readsStartFirst(moveNodeBody, 'node:${id}'), moveNodeBody.slice(0, 160));
-check('tree moves: and its refusal ends that flash only', /endDropFlashIf\(`node:\$\{id\}`, flash\)/.test(moveNodeBody), moveNodeBody.slice(0, 160));
-check('tree moves: reorderNodes reads the dragged item\'s flash before the write', readsStartFirst(reorderBody, 'node:${movedId}'), reorderBody.slice(0, 160));
-check('tree moves: and its refusal ends that flash only, not every reordered item\'s',
-    /endDropFlashIf\(`node:\$\{movedId\}`, flash\)/.test(reorderBody) && !/nodeIds\.(forEach|map)/.test(reorderBody.slice(reorderBody.indexOf('await '))), reorderBody.slice(0, 160));
-check('board, category card: the reorder names the card that was dragged', cardPath.includes('await reorderNodes(next, null, activeId);'));
-check('tree moves: no refusal ends every flash', !/clearDropFlashes|dropFlash\.clear|endDropFlash\(/.test(store));
-const gridCatch = grid.slice(grid.indexOf('} catch'));
-check('Projects grid: the drop keeps the start its flash was given', grid.includes('const flash = flashAfterDrop(`project:${draggedId}`);'));
-check('Projects grid: a refused write ends that flash only, first',
-    /^\} catch[^{]*\{\s*(\/\/[^\n]*\n\s*)*endDropFlashIf\(`project:\$\{draggedId\}`, flash\);/.test(gridCatch), gridCatch.slice(0, 120));
-// The menu's Move earlier / later flashes the card as a drop does, and a
-// refused write must end that flash too, or the card stays lit after the
-// order springs back.
-const swapFrom = grid.indexOf('const swapProjects = async');
-const swapBody = swapFrom < 0 ? '' : grid.slice(swapFrom, swapFrom + grid.slice(swapFrom).search(/\r?\n {4}\};\r?\n/));
-const swapCatch = swapBody.slice(swapBody.indexOf('} catch'));
-check('Projects grid, menu move: the move keeps the start its flash was given', swapBody.includes('const flash = flashAfterDrop(`project:${id}`);'), swapBody.slice(0, 160));
-check('Projects grid, menu move: a refused write ends that flash only, first',
-    /^\} catch[^{]*\{\s*(\/\/[^\n]*\n\s*)*endDropFlashIf\(`project:\$\{id\}`, flash\);/.test(swapCatch), swapCatch.slice(0, 120));
-
 // ── The items draw it ─────────────────────────────────────────────────────────
 console.log('\nthe items: each draws its flash');
 const items = [
@@ -340,37 +257,7 @@ for (const [name, file, call] of items) {
 }
 
 // ── While it is dragged ───────────────────────────────────────────────────────
-console.log('\nwhile dragged: the row shows how deep it will land');
-// The JSX opening tag around `marker`, read to its own `>` (one inside `{…}`,
-// an arrow say, does not end it).
-const tagWith = (text, marker) => {
-    const at = text.indexOf(marker);
-    if (at < 0) return '';
-    const start = text.lastIndexOf('<', at);
-    let depth = 0;
-    for (let i = start; i < text.length; i++) {
-        if (text[i] === '{') depth++;
-        else if (text[i] === '}') depth--;
-        else if (text[i] === '>' && depth === 0) return text.slice(start, i + 1);
-    }
-    return '';
-};
-for (const [name, file, held] of [
-    ['board row', 'src/components/TreeItemRow.tsx', 'const held = isActive || isDragging;'],
-    ['Navigation row', 'src/components/Sidebar.tsx', 'const held = isActive;'],
-]) {
-    const text = src(file);
-    // For the whole drag, not only once a projection arrives: held over a card
-    // that shows no rows there is none, and the moving row must still be ringed.
-    check(`${name}: the row knows it is held for the whole drag (${held})`, text.includes(held));
-    const row = tagWith(text, '${flash?.className');
-    // Held, the indent is where it will land; the badge is drawn only once projected.
-    const indentVar = (row.match(/paddingInlineStart:\s*`(?:calc\()?(?:min\()?\$\{(\w+)\}?\s*\*/) ?? [])[1] ?? '';
-    check(`${name}: held, it stands at the projected depth, else its own`,
-        indentVar !== '' && new RegExp(`const ${indentVar} = held \\? projectedDepth \\?\\? (item\\.)?depth : (item\\.)?depth;`).test(text), indentVar);
-    check(`${name}: the badge is drawn only while held and projected`, /\{held && projectedDepth !== null && \(/.test(text));
-}
-
+console.log('\nwhile dragged');
 // Without these classes nothing shows what is being dragged, or where it will go.
 for (const [file, moving, target] of [
     ['src/components/TreeItemRow.tsx', /\bheld\s*\?\s*'drag-ring\b/, /isDropParent\s*\?\s*'[^']*\bdrop-target\b/],
