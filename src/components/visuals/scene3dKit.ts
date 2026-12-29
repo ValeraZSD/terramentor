@@ -448,13 +448,6 @@ export const SCENE3D_KIT_JS = String.raw`
             var bb = new T.Box3().setFromObject(target);
             if (!bb.isEmpty()) { target.userData.anchor = target.worldToLocal(bb.getCenter(new T.Vector3())); target.userData.boxed = true; }
         }
-        // A shape built away from its origin (an outline in the scene's own
-        // coordinates, a vase turned up from its foot) is named at its middle.
-        if (target && target.isMesh && !target.userData.anchor && target.geometry) {
-            target.geometry.computeBoundingBox();
-            var mid = target.geometry.boundingBox;
-            if (mid && !mid.isEmpty()) target.userData.middle = mid.getCenter(new T.Vector3());
-        }
         // A label on a solid part stands BESIDE it, its dot on the part's
         // edge, so the words never cover what they name; one on a point, a
         // stick, a path or a see-through region sits on its point.
@@ -542,7 +535,11 @@ export const SCENE3D_KIT_JS = String.raw`
     function anchorOf(l) {
         if (l.target && l.target.isObject3D) {
             var w = new T.Vector3();
-            var local = l.at || l.target.userData.anchor || l.target.userData.middle;
+            var local = l.at || l.target.userData.anchor;
+            // A shape built away from its origin (an outline in the scene's own
+            // coordinates, a vase turned up from its foot) is named at its middle.
+            var box = !local && l.target.isMesh ? freshBox(l.target.geometry) : null;
+            if (box && !box.isEmpty()) local = box.getCenter(w);
             if (local) { w.copy(local); l.target.localToWorld(w); } else l.target.getWorldPosition(w);
             return w;
         }
