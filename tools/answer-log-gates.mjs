@@ -145,7 +145,7 @@ section('2. verdicts, timing, measures, the cap');
     check('multiple choice: an answer that is no option is -1', m(mc, 'zzz').chose === -1);
     check('true/false: the side chosen', m({ type: 'true_false', correct_answer: 'True' }, 'False').chose === 'false');
     const num = m({ type: 'numeric', correct_answer: '9.81', tolerance: 0.01 }, '9.5');
-    check('numeric: signed error and relative error', Math.abs(num.error - (-0.31)) < 1e-9 && Math.abs(num.relError - (-0.31 / 9.81)) < 1e-6, JSON.stringify(num));
+    check('numeric: signed error and relative error', Math.abs(num.error - (-0.31)) < 1e-9 && Math.abs(num.relError - (-0.31 / 9.81)) < 1e-6 && m({ type: 'numeric', correct_answer: '3×10⁸' }, '3×10⁸').error === 0, JSON.stringify(num));
     check('numeric: an unreadable number says so', m({ type: 'numeric', correct_answer: '4' }, 'four').parsed === false);
     const seq = m({ type: 'sequence', items: ['c', 'a', 'b', 'd'], correct_answer: JSON.stringify(['a', 'b', 'c', 'd']) }, JSON.stringify(['b', 'a', 'c', 'd']));
     check('sequence: swap distance (one neighbour swap = 1 of 6)', seq.swaps === 1 && seq.maxSwaps === 6 && seq.inPlace === 2, JSON.stringify(seq));
