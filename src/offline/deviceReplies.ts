@@ -11,8 +11,9 @@ import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
 import { coursesOpen, fromCopy, listKnown } from './courses';
 import { isRead, NUMBERED_FROM, paramsOf } from './engine/reads.js';
-import { asResponse, askDevice, type DeviceRequest } from './engineClient';
-import { ONLY_HERE } from './fromDevice';
+import { askDevice } from './askEngine';
+import type { DeviceRequest } from './engineClient';
+import { asResponse, ONLY_HERE } from './fromDevice';
 
 const SILENCE_MS = 2_500;
 /** What was asked before may still be answered this long after the computer is back. */

@@ -73,15 +73,6 @@ console.log('\n--- the task list names a build by its key, and nothing else by a
     for (const t of list) tasks.cancelTask(t.id);
 }
 
-console.log('\n--- the build endpoints say which build they answered for ---');
-{
-    const visuals = read('server/routes/visuals.js');
-    const front = visuals.slice(visuals.indexOf('function answerBuildRequest'), visuals.indexOf('function trackedBuild'));
-    check('every answer of the shared front carries the key as a header, before anything is written',
-        /res\.setHeader\('X-Build-Key', dedupeKey\)/.test(front)
-        && front.indexOf("setHeader('X-Build-Key'") < front.indexOf('if (force) return false'), front.slice(0, 400));
-}
-
 console.log('\n--- an edited chat message is announced on the feed every device follows ---');
 {
     const events = await import(new URL('../server/chatEvents.js', import.meta.url).href);

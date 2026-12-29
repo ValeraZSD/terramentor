@@ -97,6 +97,32 @@ function sequenceLayout(src: string, room: number) {
     return { wrap: true, wrapPadding: 4, width: Math.round(column - actorMargin * (parties - 1) / parties), actorMargin, diagramMarginX: side, diagramMarginY: 8, messageMargin: 34 };
 }
 
+/** How many arrows run through a group's title when it stands at x, y; NaN when the title cannot be measured. */
+function arrowsThrough(group: Element, x: number, y: number, title: Element): number {
+    const words = title.querySelector('foreignObject');
+    const w = parseFloat(words?.getAttribute('width') || ''), h = parseFloat(words?.getAttribute('height') || '');
+    // A title written as SVG text (htmlLabels off) has no size to read.
+    if (!(w > 0 && h > 0)) return NaN;
+    // The group's own arrows, drawn in the same coordinates as its title.
+    const arrows = group.closest('.root')?.querySelectorAll<SVGPathElement>(':scope > .edgePaths path') ?? [];
+    return Array.from(arrows).filter(path => {
+        // A curve stays inside the box round the points it is written with, and
+        // walking along one is slow: only an arrow that may cross is walked.
+        const at = (path.getAttribute('d') || '').match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/gi)?.map(Number) ?? [];
+        const beside = (from: number, low: number, high: number) => {
+            const side = at.filter((_, i) => i % 2 === from);
+            return !side.length || Math.max(...side) < low || Math.min(...side) > high;
+        };
+        if (beside(0, x, x + w) || beside(1, y, y + h)) return false;
+        const length = path.getTotalLength();
+        for (let d = 0; d <= length; d += 8) {
+            const p = path.getPointAtLength(d);
+            if (p.x > x && p.x < x + w && p.y > y && p.y < y + h) return true;
+        }
+        return false;
+    }).length;
+}
+
 /** Diagrams (flowchart, sequence, state, ER, mindmap, timeline, gantt, …) via Mermaid. */
 const renderMermaid: VisualRenderer = async (el, code, ctx) => {
     const mermaid = (await import('mermaid')).default;
@@ -187,6 +213,19 @@ const renderMermaid: VisualRenderer = async (el, code, ctx) => {
 
     const svgEl = el.querySelector('svg');
     if (svgEl) {
+        // Mermaid centres a group's title, where the arrow into the group's
+        // first box comes down through the words: it starts at the left edge,
+        // as far in as it is in the middle where the words fill the group. A
+        // title turned on its side, or written from the right, stays, and so does
+        // one more arrows would run through at the left, or one with no size.
+        for (const group of Array.from(svgEl.querySelectorAll('.cluster'))) {
+            const box = group.querySelector(':scope > rect'), title = group.querySelector(':scope > .cluster-label');
+            const at = /^\s*translate\(\s*([-\d.]+)[\s,]+([-\d.]+)\s*\)\s*$/.exec(title?.getAttribute('transform') || '');
+            if (!box || !title || !at || group.hasAttribute('transform') || /[\u0590-\u08ff]/.test(title.textContent || '')) continue;
+            const left = parseFloat(box.getAttribute('x') || '');
+            const struck = (x: number) => arrowsThrough(group, x, parseFloat(at[2]), title);
+            if (parseFloat(at[1]) > left + 10 && struck(left + 10) <= struck(parseFloat(at[1]))) title.setAttribute('transform', `translate(${left + 10}, ${at[2]})`);
+        }
         svgEl.style.height = 'auto';
         svgEl.style.display = 'block';
         svgEl.style.margin = '0 auto';
