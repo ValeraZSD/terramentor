@@ -864,7 +864,7 @@ const findUsd = (1300 * 1.5 + 100 * 7.5) / 1e6;
 
 section('5c. the teacher ends the session itself');
 {
-    const start = async () => {
+    const start = async (more = {}) => {
         const f = fakeEngine();
         const t = { now: 1_000_000, waits: [] };
         const later = (fn, ms) => { const w = { at: t.now + ms, fn, on: true }; t.waits.push(w); return () => { w.on = false; }; };
@@ -878,7 +878,7 @@ section('5c. the teacher ends the session itself');
             }
             t.now = until;
         };
-        const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => t.now, later, crop: async () => Buffer.from('crop') });
+        const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', now: () => t.now, later, crop: async () => Buffer.from('crop'), ...more });
         await s.start();
         const page = [];
         s.attach((e) => page.push(e));
@@ -924,6 +924,42 @@ section('5c. the teacher ends the session itself');
     x.f.emit({ type: 'heard', text: 'wait, one more question' });
     x.pass(20_000);
     ok('so do words after it, but not the goodbye they answered', x.s.state().state === 'live');
+    x = await start();
+    x.f.emit(voice(500));
+    await x.bye();
+    x.f.emit({ type: 'turn' });
+    x.f.emit({ type: 'voice', on: true });
+    x.pass(5000);
+    ok('a voice whose words are not written down yet is waited for', x.s.state().state === 'live');
+    x.f.emit({ type: 'voice', on: false });
+    x.pass(2000);
+    ok('...and with no words from it, it ends', x.s.state().state === 'ended');
+    {
+        // Draw me one, then we are done.
+        const g = fakeFinder({ hat: { top: 429, left: 142, bottom: 544, right: 246 } });
+        let release = () => { };
+        g.next = () => new Promise(res => { release = res; });
+        x = await start({ finder: g.finder, limitUsd: 1 });
+        x.s.frame(Buffer.from('window-1'));
+        x.f.emit({ type: 'tool', id: 'k', name: 'sketch', args: { what: 'a butterfly', where: 'in the middle' } });
+        x.f.emit(voice(500));
+        await x.bye();
+        x.f.emit({ type: 'turn' });
+        x.pass(5000);
+        ok('a sketch still being drawn is waited for', x.s.state().state === 'live');
+        release();
+        await settle();
+        x.pass(2000);
+        ok('...and stays to be seen', x.s.state().state === 'live' && x.page.some(e => e.type === 'mark'));
+        x.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
+        const asked = g.asked.length + g.drawn.length;
+        x.f.emit({ type: 'tool', id: 'k2', name: 'sketch', args: { what: 'a bee', where: 'beside it' } });
+        x.f.emit({ type: 'tool', id: 'k3', name: 'ring', args: { what: 'hat' } });
+        await settle();
+        ok('past the limit nothing more is looked for or drawn while it closes', g.asked.length + g.drawn.length === asked && x.f.answers.filter(a => ['k2', 'k3'].includes(a.id) && a.response.error && a.scheduling === 'SILENT').length === 2, JSON.stringify(x.f.answers.slice(-2)));
+        x.pass(10_000);
+        ok('...and then it ends', x.s.state().state === 'ended');
+    }
     x = await start();
     x.f.emit({ type: 'audio', data: Buffer.alloc(480).toString('base64') });
     await x.bye();
@@ -1022,6 +1058,27 @@ section('5d. the spending limit');
     out.length = 0;
     f.emit({ type: 'audio', data: 'AAAA' });
     ok('...and a reply to one early word is not played', s.state().why === 'limit' && !out.includes('audio'), JSON.stringify([s.state().why, out]));
+    s.end('learner');
+}
+{
+    // Google counts a reply once it is over: one cut off by a pause is counted from the voice that came.
+    const f = fakeEngine();
+    const s = createLiveSession({ startEngine: f.factory, helpLevel: 'stuck', crop: async () => Buffer.from('crop'), limitUsd: 1 });
+    await s.start();
+    s.attach(() => { });
+    f.emit({ type: 'usage', usage: { promptTokenCount: 1e5, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e5 }] } });
+    const first = s.state().usd;
+    // Ten seconds of voice: 250 tokens at USD 12 a million, over the same context again.
+    f.emit({ type: 'audio', data: Buffer.alloc(480_000).toString('base64') });
+    s.pause();
+    const cut = s.state().usd;
+    ok('a reply cut off by a pause counts towards the limit', Math.abs(cut - 2 * first - 0.003) < 1e-9, [first, cut]);
+    s.resume();
+    s.pause();
+    ok('...once', s.state().usd === cut);
+    s.resume();
+    for (let i = 0; i < 3; i++) { f.emit({ type: 'audio', data: 'AAAA' }); s.pause(); if (s.state().why !== 'limit') s.resume(); }
+    ok('...and reaches it', s.state().why === 'limit' && s.state().usd >= 1, [s.state().why, s.state().usd]);
     s.end('learner');
 }
 {

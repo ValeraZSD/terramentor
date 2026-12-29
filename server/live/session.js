@@ -67,6 +67,10 @@ const LATE_WORDS_MS = 1500;
 const HELD_WHY = 'not drawn: a password field has the focus; nothing is shown until it is left';
 /** A goodbye the engine never says it has finished is taken as finished after this. */
 const CLOSE_AT_MOST_MS = 12_000;
+/** A mark that lands after the goodbye is left to be seen this long. */
+const SEE_MARK_MS = 4000;
+/** Google counts 25 tokens to a second of the teacher's voice (24 kHz, 16-bit). */
+const VOICE_BYTES_PER_TOKEN = 24_000 * 2 / 25;
 
 /** Runs `fn` after `ms` without keeping the process up; returns the call that cancels it. */
 const runLater = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
@@ -190,6 +194,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let hearing = false;
     /** The engine's token counts, summed and priced (server/live/price.js). */
     const usage = emptyUsage();
+    /** The newest count Google sent, and the voice since, which it has not counted yet. */
+    let lastCount = /** @type {any} */ ({});
+    let uncountedBytes = 0;
+    /** The engine hears a voice; its words are written down later. */
+    let voiceOn = false;
     /** What the session may cost before it pauses; a Resume there allows `limitUsd` more. */
     let limit = limitUsd;
     /** The number of the state that said the limit was reached: a Resume must have seen it. */
@@ -199,7 +208,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     const seeking = new Map();
     /** When the voice sent so far has played out, by the server's clock. */
     let voiceEnds = 0;
-    /** The teacher asked to end the session: since when, and whether its goodbye has begun. `over`: the turn it was said in has ended. @type {{ at: number, said: boolean, over: boolean, stop: () => void } | null} */
+    /** The teacher asked to end the session: since when, and whether its goodbye has begun. `over`: the turn it was said in has ended. `seen`: when a mark that landed since has been seen. @type {{ at: number, said: boolean, over: boolean, seen: number, stop: () => void } | null} */
     let closing = null;
     /** @type {string[]} */
     const notes = [];
@@ -315,8 +324,9 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (!closing || state !== 'live') return;
         const t = now();
         // Words just heard may go on ("wait, one more"): the next of them keep it open.
-        const due = Math.max(voiceEnds + HEARD_LAG_MS, closing.said ? 0 : closing.at + GOODBYE_WAIT_MS, lastHeard >= closing.at ? lastHeard + LATE_WORDS_MS : 0);
-        const over = !speaking || t - closing.at > CLOSE_AT_MOST_MS;
+        const due = Math.max(closing.seen, voiceEnds + HEARD_LAG_MS, closing.said ? 0 : closing.at + GOODBYE_WAIT_MS, lastHeard >= closing.at ? lastHeard + LATE_WORDS_MS : 0);
+        // So may a voice with no words yet, and a sketch asked for before the goodbye is still drawn.
+        const over = !(speaking || voiceOn || seeking.size) || t - closing.at > CLOSE_AT_MOST_MS;
         if (over && t >= due) return end('teacher');
         closing.stop = later(closeWhenHeard, Math.min(500, Math.max(50, due - t)));
     }
@@ -355,17 +365,20 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             const seen = !b ? mark : m.kind === 'ring' ? { ...mark, box: b } : m.kind === 'point' ? { ...mark, at: { x: Math.round((b.left + b.right) / 2), y: Math.round((b.top + b.bottom) / 2) } } : mark;
             record({ kind: 'mark', mark: seen, jpeg: picture });
             help.marks++;
+            if (closing) closing.seen = now() + SEE_MARK_MS;
             // A mark goes with words already being said; a sketch took its time, so the teacher may speak of it now.
             answer({ shown: describeMark(mark, { on: surface ? 'window' : 'copy', element: drawn.element, guessed }), id: mark.id }, m.kind === 'sketch' ? 'WHEN_IDLE' : 'SILENT');
         };
         if (call.kind === 'end') {
             closing?.stop();
-            closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), stop: () => { } };
+            closing = { at: now(), said: speaking || voiceEnds > now(), over: !speaking && voiceEnds > now(), seen: 0, stop: () => { } };
             answer({ result: 'The session closes by itself once the learner has heard your goodbye; say one now if you have not. If they speak first it stays open: answer them, and call this again if they only said goodbye.' }, 'SILENT');
             return closeWhenHeard();
         }
         // Said before "there is no picture": the hold is what took it away.
         if (held && (call.kind === 'mark' || call.kind === 'sketch')) return refuse(HELD_WHY);
+        // While it closes past the limit nothing pauses it (`spent`), so nothing more is paid for here.
+        if (closing && usage.usd >= limit && (call.kind === 'sketch' || (call.kind === 'mark' && call.find.length))) return answer({ error: 'not drawn: the session has reached its spending limit and is closing' }, 'SILENT');
         if (call.kind === 'mark') {
             /** @type {import('./tools.js').Mark | null} */
             let placed = null;
@@ -447,7 +460,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     /** @param {any} e */
     function onEvent(e) {
         switch (e.type) {
+            case 'voice':
+                voiceOn = !!e.on;
+                return;
             case 'link':
+                if (!e.up) voiceOn = false;
                 if (e.up && linkUpAt === null) linkUpAt = now();
                 if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; if (state === 'live' && !e.planned) counts.reconnects++; }
                 // A link down while live is a reconnect the page shows; a
@@ -457,9 +474,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 // live state alone reads as linked.
                 if (state === 'live') { sayState(); send({ type: 'link', up: !!e.up }); }
                 return;
-            case 'audio':
+            case 'audio': {
                 hearing = false;
-                voiceEnds = Math.max(voiceEnds, now()) + Buffer.byteLength(String(e.data ?? ''), 'base64') / VOICE_BYTES_PER_MS;
+                const bytes = Buffer.byteLength(String(e.data ?? ''), 'base64');
+                uncountedBytes += bytes;
+                voiceEnds = Math.max(voiceEnds, now()) + bytes / VOICE_BYTES_PER_MS;
                 // Another reply after the goodbye, to words heard since: they had more to say.
                 if (closing?.over && lastHeard >= closing.at) {
                     stayOpen();
@@ -470,6 +489,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 // A reply begins: the record keeps the picture the teacher had last been sent.
                 if (!speaking) { speaking = true; help.turns++; if (lastSent) record({ kind: 'picture', jpeg: lastSent }); }
                 return send({ type: 'audio', data: e.data });
+            }
             case 'turn':
                 if (closing?.said) closing.over = true;
                 speaking = false;
@@ -511,15 +531,25 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             case 'usage':
                 addUsage(usage, e.usage);
                 onUsage?.(e.usage);
+                lastCount = e.usage || {};
+                uncountedBytes = 0;
                 record({ kind: 'usage', usage: e.usage });
-                // The page's meter moves once a turn (one usage per turn, measured 15 Dec 2026). The summary is
-                // built at the end, so a reply cut off by the end or a pause may be missing from it.
+                // The page's meter moves once a turn (one usage per turn, measured 15 Dec 2026). A reply cut
+                // off by the end or a pause is counted there (`countCut`).
                 return spent();
             case 'closed':
                 if (state === 'ended') return;
                 if (e.error) send({ type: 'error', kind: e.error.kind, message: e.error.message });
                 return end(e.error ? 'engine-error' : 'engine');
         }
+    }
+
+    /** Counts the reply the engine is let go in, whose own count never comes: the voice that came, and
+     *  what the turn before took to read and think. */
+    function countCut() {
+        if (!uncountedBytes) return;
+        addUsage(usage, { ...lastCount, responseTokensDetails: [{ modality: 'AUDIO', tokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN }], responseTokenCount: uncountedBytes / VOICE_BYTES_PER_TOKEN });
+        uncountedBytes = 0;
     }
 
     /** Close the engine link (nothing is billed while paused); resume reconnects. */
@@ -537,6 +567,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         stayOpen();
         stopSeeking();
         voiceEnds = 0;
+        voiceOn = false;
+        countCut();
         // Paused before the engine is told, so the link it takes down is not reported as a reconnect.
         state = 'paused';
         // Past the limit (a goodbye may go past it) every pause is the limit's, and Resume says what it
@@ -565,6 +597,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (state === 'ended') return;
         state = 'ended';
         why = reason;
+        countCut();
         record({ kind: 'state', state: 'ended', why: reason });
         stopFrameTimer();
         stayOpen();
@@ -775,7 +808,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (state === 'ended') return;
             const waiting = windowNow === null;
             windowNow = { app: w.app, title: w.title, key: w.key ?? null };
-            if (waiting) { lastFrameN = 0; lastFrame = null; }
+            if (waiting) { lastFrameN = 0; lastFrame = lastSent = sentWindow = null; }
             // At the limit, picking a window is not a yes to spending more: Resume asks for that.
             if (state === 'paused' && waiting && usage.usd >= limit) { why = 'limit'; sayState(); limitSeq = seq; }
             else if (state === 'paused' && waiting) api.resume();
