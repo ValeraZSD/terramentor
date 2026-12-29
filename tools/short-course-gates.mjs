@@ -426,6 +426,8 @@ for (const title of [...REAL, ...ERRORS]) {
     if (await titleOf('https://money.example/x')) kept.push(title);
 }
 ok('…nor does an error page, a sign-in or a check for robots, while a real title that begins with such a word is kept', kept.join() === REAL.join(), kept);
+const sentTo = (url) => (reader.setReaderFetchForTest(async () => Object.defineProperty(new Response('<title>Drive: inloggen</title>', { headers: { 'content-type': 'text/html' } }), 'url', { value: url })), titleOf('https://money.example/x'));
+ok('…nor does a sign-in it was sent on to, in any language', await sentTo('https://accounts.google.com/v3/x') + await sentTo('https://money.example/login?to=x') === '' && await sentTo('https://money.example/login-shells') !== '');
 reader.setReaderFetchForTest(async () => Response.json({ title: 'How  lenses bend light' }));
 ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);

@@ -180,6 +180,9 @@ const MAYBE_NOT_ITS_TITLE = new RegExp(`^(?:${[
     ['[45]\\d\\d', '\\(?(?:error|(?:server|proxy) error|(?:page |file )?not found|page$|gone$|request time|authori[sz]ation required|forbidden|unauthori[sz]ed|bad (?:request|gateway)|internal server|service (?:temporarily )?unavailable|gateway time|too many requests|access denied)'],
 ].map(([words, rest]) => `${words}(?:\\s*$|\\s*[.…!:|,](?!\\d)|\\s+[-–—·•»]${rest && `|\\s+(?:${rest})`})`).join('|')})`, 'i');
 
+/** An address that asks who you are. Its title is in the site's language ("Google Drive: inloggen"), its address is not. */
+const asksToSignIn = ({ hostname, pathname }) => /^(?:accounts?|log-?in|sign-?in|auth|sso)\./i.test(hostname) || /\/(?:log|sign)[-_]?in(?:[/.]|$)/i.test(pathname);
+
 /**
  * The title of the page at a link the learner saved, or '' when it cannot be told: no more than the start of a page is
  * read, and nothing of a file but its name. A video is asked of YouTube's oEmbed: its watch page may be a consent page.
@@ -192,6 +195,11 @@ export async function readLinkTitle(raw, { lang = 'en' } = {}) {
             headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml,*/*;q=0.5', 'Accept-Language': acceptLanguage(lang) },
             signal: AbortSignal.timeout(TITLE_TIMEOUT_MS),
         });
+        // Sent on to a sign-in: that page's title is not the saved one's.
+        if (res.url && asksToSignIn(new URL(res.url)) && !asksToSignIn(new URL(link.url))) {
+            await res.body?.cancel?.().catch(() => {});
+            return '';
+        }
         const type = (res.headers.get('content-type') || '').toLowerCase();
         let title = '';
         if (res.ok && link.video) title = String(JSON.parse(await readCappedText(res, TITLE_BYTES)).title ?? '');
