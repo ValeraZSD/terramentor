@@ -19,7 +19,8 @@ const NOT_PHOTO_CARD = 'f.photo_uuid IS NULL';
 const inTheStream = () => `${NOT_PHOTO_CARD} AND ${askableSql('f')}`;
 import { getGhostQuestions } from './dailyPlan.js';
 import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt, recordOnce } from './mastery.js';
-import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
+import { OPEN_LEAF, OPEN_WORK_LEAF, PLANNED_WORK, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER, dueReviewCounts } from './today.js';
+import { getOrderedLeaves } from './promptContext.js';
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
 import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
@@ -1656,7 +1657,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             if (firstPage && !excluded('notice-clear') && !offers.length) {
                 items.push({
                     key: 'notice-clear', kind: 'notice',
-                    message: projectScope
+                    message: cardsBehind > 0 ? 'Cards that ask with a picture or a sound wait for your computer.' : projectScope
                         ? "That's everything this course has ready right now."
                         : "That's everything for now — come back later or open a course to go deeper.",
                 });
@@ -1771,7 +1772,27 @@ function topicUuids(items) {
     return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
-/** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
+/**
+ * The topics the plan has for today, course by course, each course in the order
+ * it is taught. As many as `/api/today` counts and as a phone's reminder and
+ * widget say (`topicsPlanned`, dueTimes.js), so the page they open names them.
+ */
+function topicsToday(today) {
+    const rows = db.prepare(`
+        SELECT n.id AS nodeId, n.title, n.project_id AS projectId, p.name AS project
+        FROM plan_nodes n
+        ${ACTIVE_PROJECT_JOIN}
+        WHERE ${PLANNED_WORK} AND n.scheduled_start <= ? AND n.scheduled_end >= ?
+        ORDER BY p.position ASC, p.created_at ASC, p.id ASC
+    `).all(today, today);
+    const courses = Map.groupBy(rows, r => r.projectId);
+    return [...courses].flatMap(([projectId, topics]) => {
+        const place = new Map(getOrderedLeaves(projectId).map((leaf, i) => [leaf.id, i]));
+        return topics.sort((a, b) => place.get(a.nodeId) - place.get(b.nodeId));
+    });
+}
+
+/** Slim header for the feed shell: today's activity, today's topics, catch-up state, deadline chip. */
 /**
  * @param {{ capacity?: ReturnType<typeof libraryCapacity>|null, plan?: boolean }} [opts]
  *   `capacity`: the library's week when the caller has it. `plan: false` returns the
@@ -1882,8 +1903,9 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
+    const reviews = dueReviewCounts().reduce((n, course) => n + course.count, 0);
     // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
-    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
+    return { date: today, stats, topics: topicsToday(today), reviews, catchUp, deadline, away: newCardsWait() };
 }
 
 /**

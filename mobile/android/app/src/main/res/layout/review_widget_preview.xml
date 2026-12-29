@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the list of widgets shows. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    style="@style/WidgetBox"
+    android:paddingVertical="4dp">
+
+    <LinearLayout
+        android:id="@+id/widget_counts"
+        style="@style/WidgetBeside"
+        android:paddingBottom="5dp">
+
+        <LinearLayout
+            android:id="@+id/widget_topics"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/widget_topics_number"
+                style="@style/WidgetText.Number"
+                android:text="3"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/widget_topics_unit"
+                style="@style/WidgetText.Unit"
+                android:text="@string/topics_sample" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_cards"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/widget_cards_number"
+                style="@style/WidgetText.Number"
+                android:text="12"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/widget_cards_unit"
+                style="@style/WidgetText.Unit"
+                android:text="@string/cards_sample" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -16,6 +16,7 @@
 // 2026): boxes are [ymin, xmin, ymax, xmax] from 0 to 1000.
 
 import { readCappedJson } from '../httpBody.js';
+import { permitted } from '../modelPermission.js';
 import { safeFetch } from '../netSafety.js';
 import { GEMINI_KEY_ORIGIN } from './gemini.js';
 
@@ -108,10 +109,12 @@ const unreadable = (why, usage) => Object.assign(new Error(why), { usage });
  * @returns {Finder}
  */
 export function createFinder({ key, fetch = safeFetch }) {
+    // The picture of the window goes to Google: held to the learner's yes, as the live session is.
+    const send = permitted(fetch, { provider: 'gemini', baseUrl: GEMINI_KEY_ORIGIN });
     /** @param {Buffer} jpeg @param {string} text @param {object} schema @param {number} maxOutputTokens @param {number} ms @param {AbortSignal} [signal] */
     async function ask(jpeg, text, schema, maxOutputTokens, ms, signal) {
         const limit = AbortSignal.timeout(ms);
-        const res = await fetch(`${GEMINI_KEY_ORIGIN}/v1beta/models/${FINDER_MODEL}:generateContent`, {
+        const res = await send(`${GEMINI_KEY_ORIGIN}/v1beta/models/${FINDER_MODEL}:generateContent`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
             body: JSON.stringify({

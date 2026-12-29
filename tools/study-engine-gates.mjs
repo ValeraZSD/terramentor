@@ -64,6 +64,7 @@ setSetting('ai_enabled', 'false');
 db.pragma('synchronous = OFF'); // a scratch library, thrown away
 
 const server = createServer(createApp());
+server.keepAliveTimeout = 10 * 60_000; // an idle connection is still good after a long step
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -521,7 +522,10 @@ const settingsOf = (all, courses) => Object.fromEntries(Object.entries(all).filt
 async function compare(phone, what, { courses = everywhere, least = 300, expected = hereOnly } = {}) {
     const bad = new Map();
     let same = 0, notHere = 0;
-    for (const url of reads(courses)) {
+    const again = new Set();
+    const all = reads(courses);
+    for (const url of all) {
+        const from = isoAgo(0);
         const [a, b] = await Promise.all([onServer('GET', url), phone.ask('GET', url).catch(err => ({ status: 0, body: err.message }))]);
         // Of the courses there are, those that are here.
         if (url === '/api/projects') a.body = a.body.filter(p => courses.includes(p.id));
@@ -534,6 +538,8 @@ async function compare(phone, what, { courses = everywhere, least = 300, expecte
             continue;
         }
         const d = differences({ status: a.status, body: a.body }, { status: b.status, body: b.body });
+        // Only where a card came due between the two replies are both asked once more.
+        if (d.length && !again.has(url) && db.prepare('SELECT 1 FROM flashcards WHERE next_review BETWEEN ? AND ?').get(from, isoAgo(0))) { again.add(url); all.push(url); continue; }
         if (d.length) bad.set(url, d); else same++;
     }
     const lines = [...bad].map(([url, d]) => `${url}\n            ${d.slice(0, process.env.ALL ? 40 : 6).join('\n            ')}`);
@@ -932,7 +938,7 @@ section('8. some of the courses');
         db.prepare('DELETE FROM flashcards WHERE id IN (?, ?)').run(...worded);
         db.prepare("UPDATE nodes SET status = 'completed' WHERE id = ?").run(node_id);
         const bare = await holding(shown), said = await noticesOf(bare.ask, `&projectId=${shown.id}`);
-        check('with only sounds left to ask, no phone says that no review is due', said.length === 1 && said[0] === "That's everything this course has ready right now.", JSON.stringify(said));
+        check('with only sounds left to ask, a phone says what they wait for', said.length === 1 && said[0] === 'Cards that ask with a picture or a sound wait for your computer.', JSON.stringify(said));
         await bare.close();
         db.prepare('DELETE FROM projects WHERE id = ?').run(shown.id);
     }

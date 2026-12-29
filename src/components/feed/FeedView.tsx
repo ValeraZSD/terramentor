@@ -71,8 +71,8 @@ const HOME_ENDS = [
     k("That's everything for now — come back later or open a course to go deeper."),
     k("That's everything for now from the courses on this device. Your other courses are on your computer."),
 ];
-/** The notice of a day off ends the stream in its own words. */
-const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
+/** The notices of a day off and of cards that wait for the computer end the stream in their own words. */
+const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.', 'Cards that ask with a picture or a sound wait for your computer.'];
 
 /**
  * ONE STREAM, FOUR SCOPES — the same component draws all of them, because
@@ -349,6 +349,8 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // and kept as a KEY so a scroll that stays on one card renders nothing.
     const scrollerRef = useRef<HTMLDivElement | null>(null);
     const [clockKey, setClockKey] = useState('');
+    /** Without the computer, and read from the courses on this device. */
+    const onCopy = useOnCopy();
 
     // A look back opened from its card (LookBackCard) runs in place of the
     // stream, on the course mock's own screen, which keeps the clock itself;
@@ -375,7 +377,9 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
                     best = cardsRef.current.find(c => c.key === key) ?? null;
                 }
             }
-            const activity = best ? feedCardActivity(best.kind) : null;
+            // A card that waits for the computer (FlashcardFeedCard) is nothing to study.
+            const waitsHere = !!best && !!cardRefs.current.get(best.key)?.querySelector('[data-waits]');
+            const activity = best && !waitsHere ? feedCardActivity(best.kind) : null;
             const nodeId = !best ? null : best.kind === 'flashcard' ? best.card.node_id : best.kind === 'notice' || best.kind === 'lookback' || best.kind === 'reviews' ? null : best.nodeId;
             setClockKey(activity && nodeId != null ? `${nodeId}|${activity}` : '');
         };
@@ -388,7 +392,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
             scroller.removeEventListener('scroll', schedule);
             window.removeEventListener('resize', schedule);
         };
-    }, [feedCards, headerHeight]);
+    }, [feedCards, headerHeight, onCopy]);
     const [clockNode, clockActivity] = clockKey.split('|');
     useStudyClock(clockKey && !lookBack ? { nodeId: Number(clockNode), activity: clockActivity as StudyActivity } : null);
 
@@ -404,8 +408,6 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
     // loaded again the moment the computer answers, rather than left saying
     // there is nothing to study.
     const down = useServerDown();
-    /** Without the computer, and read from the courses on this device. */
-    const onCopy = useOnCopy();
     const wasDown = useRef(false);
     useEffect(() => {
         if (down) { wasDown.current = true; return; }
@@ -973,7 +975,7 @@ function FeedPage({ studyNodeId = null, studyProjectId = null, practising = fals
 function PracticeHeader({ section }: { section?: string | null }) {
     const { t } = useTranslation();
     return (
-        <div className="max-w-2xl mx-auto px-4">
+        <div className="w-full max-w-2xl mx-auto px-4">
             <div className="pt-gutter pb-2">
                 <h1 className="text-heading font-semibold text-strong">{t("Practise your weakest topics")}</h1>
                 {section && <p className="text-help text-secondary"><OwnLine>{section}</OwnLine></p>}

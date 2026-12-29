@@ -19,7 +19,7 @@ import DeckStages from './DeckStages';
 import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
-import { sameSource } from '../../offline/fromDevice';
+import { fromDevice, sameSource } from '../../offline/fromDevice';
 import { useTranslation } from 'react-i18next';
 import MarkedText, { marked } from '../ui/MarkedText';
 
@@ -141,8 +141,8 @@ export default function CardsPanel({
         seenReloadKey.current = reloadKey;
         void load({ silent: true });
     }, [reloadKey, load]);
-    // With no such page around it, the cards that waited for the computer are offered once it is back.
-    useReloadWithAnswers(false, reloadKey === undefined && !!deck?.behind, () => { if (reloadKey === undefined) return load({ silent: true }); });
+    // With no such page around it, a deck this device counted is counted again once the computer is back.
+    useReloadWithAnswers(false, reloadKey === undefined && fromDevice(deck), () => { if (reloadKey === undefined) return load({ silent: true }); });
     // This deck's card tasks starting or ending (a word-list run, one a model
     // connection started): read the deck again, so its waiting line and Continue
     // show once the run stops, and the line hides while one runs. Its percent

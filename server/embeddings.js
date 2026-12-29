@@ -508,6 +508,8 @@ export async function probeEmbedding({ force = false } = {}) {
         // Not cached: connecting a model does not reset the cache, and this
         // answer costs no request.
         if (err?.noModel) return { ok: false, noModel: true, reason: NO_MODEL, ...keyed(NO_MODEL), model: null, dim: null };
+        // Nor is a missing yes (modelPermission.js): it may be given the next moment.
+        if (err?.modelPermission) return { ok: false, reason: err.message, model: getEmbeddingConfig().model, dim: null };
         return (probeCache = { at: now, result: { ok: false, reason: err.message, model: getEmbeddingConfig().model, dim: null } }).result;
     }
 }
