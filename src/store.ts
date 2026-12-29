@@ -3971,14 +3971,15 @@ export const useStore = create<AppState>((set, get) => ({
             return;
         }
         // Collapse into an existing floating toast with the identical type + message:
-        // bump its counter, keep the first one's details, and restart its countdown so it
+        // bump its counter and restart its countdown so it
         // lingers while duplicates keep arriving (the component re-blips on the count change).
+        // An error keeps the first one's details; a success says what the newest did.
         const existing = get().toasts.find(t => t.type === type && t.message === message);
         if (existing) {
             set(state => ({
                 toasts: state.toasts.map(t =>
                     t.id === existing.id
-                        ? { ...t, count: t.count + 1, timestamp: Date.now() }
+                        ? { ...t, details: type === 'success' ? details : t.details, count: t.count + 1, timestamp: Date.now() }
                         : t
                 ),
             }));
