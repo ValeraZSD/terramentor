@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next';
 import Modal from './Modal';
 import Switch from './ui/Switch';
 import { Button } from './ui/Button';
-import { Field, Select, TextArea, TextInput } from './ui/Field';
+import { Field, Select, TextArea } from './ui/Field';
+import NameWithLook from './creation/NameWithLook';
+import { useCourseLook } from './creation/useCourseLook';
+import { freeColour } from '../utils/freeColour';
+import { wearLook } from '../utils/lateLook';
 import { languageName, useLanguages } from './ProjectFormFields';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -64,11 +68,26 @@ export default function WordListModal() {
     // dialog closed, or after another file was chosen, fills nothing.
     const session = useRef(0);
     const languages = useLanguages(open);
+    // The deck's icon and colour suit its name as a new course's suit its title
+    // (useCourseLook). Without a model: the language icon, for a list of words,
+    // in the colour the library uses least.
+    const [writingName, setWritingName] = useState(false);
+    // The name a file gave: there from the start, not being written.
+    const fileName = useRef('');
+    const deckLook = useCourseLook({
+        start: { icon: 'languages', color: freeColour([]) },
+        chosen: false,
+        subject: open && aiUsable ? name.trim() : '',
+        shown: open,
+        settled: !writingName || name === fileName.current,
+    });
+    const { restart } = deckLook;
 
     const reset = () => {
         session.current++;
         setName(''); setText(''); setWordLanguage(''); setExamples(true);
         setError(null); setBusy(false);
+        fileName.current = '';
     };
 
     const readFile = async (file: File) => {
@@ -95,7 +114,8 @@ export default function WordListModal() {
             }
             setText(body);
             // The name as it is now: one typed while the file was read is kept.
-            setName(current => current.trim() ? current : file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200));
+            fileName.current = file.name.replace(/\.(csv|tsv|txt)$/i, '').slice(0, 200);
+            setName(current => current.trim() ? current : fileName.current);
         } catch (err) {
             if (mine === session.current) setError(failureText(err, t("This file could not be read.")));
         }
@@ -106,6 +126,7 @@ export default function WordListModal() {
     useEffect(() => {
         if (!open) return;
         let cancelled = false;
+        restart({ icon: 'languages', color: freeColour(useStore.getState().projects) });
         setAiUsable(undefined);
         api.getAIStatus()
             .then(s => { if (!cancelled) setAiUsable(isAIUsable(s)); })
@@ -142,8 +163,12 @@ export default function WordListModal() {
         setBusy(true);
         setError(null);
         const ui = interfaceCodeOf(currentLocale());
+        const { look } = deckLook;
+        const { coming } = deckLook.handOver();
         try {
             const made = await api.createWordListDeck({
+                icon: look.icon,
+                color: look.color,
                 name: name.trim() || t("Word list"),
                 text,
                 wordLanguage: wordLanguage || null,
@@ -151,6 +176,7 @@ export default function WordListModal() {
                 // With no model yet the sentences wait in the deck, like the meanings.
                 examples,
             });
+            void coming?.then(late => wearLook(made.projectId, look, late));
             await loadProjects();
             reset();
             close();
@@ -215,8 +241,8 @@ export default function WordListModal() {
                 <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))]">
                     <Field label={t("Deck name")}>
                         {id => (
-                            <TextInput id={id} value={name} maxLength={200} disabled={busy}
-                                placeholder={t("Word list")} onChange={e => setName(e.target.value)} />
+                            <NameWithLook id={id} value={name} maxLength={200} disabled={busy} onFocused={setWritingName}
+                                picker={deckLook} placeholder={t("Word list")} onChange={setName} />
                         )}
                     </Field>
                     <Field label={t("Words are in")}>

@@ -463,12 +463,21 @@ section('undoing an Anki import whose course is already gone closes the importer
         stats: { notes: 1, cards: 1, skipped: 0, withImages: 0, withSounds: 0, decks: [{ name: 'Fixture deck', count: 1 }], noteTypes: [], skipReasons: {} },
         samples: [{ front: 'de hond', back: 'the dog', deck: 'Fixture deck', cloze: false, noteType: 'Basic', media: { front: [], back: [] } }],
     });
-    g.useStore.setState({ projects: [], toasts: [], ankiImportFile: new w.File(['x'], 'deck.apkg') });
+    g.useStore.setState({ projects: [{ id: 1, name: 'Blue one', color: '#3b82f6' }], toasts: [], ankiImportFile: new w.File(['x'], 'deck.apkg') });
     let closed = 0;
+    // The look for the deck's name comes after Import was pressed.
+    let suggest, about;
+    const sent = [], put = [], commit = g.api.commitAnkiImport;
+    g.api.courseLook = (name) => { about = name; return new Promise(r => { suggest = r; }); };
+    g.api.commitAnkiImport = (body) => { sent.push(body); return commit(body); };
+    g.api.updateProject = async (id, look) => { put.push([id, look]); return {}; };
     g.mount(host, g.h(g.AnkiImportModal, { open: true, onClose: () => { closed++; } }));
     await g.act(async () => { await settle(); });
     const button = (re) => [...w.document.querySelectorAll('button')].find(b => re.test(b.textContent || ''));
     await g.act(async () => { button(/^Import/)?.click(); await settle(); });
+    check('a deck is imported with a book, in a colour the library does not wear', sent[0]?.icon === 'book' && /^#/.test(sent[0].color) && !/^#3b82f6$/i.test(sent[0].color), JSON.stringify(sent));
+    await g.act(async () => { suggest?.({ look: { icon: 'languages', color: '#ec4899' } }); await settle(); });
+    check('…and wears the look its name was given once that comes', about === 'Fixture deck' && JSON.stringify(put) === JSON.stringify([[9, { icon: 'languages', color: '#ec4899' }]]), JSON.stringify([about, put]));
     const undo = button(/^Undo$/);
     check('the import reaches its done screen with an Undo button', !!undo, [...w.document.querySelectorAll('button')].map(b => b.textContent).join(' | '));
     const before = fetched.length;
