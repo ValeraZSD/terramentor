@@ -97,7 +97,7 @@ const hero = task(3, 'Limits');
 const dashboard = {
     todaySchedule: [hero, task(4, 'Continuity'), task(5, 'Derivatives')], overdueTopics: [], heroTask: hero, milestones: [],
     flashcardSummary: { totalCards: 0, dueCount: 0, newAvailable: 0, newPerDay: 0, introducedToday: 0, weakCount: 0, retention: null, decks: [] },
-    quizSummary: { totalQuizzes: 0, averageScore: null, weakTopics: [], recentAttempts: [] },
+    quizSummary: { totalQuizzes: 0, averageScore: null, recentAttempts: [] },
     insights: null, pace: null,
     stats: { totalNodes: 6, completedNodes: 1, progressPercent: 17, daysUntilDeadline: 20 },
 };
@@ -131,6 +131,19 @@ section('the course Dashboard has one way into today\'s work');
     check('Start Studying is on the page', !!start);
     if (start) await act(async () => { start.click(); });
     check('…and it opens the course\'s lesson stream', went.at(-1) === '/project/1/study', JSON.stringify(went));
+    check('no weakest topics, no button for them', !w.document.querySelector('[data-weakest]'));
+    await act(async () => { useStore.setState({ dashboardData: { ...dashboard, weakest: { section: 2, title: 'Rules', topics: [{ nodeId: 7, title: 'Product rule' }, { nodeId: 8, title: 'Quotient rule' }] } } }); });
+    const weakest = w.document.querySelector('[data-weakest]');
+    const named = weakest?.textContent.replace(/[\u2066-\u2069]/g, '') ?? '';
+    check('the weakest topics are named beside one button', /Rules/.test(named) && /Product rule and Quotient rule/.test(named) && weakest.querySelectorAll('button').length === 1, weakest?.textContent);
+    await act(async () => { weakest?.querySelector('button').click(); });
+    check('…which opens practice of that section', went.at(-1) === '/project/1/practice/2', JSON.stringify(went));
+    useStore.setState({ feedScope: { kind: 'project', id: 1 }, feedCards: [{ key: 'lesson-1', kind: 'lesson', nodeId: 3 }] });
+    void useStore.getState().loadFeed({ kind: 'practice', id: 1, section: 2 });
+    check('a practice load does not keep the lessons it was opened from, so its failure can be said', useStore.getState().feedCards.length === 0);
+    useStore.setState({ view: 'settings', workspaceView: 'practice', feedScope: { kind: 'practice', id: 1, section: 2 }, feedCards: [{ key: 'q-1', kind: 'question', nodeId: 7 }], feedDone: { 'q-1': true } });
+    useStore.getState().practiseWeakest(1, 2);
+    check('a finished round makes way when practice is opened from Settings', useStore.getState().feedCards.length === 0);
     check('there is no "Today\'s Plan" list', !text.includes("Today's Plan"));
     check('the other topics due today are not listed as rows of their own',
         !text.includes('Continuity') && !text.includes('Derivatives'));

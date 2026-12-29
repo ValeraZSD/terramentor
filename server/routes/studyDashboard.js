@@ -14,6 +14,7 @@ import { refreshTopicDates } from '../topicDates.js';
 import { headStartFor, reviewPlanned } from '../headStart.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
 import { courseWriter } from '../itemReports.js';
+import { weakestGroup } from '../weakest.js';
 
 const app = routeTable('studyDashboard');
 
@@ -127,22 +128,6 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
             decks: deckRows,
         };
 
-        const weakTopics = db.prepare(`
-            SELECT
-                n.id as node_id,
-                n.title,
-                ROUND(AVG(qa.score * 100.0 / qa.total)) as avg_score,
-                COUNT(*) as attempt_count
-            FROM quiz_attempts qa
-            JOIN live_quizzes q ON q.id = qa.quiz_id
-            JOIN live_nodes n ON n.id = q.node_id
-            WHERE n.project_id = ?
-            GROUP BY q.node_id
-            HAVING avg_score < 70
-            ORDER BY avg_score ASC
-            LIMIT 10
-        `).all(projectId);
-
         const recentAttempts = db.prepare(`
             SELECT
                 qa.score,
@@ -171,7 +156,6 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
         const quizSummary = {
             totalQuizzes: quizStats?.totalQuizzes || 0,
             averageScore: quizStats?.averageScore ?? null,
-            weakTopics,
             recentAttempts,
         };
 
@@ -382,6 +366,7 @@ app.get('/api/projects/:projectId/study-dashboard', (req, res) => {
             flashcardSummary,
             quizSummary,
             insights: null,
+            weakest: weakestGroup(projectId, gate),
             pace,
             stats: {
                 totalNodes,

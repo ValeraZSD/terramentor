@@ -71,7 +71,7 @@ const project = { id: 1, name: 'Calculus', color: '#8B5CF6', icon: 'book', card_
 const base = {
     todaySchedule: [], overdueTopics: [], heroTask: null, milestones: [],
     flashcardSummary: { totalCards: 0, dueCount: 0, newAvailable: 0, newPerDay: 0, introducedToday: 0, weakCount: 0, retention: null, decks: [] },
-    quizSummary: { totalQuizzes: 0, averageScore: null, weakTopics: [], recentAttempts: [] },
+    quizSummary: { totalQuizzes: 0, averageScore: null, recentAttempts: [] },
     insights: null, pace: null,
     stats: { totalNodes: 0, completedNodes: 0, progressPercent: 0, daysUntilDeadline: null },
 };
