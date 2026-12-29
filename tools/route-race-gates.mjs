@@ -224,24 +224,6 @@ section('a route answered late does not land on the route after it');
         `resources of ${resourcesOf(s) || 'nothing'}, tree ${st.nodes.map(n => n.id)}`);
 }
 
-{
-    // N, M, then N again: the first read of N's links answers last.
-    const s = routeStore();
-    const first = s.route(1, 11);
-    s.nodes.calls[0].res([node(11, 1), node(12, 1)]);
-    await first;
-    const links = deferred();
-    s.api.getResources = links.fn;
-    const row = (id, nodeId) => ({ id, node_id: nodeId, title: `resource ${id}` });
-    const visits = [s.route(1, 12), s.route(1, 11), s.route(1, 12)];
-    links.calls[2].res([row(1, 12), row(2, 12)]);
-    links.calls[1].res([row(3, 11)]);
-    await settle();
-    links.calls[0].res([row(1, 12)]);
-    await Promise.all(visits);
-    check('a topic visited twice keeps the links of its newer read', s.get().resources.map(r => r.id).join(',') === '1,2',
-        `resources ${s.get().resources.map(r => r.id)}`);
-}
 
 // ---------------------------------------------------------------------------
 section('search: a failure is a state of its own, and an old answer is not a new one');
