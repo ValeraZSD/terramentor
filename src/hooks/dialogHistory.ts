@@ -50,6 +50,9 @@ function depthOf(state: unknown): number {
     return typeof d === 'number' && d > 0 ? d : 0;
 }
 
+/** How many dialogs, menus and full-screen sessions are open over the page. */
+export const openOverlays = (): number => open.length;
+
 /** How many dialog marks an entry's state carries; 0 = the page itself. */
 export const dialogDepthOf = depthOf;
 

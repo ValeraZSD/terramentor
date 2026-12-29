@@ -38,7 +38,8 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
         if (!selected) return;
         setExporting(true);
         try {
-            const { notice } = await exportProjectToFile(selected, { format, includeNotes, includeResources, includeProgress });
+            const { saved, notice } = await exportProjectToFile(selected, { format, includeNotes, includeResources, includeProgress });
+            if (!saved) return;
             if (notice) addToast(notice.kind, notice.title, notice.detail);
             onClose();
         } catch (e: any) {

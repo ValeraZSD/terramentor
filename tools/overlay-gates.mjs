@@ -53,7 +53,8 @@ window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, 
 
 const stubs = {
     'react-i18next': `const t = (k) => k;
-           export const useTranslation = () => ({ t });`,
+           export const useTranslation = () => ({ t });
+           export const initReactI18next = { type: '3rdParty', init() { } };`,
 };
 const stubPlugin = {
     name: 'stubs',

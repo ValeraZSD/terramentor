@@ -17,7 +17,7 @@ import { createAnswerClock } from '../../utils/answerClock';
 import { newAttemptId } from '../../utils/attemptId';
 import i18n from '../../i18n';
 import { reportFrameActivity } from '../../utils/frameActivity';
-import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason } from './resolveBrief';
+import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason, waitsForPermission } from './resolveBrief';
 
 // Interactive widgets — the Gemini "generative UI" two-agent split,
 // local-first. The ```widget fence holds a small functional SPEC (Title /
@@ -336,6 +336,7 @@ async function compileVerified(
         } catch (e) {
             if (isUndrawnError(e)) throw e;
             if (working && !isAbort(e)) return working;
+            if (waitsForPermission(e)) throw new VisualUndrawnError('widget');
             // Aborts and user-cancelled builds are final — never burn a retry on them.
             // So is a dropped connection: the build may have finished on the
             // server meanwhile, and a fix pass built against the network's
@@ -385,6 +386,8 @@ async function compileVerified(
 
 /** The builder's or the frame's own words are for the console. */
 const staysAsItWas = (e: unknown) => {
+    // Nothing was tried: the learner was asked for their yes and did not give it.
+    if (isUndrawnError(e)) return '';
     console.error(e);
     if (e instanceof Error && e.message === NO_WEBGL) return i18n.t("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.");
     return i18n.t("It couldn't be rebuilt, so the old one stays. Try again.");

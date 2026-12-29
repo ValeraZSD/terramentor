@@ -27,6 +27,7 @@
 import { readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import vm from 'node:vm';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
@@ -854,6 +855,30 @@ ok('the accent variables are derived in one module',
     /export function accentVars/.test(ACCENT_VARS_SRC)
     && /accentTextSurface\(mode, tint\)/.test(ACCENT_VARS_SRC),
     'accentVars.ts must resolve the surface from the theme, not take it on trust');
+// A theme that follows the system can start in the mode it was not left in. The
+// boot script swaps the surfaces then, and accent text has to swap with them.
+{
+    const accent = '#0369a1', tint = '#ffffff';
+    const [light, dark] = ['light', 'dark'].map((mode) => accentVars(accent, mode, tint)['--accent-fg-rgb']);
+    const startIn = (systemDark, themeChoice = 'system') => {
+        const props = new Map();
+        const root = { style: { setProperty: (k, v) => props.set(k, v) }, classList: { toggle() { } }, setAttribute() { }, removeAttribute() { } };
+        const cache = JSON.stringify({ theme: 'light', themeChoice, themeVars: {}, otherVars: {}, accentRgb: '3 105 161', accentFgRgb: light, otherAccentFgRgb: dark });
+        vm.runInNewContext(BOOT, {
+            document: { documentElement: root, querySelector: () => null },
+            localStorage: { getItem: (k) => (k === 'terramentor-theme' ? cache : null) },
+            window: { matchMedia: (q) => ({ matches: systemDark && q === '(prefers-color-scheme: dark)' }) },
+            JSON,
+        });
+        return props.get('--accent-fg-rgb');
+    };
+    ok('a start in the other mode paints accent text in that mode\'s tone', light !== dark && startIn(true) === dark,
+        `left in light (${light}), started in dark: ${startIn(true)}, which should be ${dark}`);
+    ok('a start in the same mode, or with a fixed theme, keeps its tone', startIn(false) === light && startIn(true, 'light') === light,
+        `same mode ${startIn(false)}, fixed light on a dark system ${startIn(true, 'light')}`);
+    ok('the store caches the other mode\'s accent text for it', /patchThemeCache\(\{[^}]*otherAccentFgRgb/.test(STORE_SRC),
+        'nothing writes `otherAccentFgRgb` into the theme cache');
+}
 for (const rel of [
     'src/components/Layout.tsx', 'src/components/ProjectCard.tsx', 'src/components/TaskDock.tsx',
     'src/components/feed/FeedCardShell.tsx', 'src/components/feed/ChapterGroup.tsx',

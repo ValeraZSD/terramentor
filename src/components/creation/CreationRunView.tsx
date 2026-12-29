@@ -38,6 +38,7 @@ import { useElementHeight, useElementWidth } from '../../hooks/useElementWidth';
 import { usePhoneNav } from '../../hooks/usePhoneNav';
 import { BASE_ROOT_PX, useRootFontSize } from '../../hooks/useRootFontSize';
 import { useStudyClock } from '../../hooks/useStudyClock';
+import { withModel } from '../../api';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { isolate, isRtl } from '../../utils/direction';
@@ -504,9 +505,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     const again = (how: 'primary' | 'plain') => {
         const look = how === 'primary' ? { variant: 'primary', size: 'lg', className: ACTION } as const : plain;
         return foot === 'continue' ? (
-            <Button {...look} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+            <Button {...look} onClick={() => withModel(() => continueCreationRun(run.key))}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
         ) : retry ? (
-            <Button {...look} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+            <Button {...look} onClick={() => withModel(() => retryCreationRun(run.key))}>{t("Try again")}</Button>
         ) : null;
     };
     const helps = creditUrl ? (

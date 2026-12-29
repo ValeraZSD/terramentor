@@ -25,7 +25,7 @@ const STUBS = {
     // Each spec has a queue of builds; the last one stays. A lookup finds the
     // first, unless the spec starts as unbuilt.
     api: `const calls = window.__calls = [];
-        const next = (spec) => { const q = window.__builds[spec]; const html = q.length > 1 ? q.shift() : q[0]; if (html instanceof Error || html.fail) throw new Error(html.fail || html.message); return html; };
+        const next = (spec) => { const q = window.__builds[spec]; const html = q.length > 1 ? q.shift() : q[0]; if (html instanceof Error || html.fail) throw Object.assign(new Error(html.fail || html.message), html.ask ? { modelPermission: true } : {}); return html; };
         export const api = {
             compileWidget: async (spec, opts = {}) => { calls.push(['compile', { ...opts, picture: opts.picture ? opts.picture.slice(0, 40) : undefined, origin: undefined }]);
                 if (opts.picture) window.__picture = opts.picture;

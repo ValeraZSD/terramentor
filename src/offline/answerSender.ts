@@ -212,6 +212,13 @@ const keyOf = (e: unknown) => (e as { data?: { messageKey?: string } } | null)?.
 /** Answers this page is sending now, so that a pass leaves them alone. */
 const sending = new Set<string>();
 
+/** First sends under way (`giveAnswer`): a pass skips those. */
+const firstSends = new Set<Promise<unknown>>();
+/** Ends when none is. */
+export async function firstSendsOver(): Promise<void> {
+    while (firstSends.size) await Promise.allSettled([...firstSends]);
+}
+
 /** What `work` comes to, or `late` when that takes longer than a screen waits. */
 const inTime = <T, L>(work: Promise<T>, late: () => L): Promise<T | L> =>
     Promise.race([work, new Promise<L>(ok => setTimeout(() => ok(late()), PATIENCE_MS))]);
@@ -253,7 +260,8 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
         // This one was lost on its way, or it went, and so may those that wait.
         if (waitingAnswers().length) void sendWaiting();
         return sent;
-    });
+    }).finally(() => { firstSends.delete(whole); });
+    firstSends.add(whole);
     const sent = await inTime(whole, () => null);
     watched = false;
     if (sent?.outcome === 'recorded') return { saved: true, reply: sent.reply as T };
@@ -369,20 +377,20 @@ export function sendWaiting(): Promise<void> {
     return running;
 }
 
-/** Something changed for the better: what waits is tried now, whatever pause it was in. */
-export function sendNow(): void {
+/** Something changed for the better: what waits is tried now, whatever pause it was in. Ends when each had its try. */
+export async function sendNow(): Promise<void> {
     nows++;
     notBefore.clear();
     if (answersToSend()) owed = true;
-    if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
+    if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) await sendWaiting();
     // Another tab may have sent it all before this one saw that the computer is back.
     queueMicrotask(sayOver);
 }
 
 if (typeof window !== 'undefined') {
-    onServerReachChange(() => { if (!serverDown()) sendNow(); });
-    window.addEventListener('online', sendNow);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sendNow(); });
+    onServerReachChange(() => { if (!serverDown()) void sendNow(); });
+    window.addEventListener('online', () => void sendNow());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void sendNow(); });
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
     onFoundMore(sendRead);
