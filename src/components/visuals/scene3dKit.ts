@@ -103,15 +103,48 @@ export const SCENE3D_KIT_JS = String.raw`
     var canvas = renderer.domElement;
     // A context the browser takes back (a GPU reset, a phone back from the
     // background) comes back empty: a scene that sleeps draws itself again.
-    canvas.addEventListener('webglcontextrestored', function () { dirty = true; wake(); });
+    canvas.addEventListener('webglcontextrestored', function () { studio(); dirty = true; wake(); });
+    // Bright light rolls off instead of clipping, and every hue stays its own.
+    renderer.toneMapping = T.NeutralToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
     var scene = new T.Scene();
+    // What a surface reflects: a pale room with soft lamps round it, the same
+    // from every side, so a ball looks round and a metal looks like metal.
+    var lit = null;
+    function studio() {
+        var room = new T.Scene(), g = new T.SphereGeometry(10, 32, 16), c = [], pos = g.attributes.position;
+        for (var i = 0; i < pos.count; i++) { var k = 0.32 + 0.6 * Math.pow((pos.getY(i) / 10 + 1) / 2, 1.4); c.push(k, k, k * 1.03); }
+        g.setAttribute('color', new T.Float32BufferAttribute(c, 3));
+        room.add(new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide })));
+        for (var n = 0; n < 4; n++) {
+            var a = n * Math.PI / 2 + 0.5, lamp = new T.Mesh(new T.PlaneGeometry(4, 3), new T.MeshBasicMaterial({ color: new T.Color(5, 5, 5), side: T.DoubleSide }));
+            lamp.position.set(Math.cos(a) * 7, 5, Math.sin(a) * 7);
+            lamp.lookAt(0, 0, 0);
+            room.add(lamp);
+        }
+        var maker = new T.PMREMGenerator(renderer);
+        if (lit) lit.dispose();
+        lit = maker.fromScene(room, 0.03);
+        scene.environment = lit.texture;
+        scene.environmentIntensity = 0.6;
+        maker.dispose();
+        room.traverse(function (o) { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } });
+    }
+    studio();
     // A narrow lens, as a textbook drawing is nearly flat: framed tight at
     // 35°, the near ball of a ring stood twice the size of the far ones.
     var camera = new T.PerspectiveCamera(24, 1.5, 0.01, 1000);
     // Light that travels with the camera: whichever side the reader turns to
     // is the lit side, so nothing they turn to see is in the dark.
-    scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 1.7));
-    var key = new T.DirectionalLight(0xffffff, 1.9);
+    scene.add(new T.HemisphereLight(0xffffff, 0x8a8f99, 0.7));
+    var key = new T.DirectionalLight(0xffffff, 2.3);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    // Wide-edged and half as deep as a real one: a hard dark edge across a
+    // ball reads as a stain on it.
+    key.shadow.radius = 9;
+    key.shadow.intensity = 0.45;
     key.position.set(0.5, 0.8, 1);
     camera.add(key);
     camera.add(key.target);
@@ -128,22 +161,37 @@ export const SCENE3D_KIT_JS = String.raw`
         if (!isFinite(n)) { report((name || 'a point') + ' has a coordinate that is not a number (NaN): check divisions and variables used before they are set.'); return 0; }
         return n;
     }
+    // A solid throws a shadow and takes one; a see-through part throws none.
+    function shade(obj) {
+        obj.traverse(function (x) {
+            if (!x.isMesh || !x.material) return;
+            var m = Array.isArray(x.material) ? x.material[0] : x.material;
+            x.castShadow = !m.transparent || m.opacity > 0.9;
+            x.receiveShadow = true;
+        });
+    }
     function finish(obj, o) {
         o = o || {};
+        shade(obj);
         if (o.at) obj.position.set(coord(o.at, 0, 'at'), coord(o.at, 1, 'at'), coord(o.at, 2, 'at'));
         if (o.rot) obj.rotation.set(T.MathUtils.degToRad(coord(o.rot, 0, 'rot')), T.MathUtils.degToRad(coord(o.rot, 1, 'rot')), T.MathUtils.degToRad(coord(o.rot, 2, 'rot')));
         scene.add(obj);
         made.push(obj);
         return obj;
     }
+    // What a part is made of: roughness, metalness, a clear coat over it.
+    var LOOKS = { satin: [0.45, 0, 0.35], matte: [0.95, 0, 0], glossy: [0.18, 0, 1], metal: [0.28, 0.9, 0], glass: [0.06, 0, 1], glow: [0.6, 0, 0] };
     function surface(o) {
         o = o || {};
-        var op = o.opacity == null ? 1 : Math.max(0.05, Math.min(1, +o.opacity));
+        var look = LOOKS[o.finish] || LOOKS.satin;
+        var op = o.opacity == null ? (o.finish === 'glass' ? 0.28 : 1) : Math.max(0.05, Math.min(1, +o.opacity));
+        var tint = colourOf(o.color, op < 1 ? 1.3 : 1.6);
         // A shaded solid is told from the page by its own light and shadow, so
         // it keeps its hue (a yellow Sun stays yellow on white); a thin line or
         // a label's dot has no shading and must read on its own (3:1).
-        var m = new T.MeshStandardMaterial({
-            color: colourOf(o.color, op < 1 ? 1.3 : 1.6), roughness: 0.55, metalness: 0.05,
+        var m = new T.MeshPhysicalMaterial({
+            color: tint, roughness: look[0], metalness: look[1], clearcoat: look[2], clearcoatRoughness: 0.3,
+            emissive: o.finish === 'glow' ? tint : 0x000000, emissiveIntensity: 0.85,
             transparent: op < 1, opacity: op, depthWrite: op >= 1, side: op < 1 ? T.DoubleSide : T.FrontSide,
         });
         m.userData.base = op;
@@ -171,6 +219,15 @@ export const SCENE3D_KIT_JS = String.raw`
         var g = new T.PlaneGeometry(+s[0] || 6, +s[1] || 6);
         g.rotateX(-Math.PI / 2);
         return finish(new T.Mesh(g, surface(o)), o);
+    };
+    // Any other shape, from a three.js geometry of the drawing's own (a lathe, an
+    // extrusion, a surface of points), in the same materials and light.
+    api.solid = function (geometry, o) {
+        if (!geometry || !geometry.isBufferGeometry) { report('solid() takes a three.js geometry first: solid(new THREE.LatheGeometry(points, 48), {color: "red"}).'); return finish(new T.Group()); }
+        if (!geometry.attributes.normal) geometry.computeVertexNormals();
+        var m = surface(o);
+        m.side = T.DoubleSide;
+        return finish(new T.Mesh(geometry, m), o);
     };
     // A solid stick from one point to another: a bond, a rod, a beam, a bone.
     function between(a, b, r, mat, head) {
@@ -232,7 +289,13 @@ export const SCENE3D_KIT_JS = String.raw`
         var pts = (points || []).map(function (p) { return v3(p, 'a tube point'); });
         if (pts.length < 2) { report('tube() needs at least two points.'); return finish(new T.Group()); }
         var curve = new T.CatmullRomCurve3(pts, !!o.closed);
-        var m = new T.Mesh(new T.TubeGeometry(curve, Math.max(32, pts.length * 6), o.r || 0.08, 12, !!o.closed), surface(o));
+        var r = o.r || 0.08, m = new T.Mesh(new T.TubeGeometry(curve, Math.max(32, pts.length * 6), r, 20, !!o.closed), surface(o));
+        // A strand ends round, not in an open pipe's ragged edge.
+        if (!o.closed && !m.material.transparent) [pts[0], pts[pts.length - 1]].forEach(function (p) {
+            var cap = new T.Mesh(new T.SphereGeometry(r, 20, 14), m.material);
+            cap.position.copy(p);
+            m.add(cap);
+        });
         m.userData.anchor = curve.getPointAt(0.5);
         return finish(m);
     };
@@ -278,6 +341,7 @@ export const SCENE3D_KIT_JS = String.raw`
                 if (m.transparent !== see) { m.transparent = see; m.needsUpdate = true; }
                 if (m.isMeshStandardMaterial) m.depthWrite = m.opacity >= 1;
             });
+            if (o.isMesh) o.castShadow = !!ms.length && ms[0].opacity > 0.9;
         });
         labels.forEach(function (l) { if (l.target === obj || isInside(l.target, obj)) l.fade = k; });
     };
@@ -347,7 +411,7 @@ export const SCENE3D_KIT_JS = String.raw`
         return cut < 0 ? s : s.slice(0, cut) + '\n' + s.slice(cut + 1);
     }
     function setWords(l) {
-        var shown = wordsFor(l.text);
+        var shown = l.num || wordsFor(l.text);
         if (shown === l.span.textContent) return false;
         l.span.textContent = shown;
         l.w = 0;
@@ -391,7 +455,7 @@ export const SCENE3D_KIT_JS = String.raw`
             ? !!target.userData.boxed
             : !!target.isMesh && !target.userData.anchor && !!body && body.material.opacity >= 1);
         dot.style.background = tint;
-        var l = { el: el, span: span, dot: dot, lead: lead, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent, hue: hue };
+        var l = { el: el, span: span, dot: dot, lead: lead, tint: tint, target: target, at: o.at ? v3(o.at) : null, beside: beside, shown: true, fade: 1, hidden: false, w: 0, h: 0, text: span.textContent, hue: hue };
         setWords(l);
         labels.push(l);
         var handle = {
@@ -411,7 +475,10 @@ export const SCENE3D_KIT_JS = String.raw`
     // and a key of them read worse than the atoms named in place. The key
     // holds every name, those not shown at the moment faded, so it keeps one
     // height while the model moves: one made of the names shown would come
-    // and go as they do.
+    // and go as they do. SIX or more names whose parts share colours (a cell's
+    // organelles) leave a number on each part and the key lists the names by
+    // number: eleven names on a 300 px stage covered the cell they named. Not in a
+    // scene that moves, where a number must be followed and looked up at once.
     var keyEl = document.getElementById('s3-key'), keyNow = null;
     function apart(a, b) {
         var x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
@@ -429,30 +496,38 @@ export const SCENE3D_KIT_JS = String.raw`
         var can = !!keyEl && narrow && !CFG.thumb && labels.length >= 3;
         // Read now: onFrame may have repainted a part since it was named.
         if (can) labels.forEach(function (l) { l.hue = hueOf(l.target); });
-        var on = can
+        var long = can
             // A name that breaks into two lines (wordsFor), not merely a long one:
             // a long single word stays on its part.
-            && labels.some(function (l) { return wordsFor(l.text) !== l.text; }) && labels.every(function (l, i) {
+            && labels.some(function (l) { return wordsFor(l.text) !== l.text; });
+        var on = long && labels.every(function (l, i) {
             return !!l.hue && labels.every(function (m, j) { return j <= i || (!!m.hue && apart(l.hue, m.hue)); });
         });
-        var now = on ? labels.map(function (l) { return l.hue + l.text; }).join('|') : '';
+        // Two parts with one name share its number.
+        var names = [];
+        if (long && !on && !frames.length) labels.forEach(function (l) { if (names.indexOf(l.text) < 0) names.push(l.text); });
+        var numbered = names.length >= 6;
+        labels.forEach(function (l) { l.num = numbered ? String(names.indexOf(l.text) + 1) : ''; setWords(l); });
+        var listed = on ? labels : numbered ? names.map(function (n) { return labels.filter(function (l) { return l.text === n; })[0]; }) : [];
+        var now = (numbered ? '#' : '') + listed.map(function (l) { return l.hue + l.text; }).join('|');
         if (now !== keyNow) {
             keyNow = now;
             keyEl.textContent = '';
-            if (on) labels.forEach(function (l) {
-                var item = document.createElement('span'), dot = document.createElement('i');
-                dot.style.background = l.hue;
+            listed.forEach(function (l) {
+                var item = document.createElement('span'), dot = document.createElement(numbered ? 'b' : 'i');
+                if (numbered) dot.textContent = l.num;
+                else dot.style.background = l.hue;
                 item.dir = 'auto';
                 item.appendChild(dot);
                 item.appendChild(document.createTextNode(l.text));
                 keyEl.appendChild(item);
             });
-            keyEl.hidden = !on;
+            keyEl.hidden = !listed.length;
             labelsEl.hidden = on;
         }
         // A name whose part is hidden (fade(part, 0)) is dimmed as one not shown.
-        if (on) labels.forEach(function (l, i) {
-            var seen = l.shown && l.fade > 0.01 && !(l.target && l.target.isObject3D && !visibleUp(l.target));
+        listed.forEach(function (one, i) {
+            var seen = labels.some(function (l) { return (l === one || (numbered && l.text === one.text)) && l.shown && l.fade > 0.01 && !(l.target && l.target.isObject3D && !visibleUp(l.target)); });
             keyEl.children[i].style.opacity = seen ? '' : '0.45';
         });
         return on;
@@ -461,6 +536,10 @@ export const SCENE3D_KIT_JS = String.raw`
         if (l.target && l.target.isObject3D) {
             var w = new T.Vector3();
             var local = l.at || l.target.userData.anchor;
+            // A shape built away from its origin (an outline in the scene's own
+            // coordinates, a vase turned up from its foot) is named at its middle.
+            var box = !local && l.target.isMesh ? freshBox(l.target.geometry) : null;
+            if (box && !box.isEmpty()) local = box.getCenter(w);
             if (local) { w.copy(local); l.target.localToWorld(w); } else l.target.getWorldPosition(w);
             return w;
         }
@@ -505,6 +584,14 @@ export const SCENE3D_KIT_JS = String.raw`
         camera.near = Math.max(0.001, cam.dist * 0.02, (cam.dist - fit.r * 4) * 0.25);
         camera.far = cam.dist + fit.r * 6;
         camera.updateProjectionMatrix();
+        // The lamp goes with the reader, up and to the right, and its shadows
+        // are measured on the scene, small or large.
+        var sr = Math.max(1e-3, fit.r), sc = key.shadow.camera;
+        key.target.position.set(0, 0, -cam.dist);
+        key.position.set(0.5, 0.95, 1.5).setLength(sr * 4).add(key.target.position);
+        sc.left = sc.bottom = -sr * 1.5; sc.right = sc.top = sr * 1.5; sc.near = sr * 0.5; sc.far = sr * 8;
+        sc.updateProjectionMatrix();
+        key.shadow.normalBias = sr * 0.012;
         dirty = true;
     }
     function fitDistance(r) {
@@ -720,6 +807,15 @@ export const SCENE3D_KIT_JS = String.raw`
         });
         return out;
     }
+    // A whole ball, not a cut or reshaped one: half a sphere framed as a ball
+    // round its box left a cell drawn at half its size in an empty stage.
+    function isBall(g) {
+        if (g.type !== 'SphereGeometry') return false;
+        var q = g.parameters || {}, b = freshBox(g), r = q.radius;
+        return !!b && !(q.phiLength < 6.28) && !(q.thetaLength < 3.14) && ['x', 'y', 'z'].every(function (k) {
+            return b.max[k] > r * 0.9 && b.max[k] < r * 1.01 && b.min[k] < -r * 0.9 && b.min[k] > -r * 1.01;
+        });
+    }
     // Where a solid part is on the stage, in pixels: a sphere as its circle,
     // anything else as the box round its corners. Null when it is not wholly
     // in front of the camera.
@@ -733,7 +829,7 @@ export const SCENE3D_KIT_JS = String.raw`
             r.l = Math.min(r.l, x); r.r = Math.max(r.r, x); r.t = Math.min(r.t, y); r.b = Math.max(r.b, y);
         }
         target.updateWorldMatrix(true, true);
-        if (target.isMesh && target.geometry && target.geometry.type === 'SphereGeometry') {
+        if (target.isMesh && target.geometry && isBall(target.geometry)) {
             var g = target.geometry;
             if (!g.boundingSphere) g.computeBoundingSphere();
             var c = g.boundingSphere.center.clone().applyMatrix4(target.matrixWorld);
@@ -902,10 +998,45 @@ export const SCENE3D_KIT_JS = String.raw`
             if (boxes.some(function (o) { return misread(o.x, o.y, o.l.w, o.l.h, o.seg, c.ax, c.ay, it.rect ? near : 20); })) s += 1500;
             return s;
         }
+        // The solid part a reader sees at a pixel, if any.
+        function partAt(x, y) {
+            if (x < 0 || y < 0 || x > W || y > H) return null;
+            raycaster.setFromCamera(new T.Vector2(x / W * 2 - 1, 1 - y / H * 2), camera);
+            raycaster.far = Infinity;
+            var hit = raycaster.intersectObjects(meshes, false)[0];
+            return hit ? hit.object : null;
+        }
+        // A dot beside its part that lands on ANOTHER part names that one:
+        // "Golgi apparatus" stood on a mitochondrion behind the stack. There
+        // it moves onto its own part, where the part is seen, with a line to
+        // the words. Not in a scene that moves, where it would hop as parts pass.
+        function ownDot(it, c) {
+            var own = it.l.target;
+            function mine(o) { return o === own || isInside(o, own); }
+            var there = partAt(c.ax, c.ay);
+            if (!there || mine(there)) return null;
+            for (var k = 1; k <= 16; k++) {
+                var x = c.ax + (it.x - c.ax) * k / 16, y = c.ay + (it.y - c.ay) * k / 16, o = partAt(x, y);
+                if (o && mine(o)) {
+                    // A little further in, so the whole dot is on it.
+                    var d = Math.hypot(it.x - x, it.y - y), s = d > 0 ? Math.min(1, 5 / d) : 0;
+                    var x2 = x + (it.x - x) * s, y2 = y + (it.y - y) * s, deep = partAt(x2, y2);
+                    return deep && mine(deep) ? [x2, y2] : [x, y];
+                }
+            }
+            return null;
+        }
         var RING = [[1, 0], [-1, 0], [0, -1], [0, 1], [0.7, -0.7], [-0.7, -0.7], [0.7, 0.7], [-0.7, 0.7]];
         items.forEach(function (it, n) {
             var l = it.l, w = l.w, h = l.h, rect = it.rect, best = null, tries;
-            if (rect) {
+            var pins = !!rect && !!meshes && !frames.length, pin = null;
+            if (pins) {
+                // Where even its first place would put the dot on another
+                // part, the dot goes on its own and the words start there.
+                pin = ownDot(it, { ax: it.x >= midX ? rect.r + gap : rect.l - gap, ay: it.y });
+                if (pin) { it.x = pin[0]; it.y = pin[1]; }
+            }
+            if (rect && !pin) {
                 var yIn = Math.max(rect.t + Math.min(6, (rect.b - rect.t) / 2), Math.min(rect.b - Math.min(6, (rect.b - rect.t) / 2), it.y));
                 var xIn = Math.max(rect.l, Math.min(rect.r, it.x));
                 // The dot stands just clear of the edge: on it, its ring would
@@ -928,7 +1059,9 @@ export const SCENE3D_KIT_JS = String.raw`
                 tries.push({ key: 'uL', ax: xIn, ay: rect.t - 4 - h / 2, left: true, bx: xIn - w + 5, by: rect.t - 4 - h },
                     { key: 'dL', ax: xIn, ay: rect.b + 4 + h / 2, left: true, bx: xIn - w + 5, by: rect.b + 4 });
             } else {
-                var lf = it.x > W * 0.62;
+                // Away from the scene's middle first: words running back over it
+                // lay across a helix with the stage empty beside them.
+                var lf = it.x < midX;
                 var start = { key: 's', left: false, bx: it.x - 5 }, end = { key: 'e', left: true, bx: it.x - w + 5 };
                 tries = (lf ? [end, start] : [start, end]).concat([
                     { key: 'u', left: false, bx: it.x - 12, by: it.y - 8 - h },
@@ -961,6 +1094,10 @@ export const SCENE3D_KIT_JS = String.raw`
                 best = { ax: it.x, ay: it.y, left: lf2, bx: lf2 ? it.x - w + 5 : it.x - 5, by: it.y - h / 2 };
             }
             var bx = Math.max(2, Math.min(W - w - 2, best.bx));
+            var onPart = pin || (pins ? ownDot(it, best) : null);
+            if (onPart) { best.ax = onPart[0]; best.ay = onPart[1]; }
+            // On its part a dot in the part's own colour would vanish.
+            l.dot.style.background = onPart ? P.fg : l.tint;
             boxes.push({ l: l, x: bx, y: best.by, ax: best.ax, ay: best.ay, left: best.left, n: n, seg: leadOf(bx, best.by, w, h, best.ax, best.ay) });
         });
         // What placement could not keep apart is settled here. From the top
@@ -1229,7 +1366,7 @@ export const SCENE3D_KIT_JS = String.raw`
             var pos0 = g.attributes && g.attributes.position, last = seen.get(x);
             if (last && last.m.equals(x.matrixWorld) && last.a === pos0 && last.v === (pos0 && pos0.version)) return;
             seen.set(x, { m: x.matrixWorld.clone(), a: pos0, v: pos0 && pos0.version });
-            if (g.type === 'SphereGeometry') {
+            if (isBall(g)) {
                 if (!g.boundingSphere) g.computeBoundingSphere();
                 p.copy(g.boundingSphere.center).applyMatrix4(x.matrixWorld);
                 push(into, p.x, p.y, p.z, g.boundingSphere.radius * x.matrixWorld.getMaxScaleOnAxis());
@@ -1443,6 +1580,7 @@ export const SCENE3D_KIT_JS = String.raw`
     /* ── start, after the drawing's own code has run ── */
     window.__s3start = function () {
         try {
+            shade(scene);
             size();
             var times = loopLen
                 ? [0, loopLen * 0.2, loopLen * 0.4, loopLen * 0.6, loopLen * 0.8]
