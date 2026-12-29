@@ -23,6 +23,7 @@ import { TRANSFER_MIN_SIMILARITY } from './masteryTransfer.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
+import { writtenInPhasesSql } from './creationState.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
 import { cachedNamesFor, scheduleRegionNaming, nameModelFor, USER_MODEL } from './regionNaming.js';
 import { capsFor, gatherCourses, placeTopics, regionKeys, vectorSpace } from './mapPlaces.js';
@@ -110,6 +111,7 @@ async function loadTopics() {
                -- the same answer as "never finished" and is handled as such.
                strftime('%Y-%m-%dT%H:%M:%SZ', n.completed_at) AS completed_iso,
                p.name AS project_name, p.color AS project_color,
+               ${writtenInPhasesSql('p')} AS writing,
                -- When the COURSE began, which is not when its first topic was
                -- closed: the gap between the two is the run-up, and the paths
                -- panel draws it as the lead-in to the journey.
