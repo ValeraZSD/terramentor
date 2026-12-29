@@ -518,14 +518,18 @@ export function searchCorpusBuilds() {
     return corpusBuilds;
 }
 
+// Scripts written without spaces between words.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 /**
  * Where in `lower` the most of `tokens` stand within `reach` characters, the
  * first such place. A word is looked for at the start of words, and inside
- * them only where none starts with it ("art" is not found in "start").
+ * them only where none starts with it ("art" is not found in "start") or its
+ * script has no spaces.
  */
 function bestPlace(lower, tokens, reach) {
     const spots = tokens.map(t => {
-        const starts = [...lower.matchAll(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${t}`, 'gu'))].map(m => m.index);
+        const starts = [...lower.matchAll(new RegExp(`${UNSPACED.test(t) ? '' : '(?<![\\p{L}\\p{M}\\p{N}])'}${t}`, 'gu'))].map(m => m.index);
         return starts.length ? starts : [lower.indexOf(t)].filter(i => i >= 0);
     });
     const next = spots.map(() => 0);
@@ -550,7 +554,7 @@ function snippetOf(text, tokens, length) {
     // Lowering can change a text's length (İ): its places are not the text's then.
     const first = lower.length === text.length ? bestPlace(lower, tokens, length / 2) : 0;
     let start = 0;
-    if (first > length / 2) {
+    if (first > length / 3) {
         // From the start of a word, a few words before.
         const gap = text.slice(first - 40, first).search(/\s/);
         start = gap < 0 ? first : first - 40 + gap + 1;

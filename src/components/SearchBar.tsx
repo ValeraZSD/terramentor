@@ -260,12 +260,12 @@ function ResultItem({
 const byTitle = new Intl.Collator().compare;
 
 /** The library's own score for a title holding every word (`matchField` in
- *  server/search.js): the quick rows stand as its answer will, so the row
+ *  server/search.js, three times over for a title): the quick rows stand as its answer will, so the row
  *  Enter opens does not change when the answer lands. */
 function titleScore(title: string, tokens: string[]): number {
     const text = title.toLowerCase();
     const scores: number[] = tokens.map(t => (text === t ? 1 : 0.8 - Math.min(text.indexOf(t) / text.length, 0.4) * 0.1));
-    return scores.reduce((sum, n) => sum + n, 0) / scores.length;
+    return 3 * scores.reduce((sum, n) => sum + n, 0) / scores.length;
 }
 
 export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolean; bare?: boolean; field?: boolean } = {}) {
@@ -306,7 +306,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     const searchFailed = searchError !== null && searchError === trimmedQuery;
 
     // Instant frontend fuzzy results (no network)
-    const instantResults = useMemo(() => {
+    const instantMatches = useMemo(() => {
         if (query.trim().length < 2) return [];
         const tokens = query.toLowerCase().trim().split(/\s+/).filter(t => t.length >= 2);
         if (tokens.length === 0) return [];
@@ -326,7 +326,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                     matchField: nameMatch ? 'title' : 'description',
                     snippet: descMatch && !nameMatch ? (p.description || '').slice(0, 100) : '',
                     matchRanges: [],
-                    score: nameMatch ? titleScore(p.name, tokens) : 0.5,
+                    score: nameMatch ? titleScore(p.name, tokens) : 1.5,
                 });
             }
         }
@@ -352,8 +352,9 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             }
         }
 
-        return results.sort((a, b) => (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title)).slice(0, 15);
+        return results.sort((a, b) => (b.score || 0) - (a.score || 0) || byTitle(a.title, b.title));
     }, [query, projects, nodes]);
+    const instantResults = useMemo(() => instantMatches.slice(0, 15), [instantMatches]);
 
     // The library's answer replaces the quick matches. It reads a query by its
     // words, so where it has no course or topic at all ("C++") the quick ones stay.
@@ -362,7 +363,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         const quick = (type: SearchResultItem['type']) => instantResults.filter(r => r.type === type);
         // The library's answer has no notes: this course's stay, among its topics by score.
         const notes = new Set(nodes.filter(n => n.is_note).map(n => n.id));
-        const quickNotes = instantResults.filter(r => r.type === 'node' && notes.has(r.nodeId));
+        const quickNotes = instantMatches.filter(r => r.type === 'node' && notes.has(r.nodeId)).slice(0, 15);
         return [
             ...(searchResults.projects.length ? searchResults.projects : quick('project')),
             ...(searchResults.nodes.length
@@ -378,7 +379,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
                 return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
             }),
         ];
-    }, [searchResults, instantResults, nodes, hasKeyboard, phoneNav, syncShown]);
+    }, [searchResults, instantResults, instantMatches, nodes, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query, and again in another course:
     // the answer puts the open one first.
