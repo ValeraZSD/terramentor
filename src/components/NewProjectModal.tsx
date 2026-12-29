@@ -47,7 +47,7 @@ import { useConfirmDiscard } from '../hooks/useConfirmDiscard';
 import { hasPhysicalKeyboard } from '../utils/platform';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { COURSE_DIALOG_SIZE, openCreationRun, startCreationRun, type CreationInput } from './creation/creationRuns';
-import { preloadCreationRunView } from './creation/CreationRunHost';
+import { preloadCreationRunView, prepareCreationGlobe } from './creation/CreationRunHost';
 import AppearancePicker from './creation/AppearancePicker';
 import { useCourseLook } from './creation/useCourseLook';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
@@ -265,10 +265,14 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     useEffect(() => {
         mounted.current = true;
         // Create opens the run's screen over this form: have its code here
-        // before the press, and its picture made ready (see CreationRunHost).
-        const release = preloadCreationRunView();
-        return () => { mounted.current = false; release(); };
+        // before the press (see CreationRunHost).
+        preloadCreationRunView();
+        return () => { mounted.current = false; };
     }, []);
+    // Only where a course is described for the AI: it asks the model for the map.
+    useEffect(() => {
+        if (createMode === 'ai' && !noModel && !paused) prepareCreationGlobe();
+    }, [createMode, noModel, paused]);
     // The learner's profile (Settings → About you): the language it is written
     // in is one of the four that say which language they read best.
     const [profile, setProfile] = useState('');
@@ -487,12 +491,12 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     // another chatbot.
     //
     // Start a creation and hand it to the run store. The run's own screen comes
-    // out of the pressed button over this form, which closes once it is covered
+    // in over this form, which closes once it is covered
     // and opens blank again, so "New course" can start an import or another
     // generation while this one runs. Closing that screen leaves the run going
     // (the task bar has it).
     const handed = useRef(false);
-    const handleCreateWithAI = (button: Element) => {
+    const handleCreateWithAI = () => {
         if (blockedAI || badDate || paused || handed.current) return;
         handed.current = true;
         const { lookFor, coming } = handOver();
@@ -507,7 +511,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             deadline,
             lookFor,
         }, coming);
-        openCreationRun(key, button, onClose);
+        openCreationRun(key, onClose);
     };
 
     const bodyRef = useRef<HTMLDivElement>(null);
@@ -774,7 +778,7 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                         foot holds Create alone. One primary button, and Cancel is the dialog's ✕ (and
                         Escape). Narrow, it takes the full width. */}
                     <div className={cx('flex', wide ? 'shrink-0' : '[&>button]:w-full')}>
-                        <Button variant="primary" onClick={e => handleCreateWithAI(e.currentTarget)} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
+                        <Button variant="primary" onClick={handleCreateWithAI} disabled={!!blockedAI || !!badDate || !!paused} title={blockedAI || undefined} icon={<PenLine className="w-4 h-4" />} className="whitespace-nowrap">
                             {t("Create with AI")}
                         </Button>
                     </div>

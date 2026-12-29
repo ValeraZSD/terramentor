@@ -4,6 +4,7 @@ import { resolveVisualSpec } from './resolveBrief';
 import { showInSandbox } from './sandboxFrame';
 import { listenWhileShown } from './frameListen';
 import { SCENE3D_KIT_JS } from './scene3dKit';
+import { NO_WEBGL, webgl2Missing } from './webgl';
 import { mixColors, parseColor, type VisualPalette } from './palette';
 import i18n from '../../i18n';
 import { reportFrameActivity } from '../../utils/frameActivity';
@@ -261,9 +262,9 @@ ${sceneCsp()}
 <div id="s3-views" role="group" hidden></div>
 </div>
 <script>${SCENE3D_KIT_JS}<\/script>
-<script>
+<script>(function () {
 ${safe(code)}
-<\/script>
+})();<\/script>
 <script>if (window.__s3start) window.__s3start();<\/script>
 </body></html>`;
 }
@@ -298,30 +299,9 @@ function probeScene(doc: string, token: string, width: number): Promise<{ h: num
     });
 }
 
-/**
- * Whether this browser can draw a scene at all: no WebGL 2, no scene, and
- * nothing to repair. A yes is kept for the page load, a no asked again (a
- * context lost for a moment is not a browser without WebGL 2), and the
- * context opened to ask is given back at once: a browser keeps only so many,
- * and drops the oldest.
- */
-let webgl2: boolean | null = null;
-function webgl2Missing(): boolean {
-    if (webgl2 !== true) {
-        try {
-            const gl = document.createElement('canvas').getContext('webgl2');
-            webgl2 = !!gl;
-            gl?.getExtension('WEBGL_lose_context')?.loseContext();
-        } catch {
-            webgl2 = false;
-        }
-    }
-    return !webgl2;
-}
-
 const renderScene3d: VisualRenderer = async (el: HTMLElement, code: string, ctx: VisualContext) => {
     // Asked first: a brief is not sent to the model for a scene this browser cannot draw.
-    if (webgl2Missing()) throw new Error('NOWEBGL: this device or browser cannot draw 3D here (WebGL 2 is unavailable).');
+    if (webgl2Missing()) throw new Error(NO_WEBGL);
     const scene = (await resolveVisualSpec('scene3d', code, ctx)).trim();
     if (!scene) throw new Error('empty scene.');
     if (scene !== code.trim()) ctx.onResolved?.(scene);
