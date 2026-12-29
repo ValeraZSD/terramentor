@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { AlertTriangle, Check, Code2, Copy, Download, Loader2, Maximize2, MessageSquareWarning, Minimize2, MoreHorizontal, Brush, Hourglass, PenLine, Wrench, X } from 'lucide-react';
-import { isQuestionSurface, kindInSentence, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
+import { isQuestionSurface, loadRenderer, SELF_THEMING_KINDS, VISUAL_KIND_LABELS, WIDTH_FREE_KINDS, type VisualRenderer } from './registry';
 import { hasKnownGood, rendererIsBroken } from './rendererHealth';
 import { isVisualBrief, isUndrawnError, type UndrawnReason, isConnectionFailure } from './resolveBrief';
 import { buildSignal, buildWatchChange, NOTHING_WATCHED, type BuildWatched } from './buildWatch';
@@ -29,6 +29,7 @@ import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
 import ScrollMeter from './ScrollMeter';
+import { percent } from '../../utils/percent';
 
 /** Kinds rendered inside a sandboxed iframe, whose pixels the page cannot read. */
 const IFRAME_KINDS: ReadonlySet<string> = new Set(['p5', 'scene3d', 'widget']);
@@ -222,7 +223,7 @@ function ErrorWords({ text }: { text: string }) {
 }
 
 const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = false, autoBuild = autoRepair, onRepaired, surface, nodeId, messageId }: VisualBlockProps) => {
-    const { t: tr, i18n } = useTranslation();
+    const { t: tr } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
     // Code and Copy stand under "…", on a phone and on a wide card alike.
@@ -1202,12 +1203,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 : tr("Drawing (SVG)");
 
     const label = tr(VISUAL_KIND_LABELS[kind] ?? kind);
-    // `?.`: the suites' stand-in `useTranslation` returns `t` alone.
-    const labelInSentence = kindInSentence(label, i18n?.resolvedLanguage ?? i18n?.language);
     const twin = useMemo(() => textTwinFor(kind, activeCode), [kind, activeCode]);
     const twinId = `visual-twin-${blockId}`;
     const sourceVisible = showSource || status === 'error';
-    const undrawnNoun = kind === 'p5' ? tr("simulation") : tr("animation");
 
     // Save: a GIF of an animation, a PNG of anything still, bare or on a
     // captioned card. Only once something has rendered — there is nothing to
@@ -1238,7 +1236,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                 {toolWords.map(word => <span key={word} className="flex shrink-0 gap-1.5 px-2.5 font-medium"><span className="shrink-0" style={{ width: 14 }} />{word}</span>)}
                 {showFull && <span className="w-8 touch:min-w-11 shrink-0" />}
                 {/* "…", less the end margin the row takes back. */}
-                <span className="-ms-2.5 w-8 touch:min-w-11 shrink-0" />
+                <span className="-ms-2.5 w-8 touch:min-w-11 larger-ui:min-w-[var(--target-floor)] shrink-0" />
             </div>
         </div>
     );
@@ -1368,10 +1366,10 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                 // would not help, the browser's own settings might.
                                 ? tr("This device or browser can't draw 3D (WebGL 2 is off or missing). Turning on hardware acceleration in the browser's settings, or another browser, may help.")
                                 : appFault
-                                    ? tr("This {{label}} couldn't be drawn. Reload the page to try again.", { label: labelInSentence })
+                                    ? tr("This couldn't be drawn. Reload the page to try again.")
                                     : fixFailed
                                         ? tr("The AI's fix did not draw either, so the original is kept.")
-                                        : aiFailure(error) ?? tr("This {{label}} couldn't be drawn. Press Fix with AI to redraw it.", { label: labelInSentence })}
+                                        : aiFailure(error) ?? tr("This couldn't be drawn. Press Fix with AI to redraw it.")}
                         </span>
                         {appFault && !noWebgl ? (
                             <Button size="sm" variant="quiet" onClick={() => window.location.reload()} className="shrink-0 -my-1.5">{tr("Reload")}</Button>
@@ -1397,7 +1395,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             {feedbackOpen && (
                 <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700">
                     <label htmlFor={`vf-${blockId}`} className="block text-sm font-medium text-slate-600 dark:text-slate-300">
-                        {tr("What is wrong with this {{label}}?", { label: labelInSentence })}
+                        {tr("What is wrong here?")}
                     </label>
                     <TextArea
                         id={`vf-${blockId}`}
@@ -1552,7 +1550,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                             <Loader2 size={12} className="animate-spin" />
                             {kind === 'widget'
                                 ? tr("Widget described — it is built once the reply finishes.")
-                                : tr("Scene described — the {{noun}} is drawn once the reply finishes.", { noun: undrawnNoun })}
+                                : tr("Scene described — it is drawn once the reply finishes.")}
                         </p>
                     ) : (
                         <>
@@ -1578,7 +1576,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                                 className="mt-1"
                                 title={kind === 'widget'
                                     ? tr("Your model builds this widget from its description")
-                                    : tr("Your model draws the {{noun}} from this description", { noun: undrawnNoun })}
+                                    : tr("Your model draws it from this description")}
                                 icon={<Brush size={14} aria-hidden="true" />}
                             >
                                 {undrawn.reason === 'failed' ? tr("Try again")
@@ -1602,14 +1600,14 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     <Loader2 size={14} className="animate-spin" />
                     {repairing
                         ? <>
-                            {feedbackSent ? tr("Rebuilding") : tr("Repairing")} {labelInSentence}…
-                            {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {repairPercent(repairProgress)}%</span>}
+                            {feedbackSent ? tr("Rebuilding…") : tr("Repairing…")}
+                            {repairProgress && <span className="tabular-nums text-slate-500 dark:text-slate-300"> {percent(repairPercent(repairProgress))}</span>}
                         </>
                         : progressMsg
                             ? <span className="tabular-nums">{progressMsg}</span>
                             : live
-                                ? tr("Generating {{label}}…", { label: labelInSentence })
-                                : tr("Rendering {{label}}…", { label: labelInSentence })}
+                                ? tr("Generating…")
+                                : tr("Drawing…")}
                     {repairing && (
                         <Button size="sm" variant="quiet" onClick={cancelRepair} title={tr("Stop the AI fix")}>
                             {tr("Cancel")}

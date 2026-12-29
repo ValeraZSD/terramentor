@@ -19,6 +19,7 @@ import { useTapGuard } from '../hooks/useTapGuard';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DIALOG_BODY, DIALOG_SHELL, DialogFooter, SHEET_OVERLAY, SHEET_PANEL } from './ui/Dialog';
+import MarkedText, { marked } from './ui/MarkedText';
 
 /** Sizes a person can judge a download by. */
 function formatBytes(n: number): string {
@@ -294,7 +295,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         {/* The single highest-value sentence on this screen: most
                             people have never exported a deck and would stop here. */}
                         <p className="mt-4 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                            {t("In Anki:")}{' '}<span className="font-medium text-slate-700 dark:text-slate-300">{t("File → Export → Anki Deck Package (.apkg)")}</span>{t(". Leave \"Include scheduling information\" ticked to keep your review history. Your pictures and audio come across too.")}
+                            <MarkedText text={t("In Anki: {{menu}}. Leave “Include scheduling information” ticked to keep your review history. Your pictures and audio come across too.", { menu: marked(t("File → Export → Anki Deck Package (.apkg)")) })} className="font-medium text-slate-700 dark:text-slate-300" />
                         </p>
                     </div>
                 )}
@@ -530,8 +531,13 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         </div>
                         <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
                             {result.stages
-                                ? <>{t("Cut into")}{' '}<span className="font-medium text-slate-700 dark:text-slate-200">{t("{{stages}} sections", { count: result.stages, stages: result.stages })}</span> {t("in the deck’s own order, so you can see where you are in it. Reviews are scheduled by FSRS, and")}{' '}{result.stages > 1 ? t("new cards arrive a few a day rather than all at once") : t("the rest of the app works on them from here")}.</>
-                                : <>{t("Your decks are now topics. Reviews are scheduled by FSRS, and the rest of the app works on them from here.")}</>}
+                                ? <>
+                                    <MarkedText text={t("Cut into {{stages}} sections in the deck’s own order, so you can see where you are in it.", { count: result.stages, stages: marked(num(result.stages)) })} className="font-medium text-slate-700 dark:text-slate-200" />{' '}
+                                    {result.stages > 1
+                                        ? t("Reviews are scheduled by FSRS, and new cards arrive a few a day rather than all at once.")
+                                        : t("Reviews are scheduled by FSRS, and the rest of the app works on them from here.")}
+                                </>
+                                : t("Your decks are now topics. Reviews are scheduled by FSRS, and the rest of the app works on them from here.")}
                         </p>
                     </div>
                 )}
@@ -553,7 +559,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         {/* Said BEFORE they commit, not after — that is what
                             makes pressing the button feel cheap. */}
                         <p className="basis-full text-sm text-slate-500 dark:text-slate-400 text-center">
-                            {t("This creates a new course. You can undo it in one click.")}
+                            {t("This creates a new course. You can undo it afterwards.")}
                         </p>
                     </DialogFooter>
                 )}

@@ -98,11 +98,11 @@ function wanted(code) {
     return out;
 }
 
-const SYSTEM = (lang, code) => `You translate the user interface of a study app (flashcards, lessons, schedules, a curriculum "project", an AI tutor) from English into ${lang}.
+const SYSTEM = (lang, code) => `You translate the user interface of a study app (flashcards, lessons, schedules, a course of topics, an AI tutor) from English into ${lang}.
 Rules:
 - Return ONLY a JSON object mapping each input id to its translation. No commentary, no markdown fence.
 - Keep every {{placeholder}} exactly as written — same name, same braces. They are substituted at runtime.
-- Keep product/technical names untranslated: Terramentor, Ollama, Anki, FSRS, Docker, OpenAI, API, PDF, URL, JSON, Tailscale, llama.cpp, LM Studio, OpenRouter, SearXNG, mastery check.
+- Keep product/technical names untranslated: Terramentor, Ollama, Anki, FSRS, Docker, OpenAI, API, PDF, URL, JSON, Tailscale, llama.cpp, LM Studio, OpenRouter, SearXNG.
 - Keep markdown, "…" ellipses, "·" separators and keyboard names (Esc, Enter, Space) as they are.
 - Match the register: short imperative labels stay short; a hint stays one sentence.
 ${ADDRESS[code] ? '- ' + ADDRESS[code] : ''}

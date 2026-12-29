@@ -197,7 +197,7 @@ console.log('\n--- its languages ---');
     ok('the script is UTF-8 with its mark, so the compiler reads every language right', raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf);
     const appLocales = new Set(readdirSync(join(repoRoot, 'src', 'locales')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
     const langs = [...iss.matchAll(/^#emit Lang\("(\w+)", "(\w+)"\)/gm)].map((m) => ({ code: m[1], file: m[2] }));
-    ok('it speaks languages the app speaks', langs.length > 5 && langs.every((l) => appLocales.has(l.code.replace(/^ptbr$/, 'pt'))), langs.map((l) => l.code).join(' '));
+    ok('it speaks languages the app speaks', langs.length > 5 && langs.every((l) => appLocales.has({ ptbr: 'pt', zhhant: 'zh-Hant' }[l.code] ?? l.code)), langs.map((l) => l.code).join(' '));
     for (const key of ['FileTypeName', 'NewerInstalled', 'ConfirmUninstall']) {
         const msgs = new Map([...iss.matchAll(new RegExp(`^#emit Msg\\("(\\w+)", "(\\w+)", "${key}", "([^"]*)"\\)`, 'gm'))].map((m) => [m[1], { file: m[2], text: m[3] }]));
         const missing = langs.filter((l) => !msgs.has(l.code) || msgs.get(l.code).file !== l.file).map((l) => l.code);

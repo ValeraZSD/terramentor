@@ -20,7 +20,7 @@
  * DB_PATH and VAULT_ROOT are set here, before any server module is imported.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -245,8 +245,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const browser = await startTabs(exe, join(scratch, 'profile'));
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
-/** `alone`: its phone has to hold every course being studied, so it is played after the rest, with theirs put away. */
-const scenario = (title, run, alone) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run, alone }); };
+/** `alone`: its phone has to hold every course being studied, so it is played in a library of its own. */
+const scenario = (title, run, alone) => { if (!only || (args.includes('--alone') ? title.toLowerCase() === only : title.toLowerCase().includes(only))) scenarios.push({ title, run, alone }); };
 
 async function play({ title, run }) {
     const lines = [], tabs = [], ways = [], ends = [], ratings = [];
@@ -1547,11 +1547,12 @@ async function realPhone(c, name, away) {
     const profile = join(scratch, name);
     let on = await startTabs(exe, profile, { more: flags });
     c.atEnd(async () => { await on.close(); g.close(); });
-    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url) };
+    const p = { g, tab: await on.open(`${g.url}/`), open: (url) => on.open(url), pages: () => on.pages() };
+    // The browser's own page about a server that was silent for a moment has loaded too, and nothing of the app is in it.
+    await until(async () => await p.tab.run(() => location.protocol) !== 'chrome-error:' || void await p.tab.go(`${g.url}/`));
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
-    p.pages = () => on.pages();
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
     p.coldStart = async (path, words, first) => {
         await on.kill();
@@ -1671,6 +1672,8 @@ scenario('a course is downloaded from its card', async (c) => {
     const { g } = p;
     const card = (d) => p.tab.run(onCard.read, d.name);
     const menu = (d) => p.tab.run(onCard.menu, d.name);
+    /** Its menu goes with the computer, were it only for a moment: it is opened again. */
+    const download = (d) => until(async () => (await menu(d).catch(() => [])).includes('Download') && p.tab.run(onScreen.press, 'Download', MENU), 30_000);
     const go = async (path, d) => {
         await p.tab.go(g.url + path);
         if (!await until(() => card(d), 20_000)) throw new Error(`${d.name} is not on ${path}: ${await p.tab.run(() => location.href + ' ' + document.body.innerText.slice(0, 500))}`);
@@ -1708,8 +1711,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.shut);
     c.check('its menu offers neither meanwhile', !meanwhile.some((x) => /ownload/.test(x)), meanwhile);
 
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('another one waits for its turn', await sees(two, (x) => x.row === 'Waiting its turn Stop' && same(x.buttons, [`Stop: ${two.name}`]) && x.colour === before.colour), await card(two));
     await p.tab.run(onCard.press, two.name, 'Stop');
     c.check('…and is stopped while it waits', await sees(two, atRest), await card(two));
@@ -1717,8 +1719,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(onCard.press, one.name, 'Stop');
     c.check('stopped: the card is as it was, and the focus is on its menu', await sees(one, (x) => atRest(x) && x.focus === 'Course options'), await card(one));
     c.check('…with no word about others that come by themselves: in a browser tab none does', !(await p.tab.run(onCard.toasts)).includes('Download stopped'), await p.tab.run(onCard.toasts));
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     await sees(one, (x) => Number(x.percent) > 55);
     rest.open();
     c.check('asked for again: it is downloaded, and a message says so', await toast(`“\u2068${one.name}\u2069” is downloaded.`, 30_000) && await here(one), await p.tab.run(onCard.toasts));
@@ -1744,8 +1745,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     // What stood in the way.
     g.rule = NO_COPY;
-    await menu(one);
-    await p.press('Download', MENU);
+    await download(one);
     c.check('it does not arrive: the card says so, with one thing to do', await sees(one, (x) => x.row?.startsWith('Could not download it.') && same(x.buttons, ['Try again']) && x.edged, 30_000), await card(one));
     c.check('…and nothing else says it again', !(await p.tab.run(onCard.toasts)).includes('was not downloaded'), await p.tab.run(onCard.toasts));
     g.rule = UP;
@@ -1753,23 +1753,20 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…tried again: the focus stays with the card', await sees(one, (x) => x.focus === 'Course options'), await card(one));
     c.check('…and it is here', await sees(one, atRest, 30_000) && await here(one), await card(one));
     await p.tab.run(() => { const put = IDBObjectStore.prototype.put; globalThis.room = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('no room: what to do about it', await sees(two, (x) => x.row?.startsWith('Not enough space on this device. Remove a download or free some space.') && same(x.buttons, ['Try again']), 30_000), await card(two));
     await p.tab.run(() => { globalThis.room(); });
     g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
     await p.tab.run(onCard.press, two.name, 'Try again');
     c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Downloads need the latest version of the app. Reload to get it.') && same(x.buttons, ['Reload']), 30_000), await card(two));
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
-    await menu(two);
-    await p.press('Download', MENU);
+    await download(two);
     c.check('downloaded, and it has no lesson yet: the message says what needs the computer, and the card is as ever', await sees(two, atRest, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
     g.rule = halfOf(three, rest);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await sees(three, (x) => Number(x.percent) > 20);
     await menu(one);
     await p.press('Remove download', MENU);
@@ -1784,8 +1781,7 @@ scenario('a course is downloaded from its card', async (c) => {
     c.atEnd(() => again.open());
     let copies = 0;
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) && copies++ ? { hold: again } : 'pass');
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), 30_000);
     await sleep(300);
     await p.tab.run(onCard.watch, three.name);
@@ -1798,8 +1794,7 @@ scenario('a course is downloaded from its card', async (c) => {
     rest = later();
     g.rule = halfOf(done, rest);
     await go('/projects?show=finished', done);
-    await menu(done);
-    await p.press('Download', MENU);
+    await download(done);
     await sees(done, (x) => Number(x.percent) > 20);
     const record = await card(done);
     c.check('a finished course has it too, in place of when it ended', /^Downloading [0-9]+% Stop$/.test(record.row) && same(record.buttons, [`Stop: ${done.name}`]), record);
@@ -1813,8 +1808,7 @@ scenario('a course is downloaded from its card', async (c) => {
     // One that has a part of its lessons.
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) ? toBeWritten(three, 1, 2) : 'pass');
     await go('/projects', three);
-    await menu(three);
-    await p.press('Download', MENU);
+    await download(three);
     c.check('one of its two lessons is written: the message says that', await toast(`“\u2068${three.name}\u2069” is downloaded. Lessons written so far: 1 of 2. Writing the rest needs your computer.`, 30_000), await p.tab.run(onCard.toasts));
     // A word wider than the card has room for, at the largest text on a phone.
     const long = { ...three, name: 'Verwaltungsangestelltenschulung' };
@@ -1944,9 +1938,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('fixture: one is behind schedule, and a line says so', await until(behind));
 
     c.check('fixture: a finished one is kept here too', await p.keep(ended.id) === ended.id);
-    // On a small phone, where the views and a button beside them are more than a line.
+    // On a small phone the views and a button beside them are more than a line. At rest: the views on one, the buttons under them.
     await p.tab.size(320, 640);
-    await until(async () => { const now = await rows(); return now.line && now.buttons.every(([, from, to]) => to - from > 100); }, 10_000);
+    await until(async () => { const now = await rows(); return now.line && now.under && now.high < 60 && now.buttons.length === 2; }, 10_000);
     const there = await rows();
     c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
@@ -2357,7 +2351,7 @@ async function counted(c, profile) {
     const hub = `/project/${mine.id}/dashboard`;
     /** Each number the screen has said since it was opened, in turn. */
     const said = () => p.tab.run(() => globalThis.said);
-    const says = (words) => until(() => p.tab.run(onScreen.says, words), 15_000);
+    const says = (words) => until(() => p.tab.run(onScreen.says, words)); // An answer that found the computer silent may be in a pause of 20 s.
     const text = () => p.tab.run(() => document.body.innerText.slice(0, 600));
     const open = async (path, words) => {
         await p.tab.go(p.g.url + path);
@@ -2379,7 +2373,7 @@ async function counted(c, profile) {
         await p.g.back();
         await p.tab.run(() => { dispatchEvent(new Event('online')); });
         const asked = () => { const last = p.g.log.findLastIndex((r) => r.id), at = p.g.log.flatMap((r, i) => (r.path.split('?')[0] === route ? [i] : [])); return { before: at.filter((i) => i < last).length, after: at.filter((i) => i > last).length }; };
-        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0, 15_000);
+        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0);
         return asked();
     };
     return { mine, name, p, hub, said, says, text, open, returns };
@@ -3103,7 +3097,7 @@ const ABSENT = ['Not downloaded', 'Download'], WAITS = ['Waiting its turn', 'Sto
 /** What is said when one is stopped by hand. */
 const stoppedSay = (d) => `Download stopped. “\u2068${d.name}\u2069” won't be downloaded automatically.`;
 /** How long one that is to stay away gets to come after all. */
-const IN_VAIN_MS = 2_500;
+const IN_VAIN_MS = 4_000;
 /** What a window of the app there is asked, and told. */
 const atHome = (p) => Object.assign(p, {
     set: (word, on = true) => p.tab.run((key, on) => { if (on) localStorage.setItem(key, ''); else localStorage.removeItem(key); }, `suite.${word}`, on),
@@ -3606,15 +3600,21 @@ scenario('an answer given while the courses come by themselves', async (c) => {
     p.noErrors();
 }, 'alone');
 
-// At the same time, a few at once: most of each is waiting for a timer. On four
-// processors three are as fast as five, and each of them takes a third less time
-// of what it is given.
-const queue = scenarios.filter((s) => !s.alone).reverse();
-await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) await play(queue.shift()); }));
-for (const one of scenarios.filter((s) => s.alone)) {
-    db.prepare("UPDATE projects SET status = 'archived'").run();
-    await play(one);
-}
+/** One that needs a library to itself: this suite again, for it alone. */
+const elsewhere = ({ title }) => new Promise((ok) => {
+    let said = '';
+    const run = spawn(process.execPath, [fileURLToPath(import.meta.url), '--alone', '--only', title, '--browser', exe, ...(verbose ? ['--verbose'] : [])], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    run.stdout.setEncoding('utf8').on('data', (text) => { said += text; });
+    run.once('close', (code) => {
+        const [, all, once, , good, bad] = /\nAnswers given: (\d+)\. Held by the server exactly once: (\d+)\.\n(PASS|FAIL): (\d+) passed, (\d+) failed\s*$/.exec(said) ?? [0, 0, 0, '', 0, 1];
+        given += +all; heldOnce += +once; pass += +good; fail += +bad || (code || !+good ? 1 : 0);
+        ok(console.log(+good ? said.slice(0, said.lastIndexOf('\nAnswers given')).trimEnd() : `\n--- ${title} ---\n${said}\n  FAIL  it did not end by itself`));
+    });
+});
+// A few at once, for most of each is waiting for a timer. On four processors three are as fast as five,
+// and each takes a third less of its time. The longest have a library of their own: they begin.
+const queue = [...scenarios.filter((s) => s.alone), ...scenarios.filter((s) => !s.alone).reverse()];
+await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) { const one = queue.shift(); await (one.alone && scenarios.length > 1 ? elsewhere : play)(one); } }));
 
 await browser.close();
 app.closeAllConnections();

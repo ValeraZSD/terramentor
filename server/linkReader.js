@@ -21,6 +21,7 @@
 import { safeFetch } from './netSafety.js';
 import { readCappedText, decodeText } from './httpBody.js';
 import { decodeEntities } from './lessonSources.js';
+import { interfaceCodeOf } from './interfaceCode.js';
 
 const PAGE_BYTES = 3 * 1024 * 1024;
 /** How much of a file at a link is downloaded, into memory, before it is refused
@@ -141,7 +142,8 @@ function thrownReason(err, signal, { page = false } = {}) {
 }
 
 const acceptLanguage = (lang) => {
-    const base = String(lang || 'en').split(/[-_]/)[0].toLowerCase();
+    const base = baseLang(lang) || 'en';
+    if (interfaceCodeOf(lang) === 'zh-Hant') return 'zh-TW;q=1, zh;q=0.8, en;q=0.6';
     return base === 'en' ? 'en;q=1' : `${base};q=1, en;q=0.6`;
 };
 
@@ -596,7 +598,7 @@ const YT_CLIENTS = [
     },
 ];
 
-const baseLang = (code) => String(code || '').toLowerCase().split(/[-_]/)[0];
+const baseLang = (code) => interfaceCodeOf(code).split('-')[0];
 
 async function playerOf(id, client, lang, signal) {
     const res = await fetchImpl(PLAYER_URL, {
@@ -608,7 +610,7 @@ async function playerOf(id, client, lang, signal) {
             'X-YouTube-Client-Version': client.version,
         },
         body: JSON.stringify({
-            context: { client: { clientName: client.name, clientVersion: client.version, hl: baseLang(lang) || 'en', gl: 'US', ...client.extra } },
+            context: { client: { clientName: client.name, clientVersion: client.version, hl: interfaceCodeOf(lang) === 'zh-Hant' ? 'zh-TW' : baseLang(lang) || 'en', gl: 'US', ...client.extra } },
             videoId: id,
             contentCheckOk: true,
             racyCheckOk: true,
@@ -656,11 +658,15 @@ function captionUrl(baseUrl) {
 /** Written captions in the learner's language, then in English, then any; then automatic ones. */
 function pickTrack(tracks, lang) {
     const want = baseLang(lang);
+    // The learner's own script of Chinese before the other one.
+    const own = interfaceCodeOf(lang);
     const written = tracks.filter(t => t.kind !== 'asr');
     const auto = tracks.filter(t => t.kind === 'asr');
-    return written.find(t => baseLang(t.languageCode) === want)
+    return written.find(t => interfaceCodeOf(t.languageCode) === own)
+        || written.find(t => baseLang(t.languageCode) === want)
         || written.find(t => baseLang(t.languageCode) === 'en')
         || written[0]
+        || auto.find(t => interfaceCodeOf(t.languageCode) === own)
         || auto.find(t => baseLang(t.languageCode) === want)
         || auto[0]
         || null;
@@ -772,7 +778,7 @@ async function readVideo(link, { lang, signal }) {
             ok: true, kind: 'video', url: link.url, host: link.host, title: title || 'YouTube video',
             minutes: seconds ? Math.max(1, Math.round(seconds / 60)) : null,
             captions: track.kind === 'asr' ? 'auto' : 'manual',
-            language: baseLang(track.languageCode),
+            language: interfaceCodeOf(track.languageCode),
             short: !!short,
             text,
         };

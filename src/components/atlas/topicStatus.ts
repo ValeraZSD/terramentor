@@ -52,9 +52,7 @@ export function topicStatusLines(topic: AtlasTopic, num: (n: number) => string):
     } else {
         const total = topic.topics ?? 0;
         if (total > 0) {
-            lines.push(total === 1
-                ? { key: k("{{done}} / {{total}} topic done"), values: { done: num(topic.closed ?? 0), total: num(1) } }
-                : { key: k("{{done}} / {{total}} topics done"), values: { done: num(topic.closed ?? 0), total: num(total) } });
+            lines.push({ key: k("{{done}} / {{total}} topics"), values: { count: total, done: num(topic.closed ?? 0), total: num(total) } });
         }
         if (cards > 0) lines.push(cardsMet);
     }

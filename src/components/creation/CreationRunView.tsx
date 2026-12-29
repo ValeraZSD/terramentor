@@ -50,9 +50,9 @@ import ProgressBar from '../ui/ProgressBar';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
-import { listFormat } from '../../utils/locale';
-import { useLeftOut } from './LeftOutParts';
+import { ChangeParts, useLeftOut } from './LeftOutParts';
 import { stoppedWords, useRunProgress } from './CreationProgress';
+import PartsQuestion, { untilTime } from './PartsQuestion';
 import RunDetails from './RunDetails';
 import { globeInk } from './globe/globeInk';
 import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
@@ -290,6 +290,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [going, setGoing] = useState<Going>('open');
     /** The Outline over the sea: open, or open at one phase. */
     const [details, setDetails] = useState<boolean | string>(false);
+    /** The parts the run asks about, open: by itself once the screen stands there, and from its button. */
+    const [choosing, setChoosing] = useState(true);
+    const { question } = run;
+    useEffect(() => { if (question?.id) setChoosing(true); }, [question?.id]);
     const open = going === 'open';
     const held = open || going === 'pressed';
     const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
@@ -487,6 +491,9 @@ function RunScreen({ run }: { run: CreationRun }) {
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
         meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
+    } else if (live && question) {
+        now = t("Which parts should it teach?");
+        meta = t("Goes on with the ticked parts at {{time}}", { time: untilTime(question) });
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
@@ -702,12 +709,17 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
                                     {run.status === 'complete' && !landing && leftOut.length > 0 && (
                                         // Named here, since the way on goes past the Outline, which lists them all.
-                                        <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: listFormat(leftOut.map(isolate)) })}</p>
+                                        <>
+                                            <p className="line-clamp-2 text-balance break-words text-body">{t("Not in this course: {{titles}}", { titles: leftOut.map(isolate).join('\u00a0· ') })}</p>
+                                            {run.projectId != null && <ChangeParts projectId={run.projectId} look={{ style: chip.style, className: cx(hover, 'mt-2') }} />}
+                                        </>
                                     )}
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
+                                {landing ? foot === 'finished-study' && study : question ? (
+                                    <Button variant="primary" size="lg" className={cx(ACTION, choosing && 'invisible')} onClick={() => setChoosing(true)}>{t("Choose parts")}</Button>
+                                ) : creditUrl || thenAgain ? (
                                     <>
                                         {thenAgain}
                                         {helps}
@@ -741,13 +753,14 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     </>
                                 ) : null}
                             </div>
-                            {live && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
+                            {live && !question && <p className={cx('text-balance text-body', foot === 'live-study' && (tight ? 'mt-1' : 'mt-2'))}>{t("You can close this. The creation carries on.")}</p>}
                         </div>
                     </div>
                 </div>
             </div>
 
             {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
+            {question && <PartsQuestion key={question.id} runKey={run.key} question={question} isOpen={choosing && open && covered} onClose={() => setChoosing(false)} />}
         </div>
     ), document.body);
 }
