@@ -11,7 +11,7 @@ import { useStore } from '../store';
 import { isAIUsable } from '../utils/aiStatus';
 import { failureText } from '../utils/failureText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
-import { currentLocale, isSupportedLanguage } from '../i18n';
+import { currentLocale, interfaceCodeOf, isSupportedLanguage } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import {
     parseWordList, WORD_FIELD_MAX, WORD_LIST_MAX_CHARS, WORD_LIST_MAX_ROWS,
@@ -138,7 +138,7 @@ export default function WordListModal() {
         if (!cards || tooLong || busy) return;
         setBusy(true);
         setError(null);
-        const ui = currentLocale().split('-')[0];
+        const ui = interfaceCodeOf(currentLocale());
         try {
             const made = await api.createWordListDeck({
                 name: name.trim() || t("Word list"),
@@ -185,8 +185,8 @@ export default function WordListModal() {
             case 'header': return t("Column titles");
             // `overLimit` counts this line too.
             case 'over-limit': return parsed.overLimit > 1
-                ? t("Past the limit of {{limit}} words, with {{more}} more", { limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit - 1) })
-                : t("Past the limit of {{limit}} words", { limit: num(WORD_LIST_MAX_ROWS) });
+                ? t("Past the limit of {{limit}} words, with {{more}} more", { count: WORD_LIST_MAX_ROWS, limit: num(WORD_LIST_MAX_ROWS), more: num(parsed.overLimit - 1) })
+                : t("Past the limit of {{limit}} words", { count: WORD_LIST_MAX_ROWS, limit: num(WORD_LIST_MAX_ROWS) });
         }
     };
 

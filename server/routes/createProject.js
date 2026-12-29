@@ -19,11 +19,12 @@ import {
     projectSources, rememberWritten, sendBatchDone, writePhases, writeSections, writeTopics,
 } from '../creationStages.js';
 import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from '../courseSize.js';
+import { suggestCourseLook } from '../courseLook.js';
 import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
-import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { hasPhaseSql, isWrittenInPhases, partsAddedSql } from '../creationState.js';
 import {
-    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, saveSize, textMark,
+    dropCreationContext, readCreationContext, saveCreationContext, saveNotes, saveParts, savePicked, saveSize, textMark,
 } from '../creationContext.js';
 import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
@@ -31,7 +32,7 @@ import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
 import { findLearningLanguage } from '../learningLanguage.js';
 import {
-    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords,
+    addProvenanceFields, decideProjectIdentity, languagesFromAcceptHeader, resolveCreationLanguage, typedName, withLearnerWords, wordsAfterEdit,
 } from '../projectIdentity.js';
 import * as tasks from '../tasks.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
@@ -39,10 +40,11 @@ import { scheduleSearchWords } from '../searchWords.js';
 import { getSetting } from '../settingsStore.js';
 import { photosWanted, startPhotos } from '../topicPhotos.js';
 import { activeGenerations } from '../creationRuns.js';
+import { partsQuestion } from '../fileParts.js';
 import { keepAwake } from '../keepAwake.js';
 import { claimStaged, filesLanguage as filesLanguageOf, loadStaged, StagedClaimedError } from '../stagedDocuments.js';
 import {
-    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, thinkBlock,
+    briefBlock, creationSources, hasSources, hasText, languageCheckBlock, sourceRanges, sourcesSummary, taughtRefs, thinkBlock, withoutTitled,
 } from '../sourceMaterial.js';
 import { newCoursePace, newCourseTime } from '../pace.js';
 import { readStudyDays, scheduleWindowError } from '../scheduling.js';
@@ -70,7 +72,7 @@ function screenFailure(record, error, said) {
         message: fromModel ? withAccountMark(text, record.responseBody) : text,
         ...(messageKey ? { messageKey, ...(params ? { params } : {}) } : {}),
         httpStatus: record.httpStatus, model: record.model, attempts: record.attempts,
-        looped: record.looped, emptyReply: record.emptyReply, reasoningTokens: record.reasoningTokens,
+        looped: record.looped, emptyReply: record.emptyReply, finishReason: record.finishReason, reasoningTokens: record.reasoningTokens,
         produced: record.produced,
         final: record.final, noModel: record.noModel,
         // Who refused or did not answer, so the screen names the provider and
@@ -180,6 +182,9 @@ const RECENT_GENERATION_TTL_MS = 5 * 60 * 1000;
 // (server/creationSlots.js): on a one-slot local server the next waits and says
 // so; on a hosted API up to three run together.
 const creationSlots = createSlotGate(aiConcurrency);
+
+/** How long a run waits for the learner to say which parts to teach, before it goes on with its own choice. */
+const ANSWER_MS = Number(process.env.CREATION_ANSWER_MS) || 10 * 60_000;
 
 /** What earlier runs on this machine measured per kind of call — the seed of a live ETA. */
 function creationSeeds() {
@@ -295,6 +300,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             // How many topics a short course's write made: the tree a
             // reattached page rebuilds from the database may hold more since.
             topicsWritten: null,
+            // The parts of the files the goal leaves out, once planned.
+            leftOut: null,
+            // The parts put to the learner, while the run waits for the answer.
+            question: null,
         },
     };
     activeGenerations.set(pendingGenKey, cancelHandle);
@@ -317,7 +326,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         // carries land, so the snapshot never regresses to a default.
         const s = cancelHandle.status;
         if (data.projectId !== undefined && data.projectId !== null) cancelHandle.projectId = data.projectId;
-        if (typeof data.phase === 'string') s.phase = data.phase;
+        if (typeof data.phase === 'string') {
+            s.phase = data.phase;
+            s.question = data.question ?? null;
+        }
         if (typeof data.messageKey === 'string') s.messageKey = data.messageKey;
         s.params = data.params || null;
         if (typeof data.overallProgress === 'number') s.overallProgress = data.overallProgress;
@@ -333,6 +345,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (data.by === 'bounds' || data.by === 'model' || data.by === 'fallback' || data.by === 'learner' || data.by === 'date') s.shapeBy = data.by;
         if (data.phase === 'sized' && SIZE_CHOICES.includes(data.size)) s.sizeChoice = data.size;
         if (data.phase === 'topics_written' && Array.isArray(data.topics)) s.topicsWritten = data.topics.length;
+        if (Array.isArray(data.leftOut)) s.leftOut = data.leftOut;
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
@@ -470,24 +483,85 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     };
     if (knownProjectId != null) adopt(knownProjectId, name);
 
+    // Waits for a model slot. A queued run says its place in line, and a cancel
+    // while waiting rejects like any abort.
+    const takeSlot = async () => {
+        releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
+            phase: 'queued',
+            message: 'Waiting for another course to be written',
+            messageKey: 'Waiting for another course to be written',
+            queuePosition: position,
+        }));
+    };
+
+    /** Shows the parts and waits, with no model slot held: the units ticked, or null when nothing was changed in time. */
+    const askParts = async ({ files, picked }) => {
+        const id = randomUUID();
+        const signal = abortController.signal;
+        let timer, stopped, draft = null;
+        try {
+            const answer = new Promise((resolve, reject) => {
+                cancelHandle.answer = (units, isDraft) => {
+                    if (!isDraft) return resolve(units);
+                    draft = units.length ? units : null;
+                    // A page opened from now on shows these ticks.
+                    cancelHandle.status.question = { ...cancelHandle.status.question, picked: units };
+                };
+                timer = setTimeout(() => resolve(draft), ANSWER_MS);
+                stopped = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+                signal.addEventListener('abort', stopped, { once: true });
+            });
+            tracker.pause(Date.now());
+            send({
+                phase: 'choosing_parts',
+                message: 'Which parts should it teach?',
+                messageKey: 'Which parts should it teach?',
+                question: { id, files, picked, until: Date.now() + ANSWER_MS },
+            });
+            releaseSlot?.();
+            releaseSlot = null;
+            const units = await answer;
+            cancelHandle.answer = null;
+            await takeSlot();
+            tracker.resume(Date.now());
+            send({ phase: 'parts_chosen', answered: units != null });
+            return units;
+        } finally {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', stopped);
+            cancelHandle.answer = null;
+        }
+    };
+    let ticked; // the learner's answer, asked for once a course
+
     const run = {
-        send, finish, adopt, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        send, finish, startCall, endCall, tracker, isCancelled, curate, pendingLinks, savePending,
+        adopt(id, projectName) {
+            adopt(id, projectName);
+            if (ticked) savePicked(id, ticked); // answered before the project was made
+        },
         signal: abortController.signal,
         // Whether a run that fails marks its project unfinished. A
         // continuation of a project with nothing missing must not.
         leavesNotice: true,
         get projectId() { return projectId; },
+        /**
+         * The parts of the files the learner wants taught, or null when the plan's
+         * own choice (`taught`) stands. They are asked when it is `unsure` of some;
+         * a course planned a second time in the run follows the first answer.
+         */
+        async choose(src, taught, unsure) {
+            const q = partsQuestion(src, taught, unsure);
+            if (ticked === undefined && unsure.length) ticked = await askParts(q);
+            if (ticked && projectId) savePicked(projectId, ticked);
+            return ticked && (ticked.length !== q.picked.length || ticked.some(u => !q.picked.includes(u))) ? q.leavesOf(ticked) : null;
+        },
+        /** The answer given to the run this one continues. */
+        answeredBefore(units) { ticked = units; },
         go(body) {
             (async () => {
                 try {
-                    // Wait for a model slot. A queued run says its place in
-                    // line, and a cancel while waiting rejects like any abort.
-                    releaseSlot = await creationSlots.acquire(abortController.signal, (position) => send({
-                        phase: 'queued',
-                        message: 'Waiting for another course to be written',
-                        messageKey: 'Waiting for another course to be written',
-                        queuePosition: position,
-                    }));
+                    await takeSlot();
                     if (completed) { releaseSlot(); releaseSlot = null; return; }
                     releaseAwake = keepAwake.hold({ quietMs: longestCreationSilenceMs() });
                     await body(run);
@@ -633,12 +707,12 @@ const announceThinking = (send) => send({
  * The planning notes the phase plan reads, streamed to the creation screen. A
  * failed call loses the notes, not the run, unless it was a final refusal.
  */
-async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, lang, src, time }) {
+async function writePlanningNotes({ send, signal, startCall, endCall, tracker }, { name, description, asked, lang, src, time }) {
     try {
         startCall('thinking');
         // The panel shows the notes, never a trace in another language.
         const notes = await readPlanningNotes(
-            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src), time }),
+            streamProjectThinking(name, description, signal, { lang, sources: thinkBlock(src, { asked }), time }),
             chunk => send({ phase: 'thinking', thinkingChunk: chunk }),
         );
         endCall('thinking');
@@ -897,6 +971,9 @@ app.post('/api/ai/create-project', (req, res) => {
             name: learnerName, goal: learnerDescription, src, words, signal,
         });
         const shape = shapeByDate(sizeChoice, judged, time);
+        // Only the learner's own words can ask for part of the files: the
+        // description may be one the identity step wrote.
+        const asked = withLearnerWords({ typed: learnerDescription, typedName: ownName });
         send({ phase: 'sized', shape: shape.shape, by: shape.by, size: sizeChoice });
         if (shape.shape === 'short') {
             if (learningCandidates.length || explainCandidates.length) await settleIdentity();
@@ -908,6 +985,7 @@ app.post('/api/ai/create-project', (req, res) => {
                     // the short course then names itself from its first source.
                     name: ownName,
                     goal: learnerDescription,
+                    asked,
                     color: projectColor,
                     icon: projectIcon,
                     // Resolved above; one left open was settled by the identity call.
@@ -916,6 +994,11 @@ app.post('/api/ai/create-project', (req, res) => {
                     time,
                     fill: shape.fill === true,
                     signal,
+                    choose: async (...args) => {
+                        const chosen = await run.choose(...args);
+                        if (chosen) send({ phase: 'writing_topics', message: 'Writing the topics', messageKey: 'Writing the topics' });
+                        return chosen;
+                    },
                 });
             } catch (err) {
                 // Its files gone to another course: in phases they are gone too.
@@ -931,7 +1014,7 @@ app.post('/api/ai/create-project', (req, res) => {
             if (made) {
                 run.adopt(made.projectId, made.name);
                 markCreationFinished(made.projectId);
-                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics });
+                send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics, leftOut: made.leftOut });
                 if (findPhotos) startPhotos(made.projectId);
                 // Its first lessons are written next, as a course in phases asks
                 // for its own (creationStages.js): the creation screen waits for one.
@@ -948,7 +1031,7 @@ app.post('/api/ai/create-project', (req, res) => {
 
         announceThinking(send);
         await settleIdentity();
-        const thinkingText = await writePlanningNotes(run, { name, description, lang: creationLang, src, time });
+        const thinkingText = await writePlanningNotes(run, { name, description, asked, lang: creationLang, src, time });
 
         await checkModel(send);
 
@@ -979,6 +1062,7 @@ app.post('/api/ai/create-project', (req, res) => {
             saveCreationContext(id, {
                 name: name.substring(0, 500),
                 goal: learnerGoal({ name, description }),
+                asked,
                 notes: thinkingText,
                 files: asSourceRows(stagedRows).map(row => ({
                     documentId: claimedDocs.get(row.id), kind: row.file_type, mark: hasText(row) ? textMark(row.content) : null, map: row.map,
@@ -1008,8 +1092,9 @@ app.post('/api/ai/create-project', (req, res) => {
         // the progress bar.
         const ctx = {
             send, signal, startCall, endCall, tracker, isCancelled: run.isCancelled, curate: curateResources,
-            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, projectSummary, lang: creationLang, src,
+            pendingLinks: run.pendingLinks, savePending: run.savePending, projectId, name, description, asked, projectSummary, lang: creationLang, src,
             recordSources: sourceRecorder(src, documentIdOf, projectId),
+            choose: run.choose,
             // The form's Size row (courseSize.js): Medium and Full hold the plan.
             sizeChoice,
             time,
@@ -1043,6 +1128,7 @@ app.post('/api/ai/create-project', (req, res) => {
                 title: c.title,
                 description: c.description,
             })),
+            leftOut: ctx.leftOut,
             overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
         });
 
@@ -1150,12 +1236,23 @@ function readOutline(projectId) {
     const kids = (id) => childrenOf.get(id) || [];
     const phases = kids(0);
     const topics = phases.flatMap(p => kids(p.id).flatMap(s => kids(s.id)));
-    return { kids, phases, topics };
+    // Parts added to a finished course: the run writes those. Any other item
+    // with nothing under it is the learner's own topic, and complete.
+    const added = new Set(db.prepare(partsAddedSql).pluck().all(projectId));
+    const parentOf = new Map(rows.map(r => [r.id, r.parent_id]));
+    const isAdded = (id) => { for (let at = id; at != null; at = parentOf.get(at)) if (added.has(at)) return true; return false; };
+    // What the learner made beside a run's outline carries no `generated_by`. A
+    // course from before `creation_finished` may hold levels a run wrote without one.
+    const marked = rows.some(r => r.generated_by != null) && db.prepare('SELECT creation_finished FROM live_projects projects WHERE id = ?').pluck().get(projectId) != null;
+    const own = new Set(rows.filter(r => marked && r.generated_by == null).map(r => r.id));
+    /** A phase or section still to be filled. */
+    const unwritten = (r) => !kids(r.id).length && !own.has(r.id) && (!added.size || isAdded(r.id));
+    return { kids, phases, topics, unwritten };
 }
 
-function outlineHasWork({ kids, phases, topics }, pending) {
+function outlineHasWork({ kids, phases, topics, unwritten }, pending) {
     return !phases.length
-        || phases.some(p => !kids(p.id).length || kids(p.id).some(s => !kids(s.id).length))
+        || phases.some(p => unwritten(p) || kids(p.id).some(unwritten))
         || topics.some(t => pending.has(t.id));
 }
 
@@ -1230,7 +1327,7 @@ app.get('/api/ai/continue-creation/:projectId', (req, res) => {
 app.post('/api/ai/continue-creation', async (req, res) => {
     const projectId = requestedId(req.body?.projectId);
     if (!projectId) return res.status(400).json(apiError('projectId is required'));
-    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by FROM live_projects projects WHERE id = ?');
+    const readProject = db.prepare('SELECT id, name, description, summary, color, kind, size_choice, creation_finished, start_date, deadline, study_days, generated_by, left_out FROM live_projects projects WHERE id = ?');
     let project = readProject.get(projectId);
     if (!project) return res.status(404).json(keyed('Course not found'));
     if (project.kind === 'deck') return res.status(400).json(keyed('A course made of cards has no outline to continue'));
@@ -1272,7 +1369,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         // Read again once the slot is ours: the learner may have edited the
         // outline while the run waited. A deleted topic leaves the record.
         const outline = readOutline(projectId);
-        const { kids, topics } = outline;
+        const { kids, topics, unwritten } = outline;
         const topicIds = new Set(topics.map(t => t.id));
         for (const id of run.pendingLinks) if (!topicIds.has(id)) run.pendingLinks.delete(id);
         const needsLinks = (t) => run.pendingLinks.has(t.id);
@@ -1306,10 +1403,19 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         project = readProject.get(projectId) ?? project;
         const { src, documentIdOf, sectionsOf, asBefore } = projectSources(projectId, { beforeOutline: !outline.phases.length, kept });
         const goal = learnerGoal({ ...project, oldName: kept && !kept.goal ? kept.name : '', saved: kept?.goal });
+        // Without a record of what the learner typed, nothing is left out.
+        const asked = !kept ? '' : kept.goal === goal && kept.name === project.name ? kept.asked || ''
+            : wordsAfterEdit({
+                goal, name: project.name, wasName: kept.name, asked: kept.asked || '',
+                // With no goal the row's description was the summary's first words.
+                was: `${kept.goal}\n${project.summary ? buildProjectDescription(project.summary) : ''}`,
+            });
+        // For the same goal and files, the parts the learner chose stand.
+        if (asBefore && kept?.picked && kept.goal === goal && kept.name === project.name) run.answeredBefore(kept.picked);
         const ctx = {
             send, signal: run.signal, startCall: run.startCall, endCall: run.endCall, tracker,
             isCancelled: run.isCancelled, curate, pendingLinks: run.pendingLinks, savePending: run.savePending,
-            projectId, name: project.name, description: goal,
+            projectId, name: project.name, description: goal, asked,
             projectSummary: project.summary || project.name, lang: getProjectLanguage(projectId), src,
             // The Size row the course was made with (NULL = Auto).
             sizeChoice: readSizeChoice(project.size_choice),
@@ -1320,6 +1426,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 studyDays: readStudyDays(project.study_days),
             }),
             recordSources: sourceRecorder(src, documentIdOf, asBefore ? projectId : null),
+            choose: run.choose,
             // The links of topics whose phases already exist; a stage that
             // writes nodes stamps them with the model that wrote them.
             provenance: aiProvenance({ job: 'courses' }),
@@ -1328,9 +1435,17 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             gaps: [],
             work: { done: 0, total: 1 },
         };
-        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: sectionsOf(r.id) });
+        const asItem = (r) => ({ id: r.id, title: r.title, description: r.description || '', sections: taughtRefs(src, sectionsOf(r.id), ctx.taught) });
         const asTopic = (r) => ({ id: r.id, title: r.title, description: r.description || '', links: r.links });
         let phases = outline.phases.map(asItem);
+        // A course that leaves parts out goes on doing so.
+        if (project.left_out && hasSources(src)) {
+            const claims = phases.map(p => p.sections);
+            const held = asBefore ? claims : withoutTitled(src, claims, JSON.parse(project.left_out));
+            ctx.taught = held.flat();
+            // A phase with no part is written from the whole files.
+            phases.forEach((p, i) => { p.sections = held[i].length ? held[i] : ctx.taught; });
+        }
 
         resuming();
         setGeneratingFlag(projectId, true);
@@ -1348,11 +1463,11 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         for (const p of phases) {
             total += WORK.CAT; done += WORK.CAT;
             const sections = kids(p.id);
-            if (!sections.length) { total += EST_EL * (WORK.EL + perSection); continue; }
+            if (!sections.length) { if (unwritten(p)) total += EST_EL * (WORK.EL + perSection); continue; }
             for (const s of sections) {
                 total += WORK.EL; done += WORK.EL;
                 const ts = kids(s.id);
-                if (!ts.length) { total += perSection; continue; }
+                if (!ts.length) { if (unwritten(s)) total += perSection; continue; }
                 total += ts.length * WORK.SE; done += ts.length * WORK.SE;
                 total += ts.filter(needsLinks).length * EST_RES * WORK.RES;
             }
@@ -1360,7 +1475,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
         ctx.work = { done, total: Math.max(1, total) };
 
         if (!phases.length) {
-            const about = { name: project.name, description: goal, lang: ctx.lang, src, time: ctx.time };
+            const about = { name: project.name, description: goal, asked, lang: ctx.lang, src, time: ctx.time };
             // Notes and summary were written for the name and goal of then.
             const changed = !!kept && (kept.name !== project.name || kept.goal !== goal);
             let thinkingText = changed ? '' : kept?.notes || '';
@@ -1368,7 +1483,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 announceThinking(send);
                 thinkingText = await writePlanningNotes(run, about);
                 if (changed) dropSummary(project, goal);
-                saveNotes(projectId, { name: project.name, goal, notes: thinkingText });
+                saveNotes(projectId, { name: project.name, goal, asked, notes: thinkingText });
             }
             if (!project.summary) {
                 ctx.projectSummary = await writeSummary(run, projectId, { ...about, stored: project.description });
@@ -1379,6 +1494,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             send({
                 phase: 'categories_generated',
                 categories: phases.map((c, i) => ({ index: i, title: c.title, description: c.description })),
+                leftOut: ctx.leftOut,
                 overallProgress: Math.round((ctx.work.done / ctx.work.total) * 100),
             });
             await writePhases(ctx, phases);
@@ -1421,11 +1537,12 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             if (run.isCancelled()) throw new Error('Cancelled');
             const category = phases[catIdx];
             const existing = kids(category.id);
+            if (!existing.length && outline.phases.length && !unwritten(category)) continue;
             tracker.phaseStarted(catIdx);
 
             const sections = existing.length ? existing.map(asItem) : await writeSections(ctx, catIdx, category);
             const topicsOf = sections.map(s => (existing.length ? kids(s.id).map(asTopic) : []));
-            const empty = sections.filter((_, i) => !topicsOf[i].length);
+            const empty = sections.filter((s, i) => !topicsOf[i].length && (!existing.length || unwritten(s)));
 
             const filled = sections.map((s, i) => ({ title: s.title, topics: topicsOf[i].map(t => t.title) })).filter(s => s.topics.length);
             const batched = empty.length ? await batchTopics(ctx, catIdx, category, empty, filled) : null;
@@ -1443,6 +1560,7 @@ app.post('/api/ai/continue-creation', async (req, res) => {
                 const element = sections[elIdx];
                 const at = { catIdx, elIdx, category, element };
                 if (!topicsOf[elIdx].length) {
+                    if (!empty.includes(element)) continue;
                     const written = await writeTopics(ctx, catIdx, elIdx, category, element, sections, batchFor.get(elIdx) || []);
                     const plan = { topics: written, queries: undefined };
                     for (let seIdx = 0; seIdx < written.length; seIdx++) {
@@ -1515,6 +1633,31 @@ app.post('/api/ai/cancel-creation', (req, res) => {
     res.json({ success: true, projectId: null, message: 'All active generations cancelled' });
 });
 
+// An icon and a colour for the title typed in the New course form, `look: null`
+// when there is none to offer. A form that closes stops it.
+app.post('/api/ai/course-look', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        res.json({ look: await suggestCourseLook(req.body?.name, { signal: gone.signal }) });
+    } catch (err) {
+        if (!gone.signal.aborted) res.status(500).json(publicBody(err));
+    }
+});
+
+// The learner's answer to a run that asks which parts of the files to teach.
+app.post('/api/ai/creation-parts', (req, res) => {
+    // `draft`: ticks that are not sent yet, taken when the wait ends.
+    const { runId, questionId, picked, draft } = req.body || {};
+    const units = Array.isArray(picked) ? [...new Set(picked)] : [];
+    const run = [...activeGenerations.values()].find(h => h.runId === runId);
+    const known = new Set(run?.status.question?.files.flatMap(f => f.parts.flatMap(p => p.units)));
+    if (!known.size || run.status.question.id !== questionId) return res.status(409).json(keyed('The course is no longer waiting for this answer.'));
+    if (!draft && !units.some(u => known.has(u))) return res.status(400).json(keyed('Keep at least one part.'));
+    run.answer(units.filter(u => known.has(u)), draft === true);
+    res.json({ success: true });
+});
+
 // Live snapshot of every in-flight creation, for a reload to reattach: phase,
 // progress, model and thinking so far. Per-node link counts come from the DB
 // (one aggregate query per run), so the rebuilt tree paints the same resource
@@ -1526,6 +1669,8 @@ app.get('/api/ai/creation-status', (req, res) => {
         WHERE n.project_id = ?
         GROUP BY r.node_id
     `);
+    // Only a finished course can have its parts changed: a run on one that has is that change being written.
+    const partsChanged = db.prepare("SELECT 1 FROM assistant_edits WHERE kind = 'parts' AND target_id = ? AND undone_at IS NULL LIMIT 1");
     const generations = [];
     const now = Date.now();
     for (const handle of [...activeGenerations.values(), ...recentGenerations.values()]) {
@@ -1543,6 +1688,7 @@ app.get('/api/ai/creation-status', (req, res) => {
         }
         generations.push({
             projectId: handle.projectId,
+            changes: !!partsChanged.get(handle.projectId ?? 0),
             name: handle.name,
             startedAt: handle.startedAt,
             resourceCounts,

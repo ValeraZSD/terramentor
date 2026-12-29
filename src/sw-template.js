@@ -42,8 +42,10 @@ const STARTUP = __STARTUP__;
 // before it has the one it is shown in. A worker cannot ask which that is; what
 // the builds before it have kept says so.
 const LANGUAGES = __LANGUAGES__;
+/** `/assets/nl` of a language's file, whatever its build; `zh` and `zh-Hant` are two. The script by name: a hash can look like one (`nl-Abcd-efg.js`). */
+const languageOf = (path) => path.match(/^(.*\/[a-z]+(?:-Hant(?=-))?)-/)?.[1];
 /** This build's file of each language that one of these paths, of any build, is the file of. */
-const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => path.startsWith(url.slice(0, url.indexOf('-') + 1))));
+const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => languageOf(path) === languageOf(url)));
 async function languagesHere() {
     const kept = [];
     for (const name of await caches.keys()) {
@@ -224,7 +226,7 @@ const CACHE_WAIT_MS = 2000;
 // With the computer away the copy is all there is, and a phone that has just
 // woken can need seconds to open its cache: given up on, it left the browser's
 // own error page in place of an app that was there.
-const ONLY_COPY_WAIT_MS = 15_000;
+const ONLY_COPY_WAIT_MS = 30_000;
 const fromCache = (key, ofCourses = false) => (
     ofCourses ? caches.match(key, { cacheName: OFFLINE, ignoreVary: true })
         : caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true }))

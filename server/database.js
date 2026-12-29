@@ -1848,6 +1848,9 @@ addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
+// On a question: 1 when the model declined it. It stays in the log, to be asked
+// again, and no later request carries it (server/chatTurn.js).
+addColumnIfMissing('chat_messages', 'declined', 'INTEGER DEFAULT NULL');
 
 export { NOW_ISO, NOT_REPORTED };
 
@@ -2099,6 +2102,23 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_staged_documents_created ON staged_documents(created_at);
+`);
+
+// The scanned pages of a stored PDF and what each was read as
+// (server/pageReadings.js), by the file's hash: a page is paid for once however
+// many courses hold the file. Goes with the file (server/vaultBlobs.js).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS page_readings (
+    id INTEGER PRIMARY KEY,
+    file_hash TEXT NOT NULL,
+    page INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    text TEXT,
+    method TEXT,
+    model TEXT,
+    read_at TEXT,
+    UNIQUE (file_hash, page)
+  );
 `);
 
 // Where a topic built from the learner's files came from: the document and the
@@ -2525,6 +2545,8 @@ db.exec(`
     FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
   );
 `);
+// `asked`: what the learner typed themselves, `goal` with none of the app's words.
+addColumnIfMissing('creation_context', 'asked', 'TEXT');
 // `evidence_mark`: the id of the topic's newest mastery_evidence row by its time
 // when the claim arrived. A wrong claim lowers a topic once per mark (server/claims.js).
 addColumnIfMissing('mastery_claims', 'evidence_mark', 'INTEGER');
@@ -2642,6 +2664,10 @@ addColumnIfMissing('review_log', 'reclaimed_from', 'INTEGER DEFAULT NULL');
 // continued creation writes its remaining phases at the size the learner
 // asked for. NULL on courses from before the row, and on hand-made ones: Auto.
 addColumnIfMissing('projects', 'size_choice', 'TEXT DEFAULT NULL');
+// The parts of the learner's files their goal did not ask for, so the course
+// does not teach them (creationStages.js planPhases): a JSON array of titles,
+// shown beside the goal. NULL: nothing was left out.
+addColumnIfMissing('projects', 'left_out', 'TEXT DEFAULT NULL');
 // The parts of a learner's message they did not type themselves (text pasted
 // or dropped into the composer, a screen's prefilled question, an answer
 // tapped under the assistant's question), as a JSON array of those texts. Read

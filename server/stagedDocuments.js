@@ -14,6 +14,7 @@ import { chunkText } from './ai.js';
 import { indexDocument } from './embeddings.js';
 import { extractText, isTruncated, MAX_FILE_BYTES } from './extract.js';
 import { queueRecovery } from './pdfRecovery.js';
+import { applyReadings, lookAtDocument, lookForScans, scanSummary } from './scannedPages.js';
 import { buildSourceMap, withoutPageMarks } from './sourceMap.js';
 import { detectWrittenLanguage } from './creationLanguage.js';
 import { NoRoomError, RoomHookError, keepFile, noRoomBody } from './storageRoom.js';
@@ -52,6 +53,7 @@ function afterPersist(docId, kind) {
         indexDocument(docId); // background semantic indexing (serialized; no-op if embeddings off)
         // PDFs may have dropped their math at the text layer — see pdfRecovery.js.
         if (kind === 'pdf') queueRecovery(docId);
+        if (kind === 'pdf') lookAtDocument(docId).catch(err => console.warn(`[scans] ${err.message}`));
     } catch (err) {
         console.log(`[documents] Could not queue indexing for document ${docId}: ${String(err?.message || err).slice(0, 120)}`);
     }
@@ -125,10 +127,11 @@ export function stagedSummary(row, { hint = null } = {}) {
         file_size: row.file_size,
         page_count: row.page_count,
         char_count: chars,
-        // A scan: it still goes into the project (PDF recovery can read it with
-        // OCR or a vision model later), but there is nothing in it yet for the
-        // outline to follow, and the dialog says so.
+        // A scan nobody has read yet: it still goes into the project, but
+        // there is nothing in it for the outline to follow, and the dialog says so.
         noText: chars === 0,
+        // Its pages that are pictures, and how many of them were read.
+        scan: scanSummary(row.file_hash),
         // Read for its text only: too big to keep the original (stageFile).
         textOnly: !row.file_hash && !row.origin && (row.file_size ?? 0) > MAX_FILE_BYTES,
         // Its text ran past what is read (extract.js MAX_TEXT_CHARS): the rest
@@ -221,6 +224,12 @@ export async function stageFile(buffer, originalname, now = Date.now(), { hint =
         (id, title, original_filename, file_type, content, file_hash, file_size, page_count, source_map, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, title, originalname, kind, text, hash, size, meta?.pageCount ?? null, JSON.stringify(map), new Date(now).toISOString());
+    // After its row: deleting a course with the same file meanwhile would take the bytes along.
+    if (kind === 'pdf') {
+        await lookForScans(buffer, hash, text);
+        // A file some course holds already: its pages were paid for once.
+        applyReadings(hash);
+    }
     return stagedSummary(db.prepare('SELECT * FROM staged_documents WHERE id = ?').get(id), { hint });
 }
 

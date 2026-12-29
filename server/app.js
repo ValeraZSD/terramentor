@@ -73,6 +73,7 @@ import * as pagePhotoApi from './routes/pagePhoto.js';
 import * as ankiApi from './routes/anki.js';
 import * as bundleApi from './routes/bundle.js';
 import * as courseUpdatesApi from './routes/courseUpdates.js';
+import * as coursePartsApi from './routes/courseParts.js';
 import * as scheduleApi from './routes/schedule.js';
 import * as completionApi from './routes/completion.js';
 import * as decksApi from './routes/decks.js';
@@ -466,6 +467,8 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     app.use('/api/search/keys', (req, res, next) =>
         (/^\/[^/]+\/test$/.test(req.path) ? next() : onTheComputer(req, res, next)));
     app.use('/api/embeddings/settings', onTheComputer);
+    // Its test asks whatever address it is given, from the computer.
+    app.use('/api/searxng', onTheComputer);
     // With a password set, a change to an AI key, or to where the model's
     // calls and the search terms go, takes the password again within the last
     // five minutes (server/reauth.js). After onTheComputer, so a device let in
@@ -553,6 +556,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(ankiApi.routes);
     mount(bundleApi.routes);
     mount(courseUpdatesApi.routes);
+    mount(coursePartsApi.routes);
     mount(scheduleApi.scheduleRoutes);
     mount(completionApi.routes);
     mount(scheduleApi.scheduleEditRoutes);

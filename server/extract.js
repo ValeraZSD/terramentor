@@ -373,6 +373,15 @@ export function parseOfficeIsolated(kind, buffer, { heapMb = OFFICE_PARSE_HEAP_M
     });
 }
 
+/** A stored PDF's outline and title alone, for building its source map again; null when it cannot be opened. */
+export async function pdfStructure(buffer) {
+    try {
+        const PDFParse = await parser('PDFParse');
+        const pdf = new PDFParse({ ...PDF_LOAD_OPTIONS, data: buffer });
+        try { return await readPdfStructure(pdf); } finally { await pdf.destroy(); }
+    } catch { return null; }
+}
+
 async function extractPdf(buffer) {
     const PDFParse = await parser('PDFParse');
     const pdf = new PDFParse({ ...PDF_LOAD_OPTIONS, data: buffer });
@@ -394,7 +403,7 @@ function decodeXml(s) {
             const code = e[1] === 'x' || e[1] === 'X'
                 ? parseInt(e.slice(2), 16)
                 : parseInt(e.slice(1), 10);
-            return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+            return code <= 0x10ffff ? String.fromCodePoint(code) : _;
         }
         return XML_ENTITIES[e.toLowerCase()] ?? _;
     });

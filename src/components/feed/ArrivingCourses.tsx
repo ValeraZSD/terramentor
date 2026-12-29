@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { refreshSyncState, useSyncState } from '../../hooks/useSyncState';
-import { uiLocale } from '../../utils/locale';
 import { Button } from '../ui/Button';
 import { CopyRow } from '../settings/SyncCopy';
 import type { SyncState } from '../../types';
@@ -60,7 +59,7 @@ export function ArrivalProgress({ state, arrival }: { state: SyncState; arrival:
         : t("No internet. The copy goes on by itself once it is back.");
     return (
         <>
-            {arrival === 'copying' && state.firstCopy && <div className="-mx-4"><CopyRow copy={state.firstCopy} locale={uiLocale()} /></div>}
+            {arrival === 'copying' && state.firstCopy && <div className="-mx-4"><CopyRow copy={state.firstCopy} /></div>}
             {why && <p role="status" className="text-base text-secondary">{why}</p>}
             <p className="text-base text-secondary">{arrival === 'stopped'
                 ? t("Your courses online are not changed.")

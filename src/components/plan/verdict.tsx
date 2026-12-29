@@ -62,7 +62,7 @@ export const LABEL: Record<VerdictBand, string> = {
     out_of_reach: k("Date out of reach"),
     passed: k("Date passed"),
     learning: k("Too early to tell"),
-    done: k("Done"),
+    done: k("Finished"),
     no_date: k("No date"),
 };
 

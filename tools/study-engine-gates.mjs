@@ -261,6 +261,8 @@ function differences(a, b, at = '', out = []) {
     if (typeof a === 'string' && typeof b === 'string' && a[0] === '{' && b[0] === '{') return differences(JSON.parse(a), JSON.parse(b), at, out);
     if (typeof a === 'number' && typeof b === 'number' && !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a))) return out;
     if (typeof a === 'string' && typeof b === 'string' && TIME.test(a) && TIME.test(b) && a.length === b.length && Math.abs(msOf(a) - msOf(b)) < 20_000) return out;
+    // The forecast is simulated from the moment it is asked, then rounded to a tenth.
+    if (/\.choices\.\d+\.perDay$/.test(at) && Math.abs(a - b) < 0.11) return out;
     if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
         if (Array.isArray(a) && a.length !== b.length) out.push(`${at}: ${a.length} entries, the phone ${b.length}`);
         for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!(Array.isArray(a) && (k >= a.length || k >= b.length))) differences(a[k], b[k], `${at}.${k}`, out);
@@ -305,8 +307,8 @@ const copies = new Map();
 {
     const there = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all());
     const tablesThere = Object.keys(SYNC_TABLES).filter(t => there.has(t) && SYNC_TABLES[t].class !== 'index');
-    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"`).all()));
-    const before = everything();
+    // But the line that the indexing of topics writes when it ends: the imports above asked for it, and it may end at any moment.
+    const everything = () => JSON.stringify(tablesThere.map(t => db.prepare(`SELECT * FROM "${t}"${t === 'activity_log' ? " WHERE detail IS NOT 'embed · from index_topics'" : ''}`).all())), before = everything();
     for (const id of [sampleId, studied.id, other.id, shelved.id]) copies.set(id, await download(id));
     check('each course downloads', [...copies.values()].every(c => c.status === 200), [...copies.values()].map(c => `${c.status} ${c.text.slice(0, 120)}`).join(' | '));
     check('a download changes no row', everything() === before);

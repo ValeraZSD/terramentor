@@ -393,7 +393,7 @@ export default function StudyDashboard() {
                 <ToolRow
                     icon={FileText}
                     title={tr("Add teaching material")}
-                    hint={tr("One phase per reply, written by a chatbot you already use")}
+                    hint={tr("A chatbot you already use writes the lessons, one phase at a time")}
                     onClick={() => setShowMaterial(true)}
                 />
                 {currentProjectId != null && (
@@ -496,8 +496,8 @@ export default function StudyDashboard() {
                 />
             )}
 
-            {/* Pass two of the chat-model authoring route, reachable from the
-                project it belongs to rather than only from the grid's ⋮ menu. */}
+            {/* Pass two of the chat-model authoring route, reached from the
+                project it belongs to. */}
             {currentProjectId && (
                 <Modal
                     isOpen={showMaterial}

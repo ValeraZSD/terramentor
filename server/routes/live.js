@@ -57,6 +57,7 @@ import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
 import { forgetRecord, listLiveSessions, recordLiveSession, recordOf } from '../live/history.js';
+import { createFinder } from '../live/locate.js';
 import { createRecorder, readPicture, readRecord } from '../live/record.js';
 import { LIVE_PRICE } from '../live/price.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
@@ -84,6 +85,13 @@ let engineFor = realEngine;
 /** Tests swap the engine for a stand-in; `null` puts the real one back. */
 export function setLiveEngineForTest(/** @type {typeof realEngine | null} */ fn) {
     engineFor = fn || realEngine;
+}
+
+/** @type {typeof createFinder} */
+let finderFor = createFinder;
+/** Tests swap what finds a mark's place for a stand-in; `null` puts the real one back. */
+export function setLiveFinderForTest(/** @type {typeof createFinder | null} */ fn) {
+    finderFor = fn || createFinder;
 }
 
 /** @type {LiveSession | null} */
@@ -296,7 +304,7 @@ const windowSurface = (link) => ({
         return r.t === 'marked' ? r : { shown: false, why: 'the window could not show it' };
     },
     clear: (id) => link.send('clear', { id }),
-    state: (s) => link.send('state', { state: s.state, epoch: s.epoch, link: s.link, muted: s.muted }),
+    state: (s) => link.send('state', { state: s.state, epoch: s.epoch, link: s.link, muted: s.muted, limit: s.state === 'paused' && s.why === 'limit' }),
     caption: (text) => link.send('caption', { text }),
 });
 
@@ -305,6 +313,9 @@ const isWindowId = (v) => typeof v === 'string' && /^\d{1,20}$/.test(v);
 
 const labsOn = () => getSetting('labs_screen_teacher', 'off') === 'on';
 const recordOn = () => getSetting('labs_screen_teacher_record', 'off') === 'on';
+const DEFAULT_LIMIT_USD = 1;
+/** What a session may cost before it pauses. */
+const limitUsd = () => { const n = Number(getSetting('labs_screen_teacher_limit', String(DEFAULT_LIMIT_USD))); return n > 0 ? n : DEFAULT_LIMIT_USD; };
 const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
 
 /** The session's checks; the Labs switch turned off ends it. */
@@ -497,6 +508,8 @@ app.post('/api/live/sessions', async (req, res) => {
     const recorder = recordOn() && req.body?.record === true ? createRecorder() : null;
     const session = createLiveSession({
         startEngine: engineFor(key),
+        finder: finderFor({ key }),
+        limitUsd: limitUsd(),
         helpLevel: level,
         crop: cropFrame,
         onRecord: recorder ? (e) => recorder.add(e) : undefined,

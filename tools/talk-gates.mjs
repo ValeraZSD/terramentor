@@ -352,7 +352,46 @@ try {
         await settle();
         ok('a tool that does not exist is refused', !!t.f.answers.at(-1).response.error);
         t.s.end('learner');
-        ok('no tool offered can record progress', JSON.stringify(TALK_TOOLS.map(x => x.name).sort()) === '["find_in_files","show_source"]');
+        ok('no tool offered can record progress', JSON.stringify(TALK_TOOLS.map(x => x.name).sort()) === '["end_talk","find_in_files","show_source"]');
+    }
+    {
+        // The tutor ends the talk itself; the clock is the test's own.
+        mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+        const pass = async (ms) => { for (let left = ms; left > 0; left -= 100) { mock.timers.tick(100); await settle(1); } };
+        const goodbye = async (dear = false) => {
+            const t = await makeTalk({ now: () => Date.now() });
+            heard(t.f, 'That is all for today, goodbye.');
+            t.f.emit({ type: 'tool', id: 'bye', name: 'end_talk', args: {} });
+            tells(t.f, 'Goodbye, ', 'well done.');
+            t.f.emit({ type: 'turn' });
+            // Its goodbye goes past the limit.
+            if (dear) t.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
+            return t;
+        };
+        const t = await goodbye(true), more = await goodbye(), wrote = await goodbye(), dear = await goodbye(true), typedOn = await goodbye(true), late = await goodbye(true), unwritten = await goodbye(true);
+        const told = t.f.answers.at(-1);
+        await pass(1700);
+        // The tutor answers over its own goodbye, before their words are written down.
+        const goodbyes = late.events.filter(e => e.type === 'audio').length;
+        late.f.emit({ type: 'voice', on: true });
+        speaks(late.f, 'Yes?');
+        // Heard, but none of it was written down before the tutor answered.
+        const voice = Buffer.alloc(3200); for (let i = 0; i < 3200; i += 2) voice.writeInt16LE(i % 4 ? 6000 : -6000, i);
+        unwritten.s.audio(voice, unwritten.s.state().epoch); speaks(unwritten.f, 'Yes?');
+        ok('asked to end the talk, it is told so, and the talk stays open while its goodbye is heard', told.id === 'bye' && !told.response.error && !t.ended, told);
+        for (const x of [more, dear, late]) heard(x.f, 'Wait, one more thing.');
+        wrote.s.say('One more question');
+        const taken = typedOn.s.say('One more question');
+        await pass(7300);
+        ok('...and ends once it has been, by the tutor, also when it went past the limit', t.ended?.why === 'tutor' && /Goodbye, well done/.test(t.kept.at(-1)?.text), [t.ended, t.kept.at(-1)]);
+        ok('the learner speaking or typing first keeps it open', !more.ended && !wrote.ended, [more.ended, wrote.ended]);
+        ok('...but past the limit it pauses there, and takes no typed question', dear.s.state().why === 'limit' && typedOn.s.state().why === 'limit' && taken === false && !typedOn.f.prompts.includes('One more question'), [dear.s.state(), taken, typedOn.f.prompts]);
+        ok('...and an answer begun there is not played, also when their words were never written down', [late, unwritten].every(x => x.s.state().why === 'limit' && x.events.filter(e => e.type === 'audio').length === goodbyes), [late.s.state().why, unwritten.s.state().why, goodbyes]);
+        dear.f.emit({ type: 'tool', id: 'late', name: 'end_talk', args: {} }); dear.s.resume();
+        dear.f.emit({ type: 'usage', usage: { promptTokenCount: 1e6, promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1e6 }] } });
+        ok('...and a second ask to end it, come while paused, does not lift the next limit', dear.s.state().why === 'limit', dear.s.state());
+        for (const x of [more, wrote, dear, typedOn, late, unwritten]) x.s.end('learner');
+        mock.timers.reset();
     }
     {
         // Half a sentence, as the engine writes it: no full stop at its end. It answers it all the same.

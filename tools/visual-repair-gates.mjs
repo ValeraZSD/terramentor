@@ -4,7 +4,7 @@
 // Run:  node tools/visual-repair-gates.mjs
 //
 // Why this exists: in every built app since Vite 8 the graph renderer itself
-// threw ("Couldn't render this graph: u is not a function"; fixed in #151).
+// threw ("Couldn't draw this: u is not a function"; fixed in #151).
 // VisualBlock sent that error to the model as "fix this spec", so one lesson
 // graph cost a paid repair on every page load, for every learner. The model
 // changed `pow(x,2)` to `(x^2)`, the repair task said "done", the changed spec
@@ -27,7 +27,7 @@
 //   - a repair of a source that has since changed lands nowhere;
 // and on the server half, that `tasks.resultUnusable` turns a finished visual
 // repair into a failed one, logs it as `unusable` (never a second error of
-// one run), and refuses anything else, a "Fix this" rebuild included.
+// one run), and refuses anything else, a "Fix" rebuild included.
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -176,7 +176,7 @@ console.log('\n--- the renderer itself is broken (every spec throws) ---');
     await settle();
     check('no model repair is started for it', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
     check('the known-good spec was tried before deciding', globalThis.__plot.seen.length >= 2 && globalThis.__plot.seen.some(s => s !== BAD), JSON.stringify(globalThis.__plot.seen));
-    check('the card asks for a reload, not for a fix', /graph couldn't be drawn\. Reload the page/.test(text()), text());
+    check('the card asks for a reload, not for a fix', /This couldn't be drawn\. Reload the page/.test(text()), text());
     check('…with the renderer\'s own words kept for a bug report', /u is not a function/.test(text()), text());
     check('Fix with AI is not offered (a model cannot fix our code)', !button(/Fix with AI/), text());
     check('nothing was written back', written.length === 0);
@@ -189,7 +189,7 @@ console.log('\n--- the renderer\'s module never loaded ---');
     const m = globalThis.__mount(host, { kind: 'smiles', language: 'smiles', code: 'CCO', live: false, autoRepair: true, surface: 'lesson' });
     await settle();
     check('no model repair is started for a chunk that did not arrive', globalThis.__repair.calls.length === 0, JSON.stringify(globalThis.__repair.calls));
-    check('the card asks for a reload', /molecule couldn't be drawn\. Reload the page/.test(text()), text());
+    check('the card asks for a reload', /This couldn't be drawn\. Reload the page/.test(text()), text());
     check('Fix with AI is not offered', !button(/Fix with AI/), text());
     m.unmount();
 }
@@ -313,7 +313,7 @@ console.log('\n--- tasks.resultUnusable ---');
     const other = await finished('widget:abc', 'feed', 'Writing a lesson');
     check('a task that is not a visual repair is refused', tasks.resultUnusable(other).ok === false && tasks.listTasks().find(t => t.id === other)?.status === 'done');
     const rebuild = await finished('visual-repair:f', 'visual', 'Rebuilding a visual');
-    check('a "Fix this" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
+    check('a "Fix" rebuild is refused (it shares the endpoint, not the trial draw)', tasks.resultUnusable(rebuild).ok === false);
     tasks.setTaskObserver(null);
 
     const { task: running } = tasks.createTask({ kind: 'visual', label: 'Repairing plot', dedupeKey: 'visual-repair:run', run: () => new Promise(() => { }) });

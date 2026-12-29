@@ -73,9 +73,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
             {actions.map((a, i) => {
                 // "4 found", not "4 photos": the answer places only the ones
                 // that fit, so "4 photos" over one shown photo reads as three lost.
-                // A plain value, so the key stays one string with no plural forms.
-                const photosFound = (n: number) => tr("{{photos}} found", { photos: num(n) });
-                const partsMarked = (n: number) => tr("{{marks}} marked", { marks: num(n) });
+                const photosFound = (n: number) => tr("{{photos}} found", { count: n, photos: num(n) });
+                const partsMarked = (n: number) => tr("{{marks}} marked", { count: n, marks: num(n) });
                 const Icon = TOOL_ICON[a.tool] ?? Search;
                 const running = a.state === 'running';
                 // A lookup that could not run (an engine that refused, a tool

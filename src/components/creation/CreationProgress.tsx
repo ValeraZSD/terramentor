@@ -113,7 +113,7 @@ export function useRunProgress(run: CreationRun) {
             ? t("Phase {{n}} of {{total}}", { n: fmt(track.phaseIndex + 1), total: fmt(track.phases) }) : null;
     };
 
-    const activeMs = track ? track.activeMs + (live && current !== 'queued' ? Math.max(0, now - run.trackAt) : 0) : 0;
+    const activeMs = track ? track.activeMs + (live && current !== 'queued' && !track.paused ? Math.max(0, now - run.trackAt) : 0) : 0;
     const took = activeMs > 0 && !track?.carriedOn ? t("Took {{time}}", { time: span(activeMs) }) : null;
     // Server clock → now: for a stage still running, and for the time left.
     const serverNow = track ? track.at + Math.max(0, now - run.trackAt) : now;
@@ -262,7 +262,7 @@ export function RunSteps({ run }: { run: CreationRun }) {
                 const times = track?.stageTimes?.[s];
                 // The finish line is a moment, not a stage with a duration.
                 const took = isDone && s !== 'done' && times && times.end != null ? times.end - times.start : null;
-                const running = isCurrent && live && times ? Math.max(0, serverNow - times.start) : null;
+                const running = isCurrent && live && times ? Math.max(0, (times.end ?? serverNow) - times.start) : null;
                 return (
                     <li key={s} className="flex items-start gap-3" aria-current={isCurrent ? 'step' : undefined}>
                         <span className="mt-0.5 shrink-0" aria-hidden="true">

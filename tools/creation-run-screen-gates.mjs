@@ -59,7 +59,7 @@ const stubs = {
         + '  async cancelProjectWithAI() {},\n'
         + '  async dismissTask() {},\n'
         + '};\n',
-    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast() {} }) };\n',
+    store: 'export const useStore = { getState: () => ({ loadProjects() {}, addToast(...a) { globalThis.__notices?.push(a); } }) };\n',
     i18n: "const t = (s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''));\n"
         + "export const k = (s) => s;\nexport default { t, language: 'en' };\n",
 };
@@ -106,6 +106,45 @@ const written = [
     { phase: 'sub_elements_generated', categoryIndex: 0, elementIndex: 0, subElements: [{ index: 0, title: 'Wavelength' }, { index: 1, title: 'Frequency' }, { index: 2, title: 'Amplitude' }] },
     { phase: 'resources_saved', categoryIndex: 0, elementIndex: 0, subElementIndex: 0, resourceCount: 1 },
 ];
+
+section('the parts a goal leaves out of the files are named with the phases');
+{
+    const run = await play([{ ...written[0], leftOut: ['Sound', 'Light'] }, ...written.slice(1), { phase: 'cancelled', runId: 'r1' }]);
+    check('the run holds them', JSON.stringify(run?.leftOut) === '["Sound","Light"]', JSON.stringify(run?.leftOut));
+}
+
+section('a run that is not sure of the parts holds its question while it waits');
+{
+    const question = { id: 'q1', until: Date.now() + 60_000, files: [] };
+    const held = [];
+    const now = () => Object.values(client.useCreationRuns.getState().runs).at(-1)?.question?.id ?? null;
+    globalThis.__notices = [];
+    const run = await play((function* () {
+        client.useCreationRuns.setState({ viewing: null });
+        yield { phase: 'choosing_parts', runId: 'r1', question };
+        held.push(now());
+        yield { phase: 'choosing_parts', runId: 'r1', question };
+        yield { phase: 'parts_chosen', runId: 'r1', answered: false };
+        held.push(now());
+        yield { phase: 'choosing_parts', runId: 'r1', question };
+        yield { phase: 'cancelled', runId: 'r1' };
+    })());
+    check('it is there until the parts are chosen, and gone when the run is stopped', held.join() === 'q1,' && run.question === null, JSON.stringify([held, run.question]));
+    const said = globalThis.__notices.map(a => a[1]);
+    check('a learner on another screen is told once each time it asks, and told when nobody answered', said.slice(0, 3).join('|') === 'Which parts should it teach?|No answer came, so the app chose the parts|Which parts should it teach?', said.join('|'));
+}
+
+section('the parts of a finished course are changed');
+{
+    const { key } = await play([...written, { phase: 'complete', projectId: 7 }]);
+    globalThis.__nodes = async () => [{ id: 1, parent_id: null, title: 'Optics', position: 0 }, { id: 2, parent_id: 1, title: 'Lenses', position: 0 }];
+    await client.redrawFinishedRuns(7);
+    globalThis.__nodes = null;
+    check('its finished screen draws the course as it is now', runOf(key).tree.map(n => n.title).join() === 'Optics', runOf(key).tree.map(n => n.title).join());
+    client.continueCreationForProject(7, 'Waves course', '#3366cc', true);
+    check('a change pressed for in a form leaves that form in front', client.useCreationRuns.getState().viewing === null);
+    client.useCreationRuns.setState({ runs: {}, order: [], viewing: null });
+}
 
 section('a run that was stopped keeps the topics it never started pending');
 {
@@ -287,7 +326,8 @@ section('a run met after a reload keeps what is written, while the model thinks 
         const m = c.foldScene(null, run(), 0, 'return');
         return { run: run(), done: m.done, states: c.phaseStands(m).map(p => p.state), at: c.stoppedLeaf(run().tree)?.title ?? null };
     };
-    const live = await read('mid', { outcome: 'running', phase: 'finding_resources' });
+    const live = await read('mid', { outcome: 'running', phase: 'finding_resources', leftOut: ['Sound'] });
+    check('it names the parts left out', live.run.leftOut?.[0] === 'Sound', JSON.stringify(live.run.leftOut));
     const thinks = await read('thinks', { outcome: 'running', phase: 'thinking' });
     check('a model that thinks between two topics un-writes none of them', live.done === 2 && thinks.done === 2, JSON.stringify([live.done, thinks.done]));
     // The front topic is in the database: what is saved counts as written.
@@ -522,14 +562,16 @@ if (!HEAD) {
 
     const mountStubs = {
         'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
-        store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast() {} };
-            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
+        store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, creationView: 'islands', setCreationView(v) { s.creationView = v; globalThis.__picked.push(v); }, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast(kind, text) { globalThis.__toasts.push(text); } };
+            export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const refreshCourse = async () => {}; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light'; export const DEFAULT_THEME_TINT = '#fff';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); } }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }), dismissTask: async (id) => { (globalThis.__dismissed ??= []).push(id); }, getEmbeddingStatus: async () => ({ config: { enabled: globalThis.__maps, vecAvailable: true }, refused: globalThis.__refused }) }; export const newAttemptId = () => "a";',
+        // The globe draws on a canvas jsdom does not have: here it is what it is told and what it says back.
+        CreationGlobe: `export default function CreationGlobe(props) { globalThis.__globe = props; return null; }`,
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
-            export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
+            export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = (accent) => ({ ink: 'rgb(' + accent.map(v => Math.round(v * 255)).join(', ') + ')', chip: '#fff', water: '#88f' });
             export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw Object.assign(new Error('no picture'), g.__throws); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
@@ -538,7 +580,7 @@ if (!HEAD) {
         bundle: true, format: 'cjs', platform: 'node', outfile: screenOut, jsx: 'automatic', packages: 'external', logLevel: 'silent',
         loader: { '.css': 'empty' }, define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
         plugins: [{ name: 'screen-stubs', setup(b) {
-            b.onResolve({ filter: /^react-i18next$|^\.\.?\/.*(store|i18n|api|useAppNavigate|useStudyClock|islandsScene\.js)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onResolve({ filter: /^react-i18next$|^\.\.?\/.*(store|i18n|api|useAppNavigate|useStudyClock|islandsScene\.js|CreationGlobe)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: mountStubs[a.path], loader: 'js', resolveDir: root }));
         } }],
     });
@@ -546,7 +588,7 @@ if (!HEAD) {
     const { createRoot } = require('react-dom/client');
     const screen = require(screenOut);
     const scene = globalThis.__scene;
-    globalThis.__opened = [];
+    Object.assign(globalThis, { __opened: [], __picked: [], __toasts: [], __maps: false, __globe: null });
     const store = globalThis.__store;
     const act = React.act;
     /** Moves the clock, one frame at a time. */
@@ -616,6 +658,34 @@ if (!HEAD) {
         check(`${label}: ${want.join(', ')}`, got.join() === want.join() && !dialog(), `${got.join(', ')}${dialog() ? ', and it did not close' : ''}`);
     }
 
+    section('the switch between the islands and the globe');
+    await show({});
+    const bare = !doc.querySelector('[role="radiogroup"]');
+    Object.assign(globalThis, { __maps: true, __refused: true });
+    await show({});
+    check('a computer that gives topics no places, or whose connection offers none, has no switch', bare && !doc.querySelector('[role="radiogroup"]'));
+    globalThis.__refused = false;
+    const word = (name) => [...doc.querySelectorAll('[role="radio"]')].find(b => b.textContent === name);
+    // The stub store tells nobody of a change: the run says something new, and the page draws again.
+    const choose = async (name) => { await click(word(name)); await patchRun({ phase: name }); await elapse(400); };
+    const sea = () => dialog().querySelector('canvas');
+    const globeSays = (told) => act(async () => { globalThis.__globe.onFrame({ landed: 2, said: false, begun: true, covers: true }); if (told) globalThis.__globe.onDrawn(); });
+    await show({});
+    await choose('Globe');
+    scene.landed = 1; await elapse(40);
+    await globeSays(false);
+    check('Globe brings this course on it, and the choice is kept', globalThis.__globe?.projectId === 7 && globalThis.__picked.join() === 'globe');
+    check('the islands stand, and are counted, until the globe is drawn', !!sea() && !sea().closest('.opacity-0') && has('Topics: 1 of about 6'), dialog().textContent);
+    await globeSays(true); await elapse(400);
+    check('...and then it stands alone, with its own count', !sea() && has('Topics: 2 of about 6'), dialog().textContent);
+    await choose('Islands');
+    check('Islands brings them back, and nothing that was counted is taken back', !!sea() && word('Islands').getAttribute('aria-checked') === 'true' && has('Topics: 2 of about 6'), dialog().textContent);
+    await choose('Globe'); word('Globe').focus();
+    await act(async () => globalThis.__globe.onNone(true));
+    await elapse(400);
+    check('a globe that is lost leaves the islands, a word about it, and the keyboard on the screen', !!sea() && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.' && doc.activeElement === dialog());
+    globalThis.__maps = false; store.creationView = 'islands';
+
     section('leaving to set the AI up loses nothing that was typed');
     const typed = { name: 'Volcanoes', description: 'For my trip', documents: [{ id: 'd1' }] };
     const refused = { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, input: typed, taskId: 't9', failure: { message: 'x', httpStatus: 401 } };
@@ -648,6 +718,8 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
+    await patchRun({ leftOut: ['Sound', 'Light'] });
+    check('...with the parts of the files it leaves out, by name', has('Not in this course: \u2068Sound\u2069\u00a0· \u2068Light\u2069'), dialog().textContent);
     await show({ tree: course(3) }, { lesson: true, landed: 3 });
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);

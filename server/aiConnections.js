@@ -84,6 +84,14 @@ const kindOfHost = (base) => {
     return HOST_KINDS.includes(w) ? w : 'custom';
 };
 
+/** A learner's own address, refused with a user name or password in it, as Settings refuses it (settingsSchema.js). */
+function ownAddress(kind, typed) {
+    let u = null;
+    try { u = new URL(String(typed).trim()); } catch { /* not an address: said by the caller */ }
+    if (u?.username || u?.password) throw statusError(400, 'Put the key in its own field, not inside the address');
+    return kind === 'ollama' ? String(typed).trim().replace(/\/+$/, '') : normalizeOpenAIBaseUrl(typed);
+}
+
 /** The address one kind answers at: its region's, the learner's own for a
  *  server they address, else the fixed one. Throws 400 on a region it does not have. */
 export function baseUrlOf(kind, { baseUrl, region } = {}) {
@@ -93,7 +101,7 @@ export function baseUrlOf(kind, { baseUrl, region } = {}) {
         if (!Object.hasOwn(k.regions, region)) throw statusError(400, 'Unknown region "{{region}}"', { region });
         return k.regions[region].baseUrl;
     }
-    if (k.editable && baseUrl) return kind === 'ollama' ? String(baseUrl).trim().replace(/\/+$/, '') : normalizeOpenAIBaseUrl(baseUrl);
+    if (k.editable && baseUrl) return ownAddress(kind, baseUrl);
     return k.baseUrl;
 }
 
@@ -447,7 +455,7 @@ export function updateConnection(id, { model, apiKey, baseUrl, region } = {}) {
     const k = CONNECTION_KINDS[row.kind] || {};
     let { base_url: base, model: chosen } = row;
     if (baseUrl !== undefined && k.editable) {
-        base = row.kind === 'ollama' ? String(baseUrl).trim().replace(/\/+$/, '') : normalizeOpenAIBaseUrl(baseUrl);
+        base = ownAddress(row.kind, baseUrl);
         if (row.kind !== 'ollama' && !apiKeyOriginOf(base)) throw statusError(400, 'That address is not a valid http(s) URL');
     }
     if (region !== undefined && k.regions) base = baseUrlOf(row.kind, { region });
@@ -599,7 +607,7 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
     return { reason: 'other', status: status || null, detail: (message || body).slice(0, 300) };
 }
 
-function failureOf(err) {
+export function failureOf(err) {
     return describeConnectionFailure({
         status: err?.httpStatus ?? (Number(/\((\d{3})\)/.exec(err?.message || '')?.[1]) || undefined),
         body: err?.responseBody || '',

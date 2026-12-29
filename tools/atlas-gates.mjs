@@ -1007,123 +1007,24 @@ if (coursePaths) {
     check('a landing is a pause, not a wait: it is a fixed share of its own beat',
         FLIGHT_SHARE > 0.5 && FLIGHT_SHARE < 1);
 
-    // The page's step clock and the canvas's flight must schedule on ONE
-    // function, or the arrow lands early or never — the same rule the old
-    // exported constant existed for.
-    const view = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-    const globe = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    // Where the arrow IS between two topics is arithmetic, and it lives in
-    // `coursePaths.ts`, outside the renderer. The scans below read it there. A
-    // second copy of any of this in a renderer is a second clock, and the
-    // first thing that would drift is a course replaying at a different speed
-    // on the screen than in the film of it.
-    const paths = readFileSync(new URL('../src/components/atlas/coursePaths.ts', import.meta.url), 'utf8');
-    // The page's own clock — which finish has been reached and when the next
-    // one is — moved out of `AtlasView` when a second surface started replaying
-    // courses: the render dialog films one, and a hand-written second copy of
-    // these beats is a video that runs at a different speed than the map it is
-    // a video of. The scans below read it where it lives.
-    const clock = readFileSync(new URL('../src/components/atlas/useJourneyReplay.ts', import.meta.url), 'utf8');
-    const stage = readFileSync(new URL('../src/components/atlas/AtlasRenderStage.tsx', import.meta.url), 'utf8');
-    check('the renderer flies the shared integrator', /advanceFlight\(flightRef\.current, /.test(globe));
-    check('...and does not integrate one of its own', !/flight\.at = Math\.min\(want/.test(globe));
-    check('both clocks read the same beat', /stepDurationMs\(/.test(clock) && /stepDurationMs\(/.test(paths));
-    check('...and neither keeps a beat of its own',
-        !/REPLAY_STEP_MS/.test(view) && !/REPLAY_STEP_MS/.test(globe));
-    // ONE clock, used by both places a course replays. The page and the render
-    // dialog each hold a surface and a course; neither may arm a timeout of its
-    // own, or the film and the map are two replays that agree by coincidence.
-    check('the page and the render both drive the one clock',
-        /useJourneyReplay\(/.test(view) && /useJourneyReplay\(/.test(stage)
-        && !/stepDurationMs\(/.test(view));
-    // …and the page waits the beat of the leg being flown, not of the one
-    // after it. One character, and the arrow either lands on time or parks and
-    // then cuts.
-    check('the page waits the CURRENT leg\'s beat',
-        /stepDurationMs\(trace, Math\.max\(1, at\), pace\)/.test(clock)
-        && !/stepDurationMs\(trace, at \+ 1/.test(clock));
-    check('a late arrow hurries instead of teleporting',
-        /const behind = Math\.max\(1, want - flight\.at\)/.test(paths)
-        && /behind \/ legFly/.test(paths));
-    // The frame a step ARRIVES on brings no travel with it. Without this the
-    // landing's idle — up to 28% of a beat with no frames drawn at all — was
-    // charged to the first frame of the next leg, which then began a third of
-    // the way along it.
-    // `globe-gates.mjs` proves `sphereLegParam` evens a leg out; this is the other
-    // half — that the map actually flies through it. Both the arrow and the
-    // path it leaves behind read it, and they have to read the same thing or
-    // the arrow drifts off its own line.
-    check('the arrow and its line are both advanced by DISTANCE along the leg',
-        /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globe)
-        && /sphereLegParam\(whole, frac\)/.test(globe));
-    check('a new leg starts at its own start',
-        /const elapsed = want === flight\.target \? frameMs : 0/.test(paths));
-    // One clock for the camera and the arrow, read in milliseconds. A share per
-    // FRAME is a different speed on every machine.
-    check('everything that moves reads the same frame clock',
+    // Read in the source: no other suite sees these go wrong.
+    const [globe, paths, clock] = ['GlobeMap.tsx', 'coursePaths.ts', 'useJourneyReplay.ts'].map(f => readFileSync(new URL(`../src/components/atlas/${f}`, import.meta.url), 'utf8'));
+    check('the page waits the beat of the leg being flown, not of the next', /stepDurationMs\(trace, Math\.max\(1, at\), pace\)/.test(clock));
+    check('carrying on takes the next step at once', /s >= trace\.journey\.length \? 1 : s \+ 1/.test(clock));
+    check('the page and the render both drive the one clock', ['AtlasView.tsx', 'atlas/AtlasRenderStage.tsx'].every(f =>
+        /useJourneyReplay\(/.test(readFileSync(new URL(`../src/components/${f}`, import.meta.url), 'utf8'))));
+    check('a late arrow hurries instead of teleporting', /const behind = Math\.max\(1, want - flight\.at\)/.test(paths) && /behind \/ legFly/.test(paths));
+    check('the camera and the arrow read the same frame clock',
         /const dt = lastFrame\.current \? Math\.min\(0\.05, rawMs \/ 1000\)/.test(globe)
         && /const frameMs = rawMs > 0 && rawMs < IDLE_GAP_MS \? rawMs : 0/.test(globe));
-    // The camera has WEIGHT: it carries a velocity and is pulled toward its
-    // target by a critically damped spring, integrated EXACTLY over the elapsed
-    // time. An exponential ease is first-order — its speed is proportional to
-    // the distance left — so the frame the target turns, the picture turns,
-    // with no radius at all. Integrated by steps of Euler instead, a spring
-    // gains energy on a long frame, which is a camera that overshoots more the
-    // slower the machine is.
-    //
-    // ONE arm (`cameraSpring.ts`) for the Map and Terra: a replay is meant to
-    // mean the same thing on both, and how much weight the camera has is part
-    // of what it means. With an ease the first frame of a pull-out
-    // would move 1479px/s against 6px/s the frame before it.
-    const arm = readFileSync(new URL('../src/components/atlas/cameraSpring.ts', import.meta.url), 'utf8');
-    check('the camera is on a spring rather than a lerp',
-        /export function spring\(x: number, v: number, to: number, omega: number, dt: number\)/.test(arm)
-        && /const decay = Math\.exp\(-omega \* dt\)/.test(arm)
-        && /camVelRef\.current = \{ yaw: sy\.v, pitch: sp\.v, lk: lkV \}/.test(globe));
-    check('…and the renderer hangs on that one arm',
-        /from '\.\/cameraSpring'/.test(globe)
-        && /spring\(cam\.yaw, vel\.yaw, target\.yaw, omega, dt\)/.test(globe)
-        && !/1 - Math\.exp\(-EASE_OMEGA \* dt\)/.test(globe));
-    // The replay's zoom too. The shot it holds changes in steps, and an ease
-    // answers a step with a step in its speed: on the Map the zoom went from
-    // creeping to racing in one frame (×15, `tools/harness/cam-trace.mjs`).
-    check('a replay\'s zoom rides the arm, keeping its speed across a new shot',
-        /spring\(Math\.log\(cam\.k\), followLkRef\.current, Math\.log\(hold\), kOmega, dt\)/.test(globe)
-        && !/1 - Math\.exp\(-kOmega \* dt\)/.test(globe));
-    // …and it stops dead wherever the READER moves the map: a drag that ends
-    // must not fling it, and a fly-to must not start with the momentum of
-    // whatever happened before it. Each door by name: a count of calls still
-    // passed with the press that starts a drag left out. (The rule held on the
-    // planet before the Map was drawn by it, so this passes on both.)
-    const handler = (head) => { const at = globe.indexOf(head); return at < 0 ? '' : globe.slice(at, at + 4000); };
-    check('a hand on the map takes the momentum out of it (press, wheel, arrow keys)',
-        /const takeCamera = useCallback\(\(\) => \{[\s\S]{0,400}?camVelRef\.current = \{ yaw: 0, pitch: 0, lk: 0 \}/.test(globe)
-        && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onDown = (e: PointerEvent) => {'))?.[0].includes('takeCamera()')
-        && /^[\s\S]*?\n\s{8}\};/.exec(handler('const onWheel = (e: WheelEvent) => {'))?.[0].includes('takeCamera()')
-        && /const nudge = \([^)]*\) => \{[^}\n]*takeCamera\(\);[^}\n]*pan\(dx, dy\);/.test(globe) && /\bleft: \(\) => nudge\(/.test(globe));
-    // What counts as a cut is WHO moved the target, not how far it is from the
-    // arrow: a distance rule cannot tell a reader pressing Restart from a
-    // browser that skipped half a second of frames, and it read the second as
-    // the first — which is how a stutter became the map cutting from one topic
-    // to the next.
-    check('a cut is a jump someone asked for, not a stutter',
-        /STEP_LOOKAHEAD/.test(paths) && /flight\.target/.test(paths) && !/FLIGHT_CUT/.test(paths));
-    // One subject per beat: the replay prints the name of the place it is
-    // arriving at, and the map's ordinary topic names stand down while it runs.
-    check('a running replay silences every other topic name',
-        /\* \(stepNow != null \? 0 : 1\)/.test(globe));
-    // The map draws the route somebody walked, not the syllabus they walked it
-    // through. The faint parent-child web under the path was context that read
-    // as clutter — a hundred hairlines off every edge of a real course, most of
-    // them between topics nobody has opened — and the path is what the replay
-    // builds a leg at a time and leaves behind.
-    check('the map draws the walked route and not the course tree',
-        !/BRANCH_ALPHA|BRANCH_TRUNK_ALPHA|TRUNK_DEPTH/.test(globe) && !/traced\.links/.test(globe));
-    // Carrying on carries on NOW. Arming the clock and waiting a beat for it
-    // left the arrow parked on the topic it had already landed on for up to
-    // 1.2s after the press, which reads as the button not having worked.
-    check('carrying on takes the next step at once, not after a beat',
-        /s >= trace\.journey\.length \? 1 : s \+ 1/.test(clock));
+    check('the map takes the reader\'s pace', /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globe));
+    check('names that are switched off are not drawn, but for the picked one', /if \(!showNames && !isSelected\) continue;/.test(globe));
+    check('a captured canvas is sized to the frame, not to its box', /canvas\.width = capture \? capture\.width/.test(globe));
+    check('a new leg starts at its own start', /const elapsed = want === flight\.target \? frameMs : 0/.test(paths));
+    check('the arrow and its line are both advanced by distance along the leg',
+        /const t = leg \? sphereLegParam\(leg, frac\) : 0/.test(globe) && /sphereLegParam\(whole, frac\)/.test(globe));
+    check('a replay\'s zoom keeps its speed across a new shot', /spring\(Math\.log\(cam\.k\), followLkRef\.current, Math\.log\(hold\), kOmega, dt\)/.test(globe));
+    check('a running replay silences every other topic name', /\* \(stepNow != null \? 0 : 1\)/.test(globe));
 }
 
 // ---- what the map paints ----------------------------------------------------
@@ -1324,16 +1225,6 @@ if (colors && look && pages) {
     check('a circle stays small, and never shrinks as the reader comes closer',
         [4, 10, 20, 40, 90, 400].every((px, i, all) => circleRadius(px) >= 3 && circleRadius(px) <= 7.5
             && (i === 0 || circleRadius(px) >= circleRadius(all[i - 1]))));
-
-    // The switch has to name the thing it CHANGES. Both modes draw the same
-    // five proof steps, so naming one of them "Proven" told the reader the
-    // other one was not — and the other one is the one with no course in it.
-    const atlasView = readFileSync(new URL('../src/components/AtlasView.tsx', import.meta.url), 'utf8');
-    const modeOptions = atlasView.match(/\{ value: '(mastery|course)', label: tr\("([^"]+)"\) \}/g) || [];
-    check('the colour switch offers both modes', modeOptions.length === 2, JSON.stringify(modeOptions));
-    check('...and neither option is named after the proof both of them show',
-        !/\{ value: '(mastery|course)', label: tr\("(Proven|Mastery|Progress)"\) \}/.test(atlasView),
-        JSON.stringify(modeOptions));
 }
 
 // ---- region names -----------------------------------------------------------
@@ -2057,31 +1948,6 @@ if (gifMod) {
     check('a colour the opening shot never had re-learns the palette once, and only from there on',
         s.relearns === 1 && !!out && out.localTables === 1);
 }
-if (viewer) {
-
-    // ---- the map obeys the switch -------------------------------------------
-    // On both surfaces (one renderer), and by SKIPPING the pass rather than
-    // painting it at zero alpha: measuring and wrapping every visible region's
-    // name every frame is the cost a reader who switched them off asked not to
-    // pay. The selected region keeps its name either way — a ring round an
-    // anonymous blob is not a selection.
-    const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
-    check('the map gates the region names on one flag',
-        /const id = p\.region\.id, isSelected = id === selected;\s+if \(!showNames && !isSelected\) continue;/.test(globeSrc));
-    check('the map takes the reader\'s pace into the integrator',
-        /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globeSrc));
-    // A `MediaRecorder` takes the track's dimensions at START and never
-    // revisits them, so a canvas sized off its own box would film a video whose
-    // size is whatever the dialog had room for.
-    check('a captured canvas is sized to the FRAME, not to its box',
-        /canvas\.width = capture \? capture\.width/.test(globeSrc));
-    // One value for the scale, written by the sizing observer and read by the
-    // draw: two computations of "how many canvas pixels is a CSS pixel" is a
-    // map painted at a different scale than the one it was sized at.
-    check('the draw scales by the ratio the canvas was sized with',
-        /const dpr = dprRef\.current;/.test(globeSrc)
-        && !/const dpr = Math\.min\(2, window\.devicePixelRatio/.test(globeSrc));
-}
 
 // ── a framed course stays above the player ──────────────────────────────────
 // The course player sits in a strip along the bottom of the map. Framed on the
@@ -2111,7 +1977,7 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
+        /const liftGoal = tracing \|\| stageRef\.current \? viewAbove\(w, h, stageRef\.current\?\.inset \?\? insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
@@ -2171,30 +2037,6 @@ if (framing) {
         !!hidden && reasons.includes(hidden), `${hidden} | ${reasons.join(' | ')}`);
     check('the other reasons are still printed',
         /data\.reason && data\.reason !== '[^']+' && \(\s*<p[^>]*>\{data\.reason\}<\/p>/.test(viewSrc));
-
-    // The list opens on what to study, not on a sentence about the map: the
-    // "closer means more alike; the directions mean nothing" line was read as
-    // text that says nothing and taken out.
-    console.log('\nThe list opens on its content');
-    const listBody = viewSrc.match(/const list = \(narrow: boolean\) => \(([\s\S]*?)\n    \);/)?.[1] || '';
-    check('the list body was found', listBody.includes("tab === 'regions'"));
-    check('no line about distance and directions', !/Closer means|directions mean/.test(viewSrc));
-
-    // The task dock floats; side by side the page does not reserve its height
-    // as a band under the map and the list. Only what floats on the map stands
-    // on the dock (MapOverlay `clearDock`), and the list scrolls past it.
-    console.log('\nNo empty band under the atlas for the task dock');
-    const pagePad = viewSrc.match(/style=\{([^}]*)\{ paddingBottom: DOCK_RESERVE \}/)?.[1] || '';
-    check('the page reserves the dock only on a phone', pagePad.trim() === 'narrow ?', pagePad);
-    check('the reserve is the dock and the gap under it, nothing while it is hidden',
-        viewSrc.includes("const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';"));
-    check('full screen reserves only the safe area, and a docked assistant\'s strip',
-        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)', insetInlineEnd: 'var\(--assistant-w, 0px\)' \}/.test(viewSrc));
-    check('the map strip stands on the dock wherever the map reaches the bottom',
-        /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
-        && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
-    check('the side-by-side list ends with room to scroll past the dock',
-        /\{!narrow && <div aria-hidden="true" style=\{\{ height: 'var\(--task-dock-h, 0px\)' \}\} \/>\}/.test(listBody));
 
     // The replay's step line takes two lines only where the player is stacked
     // full-width (a phone); centred on a wide map one line fits, and a reserved

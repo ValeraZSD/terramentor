@@ -18,6 +18,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { Explain } from '../ui/Disclosure';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
+import LeftOutParts, { useLeftOut } from './LeftOutParts';
 import { containsKey, openingLeaf } from './liveTree';
 import { COURSE_DIALOG_SIZE, type CreationRun, isRunLive } from './creationRuns';
 
@@ -106,6 +107,7 @@ export default function RunDetails({ run, at = null, onClose }: { run: CreationR
 
 
     const summary = stripMarkdown(run.summary);
+    const leftOut = useLeftOut(run);
 
     // Both, always, in one order: the Outline with nothing in it yet is
     // disabled, never left out — arriving in front of the log it moved the
@@ -145,6 +147,7 @@ export default function RunDetails({ run, at = null, onClose }: { run: CreationR
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-body text-secondary">{summary}</p>}
+                        <LeftOutParts titles={leftOut} projectId={run.status === 'complete' ? run.projectId : undefined} />
                         <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} from={from} live={live} />
                     </div>
                 )}

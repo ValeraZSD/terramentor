@@ -707,7 +707,7 @@ console.log('\n--- motion reduced: still, a press or not ---');
     window.document.documentElement.removeAttribute('data-motion');
 }
 
-console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---');
+console.log('\n--- a rebuild from "Fix" is a new drawing: its own Play ---');
 {
     const typeNote = async (value) => {
         const area = host.querySelector('textarea');
@@ -719,7 +719,7 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
     };
     const rebuild = async (answer) => {
         globalThis.__repairAnswer = answer;
-        await click(button(/^Fix this$/));
+        await click(button(/^Fix$/));
         await typeNote('The ball should be bigger.');
         await click(button(/^Save and rebuild$/));
         await settleUntil(700, () => radius() === (answer === SPEC2 ? '10' : '8'));

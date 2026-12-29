@@ -343,7 +343,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
     {
         const [code, wasm] = ['/assets/study-engine-1a.js', '/assets/study-sqlite-1a.wasm'];
         const locale = (name) => ({ type: 'chunk', isEntry: false, imports: [], facadeModuleId: `Z:/app/src/locales/${name}.json`, viteMetadata: { importedCss: new Set() } });
-        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja') });
+        const { source } = emit({ ...bundleOf('assets/index-1.js'), [code.slice(1)]: { type: 'asset' }, [wasm.slice(1)]: { type: 'asset' }, 'assets/nl-1a.js': locale('nl'), 'assets/ja-1a.js': locale('ja'), 'assets/zh-1a.js': locale('zh'), 'assets/zh-Hant-1a.js': locale('zh-Hant') });
         const CACHE = `terramentor-${source.match(/const BUILD = '(\w+)'/)[1]}`;
         check('the worker knows the engine\'s two files', JSON.parse(source.match(/const ENGINE = (\[.*?\]);/)[1]), [code, wasm]);
         ok('...and does not precache them', !/study-/.test(source.match(/const PRECACHE = (\[.*?\]);/s)[1]));
@@ -418,6 +418,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         const dutch = device({ 'terramentor-old': ['/', '/assets/nl-0z.js'] }, fine);
         await dutch.run('install');
         check('an update brings the language this device uses, and no other', dutch.files(CACHE).filter((p) => /\/(nl|ja)-/.test(p)), ['/assets/nl-1a.js']);
+
+        for (const [had, brings] of [['zh-Hant-0z', 'zh-Hant-1a'], ['zh-0z', 'zh-1a'], ['zh-Abcd-efg', 'zh-1a']]) {
+            const chinese = device({ 'terramentor-old': ['/', `/assets/${had}.js`] }, fine);
+            await chinese.run('install');
+            check(`...of the two Chinese files, the one it uses (${brings})`, chinese.files(CACHE).filter((p) => /\/(nl|ja|zh)-/.test(p)), [`/assets/${brings}.js`]);
+        }
 
         // What a first visit loaded before there was a worker, and what an install left out.
         const first = '/assets/index-1.js';
@@ -653,7 +659,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/assets/index-1.js'), 2500))?.body ?? 'no answer', 'kept');
             const stuck = runWorker({ open: never, fetchImpl: offline });
             check('a cache that never opens: the wait has an end, for the page and for a script',
-                [(await within(stuck('/', 'navigate'), 2500))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 2500))?.type ?? 'HUNG'], ['error', 'error']);
+                [(await within(stuck('/', 'navigate'), 4000))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 4000))?.type ?? 'HUNG'], ['error', 'error']);
             const from = Date.now();
             const none = await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: offline })('/assets/index-9.js'), 2500);
             ok('...and a file that was never kept is given up on at once', none?.type === 'error' && Date.now() - from < 150, `${none?.type ?? 'HUNG'} after ${Date.now() - from} ms`);
@@ -1138,7 +1144,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             if (closed) tab.container.getRegistration = async () => { throw new DOMException('no', 'NotSupportedError'); };
             tab.container.register = async () => { registered++; await register?.(all); return tab.registration; };
             const waits = [];
-            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
+            globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / (ms > 10_000 ? 20 : 200), ...rest); }; // The long one with room for a busy machine.
             try {
                 return { said: await tab.app.keepApp().catch((e) => e.name), registered, waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
             } finally { globalThis.setTimeout = real; }

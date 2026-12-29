@@ -1,5 +1,5 @@
 import { useRef, useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { useStore, WorkspaceView } from '../store';
+import { refreshCourse, useStore, WorkspaceView } from '../store';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
@@ -105,6 +105,8 @@ export default function Workspace() {
     // then leaves for the list, rather than offering to study what is not there.
     const closeProject = useStore(s => s.closeProject);
     useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'flashcards')));
+    // Topics written in one call reach the open outline when their task ends.
+    useReloadWithTasks(useStore(s => taskStateKey(s.aiTasks.filter(task => task.projectId === currentProjectId), 'short_course')), refreshCourse);
     useLeaveGoneProject(currentProjectId, project, closeProject);
     const hasSchedule = !!(project?.start_date && project?.deadline);
     const verdict = useStore(s => s.paceData?.verdict ?? null);

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
-import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
+import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonRating, LessonWrite, CourseNext, TopicCards, AtlasColorMode, AtlasSurface, CreationView, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, PaperUnreadPoint, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { clientExtension } from './clientExtension';
@@ -17,6 +17,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
+import { endTalk } from './components/talk/talk';
 import { isolate } from './utils/direction';
 import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
@@ -39,6 +40,7 @@ import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
+import { coursesListed } from './offline/keepAll';
 import { fromDevice, sameSource } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
@@ -1244,6 +1246,9 @@ interface AppState {
      *  library as a planet. A preference, for the same reason the colour mode
      *  is one: a reader who thinks in the globe should get the globe tomorrow. */
     atlasSurface: AtlasSurface;
+    /** What the screen of a course being written shows it as. */
+    creationView: CreationView;
+    setCreationView: (view: CreationView) => Promise<void>;
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
@@ -1866,6 +1871,7 @@ export const useStore = create<AppState>((set, get) => ({
     keyShortcuts: true,
     atlasColorMode: 'course',
     atlasSurface: 'map',
+    creationView: 'islands',
     phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
     mapFullscreen: false,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
@@ -2247,6 +2253,9 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     logout: async () => {
+        // While this device may still say so; its microphone is off at once, and a server that
+        // does not answer holds the sign-out up for two seconds at most.
+        await Promise.race([endTalk(), new Promise(res => setTimeout(res, 2000))]);
         try { await api.logout(); } catch { /* best effort */ }
         closeCourses(true);
         void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
@@ -2257,7 +2266,10 @@ export const useStore = create<AppState>((set, get) => ({
     // Called when a protected request returns 401 mid-session (session expired or
     // the gate was switched on elsewhere) — flip to the locked screen.
     lockApp: () => {
-        if (get().authenticated) set({ authenticated: false, authEnabled: true });
+        if (!get().authenticated) return;
+        set({ authenticated: false, authEnabled: true });
+        // The lock screen has no End button.
+        void endTalk();
     },
 
     setAccentColor: async (hex) => {
@@ -2452,6 +2464,12 @@ export const useStore = create<AppState>((set, get) => ({
         await saveSetting(get, 'atlas_surface', surface, before, surface, value => set({ atlasSurface: value }));
     },
 
+    setCreationView: async (view) => {
+        const before = get().creationView;
+        set({ creationView: view });
+        await saveSetting(get, 'creation_view', view, before, view, value => set({ creationView: value }));
+    },
+
     setPhoneNavIconsOnly: async (on) => {
         const before = get().phoneNavIconsOnly;
         const paint = (value: boolean) => { set({ phoneNavIconsOnly: value }); patchThemeCache({ phoneNavIconsOnly: value }); };
@@ -2561,6 +2579,7 @@ export const useStore = create<AppState>((set, get) => ({
             // atlas with no surface to draw on.
             const atlasSurface: AtlasSurface =
                 settings.atlas_surface === 'globe' ? 'globe' : 'map';
+            const creationView: CreationView = settings.creation_view === 'globe' ? 'globe' : 'islands';
             // Stored as JSON and normalised rather than trusted: an absent row,
             // a half-written one and one from a build that knew a fourth aspect
             // ratio all have to come out as something the map can draw.
@@ -2610,7 +2629,7 @@ export const useStore = create<AppState>((set, get) => ({
             // below). The accent is on the page before the store names it: a
             // widget reads its colours when the store changes.
             applyAccentVars(accentColor, get().theme, get().pageTint);
-            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, codeRunner, forgiveSpelling, welcome });
+            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, creationView, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, codeRunner, forgiveSpelling, welcome });
             // A downloaded course does not say: which model answers is the computer's to know.
             if (!here) set({ aiProvider, aiModel, aiWebSearch });
             // As in setCodeRunner: a library loaded with the runner off keeps
@@ -2833,7 +2852,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, sameSource(projects, p)])) : null;
-            if (!here) noteLibrary(projects);
+            if (!here) { noteLibrary(projects); coursesListed(projects); }
             // The computer does not count the answers that still wait; the rows shown from this device do, so their counts stay until those are sent.
             const shown = !here && answersToSend() ? new Map(get().projects.filter(fromDevice).map(p => [p.id, p])) : null;
             fromHere.courses = !!here && (fromHere.courses || !get().projectsLoaded);

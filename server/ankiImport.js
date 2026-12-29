@@ -37,7 +37,7 @@ import { readCollectionIsolated } from './ankiCollection.js';
 import { ankiDates, MAX_DAYS } from './ankiDates.js';
 import { extractMedia, mediaReader, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
 import { finishCovers } from './ankiCoverImport.js';
-import { coverMedia, coversColumn } from './pictureCovers.js';
+import { coverMedia, coversColumn, pictureCredit } from './pictureCovers.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
@@ -199,7 +199,7 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
                     const found = mediaFiles.get(ref.file);
                     if (!found) { unresolved++; continue; }
                     kept.push({ hash: found.hash, kind: found.kind, name: found.filename, alt: ref.alt || '',
-                        ...(ref.at ? { at: ref.at } : {}) });
+                        ...(ref.at ? { at: ref.at } : {}), ...(ref.credit && pictureCredit(ref.credit) ? { credit: pictureCredit(ref.credit) } : {}) });
                     attached++;
                     if (!seenHashes.has(found.hash)) seenHashes.set(found.hash, { ...found, alt: ref.alt || '' });
                     else if (ref.alt && !seenHashes.get(found.hash).alt) seenHashes.get(found.hash).alt = ref.alt;
@@ -475,11 +475,7 @@ export function releaseStaged(id) {
         const row = staging.get(id);
         if (!row) return;
         dropStaged(id);
-        const going = [...row.byHash.keys()].filter(hash => !previewed(hash));
-        if (!going.length) return;
-        const saved = savedLibraryFiles(dirname(DB_PATH));
-        // A saved library that cannot be read may name any of them: they wait for a sweep.
-        if (!saved.unreadable) freeMediaFiles(going.filter(hash => !saved.media.has(hash)));
+        freeMediaFiles([...row.byHash.keys()].filter(hash => !previewed(hash)));
     }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
 }
 

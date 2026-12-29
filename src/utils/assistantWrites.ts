@@ -48,7 +48,7 @@ import {
 import { SHORT_TOPICS } from '../../server/courseSize.js';
 import { LONGEST_CATCH_UP } from '../../server/daysOffModel.js';
 import { readLanguage } from '../../server/languageCatalog.js';
-import { WORD_ABOUT_MAX, wordAskCount } from './wordList';
+import { DECK_PHOTO_MAX, WORD_ABOUT_MAX, wordAskCount, type PictureSide } from './wordList';
 
 export interface CheckTarget {
     projectId: number;
@@ -115,9 +115,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|words|deck|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -620,6 +620,17 @@ export interface WordListProposal {
     count: number;
 }
 
+/**
+ * A deck on any other subject, made by the same task: `translateTo` is the
+ * language of its cards, `pictures` the side a photo goes on, `besides` the
+ * deck or course whose cards it leaves out.
+ */
+export interface SubjectDeckProposal extends Omit<WordListProposal, 'wordLanguage'> {
+    subject: true;
+    pictures: PictureSide | null;
+    besides: number | null;
+}
+
 const MAX_WORD_LISTS = 1;
 
 function parseWords(text: string): WordListProposal | null {
@@ -636,6 +647,26 @@ function parseWords(text: string): WordListProposal | null {
         wordLanguage,
         translateTo: readLanguage(f.meaning)?.code ?? null,
         count: wordAskCount(f.count),
+    };
+}
+
+function parseDeck(text: string): SubjectDeckProposal | null {
+    const f = fieldsOf(text, {
+        name: 'name', title: 'name', about: 'about', 'what-for': 'about', 'written-in': 'language', language: 'language', 'cards-in': 'language',
+        photos: 'photos', photo: 'photos', pictures: 'photos', besides: 'besides', count: 'count', 'how-many': 'count',
+    });
+    const name = projectName(f.name ?? '');
+    if (!name) return null;
+    const side = (f.photos ?? '').toLowerCase();
+    const pictures = /\b(question|front)\b/.test(side) ? 'front' : /\b(answer|back)\b/.test(side) ? 'back' : null;
+    return {
+        subject: true,
+        name,
+        about: (f.about ?? '').replace(/\s+/g, ' ').trim().slice(0, WORD_ABOUT_MAX),
+        translateTo: readLanguage(f.language)?.code ?? null,
+        pictures,
+        besides: asId((f.besides ?? '').replace(/^#/, '')),
+        count: Math.min(wordAskCount(f.count), pictures ? DECK_PHOTO_MAX : Infinity),
     };
 }
 
@@ -750,8 +781,8 @@ export interface WriteBlocks {
     links: LinkProposal[];
     courses: CourseDraftProposal[];
     shorts: ShortCourseProposal[];
-    /** A list of words to make into a deck, at most one. */
-    wordLists: WordListProposal[];
+    /** A list of words, or what a deck on another subject is about, to make into a deck: at most one. */
+    wordLists: (WordListProposal | SubjectDeckProposal)[];
     saves: SaveProposal[];
     wrongs: WrongProposal[];
     outlines: OutlineProposal[];
@@ -773,7 +804,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const links: LinkProposal[] = [];
     const courses: CourseDraftProposal[] = [];
     const shorts: ShortCourseProposal[] = [];
-    const wordLists: WordListProposal[] = [];
+    const wordLists: (WordListProposal | SubjectDeckProposal)[] = [];
     const saves: SaveProposal[] = [];
     const wrongs: WrongProposal[] = [];
     const outlines: OutlineProposal[] = [];
@@ -829,8 +860,8 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
         } else if (k === 'short') {
             const s = parseShort(inner);
             if (s && shorts.length < MAX_COURSES) shorts.push(s);
-        } else if (k === 'words') {
-            const w = parseWords(inner);
+        } else if (k === 'words' || k === 'deck') {
+            const w = k === 'deck' ? parseDeck(inner) : parseWords(inner);
             if (w && wordLists.length < MAX_WORD_LISTS) wordLists.push(w);
         }
         return '';
@@ -920,8 +951,8 @@ export function writeBlocksAsText(content: string): string {
             const c = parseCourse(inner);
             return c ? [c.name, c.goal].filter(Boolean).join('\n') : '';
         }
-        if (kind.toLowerCase() === 'words') {
-            const w = parseWords(inner);
+        if (/^(words|deck)$/i.test(kind)) {
+            const w = kind.toLowerCase() === 'deck' ? parseDeck(inner) : parseWords(inner);
             return w ? [w.name, w.about].filter(Boolean).join('\n') : '';
         }
         if (kind.toLowerCase() === 'save') {

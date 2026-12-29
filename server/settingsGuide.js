@@ -149,7 +149,7 @@ export const SETTINGS_GUIDE = {
     'learner-profile': { does: 'What they wrote about themselves, which every lesson and answer is pitched to.', changes: 'How the tutor explains things, from the next message on.',
         readOnly: 'The words are theirs. A sentence they said about themselves can be offered with the remember block; anything else they type on the page.' },
     'remember-offers': { act: 'ask', does: 'Whether the assistant may offer to add a sentence they said about themselves to About you. Nothing is added until they press Add.', changes: 'Off, no such line is offered in answers from now on. What About you already holds stays.',
-        rows: { remember_offers: onOff(k("Let the assistant suggest lines")) } },
+        rows: { remember_offers: onOff(k("Let the assistant suggest additions")) } },
 
     // ---- AI & Models ----------------------------------------------------------
     'ai-enabled': { act: 'ask', does: 'The one switch for every AI feature: lessons, questions, checks and this assistant.', changes: 'Off, this conversation stops working too, and only the page can switch it on again. Saved courses, notes and flashcards still open.',
@@ -186,6 +186,7 @@ export const SETTINGS_GUIDE = {
     embeddings: { does: 'Searching files by meaning, and the map in the atlas, through an embedding model.', changes: 'Changing it re-reads the whole library.', readOnly: 'It can re-index every document, which takes long and may cost money; the page says how much first.' },
     'labs-screen-teacher': { does: 'An experiment: a teacher that sees one shared window and hears the microphone.', changes: 'Whether that screen exists in the app.', readOnly: 'It sends a picture of their screen and their voice to an outside service, so only they turn it on.' },
     'labs-screen-teacher-record': { does: 'Keeps what was said in a screen teacher session, the marks, and pictures of the shared window, on this computer only.', changes: 'Whether sessions from now on are kept. Records already kept stay until they delete them, under Past sessions.', readOnly: 'It keeps pictures of their screen, so only they turn it on or off.' },
+    'labs-screen-teacher-limit': { does: 'The cost at which a screen teacher session pauses and asks before it goes on.', changes: 'How much one session may cost before it stops to ask.', readOnly: 'It limits what their own key is charged, so only they change it.' },
     'labs-talk': { does: 'An experiment: a spoken conversation with the tutor about a topic and its files, kept as text.', changes: 'Whether a topic and the assistant offer to start one.', readOnly: 'It sends their voice, the topic and parts of their files to an outside service that charges their key, so only they turn it on.' },
     'labs-talk-limit': { does: 'The cost at which a spoken talk pauses and asks before it goes on.', changes: 'How much one talk may cost before it stops to ask.', readOnly: 'It limits what their own key is charged, so only they change it.' },
 
@@ -209,6 +210,7 @@ export const SETTINGS_GUIDE = {
     anki: { does: 'Brings an Anki deck in as flashcards.', changes: 'Adds a deck to the library.', readOnly: 'It is an action on a file they choose, not a value to set.' },
     'recently-deleted': { does: 'What was deleted lately, with a way to bring each back.', changes: 'Brings back what they choose.', readOnly: 'It is a list to choose from on the page, not a value to set.' },
     downloads: { does: 'The courses kept on the device they hold, so that they open there without a connection, and the room each takes.', changes: 'Removing one frees its room on that device. The course and every answer stay in the library.', readOnly: 'A download is on the device, not in the library, so they start and remove it there.' },
+    'automatic-downloads': { does: 'Whether the app installed on this device (on a phone, from its Home Screen) downloads every active course by itself, so that they open there without a connection.', changes: 'Off, no more are downloaded by themselves. Those already on that device stay and are kept up to date. On again, every active course comes, those removed or stopped before too.', readOnly: 'It is about that one device and is kept on it, so it is switched there. A browser tab does not have it.' },
     'your-data': { does: 'The folder that holds the whole library.', changes: 'Nothing: it opens the folder.', readOnly: 'It opens a folder on their computer, and moving it is done by hand.' },
     'keep-running': { does: 'Whether the app stays in the tray when its window is closed.', changes: 'What closing the window does.', readOnly: 'It is about the computer itself, not the library, so it is switched on the page.' },
     autostart: { does: 'Whether the app starts when they sign in to the computer.', changes: 'What the computer starts.', readOnly: 'It changes what their computer starts, so it is switched on the page.' },

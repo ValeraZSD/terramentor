@@ -15,7 +15,7 @@ export const CLIENT_SETTING_KEYS = [
     'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
     'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
     'sidebarWidth', 'detailPanelWidth',
-    'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
+    'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'creation_view', 'phone_nav_icons_only',
     'welcome_done', 'about_you_ask', 'ai_setup_dismissed', 'account_offer_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
     // What is taught, scheduled and measured
     'user_profile', 'remember_offers', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size', 'decay_days',
@@ -26,7 +26,7 @@ export const CLIENT_SETTING_KEYS = [
     'ai_enabled', 'ai_model', 'ai_openai_model', 'ai_reasoning_effort', 'ai_provider_sort', 'ai_provider_order',
     'pdf_recovery_vision_model', 'atlas_naming_model', 'ai_web_search',
     // Where requests go (only on the computer, or with the password)
-    'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record', 'labs_talk', 'labs_talk_limit',
+    'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record', 'labs_screen_teacher_limit', 'labs_talk', 'labs_talk_limit',
 ] as const;
 
 export type ClientSettingKey = typeof CLIENT_SETTING_KEYS[number];

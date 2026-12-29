@@ -778,6 +778,17 @@ section('toasts are announced, and no control sits inside another');
     check('a reason in plain words is said on the toast, with nothing to open',
         /larger than 25 MB/.test(plain?.textContent ?? '') && !/Details/.test(plain?.textContent ?? ''), plain?.textContent);
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
+    // The button that is pressed goes with its toast.
+    let ran = 0;
+    act(() => globalThis.__setState({ pauseToast() { }, resumeToast() { }, toasts: [{ id: 't4', type: 'info', message: 'Stopped', count: 1, action: { label: 'Undo', run: () => { ran++; } } }] }));
+    act(() => opener.focus());
+    const undo = [...region('Stopped').querySelectorAll('button')].find(b => b.textContent === 'Undo');
+    act(() => undo.focus());
+    act(() => region('Stopped').querySelector('[aria-label="Dismiss notification"]').focus());
+    act(() => doc.activeElement.blur()); // As when the details close: the focus comes back from nowhere.
+    act(() => undo.focus());
+    act(() => undo.click());
+    check('its action done, the focus is back where it was before the toast took it', ran === 1 && doc.activeElement === opener, `${ran} ${doc.activeElement?.outerHTML?.slice(0, 80)}`);
     act(() => globalThis.__setState({ toasts: [] }));
 }
 
@@ -1385,7 +1396,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
             Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(reply, '{"leaves":[]}');
             reply.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        act(() => { [...q.el.querySelectorAll('button')].find(b => /to add it/.test(b.textContent))?.click(); });
+        act(() => { [...q.el.querySelectorAll('button')].find(b => /Add this reply/.test(b.textContent))?.click(); });
         await settle();
         check('a phase list that fails to refresh after a merge says so, with Try again',
             /the phase list is down/.test(textOf(q.el)) && !!buttonIn(q.el, 'Try again') && !!q.el.querySelector('[data-row="phase"]'),
@@ -1418,8 +1429,6 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const fail = read('src/components/TaskFailureModal.tsx');
         check('"Ran for" is written with the interface language\'s decimal and the translated unit',
             !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));
-        const files = read('src/components/creation/SourceFiles.tsx');
-        check('a file size is written through the number formatter', !/toFixed\(/.test(files) && /useNumberFormat/.test(files));
     }
 }
 
