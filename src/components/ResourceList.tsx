@@ -111,7 +111,6 @@ function ResourceCard({ resource, onToggle, onEdit, onDelete, onMove }: {
   return (
     <div
       ref={setNodeRef}
-      data-resource={resource.id}
       style={style}
       className={`group flex items-stretch rounded-xl border transition-all duration-150
                         ${resource.completed
@@ -262,7 +261,7 @@ export default function ResourceList({ nodeId, settled = true }: { nodeId: numbe
   useEffect(() => {
     if (wanted == null) return;
     if (activeFilter) { setTypeFilter(null); return; }
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-resource="${wanted}"]`);
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-resource="${wanted}"] > *`);
     if (!row) return;
     setSearchTarget(null);
     const place = () => scrollIntoViewWithin(row, { boundary: document.body, block: 'center' });
@@ -538,7 +537,7 @@ export default function ResourceList({ nodeId, settled = true }: { nodeId: numbe
         <SortableContext items={filteredResources.map(r => r.id)} strategy={verticalListSortingStrategy}>
           <div className="space-y-1.5">
             {filteredResources.map(resource => (
-              <div key={resource.id}>
+              <div key={resource.id} data-resource={resource.id}>
                 {/* Inline edit mode */}
                 {editingId === resource.id ? (
                   <div className="p-3 bg-accent/10 rounded-xl border border-accent/30 space-y-2 animate-fade-in">

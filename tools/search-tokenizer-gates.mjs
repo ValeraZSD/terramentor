@@ -112,6 +112,8 @@ check('a search in one course stays in it', titles(searchAll('energy', { project
     check('… and a big open course keeps its full list without pushing the others out', places(big), 'here here here here here here other other other');
     const near = searchAll('quoka', { near: small }).nodes[0];
     check('a misspelt word\'s result says it is a near-miss', [near?.title, near?.fuzzy], ['Quokka diet', true]);
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('seen: quoll', topic(small, 'Quol'));
+    check('… and one whose notes hold the word as typed does not', searchAll('quoll', { near: small }).nodes.map(r => [r.title, !!r.fuzzy])[0], ['Quol', false]);
     // One long file has a piece for every place; the short one is still found.
     const long = file(big, null, 'Reader', 'wombat habits', 'ready'), short = file(null, topic(small, 'Burrows'), 'Wombat sheet', 'nothing else', 'ready');
     file(big, null, 'Wombat scan', '', 'failed');

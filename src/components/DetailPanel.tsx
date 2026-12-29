@@ -125,7 +125,7 @@ export default function DetailPanel() {
     }, [selectedNodeId, text?.description, text?.notes]);
     const textShown = textFor != null && textFor === selectedNodeId;
     // A link pressed in the search stands on this tab.
-    const linkWanted = useStore(s => s.searchTarget?.kind === 'resource' && s.searchTarget.nodeId === selectedNodeId);
+    const linkWanted = useStore(s => s.searchTarget?.kind === 'resource' && s.searchTarget.nodeId === selectedNodeId ? s.searchTarget : null);
     useEffect(() => { if (linkWanted) setActiveTab('details'); }, [linkWanted]);
     // Text from a downloaded course is to be read: saved over the computer's, an
     // edit of it would undo what was written there since.

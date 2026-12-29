@@ -496,24 +496,24 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     // One group per kind, best first. Inside a course each kind stands twice:
     // this course's, then the other courses'. A course's own name and a setting
     // belong to neither half: they stand among this course's by their score.
-    // This course goes last only when it has nothing but near-misses and the
-    // others a real match.
+    // Its near-misses go last of all when another course has a real match.
     const groups = useMemo(() => {
-        const found = new Map<string, { key: string; type: SearchResultItem['type']; here: boolean; best: number; sure: boolean; items: SearchResultItem[] }>();
+        const found = new Map<string, { key: string; type: SearchResultItem['type']; here: boolean; near: boolean; best: number; items: SearchResultItem[] }>();
+        const isHere = (item: SearchResultItem) => course !== null && item.type in HERE && 'projectId' in item && item.projectId === course;
+        const isNear = (item: SearchResultItem) => 'fuzzy' in item && !!item.fuzzy;
+        const sureElsewhere = allResults.some(item => item.type in HERE && !isHere(item) && !isNear(item));
         for (const item of allResults) {
-            const here = course !== null && item.type in HERE && 'projectId' in item && item.projectId === course;
-            const key = `${here ? 'here' : 'library'}-${item.type}`;
-            const group = found.get(key) ?? { key, type: item.type, here, best: 0, sure: false, items: [] };
+            const here = isHere(item), near = here && sureElsewhere && isNear(item);
+            const key = `${near ? 'near' : here ? 'here' : 'library'}-${item.type}`;
+            const group = found.get(key) ?? { key, type: item.type, here, near, best: 0, items: [] };
             group.items.push(item);
             group.best = Math.max(group.best, item.score || 0);
-            group.sure ||= !('fuzzy' in item && item.fuzzy);
             found.set(key, group);
         }
         const all = [...found.values()].sort((a, b) => b.best - a.best);
-        const here = all.filter(g => g.here), others = all.filter(g => !g.here && g.type in HERE);
-        return here.some(g => g.sure) || !others.some(g => g.sure)
-            ? [...all.filter(g => !others.includes(g)), ...others]
-            : [...all.filter(g => !g.here), ...here];
+        const near = all.filter(g => g.near), rest = all.filter(g => !g.near);
+        const others = rest.some(g => g.here) ? rest.filter(g => !g.here && g.type in HERE) : [];
+        return [...rest.filter(g => !others.includes(g)), ...others, ...near];
     }, [allResults, course]);
 
     // In display order: the arrow keys walk the rows as they stand.

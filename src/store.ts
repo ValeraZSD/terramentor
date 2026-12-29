@@ -3539,7 +3539,7 @@ export const useStore = create<AppState>((set, get) => ({
         // drops it, or it would open there on a later visit.
         const target = get().searchTarget;
         if (target && !(view === 'workspace' && (target.kind === 'document'
-            ? projectId === target.projectId && workspaceView === 'vault' : nodeId === target.nodeId))) set({ searchTarget: null });
+            ? projectId === target.projectId && workspaceView === 'vault' : workspaceView === 'tree' && nodeId === target.nodeId))) set({ searchTarget: null });
         // SETTINGS: render as an overlay; leave any loaded project intact so
         // returning to it is instant (no reload).
         if (view === 'settings') {
@@ -3611,7 +3611,7 @@ export const useStore = create<AppState>((set, get) => ({
             } catch { /* resource load is best-effort */ }
             // The link was deleted since the search, or the list did not load.
             const wanted = get().searchTarget;
-            if (wanted?.kind === 'resource' && wanted.nodeId === nodeId && !get().resources.some(r => r.id === wanted.id)) set({ searchTarget: null });
+            if (route === routeSeq && wanted?.kind === 'resource' && wanted.nodeId === nodeId && !get().resources.some(r => r.id === wanted.id)) set({ searchTarget: null });
         }
     },
 

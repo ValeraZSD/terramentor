@@ -256,18 +256,21 @@ function matchTokensInField(tokens, field) {
 // Score a single entity against a multi-token query
 // fields: { fieldName: searchField(fieldValue), ... }, in the order a tie goes
 // to the first
-// Returns { score, bestField, matchType } or null
+// Returns { score, bestField, matchType, fuzzy } or null; `fuzzy` when no field
+// holds the words as they were typed
 //
 
 function scoreEntity(tokens, fields) {
     let bestScore = 0;
     let bestField = null;
     let bestType = null;
+    let fuzzy = true;
 
     for (const [name, field] of Object.entries(fields)) {
         if (field == null) continue;
         const m = matchTokensInField(tokens, field);
         if (!m) continue;
+        if (!isFuzzy(m)) fuzzy = false;
         const weight = FIELD_WEIGHTS[name] ?? 1.0;
         const scored = m.score * weight;
         if (scored > bestScore) {
@@ -278,7 +281,7 @@ function scoreEntity(tokens, fields) {
     }
 
     if (bestScore === 0) return null;
-    return { score: bestScore, bestField, matchType: bestType };
+    return { score: bestScore, bestField, matchType: bestType, fuzzy };
 }
 
 //
@@ -650,7 +653,7 @@ function searchDocuments(tokens, words, { projectId, near, limit }) {
     for (const row of files.values()) {
         const m = scoreEntity(words, row.fields);
         if (!m) continue;
-        if (isFuzzy(m)) misspelt.push({ row, score: m.score * 0.25, matchField: 'title', fuzzy: true });
+        if (m.fuzzy) misspelt.push({ row, score: m.score * 0.25, matchField: 'title', fuzzy: true });
         else named.push({ row, score: m.score, matchField: 'title' });
     }
     const best = (a, b) => b.score - a.score || byTitle(a.row.title, b.row.title);
@@ -704,7 +707,7 @@ function rankAndSlice(rows, words, fieldsFn, mapFn, { near = null, limit }, titl
         const item = mapFn(row, result);
         item.score = result.score;
         item.matchField = item.matchField || result.bestField;
-        if (isFuzzy(result)) item.fuzzy = true;
+        if (result.fuzzy) item.fuzzy = true;
         return item;
     });
 }

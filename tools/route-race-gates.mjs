@@ -121,6 +121,8 @@ section('a pressed search result waits only for the page it leads to');
     check('a link in the topic opened is kept for its list', (await go(1, 11))?.id === 111);
     press({ kind: 'resource', id: 9, nodeId: 12 });
     check('a link that is gone is dropped', await go(1, 12) === null);
+    press({ kind: 'resource', id: 121, nodeId: 12 });
+    check('a link is dropped on its topic\'s Study page', await go(1, 12, 'study') === null);
     press({ kind: 'document', id: 4, title: 'x', projectId: 2, words: 'x' });
     check('a file is kept for its own course\'s files', (await go(2, null, 'vault'))?.id === 4);
     check('… and dropped on any other page', await go(2, null, 'tree') === null);
