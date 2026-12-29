@@ -561,7 +561,7 @@ console.log('\n--- a report is filed under the drawing\'s source ---');
     check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && await flagged(), text());
     check('...under the source it repairs, which the next visit finds again', globalThis.__refs.length > 0 && globalThis.__refs.every((r) => r === refOf('plot', code)), JSON.stringify([globalThis.__refs, refOf('plot', code)]));
     globalThis.__repair.answers = ['pending'];
-    await click(button(/Fix this/));
+    await click(button(/^Fix$/));
     const note = host.querySelector('textarea, input[type="text"]');
     await act(async () => {
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(note), 'value').set.call(note, 'the line is too steep');
