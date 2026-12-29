@@ -23,6 +23,7 @@ import type { FailureFacts } from '../../utils/failureCause';
 import i18n from '../../i18n';
 import { storedError } from '../../utils/serverText';
 import { useStore } from '../../store';
+import { lookChanged, wearLook } from '../../utils/lateLook';
 import {
     type LiveNode, addCategories, addElements, addSubElements, markSubElementDone, markSubElementGenerating,
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
@@ -407,7 +408,7 @@ export function startCreationRun(input: CreationInput, coming: Promise<CourseLoo
         if (!look || !useCreationRuns.getState().runs[key] || changedByHand(key, made)) return;
         looks.set(key, { look, made });
         patch(key, run => ({ color: look.color, input: { ...run.input, ...look } }));
-        wearLook(key);
+        dress(key);
     });
     return key;
 }
@@ -417,18 +418,14 @@ const looks = new Map<string, { look: CourseLook; made: CourseLook }>();
 /** The run's course was given another look since it was made: that one stays. */
 function changedByHand(key: string, made: CourseLook) {
     const id = useCreationRuns.getState().runs[key]?.projectId;
-    const now = id ? useStore.getState().projects.find(p => p.id === id) : undefined;
-    return !!now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase());
+    return !!id && lookChanged(id, made);
 }
-function wearLook(key: string) {
+function dress(key: string) {
     const late = looks.get(key);
     const id = useCreationRuns.getState().runs[key]?.projectId;
     if (!late || !id) return;
-    const { look, made } = late;
     looks.delete(key);
-    if (changedByHand(key, made)) return;
-    api.updateProject(id, { icon: look.icon, color: look.color })
-        .then(() => useStore.getState().loadProjects({ silent: true }), () => { /* it keeps the look it was made with */ });
+    void wearLook(id, late.made, late.look);
 }
 
 type Stream = (signal: AbortSignal) => AsyncGenerator<AIProjectProgress>;
@@ -452,7 +449,7 @@ async function consume(key: string, open: Stream) {
             if (frame.phase === 'error' && !frame.runId && useCreationRuns.getState().runs[key]?.runId) break;
             applyFrame(key, frame);
             const run = useCreationRuns.getState().runs[key];
-            wearLook(key);
+            dress(key);
             if (!listed && run?.projectId) {
                 listed = true;
                 useStore.getState().loadProjects({ silent: true });
@@ -840,7 +837,7 @@ function applySnapshot(key: string, g: Snapshot) {
         // No course yet: nothing to read, and what the plan brings is new.
         outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
     }));
-    wearLook(key);
+    dress(key);
     if (thinkingVersion.get(key) !== g.thinkingVersion) {
         thinkingVersion.set(key, g.thinkingVersion);
         patch(key, () => ({ thinking: g.thinking || '' }));

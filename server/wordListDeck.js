@@ -216,7 +216,7 @@ function stopWordList(projectId) {
  * list's own language, when known. `examples`: write a sentence per card.
  */
 export function createWordListDeck({
-    name, text, color = '#3B82F6', wordLanguage = null, translateTo = 'en', examples = true,
+    name, text, color = '#3B82F6', icon = 'book', wordLanguage = null, translateTo = 'en', examples = true,
 } = {}) {
     const source = String(text ?? '');
     if (source.length > WORD_LIST_MAX_CHARS) {
@@ -242,7 +242,7 @@ export function createWordListDeck({
 
     const run = db.transaction(() => {
         const pos = stmt('nextPos', 'SELECT COALESCE(MAX(position), -1) + 1 AS p FROM live_projects projects').get().p;
-        const projectId = Number(insertProject.run(projectName, '', color, 'book', pos, 'deck', learning).lastInsertRowid);
+        const projectId = Number(insertProject.run(projectName, '', color, icon, pos, 'deck', learning).lastInsertRowid);
         const root = Number(insertNode.run(projectId, null, projectName, '', 0, ROLE_TOPIC).lastInsertRowid);
         const nodeOf = new Map();
         const stages = planStages(cards, { deckName: projectName });

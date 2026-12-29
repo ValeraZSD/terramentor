@@ -411,7 +411,17 @@ r = await read('https://money.example/app');
 ok('a page that builds itself in the browser is "scripted", save it as a file', r.ok === false && r.reason === 'scripted' && r.fix === 'file' && r.title === 'Dashboard', r);
 r = await read('https://money.example/index-funds');
 ok('a real page is read: kind page, its host, its title, its text', r.ok === true && r.kind === 'page' && r.host === 'money.example' && r.title === 'Index funds, explained & compared' && r.text.includes(SENTENCES[1]), r.reason);
+// A pasted link is named by its page (POST /api/resources/:id/title): the title, or '' and it keeps its site's name.
+const titleOf = (u) => reader.readLinkTitle(u);
+ok('a link\'s name is its page\'s title, and a file\'s its file name', await titleOf('https://money.example/index-funds') === 'Index funds, explained & compared' && /^guide$/i.test(await titleOf('https://files.example/guide.pdf')), await titleOf('https://files.example/guide.pdf'));
+const unnamed = [];
+for (const p of ['members', 'gone', 'broken', 'slow', 'down']) unnamed.push(await titleOf(`https://money.example/${p}`));
+reader.setReaderFetchForTest(async (u) => (/oembed/.test(u) ? Response.json({ title: 'How  lenses bend light' }) : new Response(`<title>${new URL(u).pathname === '/robot' ? 'Just a moment...' : 'Sign in to continue'}</title>`, { headers: { 'content-type': 'text/html' } })));
+for (const p of ['robot', 'login']) unnamed.push(await titleOf(`https://money.example/${p}`));
+ok('…a page that fails, asks for a sign-in or checks for robots names nothing', unnamed.every(t => t === ''), unnamed);
+ok('…and a video is named by its own title', await titleOf('https://youtu.be/dQw4w9WgXcQ') === 'How lenses bend light');
 reader.setReaderFetchForTest(null);
+ok('…nor is an address on this machine asked for its title', await titleOf(`http://127.0.0.1:${stub.address().port}/`) === '');
 r = await read('http://127.0.0.1:9/notes');
 const r2 = await read('http://localhost/admin');
 ok('an address on this machine is refused by netSafety, never fetched', r.ok === false && r.reason === 'refused' && r2.ok === false && r2.reason === 'refused', [r, r2]);

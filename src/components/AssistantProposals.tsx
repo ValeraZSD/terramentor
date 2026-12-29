@@ -33,6 +33,7 @@ import { listFormat, uiLocale } from '../utils/locale';
 import { k } from '../i18n';
 import { cx } from './ui/vocabulary';
 import { freeColour } from '../utils/freeColour';
+import { wearLook } from '../utils/lateLook';
 import { LANGUAGES, readLanguage } from '../../server/languageCatalog.js';
 import { DECK_PHOTO_MAX, WORD_ASK_MAX } from '../utils/wordList';
 import { taskStateKey } from '../utils/taskList';
@@ -1839,7 +1840,10 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         pressIds.set(cardKey, from);
         try {
             const { translateTo: _said, ...list } = proposal;
-            const { projectId, taskId } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: freeColour(projects), source: from });
+            const look = { icon: 'book', color: freeColour(projects) };
+            const { projectId, taskId, existed } = await api.makeAssistantWordList({ ...list, translateTo: meaning, color: look.color, source: from });
+            // Its name picks its icon and colour, as a new course's title does.
+            if (!existed) void api.courseLook(proposal.name).then(r => wearLook(projectId, look, r.look), () => { /* it keeps the first one */ });
             // The deck is being made, whether or not the look below gets through.
             if (taskId) setMade({ projectId, list: { live: true, cards: 0, words: proposal.count, running: true, held: false, choosing: true } });
             wordListsDeclined.delete(cardKey);
@@ -1863,6 +1867,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
     const main = useRef<HTMLButtonElement>(null);
     const decline = () => { wordListsDeclined.add(cardKey); setDeclined(true); main.current?.focus(); };
     const list = deck?.list;
+    const own = deck ? projects.find(p => p.id === deck.projectId) : undefined;
     const failed = !!list && ready && list.choosing && !list.running && !list.held;
     // The app took the empty deck away again: said until the next press.
     const ended = busy ? undefined : made?.list.ended;
@@ -1895,7 +1900,7 @@ function WordListCard({ proposal, cardKey, source, ready, onOpen }: {
         <ActionBlock icon={ListPlus} heading={t("A new deck")} data-word-list={list ? 'made' : declined ? 'declined' : 'offered'}>
             <div className="px-3 py-2 space-y-2">
                 <div className="flex items-center gap-2.5">
-                    <CourseTile icon="book" color={deck ? projects.find(p => p.id === deck.projectId)?.color : freeColour(projects)} />
+                    <CourseTile icon={own?.icon ?? 'book'} color={own?.color ?? freeColour(projects)} />
                     <div className="min-w-0">
                         <p dir="auto" className="text-help font-medium text-strong break-words">{proposal.name}</p>
                         <p className="text-help text-muted break-words">

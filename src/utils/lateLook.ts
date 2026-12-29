@@ -1,0 +1,20 @@
+// A look the app picked for a course that was made before the answer came
+// (useCourseLook `handOver`): worn once the course exists, and never over a
+// look it was given by hand meanwhile.
+import { api, type CourseLook } from '../api';
+import { useStore } from '../store';
+
+/** The course wears another look than the one it was made with. */
+export function lookChanged(projectId: number, made: CourseLook): boolean {
+    const now = useStore.getState().projects.find(p => p.id === projectId);
+    return !!now && (now.icon !== made.icon || now.color?.toLowerCase() !== made.color.toLowerCase());
+}
+
+/** Quiet both ways: a course that is gone or cannot be reached keeps the look it was made with. */
+export async function wearLook(projectId: number, made: CourseLook, look: CourseLook | null | undefined) {
+    if (!look || lookChanged(projectId, made)) return;
+    try {
+        await api.updateProject(projectId, { icon: look.icon, color: look.color });
+        await useStore.getState().loadProjects({ silent: true });
+    } catch { /* it keeps the look it was made with */ }
+}

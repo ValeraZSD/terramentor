@@ -6,6 +6,9 @@
 // Name field changes with a glow. Only while the learner has chosen neither:
 // one press in the picker and the look is theirs, whatever the title becomes.
 // An answer that comes while the picker is open waits for it to close.
+//
+// A deck brought in (AnkiImportModal) or made from a list (WordListModal) has
+// the same tile in its Name field, and asks the same way.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type CourseLook } from '../../api';
 
@@ -72,6 +75,14 @@ export function useCourseLook({ start, chosen, pickedFor, subject, shown, settle
         forget();
         setLook(now => ({ ...now, ...part }));
     };
+    /** The form opens for another deck: its first look, as if nothing was asked or chosen. */
+    const restart = useCallback((first: CourseLook) => {
+        handed.current = false;
+        own.current = false;
+        lookFor.current = '';
+        forget();
+        setLook(first);
+    }, [forget]);
     /** For the run that starts now: the title the app picked the look for (''
      *  when it has not yet, undefined once the look is the learner's), and the
      *  answer still on its way. */
@@ -82,5 +93,5 @@ export function useCourseLook({ start, chosen, pickedFor, subject, shown, settle
         return { lookFor: lookFor.current, coming: last && !last.used ? last.answer.then(l => l && { ...l, lookFor: last.subject }) : null };
     };
 
-    return { look, glow, choose, setPicking, handOver };
+    return { look, glow, choose, setPicking, restart, handOver };
 }

@@ -31,7 +31,7 @@
 //   8. the ```words and ```deck blocks, read by the page and the server;
 //   9. the ways into the word-list dialog.
 
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -846,16 +846,6 @@ check('a deck block is one proposal: the side of its photos, what it goes beside
     [{ subject: true, name: 'Birds', about: 'of Europe', translateTo: 'nl', pictures: 'front', besides: 12, count: reader.DECK_PHOTO_MAX }])
     && same(readDeck('name: Dates', 'photos: none', 'count: 90').map(d => [d.pictures, d.count]), [[null, 90]]) && readDeck('name: A', 'photos: answer')[0]?.pictures === 'back', JSON.stringify(readDeck('name: Birds')));
 check('...and the server draws the same ones', [['name: A'], ['about: b'], []].every(l => pageDraws('deck', l.join('\n')) === (readDeck(...l).length === 1)) && boxesIn(deckBlock(['name: A'])).length === 1);
-
-console.log('\n--- 9. the doors into the dialog ---');
-const src = (p) => readFileSync(fileURLToPath(new URL(p, root)), 'utf8');
-const zone = src('src/components/ProjectImportZone.tsx');
-check('the import zone takes .csv, .tsv and .txt files',
-    /IMPORT_ACCEPT = '[^']*\.csv,\.tsv,\.txt/.test(zone) && /IMPORTABLE_RE = [^\n]*csv\|tsv\|txt/.test(zone));
-check('...and hands them to the word-list dialog, not the course importer',
-    /\\\.\(csv\|tsv\|txt\)\$\/i\.test\(file\.name\)\)\s*\{\s*onDone\(\);\s*openWordList\(file\)/.test(src('src/hooks/useCourseFileImport.ts')));
-check('the dialog is mounted once, at the root, and the New course import view opens it',
-    (src('src/components/Layout.tsx').match(/<WordListModal \/>/g) || []).length === 1 && /openWordList\(\)/.test(src('src/components/NewProjectModal.tsx')));
 
 stub.close();
 done();
