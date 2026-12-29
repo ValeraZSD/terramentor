@@ -815,7 +815,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
                     // A brief-backed visual whose WORDS did not change but whose
                     // cached drawing did (the reader's note went to the drawer).
                     // The block's source is identical, so the render effect has
-                    // to be told to run again.
+                    // to be told to run again. The note asked for this
+                    // drawing, so one that fails may be built again, or put back.
+                    drawRequestedRef.current = true;
                     repairTriedRef.current = false;
                     setStatus('pending');
                     setRenderNonce(n => n + 1);
