@@ -48,8 +48,10 @@ export function useCardsLeftBehind(queue: ReviewQueue, cards: readonly Flashcard
     // Files may have come since this page last looked: it looks again before it lets a card go.
     const [looked, setLooked] = useState(false);
     useEffect(() => {
+        let old = false; // The computer answered before the look did.
         setLooked(false);
-        if (away) void lookForFiles().then(() => setLooked(true));
+        if (away) void lookForFiles().then(() => { if (!old) setLooked(true); });
+        return () => { old = true; };
     }, [away]);
     useEffect(() => {
         if (!away) { wasHere.current = cards.length > 0; shown.current = null; return; }
