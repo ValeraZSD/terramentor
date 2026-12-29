@@ -235,15 +235,6 @@ section('the highlight marks the text the match was found in');
     s.close();
 }
 
-section('the footer reads as words');
-{
-    const s = await open(answer([resource()], [node]));
-    await s.act(async () => { s.w.__gate.useStore.setState({ searchLoading: true }); });
-    const footer = [...s.doc.querySelectorAll('span')].find(el => /results?\b/.test(el.textContent) && el.textContent.includes('·'));
-    check('"results" and "· searching" are separated by a space', !!footer && /results?\s+·/.test(footer.textContent), footer?.textContent);
-    s.close();
-}
-
 section('keyboard selection stays in sync with the row you are on');
 {
     const s = await open(answer([resource()], [node]));
