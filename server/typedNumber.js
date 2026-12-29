@@ -96,7 +96,7 @@ function unitOf(rest) {
  * @typedef {object} TypedNumber
  * @property {number} value The number it is marked as.
  * @property {number | null} other The other number the same characters can mean ("1,250": 1250), or null.
- * @property {string} mark The decimal mark `value` was read with, '' for none.
+ * @property {string} mark The decimal mark `value` was read with (the one in doubt, where there is another reading), '' for none.
  * @property {string} unit What was typed after the number.
  * @property {boolean} worked The value is not simply the digits typed (a mixed number, a fraction sign).
  */
@@ -110,8 +110,11 @@ export function typedNumber(raw) {
     let s = inPlainSigns(raw);
     // "v = 9.81", "v = s/t = 4": the name before the equals sign is no part of the number.
     // "x + 1 = 5" is an equation still to be solved, not an answer called x + 1.
-    if (/^\p{L}[^=≈]*(?:[+*×·]|\/ ?\d| - |-\d)[^=≈]*[=≈]/u.test(s)) return null;
-    for (let name; (name = /^[\p{L}∆][^=≈<>≤≥≠]*[=≈] ?/u.exec(s));) s = s.slice(name[0].length);
+    if (/^\p{L}[^=≈]*(?:[+*×·]|\/ ?\d| - |- ?\d)[^=≈]*[=≈]/u.test(s)) return null;
+    const whole = s;
+    for (let name; (name = /^[\p{L}∆][^=≈<>≤≥≠!]*[=≈] ?/u.exec(s));) s = s.slice(name[0].length);
+    // "y = 3x" is a line, not the number 3.
+    if (s !== whole && /\d ?[xyz]$/i.test(s)) return null;
     // "≈ 9.8", "5,-" (five euros flat), a closing full stop.
     s = s.replace(/^[=~≈≃]+ ?/, '').replace(/[.,]-+$/, '').replace(/[.,;]$/, '');
     const front = /^([-+]?) ?[$€£¥₽₴₹]? ?([-+]?) ?/.exec(s) ?? ['', '', ''];
@@ -153,10 +156,11 @@ export function typedNumber(raw) {
     if (times) {
         const n = times[1] ?? times[2];
         // Without the caret "2 × 105" may be the product it looks like.
-        const product = times[1] === undefined && /^\d/.test(n) ? first.value * Number(`10${n}`) : null;
+        const product = times[1] === undefined && /^\d/.test(n) ? Number((first.value * Number(`10${n}`)).toPrecision(15)) : null;
         // Three numbers at once ("1,250 × 105") is no question to put.
         if (product !== null && first.thousands !== null) return null;
-        return read(Number(`${first.digits}e${n}`), product ?? grouped(n), rest.slice(times[0].length), first.mark, times[1] === undefined);
+        // Which of the two it is has nothing to do with the decimal mark, so none is named.
+        return read(Number(`${first.digits}e${n}`), product ?? grouped(n), rest.slice(times[0].length), product === null ? first.mark : '', times[1] === undefined);
     }
 
     const slash = /^ ?\/ ?(?=[\d.,])/.exec(rest);
@@ -171,7 +175,9 @@ export function typedNumber(raw) {
         const joined = first.thousands === null && under.thousands === null ? null
             : (first.thousands ?? first.value) / (under.thousands ?? under.value);
         const same = first.thousands !== null && under.thousands !== null;
-        return read(first.value / under.value, same ? null : joined, rest.slice(slash[0].length + under.length), first.mark || under.mark);
+        return read(first.value / under.value, same ? null : joined, rest.slice(slash[0].length + under.length),
+            // The mark in doubt: "1.5/1,250" turns on the comma.
+            (first.thousands === null && under.thousands !== null ? under.mark : first.mark) || under.mark);
     }
     return read(first.value, first.thousands, rest, first.mark);
 }

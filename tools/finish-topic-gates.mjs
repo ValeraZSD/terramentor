@@ -1339,6 +1339,25 @@ try {
         });
     }
 
+    // A number that reads two ways is asked about before the check is marked.
+    const drawn = [{ ...mc(1), type: 'numeric', options: undefined, correct_answer: '1250', tolerance: 0 }, ...[2, 3, 4].map(mc)];
+    await withModal({ draw: async () => ({ questions: drawn, bankSize: 4, status: 'in_progress', minQuestions: 4 }) }, { advisory: true }, async (el) => {
+        await settle(50);
+        const press = async (label) => { const b = buttonsIn(el).find(x => x.label === label); if (b) await click(b.el); await settle(10); };
+        const field = el.querySelector('input');
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, '1,250');
+        await app.act(async () => { field.dispatchEvent(new window.Event('input', { bubbles: true })); });
+        await press('Next');
+        for (const go of ['Next', 'Next', 'Submit mastery check']) { await press('A'); await press(go); }
+        await settle(700);
+        check('Submit opens the number that reads two ways, its box focused and asking',
+            doc.activeElement?.value === '1,250' && /Which number do you mean/.test(el.textContent), (el.textContent || '').slice(0, 200));
+        await press('1250');
+        for (const go of ['Next', 'Next', 'Next', 'Submit mastery check']) await press(go);
+        await settle(50);
+        check('...and once it is settled the check is marked', !/Submit mastery check|Which number/.test(el.textContent) && !el.querySelector('input'), (el.textContent || '').slice(0, 200));
+    });
+
     // -- a pass the server already completed is not written again ------------------
     // recordMasteryCheck completes the topic in the write that records the pass.
     // Sending { status: 'completed', override: true } on top would overwrite a

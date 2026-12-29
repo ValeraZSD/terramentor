@@ -71,7 +71,7 @@ export function plainlyWritten(value: number): string {
 /** The typed text with its thousands mark taken out, or the number itself where that does not read back as `value`. */
 function withoutThousands(text: string, value: number): string {
     const bare = text.replace(/(^|[^\d.,])([1-9]\d{0,2})[.,](\d{3})(?![\d.,]*\d)/g, '$1$2$3');
-    return typedNumber(bare)?.value === value ? bare : String(value);
+    return typedNumber(bare)?.value === value ? bare : String(value).replace('.', ownMark());
 }
 
 // Texts a learner has said mean the decimal they look like ("3.142" is not
@@ -82,7 +82,7 @@ let version = 0;
 const listeners = new Set<() => void>();
 const settledKey = (question: NumberQuestion, text: string) => `${question.question}\n${text.trim()}`;
 
-/** The learner picked the reading the text already has. */
+/** The learner picked the reading `text` has. */
 export function settleAsTyped(question: NumberQuestion, text: string): void {
     settled.add(settledKey(question, text));
     version++;
@@ -96,7 +96,7 @@ export function readingOf(question: NumberQuestion, text: string, marks: string)
     if (question.type !== 'numeric' || !text.trim()) return PLAIN;
     const read = typedNumber(text);
     if (!read) return { state: 'unreadable' };
-    const picked = settled.has(settledKey(question, text));
+    const picked = read.other !== null && settled.has(settledKey(question, text));
     // A separator mark is settled when every convention at hand uses it for
     // decimals. "2 × 105" has no such mark, so it is always asked.
     const known = read.mark !== '' && marks === read.mark;

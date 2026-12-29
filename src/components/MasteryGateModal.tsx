@@ -934,8 +934,9 @@ export default function MasteryGateModal({
     const submitSettled = () => {
         const unsettled = questions.findIndex((q, i) => !isReported(i) && needsSettling(q, answers[i] ?? '', marks));
         if (unsettled < 0) { void handleSubmit(); return; }
-        if (unsettled === currentQ) answerArea.current?.querySelector<HTMLElement>('input')?.focus();
-        else { setTypeOn(true); setCurrentQ(unsettled); }
+        setCurrentQ(unsettled);
+        // Submit keeps the focus as it turns into Next, so the box takes it here.
+        requestAnimationFrame(() => answerArea.current?.querySelector<HTMLElement>('input')?.focus());
     };
     const answerOnEnter = () => {
         if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }

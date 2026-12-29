@@ -115,8 +115,9 @@ export function gradeLocally(
         return !!forgiveSpelling && spellingSlipOf(question, answer) !== null;
     }
     if (question.type === 'numeric') {
-        const given = typedNumber(answer)?.value ?? null;
         const key = parseNumber(question.correct_answer);
+        // A stored key can be written in a way `parseNumber` misreads ("3×10⁸"): the same text is still right.
+        const given = answer.trim() === String(question.correct_answer).trim() ? key : typedNumber(answer)?.value ?? null;
         if (given === null || key === null) return false;
         const stated = Number(question.tolerance);
         const tol = Number.isFinite(stated) && stated >= 0 ? stated : defaultTolerance(question.correct_answer);

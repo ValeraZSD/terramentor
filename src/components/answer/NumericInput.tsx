@@ -52,8 +52,9 @@ export default function NumericInput({ question, value, onChange, disabled, resu
         if (told && document.activeElement === box.current) scrollIntoViewWithin(noteBox.current, { boundary: document.body, padding: 8 });
     }, [told]);
     const pick = (text: string) => {
-        if (text === shown) settleAsTyped(question, text);
-        else onChange(text);
+        // What is written for them is settled too: "2,625" would be asked about again.
+        settleAsTyped(question, text);
+        if (text !== shown) onChange(text);
         // The pressed button leaves the page: back to the box, for Enter.
         box.current?.focus();
     };

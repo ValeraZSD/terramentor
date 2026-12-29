@@ -758,7 +758,8 @@ export const ANSWER_FORMATS = {
             return out;
         },
         grade(q, answer) {
-            const given = typedNumber(answer)?.value ?? null;
+            // A stored key can be written in a way `parseNumber` misreads ("3×10⁸"): the same text is still right.
+            const given = text(answer) === text(q.correct_answer) ? parseNumber(q.correct_answer) : typedNumber(answer)?.value ?? null;
             if (given === null) return false;
             const key = parseNumber(q.correct_answer);
             if (key === null) return false;
